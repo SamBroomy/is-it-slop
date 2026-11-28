@@ -745,6 +745,217 @@ min_chars = 500
 take = 25000
 
 # ---------------------------------------------------------------------------------------------
+# 5.4.0: newer models with per-row provenance (API logs recording model and provider).
+# Checked in ~/handoff/dataset-candidates.md. Rows that stopped on a token limit or a refusal are cut
+# (`keep` on finish_reason): a truncated answer is not how the model writes.
+# ---------------------------------------------------------------------------------------------
+
+[[source]]
+name = "opus5.5-dolci"
+loader = "files"
+repo = "asparius/dolci-instruct-sft-opus5.5" # claude-opus-5-5 via the Anthropic API, Ai2 Dolci prompts
+files = ["train.jsonl"]
+label = 1
+generator = "claude-opus-5.5"
+domain_column = "domain"
+keep = { finish_reason = ["end_turn"] }
+min_chars = 100
+take = "all"
+
+[[source]]
+name = "opus4.7-dolci"
+loader = "files"
+repo = "asparius/dolci-instruct-sft-opus4.7"  # claude-opus-4-7 (no thinking), same prompts
+files = ["data/train-00000-of-00001.parquet"]
+label = 1
+generator = "claude-opus-4.7"
+domain_column = "domain"
+keep = { finish_reason = ["end_turn"] }
+min_chars = 100
+take = "all"
+
+[[source]]
+name = "kimi-k3-chat"
+loader = "chat"
+repo = "jcudit/kimi-k3-general-chat-traces"   # moonshotai/Kimi-K3 via DeepInfra, oasst2 prompts
+files = ["data/train-00000-of-00001.parquet"]
+conversation = "messages"
+generator = "kimi-k3"
+where = { finish_reason = ["stop"] }
+domain = "chat"
+min_chars = 100
+take = "all"
+
+[[source]]
+name = "coai-training-ai"
+loader = "files"
+repo = "coai/ai-text-detection-training" # arXiv abstracts rewritten by gpt-5-nano, haiku-4.5, gemini-3-flash, gpt-oss-120b
+files = [
+    "data/train-00000-of-00001.parquet",
+] # AI rows only: the human abstracts are undated, so not certainly human
+label = 1
+generator_column = "model_name"
+domain = "abstract"
+keep = { label = [1] }
+min_chars = 200
+take = "all"
+
+# Ai2 Dolci DPO pool: responses of named open and API models to the same prompt families (odc-by).
+# Reasoning variants are skipped (their traces are mixed into the answers).
+
+[[source]]
+name = "dolci-gpt-oss-120b"
+loader = "files"
+repo = "allenai/Dolci-DPO-Model-Response-Pool"
+files = ["gpt-120b/data.parquet"]
+text_column = "response"
+label = 1
+generator = "gpt-oss-120b"
+domain = "chat_pool"
+drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>"
+min_chars = 200
+take = 8000
+
+[[source]]
+name = "dolci-gpt-oss-20b"
+loader = "files"
+repo = "allenai/Dolci-DPO-Model-Response-Pool"
+files = ["gpt-20b/data.parquet"]
+text_column = "response"
+label = 1
+generator = "gpt-oss-20b"
+domain = "chat_pool"
+drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>"
+min_chars = 200
+take = 8000
+
+[[source]]
+name = "dolci-gpt-4.1"
+loader = "files"
+repo = "allenai/Dolci-DPO-Model-Response-Pool"
+files = ["gpt-4.1-2025-04-14/data.parquet"]
+text_column = "response"
+label = 1
+generator = "gpt-4.1"
+domain = "chat_pool"
+drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>"
+min_chars = 200
+take = 8000
+
+[[source]]
+name = "dolci-gemma3-27b"
+loader = "files"
+repo = "allenai/Dolci-DPO-Model-Response-Pool"
+files = ["gemma3-27b/data.parquet"]
+text_column = "response"
+label = 1
+generator = "gemma-3-27b"
+domain = "chat_pool"
+drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>"
+min_chars = 200
+take = 8000
+
+[[source]]
+name = "dolci-gemma3-4b"
+loader = "files"
+repo = "allenai/Dolci-DPO-Model-Response-Pool"
+files = ["gemma3-4b/data.parquet"]
+text_column = "response"
+label = 1
+generator = "gemma-3-4b"
+domain = "chat_pool"
+drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>"
+min_chars = 200
+take = 8000
+
+[[source]]
+name = "dolci-mistral-24b"
+loader = "files"
+repo = "allenai/Dolci-DPO-Model-Response-Pool"
+files = ["mistral-24b/data.parquet"]
+text_column = "response"
+label = 1
+generator = "mistral-24b"
+domain = "chat_pool"
+drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>"
+min_chars = 200
+take = 8000
+
+[[source]]
+name = "dolci-phi4-mini"
+loader = "files"
+repo = "allenai/Dolci-DPO-Model-Response-Pool"
+files = ["phi4-mini-instruct/data.parquet"]
+text_column = "response"
+label = 1
+generator = "phi-4-mini"
+domain = "chat_pool"
+drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>"
+min_chars = 200
+take = 8000
+
+[[source]]
+name = "dolci-qwen3-32b"
+loader = "files"
+repo = "allenai/Dolci-DPO-Model-Response-Pool"
+files = ["qwen3-no_reasoning-32b/data.parquet"]
+text_column = "response"
+label = 1
+generator = "qwen3-32b"
+domain = "chat_pool"
+drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>"
+min_chars = 200
+take = 8000
+
+[[source]]
+name = "dolci-olmo2-32b"
+loader = "files"
+repo = "allenai/Dolci-DPO-Model-Response-Pool"
+files = ["olmo2-32b/data.parquet"]
+text_column = "response"
+label = 1
+generator = "olmo-2-32b"
+domain = "chat_pool"
+drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>"
+min_chars = 200
+take = 8000
+
+# Human web text, certain by date: the FineWeb crawls of months before ChatGPT (Dec 2022). License is
+# CC BY-NC-SA 4.0 (non-commercial). Pangram's own labels are ignored on purpose (a detector's opinion).
+[[source]]
+name = "wildai-web-pre-chatgpt"
+loader = "files"
+repo = "pangram/WildAI-monthly"
+files = ["monthly_sample/part-*.parquet"]
+label = 0
+domain_column = "format"
+group_column = "id"
+keep = { month = [
+    "2021-01",
+    "2021-02",
+    "2021-03",
+    "2021-04",
+    "2021-05",
+    "2021-06",
+    "2021-07",
+    "2021-08",
+    "2021-09",
+    "2021-10",
+    "2021-11",
+    "2021-12",
+    "2022-01",
+    "2022-05",
+    "2022-06",
+    "2022-07",
+    "2022-08",
+    "2022-09",
+    "2022-10",
+    "2022-11",
+] }
+min_chars = 300
+take = "all"
+
+# ---------------------------------------------------------------------------------------------
 # Holdout: small benchmark sets with named, current models. Never trained on or tuned against.
 # ---------------------------------------------------------------------------------------------
 
@@ -767,4 +978,30 @@ label_column = "label"
 human_value = "human"
 generator_column = "source"
 domain_column = "genre"
+holdout = true
+
+# Newest-model benchmark (about 60 named generators, ~20 texts each: Opus 5/5.5, Fable 5, Sonnet 5, GPT-5.6, GPT-6,
+# Grok 4.5-4.7, Gemini 3.8, DeepSeek V4.1, Qwen 3.8, GLM 5.3 ...). Raw AI texts only (not the paraphrases or the
+# humanizer rows); human rows only from sets that predate ChatGPT and whose text is published.
+[[source]]
+name = "wasit-benchmark-2026-09"
+loader = "files"
+repo = "wasitaigeneratedcom/ai-detector-benchmark-2026-09"
+files = ["data/benchmark.parquet"]
+label_column = "label"
+human_value = "human"
+generator_column = "generator"
+domain_column = "group"
+keep = { label = [
+    "ai",
+    "human",
+], text_available = [
+    true,
+], group = [
+    "ai_raw",
+    "human/biomedical",
+    "human/essay",
+    "human/learner",
+    "human/speech",
+] }
 holdout = true
