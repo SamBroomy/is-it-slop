@@ -1,2 +1,4 @@
+exclude = [".direnv/**"]
+
 [formatting]
 indent_string = "    "
