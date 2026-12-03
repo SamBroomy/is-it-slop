@@ -5,7 +5,7 @@
 //! document has 1 chunk or 16) plus very little per chunk, and passes serialise on the device
 //! queue. So many documents per pass amortise the overhead, concurrency across passes only contends
 //! (25-40% slower at 32-64 per pass on 512 documents), and length-sorted grouping (see `schedule`)
-//! keeps the padding batching adds small. The `strategy` sweep in `just bench-inference-gpu` over
+//! keeps the padding batching adds small. The `strategy` sweep in `just inference::bench-gpu` over
 //! the real corpus put the knee at 64 per pass: 1 / 16 / 32 / 64 / 128 gave 172 / 2465 / 4294 /
 //! 4882 / 4639 docs/s on Metal, with the same shape on wgpu and webgpu.
 //!

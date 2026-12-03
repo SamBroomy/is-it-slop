@@ -337,3 +337,61 @@ fn chunks_lists_each_chunk_with_its_text() {
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("--chunks"), "{}", stderr(&output));
 }
+
+#[test]
+fn batch_size_one_streams_each_line_and_zero_is_rejected() {
+    use std::{
+        io::{BufRead, BufReader},
+        sync::mpsc,
+        time::Duration,
+    };
+
+    let bad = run(&["--batch-size", "0", "some text"], "");
+    assert_eq!(
+        bad.status.code(),
+        Some(2),
+        "zero batch size must be rejected"
+    );
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_is-it-slop"))
+        .args([
+            "-i",
+            "jsonl",
+            "-o",
+            "jsonl",
+            "--batch-size",
+            "1",
+            "--color",
+            "never",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+
+    writeln!(
+        stdin,
+        r#"{{"id": "first", "text": "Streaming one line at a time."}}"#
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut first = String::new();
+        BufReader::new(stdout).read_line(&mut first).unwrap();
+        tx.send(first).unwrap();
+    });
+    let first = rx
+        .recv_timeout(Duration::from_secs(60))
+        .expect("a single line flushes immediately with --batch-size 1");
+    let row: serde_json::Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(row["id"], "first");
+    assert_eq!(row["status"], "ok");
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}

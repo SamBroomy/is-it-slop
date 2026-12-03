@@ -62,6 +62,13 @@ mod tests {
         assert_eq!(rows[0]["status"], "ok");
         assert_eq!(rows[0]["id"], "texts.txt:1");
         assert_eq!(rows[0]["classification"], "AI");
+        assert!(rows[0]["confidence"].is_f64());
+        assert_eq!(rows[0]["chunks"]["count"], 1);
+        assert!(rows[0]["chunks"]["dispersion"].is_null());
+        assert_eq!(
+            rows[0]["chunks"]["predictions"].as_array().unwrap().len(),
+            1
+        );
         assert_eq!(rows[1]["status"], "error");
         assert_eq!(rows[1]["error"], "boom");
     }

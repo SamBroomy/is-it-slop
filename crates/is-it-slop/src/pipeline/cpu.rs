@@ -2,9 +2,9 @@
 //!
 //! A CPU forward runs on one thread and costs linear in chunk slots, so putting documents together
 //! in a pass only adds padding, while independent passes on rayon's pool scale with cores. On the
-//! real-corpus bench (`just bench-inference`, 512 documents) one document per pass with concurrency
-//! was the best setting on every CPU backend and batching degraded monotonically: Flex 3424 docs/s
-//! against 441 at 64 per pass.
+//! real-corpus bench (`just inference::bench`, 512 documents) one document per pass with
+//! concurrency was the best setting on every CPU backend and batching degraded monotonically: Flex
+//! 3424 docs/s against 441 at 64 per pass.
 
 use super::{Concurrency, Strategy};
 #[cfg(not(accelerated))]

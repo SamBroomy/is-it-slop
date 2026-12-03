@@ -50,7 +50,7 @@ cargo add is-it-slop
 Or the CLI:
 
 ```bash
-cargo install is-it-slop --features cli
+cargo install is-it-slop-cli --locked
 is-it-slop "Your text here"
 ```
 

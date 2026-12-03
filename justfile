@@ -1,6 +1,6 @@
 # is-it-slop workspace recipes.
 # Domain-specific recipes live beside the code they operate on; run `just --list` or
-# `just <module> --list` to explore them.
+# `just --list <module>` (or `just <module>`) to explore them.
 
 mod android
 mod cli 'crates/is-it-slop-cli'
@@ -53,10 +53,7 @@ pre-release:
     cargo test -p is-it-slop --features all-testable
     cargo test -p is-it-slop-cli --features all-testable
     cargo doc --workspace --no-deps --features all-testable
-    cargo package -p is-it-slop-preprocessing --no-verify --allow-dirty
-    cargo package -p is-it-slop-model --no-verify --allow-dirty
-    cargo package -p is-it-slop --no-verify --allow-dirty
-    cargo package -p is-it-slop-cli --no-verify --allow-dirty
+    cargo package -p is-it-slop-preprocessing -p is-it-slop-model -p is-it-slop -p is-it-slop-cli --no-verify --allow-dirty
     @echo "All pre-release checks passed."
 
 # Show workspace and model versions

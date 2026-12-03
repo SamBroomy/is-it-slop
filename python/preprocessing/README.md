@@ -12,6 +12,6 @@ count_tokens(["Some raw text"])  # [3]   (o200k_base)
 ```
 
 Both functions take any iterable of strings (a list, a polars `Series`) and return a list. The
-bindings are the `python` feature of the `is-it-slop-preprocessing` crate
-(`crates/is-it-slop-preprocessing/src/python.rs`), built with maturin; the layout mirrors
+bindings live in the `is-it-slop-preprocessing-python` workspace crate
+(`python/preprocessing/rust/src/lib.rs`), built with maturin; the layout mirrors
 `python/is-it-slop`.

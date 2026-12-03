@@ -318,4 +318,40 @@ mod tests {
         let consistent = UnifiedPrediction::new(0.9, &[0.85, 0.9, 0.95, 0.88]);
         assert!(consistent.chunk_dispersion().unwrap() < 0.05);
     }
+
+    #[test]
+    fn test_prediction_try_constructors() {
+        assert!(Prediction::try_from_ai_probability(0.0).is_ok());
+        assert!(Prediction::try_from_ai_probability(1.0).is_ok());
+        assert!(matches!(
+            Prediction::try_from_ai_probability(-0.1),
+            Err(PredictionError::OutOfRange(_))
+        ));
+        assert!(matches!(
+            Prediction::try_from_ai_probability(1.1),
+            Err(PredictionError::OutOfRange(_))
+        ));
+        assert!(matches!(
+            Prediction::try_from_ai_probability(f32::NAN),
+            Err(PredictionError::OutOfRange(_))
+        ));
+
+        let valid = Prediction::try_from([0.3, 0.7]).expect("valid pair");
+        assert!((valid.human_probability() - 0.3).abs() < 1e-6);
+        assert!((valid.ai_probability() - 0.7).abs() < 1e-6);
+        assert!(matches!(
+            Prediction::try_from([0.3, 0.8]),
+            Err(PredictionError::InvalidSum { .. })
+        ));
+        assert!(matches!(
+            Prediction::try_from([-0.1, 1.1]),
+            Err(PredictionError::OutOfRange(_))
+        ));
+    }
+
+    #[test]
+    #[should_panic(expected = "probability must be in [0.0, 1.0]")]
+    fn test_prediction_from_ai_probability_panics_on_nan() {
+        let _ = Prediction::from_ai_probability(f32::NAN);
+    }
 }

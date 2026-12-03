@@ -15,7 +15,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use is_it_slop::{CLASSIFICATION_THRESHOLD, MODEL_VERSION, Predictor};
+use is_it_slop::{CLASSIFICATION_THRESHOLD, MODEL_VERSION, Predictor, pipeline::PipelineError};
 use jni::{
     Env, EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
@@ -29,22 +29,28 @@ use jni::{
 pub const STRIDE: usize = 4;
 
 /// Predict every text (concurrently, one result per text) into the flat row layout above.
-#[must_use]
-pub fn predict_rows<T: AsRef<str>>(texts: &[T]) -> Vec<f32> {
-    Predictor::new()
-        .predict_each(texts)
-        .into_iter()
-        .flat_map(|result| {
-            result.map_or([f32::NAN; STRIDE], |p| {
-                [
-                    p.ai_probability(),
-                    p.confidence(),
-                    f32::from(u16::try_from(p.num_chunks()).expect("chunk count fits u16")),
-                    p.chunk_dispersion().unwrap_or(f32::NAN),
-                ]
-            })
-        })
-        .collect()
+///
+/// Blank texts produce a row of `NaN`s; any other pipeline error is returned so the JNI boundary
+/// throws a Java exception instead of silently decoding it as blank.
+///
+/// # Errors
+///
+/// Returns any non-[`PipelineError::EmptyInput`] error from the inference pipeline.
+pub fn predict_rows<T: AsRef<str>>(texts: &[T]) -> Result<Vec<f32>, PipelineError> {
+    let mut rows = Vec::with_capacity(texts.len() * STRIDE);
+    for result in Predictor::new().predict_each(texts) {
+        match result {
+            Ok(p) => rows.extend_from_slice(&[
+                p.ai_probability(),
+                p.confidence(),
+                f32::from(u16::try_from(p.num_chunks()).expect("chunk count fits u16")),
+                p.chunk_dispersion().unwrap_or(f32::NAN),
+            ]),
+            Err(PipelineError::EmptyInput) => rows.extend_from_slice(&[f32::NAN; STRIDE]),
+            Err(other) => return Err(other),
+        }
+    }
+    Ok(rows)
 }
 
 /// Run `body`, converting an `Err` or a panic into a thrown `IllegalStateException` and a null
@@ -98,7 +104,7 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_predictEac
     env.with_env(|env| -> jni::errors::Result<jfloatArray> {
         Ok(guarded(env, std::ptr::null_mut(), |env| {
             let texts = read_texts(env, &texts)?;
-            let rows = predict_rows(&texts);
+            let rows = predict_rows(&texts).map_err(|e| e.to_string())?;
             let array = env.new_float_array(rows.len()).map_err(|e| e.to_string())?;
             array.set_region(env, 0, &rows).map_err(|e| e.to_string())?;
             Ok(array.into_raw())
@@ -138,7 +144,8 @@ mod tests {
 
     #[test]
     fn rows_are_one_per_text_with_nan_for_blank() {
-        let rows = predict_rows(&["Some reasonable text to look at.", "", "Another sentence."]);
+        let rows = predict_rows(&["Some reasonable text to look at.", "", "Another sentence."])
+            .expect("predict_rows succeeds");
 
         assert_eq!(rows.len(), 3 * STRIDE);
         let (first, rest) = rows.split_at(STRIDE);
@@ -152,6 +159,11 @@ mod tests {
 
     #[test]
     fn empty_input_gives_empty_output() {
-        assert_eq!(predict_rows::<&str>(&[]).len(), 0);
+        assert_eq!(
+            predict_rows::<&str>(&[])
+                .expect("empty input succeeds")
+                .len(),
+            0
+        );
     }
 }

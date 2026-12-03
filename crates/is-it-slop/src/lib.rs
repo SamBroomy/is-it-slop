@@ -507,6 +507,11 @@ mod tests {
         assert!(Threshold::try_from(1.5_f32).is_err());
         assert!(Threshold::try_from(0.5_f64).is_ok());
         assert!(Threshold::try_from(-0.1_f64).is_err());
+        assert!(
+            Threshold::try_from(1.0 + 1e-10_f64).is_err(),
+            "out-of-range f64 that rounds to 1.0_f32 must still fail"
+        );
+        assert!(Threshold::try_from(f64::NAN).is_err());
     }
 
     #[test]
