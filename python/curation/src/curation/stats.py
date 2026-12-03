@@ -101,6 +101,14 @@ FORMAT_FEATURES = {
     "em_dash": _TEXT.str.contains("\u2014"),
     "curly_quotes": _TEXT.str.contains(r"[\u2018\u2019\u201c\u201d]"),
     "non_ascii": _TEXT.str.contains(r"[^\x00-\x7F]"),
+    "non_latin": _TEXT.str.contains(
+        r"[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
+    ),
+    "code_syntax": _TEXT.str.contains(
+        r"(?:^|\n)\s*(?:def |class |import |from \w+ import |function |const |let |var |#include|public static|console\.log)"
+    ),
+    "url_placeholder": _TEXT.str.contains(r"(?i)\b_?url_\d+_?\b"),
+    "recent_year_2023_2026": _TEXT.str.contains(r"\b202[3-6]\b"),
     "spaced_punctuation": _TEXT.str.contains(r"\w [.,;:!?](?:\s|$)|\w n't\b|\w 's\b"),
     "starts_lowercase": _TEXT.str.contains(r"^[a-z]"),
     "ends_with_punctuation": _TEXT.str.contains(r"[.!?\"')\]]$"),

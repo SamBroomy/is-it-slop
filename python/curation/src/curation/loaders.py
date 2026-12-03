@@ -324,14 +324,30 @@ def assistant_texts(lf: pl.LazyFrame, conversation: str, roles: tuple[str, ...] 
     return turns.with_columns(text=pl.col("content"))
 
 
+def _apply_where(lf: pl.LazyFrame, where: dict[str, list[Any]] | None) -> pl.LazyFrame:
+    """Filter a frame by a `column = [allowed values]` table, handling both scalar and list columns."""
+    if not where:
+        return lf
+    schema = lf.collect_schema()
+    for column, values in where.items():
+        if isinstance(schema[column], pl.List):
+            lf = lf.filter(
+                (pl.col(column).list.len() > 0) & pl.col(column).list.eval(pl.element().is_in(values)).list.all()
+            )
+        else:
+            lf = lf.filter(pl.col(column).is_in(values))
+    return lf
+
+
 @loader("arena")
 def arena(source: Source) -> pl.LazyFrame:
     """Read two-model chat arenas: every assistant reply is an AI text, tagged with the model that wrote it.
 
-    Params: `repo`, `files` and `sides` (a list of `[conversation_column, model_column]` pairs).
-    Both replies to one prompt share a `group`.
+    Params: `repo`, `files`, `sides` (a list of `[conversation_column, model_column]` pairs), and
+    optionally `where` (a table of `column = allowed values` applied to whole conversations, e.g.
+    language). Both replies to one prompt share a `group`.
     """
-    base = files(source).with_row_index("convo")
+    base = _apply_where(files(source), source.params.get("where")).with_row_index("convo")
     sides = []
     for conversation, model in source.params["sides"]:
         side = base.select("convo", conversation, pl.col(model).alias("generator"))
@@ -354,9 +370,7 @@ def chat(source: Source) -> pl.LazyFrame:
     `model_column` (the model that wrote it) and `where` (a table of `column = allowed values`
     applied to whole conversations, e.g. language or toxicity). Turns of one conversation share a `group`.
     """
-    lf = files(source)
-    for column, values in (source.params.get("where") or {}).items():
-        lf = lf.filter(pl.col(column).is_in(values))
+    lf = _apply_where(files(source), source.params.get("where"))
     conversation = source.params["conversation"]
     model = source.params.get("model_column")
     base = lf.with_row_index("convo").select(
@@ -392,7 +406,12 @@ def answers(source: Source) -> pl.LazyFrame:
     return pl.concat(sides)
 
 
-_HTML_TO_TEXT = ((r"(?i)</p>\s*", "\n\n"), (r"(?i)<br\s*/?>", "\n"), (r"(?i)<li[^>]*>", "\n- "), (r"<[^>]+>", ""))
+_HTML_TO_TEXT = (
+    (r"(?i)</(?:p|pre)>\s*", "\n\n"),
+    (r"(?i)<br\s*/?>", "\n"),
+    (r"(?i)<li[^>]*>", "\n- "),
+    (r"<[^>]+>", ""),
+)
 
 
 @loader("stackexchange")
@@ -400,8 +419,9 @@ def stackexchange(source: Source) -> pl.LazyFrame:
     """Read Stack Exchange questions and keep the best-scored answer of each, as human text.
 
     Params: `repo`, `sites` (folder names under `data/`), `before` (only questions asked before this
-    date, `YYYY/MM/DD`: keep it before ChatGPT so the answers are certainly human) and `min_score`.
-    Answers with code blocks are dropped (this is for prose); HTML becomes plain text with paragraph breaks.
+    date, `YYYY/MM/DD`: keep it before ChatGPT so the answers are certainly human), `min_score`, and
+    `allow_code` (default false: drop answers with `<pre>` code blocks for prose-only sites). HTML
+    becomes plain text with paragraph breaks.
     """
     repo = source.params["repo"]
     frames = [
@@ -418,19 +438,20 @@ def stackexchange(source: Source) -> pl.LazyFrame:
     text = pl.col("best").struct.field("text")
     for pattern, replacement in _HTML_TO_TEXT:
         text = text.str.replace_all(pattern, replacement)
-    return (
+    out = (
         pl
         .concat(frames)
         .filter(pl.col("date") < source.params["before"])
         .with_columns(best=best)
         .filter(pl.col("best").struct.field("pm_score") >= source.params.get("min_score", 1))
-        .filter(~pl.col("best").struct.field("text").str.contains("<pre"))
-        .select(
-            text.alias("text"),
-            pl.lit(HUMAN, dtype=pl.Int8).alias("label"),
-            pl.col("qid").cast(pl.Utf8).alias("group"),
-            "site",
-        )
+    )
+    if not source.params.get("allow_code", False):
+        out = out.filter(~pl.col("best").struct.field("text").str.contains("<pre"))
+    return out.select(
+        text.alias("text"),
+        pl.lit(HUMAN, dtype=pl.Int8).alias("label"),
+        pl.col("qid").cast(pl.Utf8).alias("group"),
+        "site",
     )
 
 
@@ -509,6 +530,13 @@ def has_whole_ends(where: str) -> pl.Expr:
     return keep
 
 
+def strip_url_placeholders(text: pl.Expr) -> pl.Expr:
+    """Unwrap anonymised markdown links (`[words](_URL_0_)`) and delete bare `URL_0` placeholders."""
+    return text.str.replace_all(r"(?i)\[([^\]]+)\]\s*\(_?URL_\d+_?\)", "${1}").str.replace_all(
+        r"(?i)\b_?URL_\d+_?\b", ""
+    )
+
+
 def flatten_paragraphs(text: pl.Expr) -> pl.Expr:
     """Collapse every run of whitespace, newlines included, to a single space."""
     return text.str.replace_all(r"\s+", " ")
@@ -535,6 +563,8 @@ def _text_expression(source: Source, schema: list[str]) -> pl.Expr:
         text = text.str.replace(r"(?s)^\s*<think>.*?</think>\s*", "")
     if source.unwrap_lines:
         text = unwrap_lines(text)
+    if source.strip_url_placeholders:
+        text = strip_url_placeholders(text)
     if source.remove_pattern:  # before detokenise: removing a character can leave a gap behind
         text = text.str.replace_all(source.remove_pattern, "")
     if source.detokenise:
@@ -558,6 +588,8 @@ def standardise(lf: pl.LazyFrame, source: Source) -> pl.LazyFrame:
 
     for column, values in (source.params.get("keep") or {}).items():
         lf = lf.filter(pl.col(column).is_in(values))
+    for column, values in (source.params.get("exclude") or {}).items():
+        lf = lf.filter(~pl.col(column).is_in(values).fill_null(value=False))
 
     def column_or_null(name: str | None, regex: str | None = None) -> pl.Expr:
         if not (name and name in schema):
@@ -572,6 +604,15 @@ def standardise(lf: pl.LazyFrame, source: Source) -> pl.LazyFrame:
     else:
         generator = pl.col("generator").cast(pl.Utf8)  # supplied by the loader (arena)
 
+    domain = pl.lit(source.domain) if source.domain else column_or_null(source.domain_column, source.domain_regex)
+    if domain_map := source.params.get("domain_map"):
+        domain = domain.replace(domain_map)
+
+    # Preserve loader-assigned subset names (dict `files`), but never let an upstream parquet column
+    # named `dataset` (e.g. Dolci pools) overwrite `source.name`.
+    has_subset_labels = isinstance(source.params.get("files"), dict) and "dataset" in schema
+    dataset = pl.col("dataset") if has_subset_labels else pl.lit(source.name)
+
     out = (
         lf
         .select(
@@ -579,11 +620,9 @@ def standardise(lf: pl.LazyFrame, source: Source) -> pl.LazyFrame:
             label=_label_expression(source),
             group=pl.col("group").cast(pl.Utf8) if "group" in schema else column_or_null(source.group_column),
             generator=generator,
-            domain=pl.lit(source.domain)
-            if source.domain
-            else column_or_null(source.domain_column, source.domain_regex),
+            domain=domain,
             attack=column_or_null(source.attack_column),
-            dataset=pl.col("dataset") if "dataset" in schema else pl.lit(source.name),
+            dataset=dataset,
         )
         # A generator only makes sense for AI text; human rows in mixed sources must not carry one.
         .with_columns(generator=pl.when(pl.col("label") == AI).then(pl.col("generator")))

@@ -655,3 +655,72 @@ def test_balance_limits_the_majority_class_in_a_cell_and_keeps_small_cells() -> 
     assert (cell["label"] == 1).sum() == 150  # the majority class is cut to 1.5 x
     assert (kept["label"] == 0).sum() == 140  # the 40 plain rows sit in a small cell and are untouched
     assert report["dropped"]["train"] == {"human": 0, "ai": 150}
+
+
+def test_strip_url_placeholders_unwraps_links_and_drops_bare_tokens() -> None:
+    df = pl.DataFrame({
+        "text": ["Read [this article](_URL_0_) and [more] (URL_12) or bare _URL_3_ here."],
+        "label": [0],
+    })
+    out = standardise(df.lazy(), source(strip_url_placeholders=True)).collect()
+    assert out["text"].to_list() == ["Read this article and more or bare  here."]
+
+
+def test_exclude_domain_map_and_dataset_name_preservation() -> None:
+    df = pl.DataFrame({
+        "text": ["a", "b", "c"],
+        "label": [1, 1, 1],
+        "domain": ["Chat", "Multilingual", None],
+        "dataset": ["upstream-sub", "upstream-sub", ""],
+    })
+    src = source("my-source", exclude={"domain": ["Multilingual"]}, domain_column="domain", domain_map={"Chat": "chat"})
+    out = standardise(df.lazy(), src).collect()
+    assert out["text"].to_list() == ["a", "c"]
+    assert out["domain"].to_list() == ["chat", None]
+    assert out["dataset"].to_list() == ["my-source", "my-source"]
+
+
+def test_arena_where_filters_scalar_and_list_columns(monkeypatch: pytest.MonkeyPatch) -> None:
+    turns = pl.List(pl.Struct({"role": pl.Utf8, "content": pl.Utf8}))
+    raw = pl.DataFrame(
+        {
+            "languages": [["English"], ["Chinese", "English"], []],
+            "model_a": ["m1", "m2", "m3"],
+            "messages_a": [
+                [{"role": "assistant", "content": "en only"}],
+                [{"role": "assistant", "content": "mixed"}],
+                [{"role": "assistant", "content": "empty"}],
+            ],
+        },
+        schema={"languages": pl.List(pl.Utf8), "model_a": pl.Utf8, "messages_a": turns},
+    )
+    monkeypatch.setattr(loaders, "files", lambda _s: raw.lazy())
+    src = source(
+        loader="arena", label=1, label_column=None, sides=[["messages_a", "model_a"]], where={"languages": ["English"]}
+    )
+    assert loaders.arena(src).collect()["text"].to_list() == ["en only"]
+
+
+def test_stackexchange_allow_code_keeps_pre_blocks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    answer = pl.Struct({"text": pl.Utf8, "pm_score": pl.Float64})
+    rows = pl.DataFrame(
+        {
+            "qid": [1],
+            "date": ["2021/02/02"],
+            "answers": [[{"text": "<p>Try:</p><pre><code>def f():\n    return 1</code></pre>", "pm_score": 5.0}]],
+        },
+        schema={"qid": pl.Int64, "date": pl.Utf8, "answers": pl.List(answer)},
+    )
+    rows.write_parquet(tmp_path / "x.parquet")
+    monkeypatch.setattr(loaders, "expand", lambda _repo, _patterns: ["x"])
+    monkeypatch.setattr(loaders, "download", lambda _repo, _name: tmp_path / "x.parquet")
+    src = source(
+        loader="stackexchange",
+        label_column=None,
+        repo="r",
+        sites=["codereview.stackexchange.com"],
+        before="2022/12/01",
+        allow_code=True,
+    )
+    out = loaders.stackexchange(src).collect()
+    assert out["text"].to_list() == ["Try:\n\ndef f():\n    return 1\n\n"]

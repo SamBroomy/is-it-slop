@@ -124,6 +124,9 @@ class Source:
     strip_think: bool = (
         False  # drop a leading <think>...</think> reasoning trace (rows with an unterminated one are dropped)
     )
+    strip_url_placeholders: bool = (
+        False  # unwrap [text](_URL_0_) / [text] (URL_0) links and delete bare URL_0 placeholders
+    )
     drop_pattern: str | None = None  # drop rows whose text matches this regex (contamination filter)
     min_chars: int = 0  # drop rows shorter than this after repairs
     params: dict[str, Any] = field(default_factory=dict)
@@ -138,6 +141,7 @@ class Source:
             self.attack_column,
             self.group_column,
             *self.params.get("keep", {}),
+            *self.params.get("exclude", {}),
         ]
         return sorted({name for name in named if name})
 
