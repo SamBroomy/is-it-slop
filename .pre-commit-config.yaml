@@ -23,7 +23,7 @@ repos:
         stages: [pre-commit]
 
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: 0.13.10
+    rev: 0.13.12
     hooks:
       - id: uv-sync
         args: ["--locked", "--all-packages"]
@@ -48,18 +48,17 @@ repos:
       # Justfile hooks
       - id: just-fmt
         name: just fmt
-        entry: just --unstable --fmt
+        entry: sh -c 'for f in "$@"; do just --unstable --fmt -f "$f"; done' --
         language: system
-        files: ^justfile$
+        files: '(^|/)justfile$'
         stages: [pre-commit]
-        pass_filenames: false
-      # Cargo shear (only when Cargo.toml changes)
+      # Cargo shear (only when any Cargo.toml changes)
       - id: cargo-shear
         name: cargo shear
         description: Find unused dependencies
         entry: cargo shear --deny-warnings --fix
         language: system
-        files: '^Cargo\.toml$'
+        files: '(^|/)Cargo\.toml$'
         types: [toml]
         pass_filenames: false
       # Cargo audit (only when Cargo.lock changes or on manual trigger)
@@ -105,5 +104,5 @@ repos:
         entry: cargo doc --workspace --no-deps --features all-testable
         language: system
         files: '(\.rs$|Cargo\.toml$|Cargo\.lock$)'
-        types: [rust, toml]
+        types_or: [rust, toml]
         pass_filenames: false
