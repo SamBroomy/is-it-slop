@@ -4,7 +4,7 @@
 //! from is_it_slop_preprocessing import clean_for_training, count_tokens
 //!
 //! clean_for_training(["  Some   raw text "])
-//! count_tokens(["Some raw text"])  # o200k_base tokens
+//! count_tokens(["Some raw text"])  # joint-32k tokens
 //! ```
 //!
 //! Both take any iterable of strings (a list, a polars `Series`, a generator) and return a list.
@@ -44,7 +44,7 @@ fn clean_for_training(
     }))
 }
 
-/// Number of `o200k_base` tokens in each text.
+/// Number of `joint-32k` tokens in each text.
 #[pyfunction]
 fn count_tokens(py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
     let texts = texts(iterable)?;

@@ -36,11 +36,13 @@
     reason = "every regular expression is a string literal exercised by the tests below"
 )]
 
-use std::{borrow::Cow, sync::LazyLock};
+use std::{borrow::Cow, ops::Range, sync::LazyLock};
 
 #[cfg(feature = "parallel")]
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use regex::Regex;
+
+use super::rewrite::{Rewrite, Tracked};
 
 /// Universal text cleaning - applied at BOTH training and inference.
 ///
@@ -80,74 +82,35 @@ const MARKDOWN_STEPS: [(&str, &str); 12] = [
     (r"(?:^|[ \t(])\*([^*\t\n\r ][^*\n]*?)\*", " ${1}"), // italics
 ];
 
-fn replace_literal<'a>(text: Cow<'a, str>, needle: &str, replacement: &str) -> Cow<'a, str> {
-    if text.contains(needle) {
-        Cow::Owned(text.replace(needle, replacement))
-    } else {
-        text
-    }
+const fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200D}' | '\u{FEFF}')
 }
 
-fn clean_non_ascii(mut text: Cow<'_, str>) -> Cow<'_, str> {
-    if text.is_ascii() {
+fn clean_non_ascii<T: Rewrite>(mut text: T) -> T {
+    if text.as_str().is_ascii() {
         return text;
     }
-    if text
-        .chars()
-        .any(|c| matches!(c, '\u{200B}'..='\u{200D}' | '\u{FEFF}'))
-    {
-        text = Cow::Owned(
-            text.chars()
-                .filter(|c| !matches!(c, '\u{200B}'..='\u{200D}' | '\u{FEFF}'))
-                .collect(),
-        );
+    if text.as_str().chars().any(is_invisible) {
+        text = text.retain_chars(|c| !is_invisible(c));
     }
-    text = replace_literal(text, "\u{00A0}", " ");
+    text = text.replace_literal("\u{00A0}", " ");
     // Malformed UTF-8 quotes/dashes (matches legacy cleaner behavior exactly; mojibake en-dash
     // fix is deferred to the next retrain so inference and trained weights stay aligned).
-    text = replace_literal(text, "â€™", "'");
-    text = replace_literal(text, "â€œ", "\"");
-    text = replace_literal(text, "â€\u{009D}", "\"");
-    text = replace_literal(text, "â€\"", "—");
-    text
+    text = text.replace_literal("â€™", "'");
+    text = text.replace_literal("â€œ", "\"");
+    text = text.replace_literal("â€\u{009D}", "\"");
+    text.replace_literal("â€\"", "—")
 }
 
-fn normalize_whitespace(mut text: Cow<'_, str>) -> Cow<'_, str> {
-    if text.contains("  ") {
-        let mut out = String::with_capacity(text.len());
-        let mut prev_space = false;
-        for ch in text.chars() {
-            if ch == ' ' {
-                if !prev_space {
-                    out.push(' ');
-                    prev_space = true;
-                }
-            } else {
-                prev_space = false;
-                out.push(ch);
-            }
-        }
-        text = Cow::Owned(out);
+fn normalize_whitespace<T: Rewrite>(mut text: T) -> T {
+    if text.as_str().contains("  ") {
+        text = text.collapse_runs(' ', 1);
     }
-    if text.contains("\n\n\n") {
-        let mut out = String::with_capacity(text.len());
-        let mut newlines = 0usize;
-        for ch in text.chars() {
-            if ch == '\n' {
-                newlines += 1;
-                if newlines <= 2 {
-                    out.push('\n');
-                }
-            } else {
-                newlines = 0;
-                out.push(ch);
-            }
-        }
-        text = Cow::Owned(out);
+    if text.as_str().contains("\n\n\n") {
+        text = text.collapse_runs('\n', 2);
     }
-    text = replace_literal(text, " \n", "\n");
-    text = replace_literal(text, "\n ", "\n");
-    text
+    text.replace_literal(" \n", "\n")
+        .replace_literal("\n ", "\n")
 }
 
 impl UniversalCleaner {
@@ -175,70 +138,74 @@ impl UniversalCleaner {
         }
     }
 
-    fn clean<'a>(&self, text: Cow<'a, str>) -> Cow<'a, str> {
+    fn clean<T: Rewrite>(&self, text: T) -> T {
         macro_rules! apply {
-            ($text:expr, $regex:expr, $replacement:expr) => {
-                if let Cow::Owned(new) = $regex.replace_all($text.as_ref(), $replacement) {
-                    $text = Cow::Owned(new);
-                }
+            ($text:ident, $regex:expr, $replacement:expr) => {
+                $text = $text.replace_regex(&$regex, $replacement)
+            };
+        }
+        macro_rules! has {
+            ($text:ident, $byte:expr) => {
+                $text.as_str().as_bytes().contains(&$byte)
             };
         }
 
         let mut text = clean_non_ascii(text);
 
-        if text.as_bytes().contains(&b'&') {
-            text = replace_literal(text, "&#39;", "'");
-            text = replace_literal(text, "&quot;", "\"");
-            text = replace_literal(text, "&amp;", "&");
-            text = replace_literal(text, "&lt;", "<");
-            text = replace_literal(text, "&gt;", ">");
-            text = replace_literal(text, "&nbsp;", " ");
-            if text.contains("&#") {
+        if has!(text, b'&') {
+            text = text.replace_literal("&#39;", "'");
+            text = text.replace_literal("&quot;", "\"");
+            text = text.replace_literal("&amp;", "&");
+            text = text.replace_literal("&lt;", "<");
+            text = text.replace_literal("&gt;", ">");
+            text = text.replace_literal("&nbsp;", " ");
+            if text.as_str().contains("&#") {
                 apply!(text, self.html_numeric, "");
             }
         }
-        if text.contains("#39") {
+        if text.as_str().contains("#39") {
             apply!(text, self.partial_apostrophe, "'");
         }
-        if text.contains("quot;") {
+        if text.as_str().contains("quot;") {
             apply!(text, self.partial_quote, "\"");
         }
-        if text.as_bytes().contains(&b'<') {
+        if has!(text, b'<') {
             apply!(text, self.br_tag, " ");
             apply!(text, self.common_tags, "");
         }
         if let Some(steps) = &self.markdown {
             // Each markdown step can only match if its trigger byte appears in the text.
-            if text.as_bytes().contains(&b'`') {
+            if has!(text, b'`') {
                 apply!(text, steps[0].0, steps[0].1);
                 apply!(text, steps[1].0, steps[1].1);
             }
-            if text.as_bytes().contains(&b'#') {
+            if has!(text, b'#') {
                 apply!(text, steps[2].0, steps[2].1);
             }
-            if text.as_bytes().contains(&b'>') {
+            if has!(text, b'>') {
                 apply!(text, steps[3].0, steps[3].1);
             }
-            if text.as_bytes().contains(&b'|') {
+            if has!(text, b'|') {
                 apply!(text, steps[4].0, steps[4].1);
                 apply!(text, steps[5].0, steps[5].1);
                 apply!(text, steps[6].0, steps[6].1);
             }
             if text
+                .as_str()
                 .as_bytes()
                 .iter()
                 .any(|&b| matches!(b, b'-' | b'*' | b'+' | b'0'..=b'9' | 0xE2))
             {
                 apply!(text, steps[7].0, steps[7].1);
             }
-            if text.as_bytes().contains(&b'*') {
+            if has!(text, b'*') {
                 apply!(text, steps[8].0, steps[8].1);
                 apply!(text, steps[9].0, steps[9].1);
             }
-            if text.as_bytes().contains(&b'_') {
+            if has!(text, b'_') {
                 apply!(text, steps[10].0, steps[10].1);
             }
-            if text.as_bytes().contains(&b'*') {
+            if has!(text, b'*') {
                 apply!(text, steps[11].0, steps[11].1);
             }
         }
@@ -366,13 +333,10 @@ impl DatasetArtifactCleaner {
         }
     }
 
-    fn clean<'a>(&self, mut text: Cow<'a, str>) -> Cow<'a, str> {
-        // let mut text = text.into();
+    fn clean<T: Rewrite>(&self, mut text: T) -> T {
         macro_rules! apply {
             ($regex:expr, $replacement:expr) => {
-                if let Cow::Owned(new) = $regex.replace_all(&text, $replacement) {
-                    text = Cow::Owned(new);
-                }
+                text = text.replace_regex(&$regex, $replacement)
             };
         }
         // Citations
@@ -458,24 +422,35 @@ impl TextCleaner {
     /// Clean the input text before tokenization
     #[must_use]
     pub fn clean<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        self.run(Cow::Borrowed(text))
+    }
+
+    /// [`Self::clean`] that also reports where the cleaned text came from.
+    ///
+    /// Returns the cleaned text, identical to `clean(raw)`, and one entry per byte of it: the byte
+    /// range of `raw` that byte stands for. An untouched character maps to itself; text a rewrite
+    /// produced (an unescaped entity, a collapsed run) maps to the whole range it replaced. The
+    /// ranges of consecutive bytes can overlap but never leave `raw`, and the span from a cleaned
+    /// range's first byte to its last is always a valid slice of `raw`.
+    #[must_use]
+    pub fn clean_with_offsets(&self, raw: &str) -> (String, Vec<Range<usize>>) {
+        self.run(Tracked::new(raw)).into_parts()
+    }
+
+    /// The one cleaning pipeline, run over plain or offset-tracking text.
+    fn run<T: Rewrite>(&self, text: T) -> T {
         // Apply dataset cleaning first if enabled
         #[cfg(feature = "training")]
-        let text = self
-            .dataset_artifacts
-            .as_ref()
-            .map_or_else(|| text.into(), |cleaner| cleaner.clean(text.into()));
-        #[cfg(not(feature = "training"))]
-        let text: Cow<'a, str> = text.into();
+        let text = match &self.dataset_artifacts {
+            Some(cleaner) => cleaner.clean(text),
+            None => text,
+        };
 
         // Apply universal cleaning
         let text = self.universal.clean(text);
 
-        let trimmed = text.trim().trim_matches(|c: char| c == '\'' || c == '"');
-        if trimmed.len() == text.len() {
-            text
-        } else {
-            Cow::Owned(trimmed.to_string())
-        }
+        text.trim_matches(char::is_whitespace)
+            .trim_matches(|c: char| c == '\'' || c == '"')
     }
 
     /// Clean a batch of texts in parallel (when the `parallel` feature is enabled).
@@ -565,7 +540,7 @@ mod tests {
         use super::*;
 
         fn strip(text: &str) -> String {
-            UniversalCleaner::new().clean(text.into()).into_owned()
+            UniversalCleaner::new().clean(Cow::from(text)).into_owned()
         }
 
         #[test]
@@ -588,7 +563,7 @@ mod tests {
         #[test]
         fn markdown_can_be_kept_for_experiments() {
             let keep = UniversalCleaner::keeping_markdown();
-            assert_eq!(keep.clean("**bold**".into()), "**bold**");
+            assert_eq!(keep.clean(Cow::from("**bold**")), "**bold**");
         }
 
         #[test]
@@ -607,18 +582,21 @@ mod tests {
             // The regex removes zero-width space, but doesn't add space
             assert_eq!(result, "helloworld");
 
-            assert_eq!(cleaner.clean("test\u{200C}ing".into()), "testing");
-            assert_eq!(cleaner.clean("no\u{200D}space".into()), "nospace");
+            assert_eq!(cleaner.clean(Cow::from("test\u{200C}ing")), "testing");
+            assert_eq!(cleaner.clean(Cow::from("no\u{200D}space")), "nospace");
         }
 
         #[test]
         fn test_non_breaking_spaces() {
             let cleaner = UniversalCleaner::new();
-            assert_eq!(cleaner.clean("hello\u{00A0}world".into()), "hello world");
+            assert_eq!(
+                cleaner.clean(Cow::from("hello\u{00A0}world")),
+                "hello world"
+            );
             // Multiple non-breaking spaces become regular spaces
             // But then multiple_spaces regex collapses them
             assert_eq!(
-                cleaner.clean("multiple\u{00A0}\u{00A0}spaces".into()),
+                cleaner.clean(Cow::from("multiple\u{00A0}\u{00A0}spaces")),
                 "multiple spaces"
             );
         }
@@ -627,52 +605,52 @@ mod tests {
         fn test_malformed_utf8_quotes() {
             let cleaner = UniversalCleaner::new();
             // For now, test what we CAN match:
-            assert_eq!(cleaner.clean("Itâ€™s".into()), "It's");
+            assert_eq!(cleaner.clean(Cow::from("Itâ€™s")), "It's");
             // If the regex doesn't match, it returns unchanged:
-            assert_eq!(cleaner.clean("It's".into()), "It's"); // Already correct
+            assert_eq!(cleaner.clean(Cow::from("It's")), "It's"); // Already correct
         }
         #[test]
         fn test_malformed_utf8_dashes() {
             let cleaner = UniversalCleaner::new();
-            assert_eq!(cleaner.clean("em dashâ€\"here".into()), "em dash—here");
-            assert_eq!(cleaner.clean("en dashâ€\"here".into()), "en dash—here");
+            assert_eq!(cleaner.clean(Cow::from("em dashâ€\"here")), "em dash—here");
+            assert_eq!(cleaner.clean(Cow::from("en dashâ€\"here")), "en dash—here");
         }
 
         #[test]
         fn test_html_entities() {
             let cleaner = UniversalCleaner::new();
-            assert_eq!(cleaner.clean("It&#39;s great".into()), "It's great");
-            assert_eq!(cleaner.clean("&quot;Hello&quot;".into()), "\"Hello\"");
-            assert_eq!(cleaner.clean("A&amp;B".into()), "A&B");
-            assert_eq!(cleaner.clean("&lt;tag&gt;".into()), "<tag>");
-            assert_eq!(cleaner.clean("&nbsp;space".into()), " space");
+            assert_eq!(cleaner.clean(Cow::from("It&#39;s great")), "It's great");
+            assert_eq!(cleaner.clean(Cow::from("&quot;Hello&quot;")), "\"Hello\"");
+            assert_eq!(cleaner.clean(Cow::from("A&amp;B")), "A&B");
+            assert_eq!(cleaner.clean(Cow::from("&lt;tag&gt;")), "<tag>");
+            assert_eq!(cleaner.clean(Cow::from("&nbsp;space")), " space");
         }
 
         #[test]
         fn test_html_numeric_entities() {
             let cleaner = UniversalCleaner::new();
             // Numeric entities are removed entirely
-            assert_eq!(cleaner.clean("test&#65;here".into()), "testhere");
-            assert_eq!(cleaner.clean("&#160;space".into()), "space");
+            assert_eq!(cleaner.clean(Cow::from("test&#65;here")), "testhere");
+            assert_eq!(cleaner.clean(Cow::from("&#160;space")), "space");
         }
 
         #[test]
         fn test_partial_html_entities() {
             let cleaner = UniversalCleaner::new();
-            assert_eq!(cleaner.clean("test#39;here".into()), "test'here");
-            assert_eq!(cleaner.clean("testquot;mark".into()), "test\"mark");
+            assert_eq!(cleaner.clean(Cow::from("test#39;here")), "test'here");
+            assert_eq!(cleaner.clean(Cow::from("testquot;mark")), "test\"mark");
         }
 
         #[test]
         fn test_html_tags() {
             let cleaner = UniversalCleaner::new();
-            assert_eq!(cleaner.clean("Hello<br>world".into()), "Hello world");
-            assert_eq!(cleaner.clean("Hello<br/>world".into()), "Hello world");
-            assert_eq!(cleaner.clean("Hello<br />world".into()), "Hello world");
-            assert_eq!(cleaner.clean("<p>paragraph</p>".into()), "paragraph");
-            assert_eq!(cleaner.clean("<strong>bold</strong>".into()), "bold");
+            assert_eq!(cleaner.clean(Cow::from("Hello<br>world")), "Hello world");
+            assert_eq!(cleaner.clean(Cow::from("Hello<br/>world")), "Hello world");
+            assert_eq!(cleaner.clean(Cow::from("Hello<br />world")), "Hello world");
+            assert_eq!(cleaner.clean(Cow::from("<p>paragraph</p>")), "paragraph");
+            assert_eq!(cleaner.clean(Cow::from("<strong>bold</strong>")), "bold");
             assert_eq!(
-                cleaner.clean("<div><span>nested</span></div>".into()),
+                cleaner.clean(Cow::from("<div><span>nested</span></div>")),
                 "nested"
             );
         }
@@ -681,19 +659,19 @@ mod tests {
         fn test_whitespace_normalization() {
             let cleaner = UniversalCleaner::new();
             assert_eq!(
-                cleaner.clean("too   many    spaces".into()),
+                cleaner.clean(Cow::from("too   many    spaces")),
                 "too many spaces"
             );
             assert_eq!(
-                cleaner.clean("too\n\n\n\nmany\nlines".into()),
+                cleaner.clean(Cow::from("too\n\n\n\nmany\nlines")),
                 "too\n\nmany\nlines"
             );
             assert_eq!(
-                cleaner.clean("space before \nnewline".into()),
+                cleaner.clean(Cow::from("space before \nnewline")),
                 "space before\nnewline"
             );
             assert_eq!(
-                cleaner.clean("newline after\n space".into()),
+                cleaner.clean(Cow::from("newline after\n space")),
                 "newline after\nspace"
             );
         }
@@ -701,16 +679,16 @@ mod tests {
         #[test]
         fn test_empty_and_whitespace_only() {
             let cleaner = UniversalCleaner::new();
-            assert_eq!(cleaner.clean("".into()), "");
-            assert_eq!(cleaner.clean("   ".into()), " ");
-            assert_eq!(cleaner.clean("  \n  ".into()), "\n");
+            assert_eq!(cleaner.clean(Cow::from("")), "");
+            assert_eq!(cleaner.clean(Cow::from("   ")), " ");
+            assert_eq!(cleaner.clean(Cow::from("  \n  ")), "\n");
         }
 
         #[test]
         fn test_no_changes_needed() {
             let cleaner = UniversalCleaner::new();
             let clean_text = "This is already clean text.";
-            assert_eq!(cleaner.clean(clean_text.into()), clean_text);
+            assert_eq!(cleaner.clean(Cow::from(clean_text)), clean_text);
         }
 
         #[test]
@@ -718,20 +696,20 @@ mod tests {
             let cleaner = UniversalCleaner::new();
             let input = "It&#39;s  <strong>working</strong>&nbsp;&nbsp;fine";
             let expected = "It's working fine";
-            assert_eq!(cleaner.clean(input.into()), expected);
+            assert_eq!(cleaner.clean(Cow::from(input)), expected);
         }
 
         #[test]
         fn test_accepts_string() {
             let cleaner = UniversalCleaner::new();
             let owned = String::from("test&#39;s");
-            assert_eq!(cleaner.clean(owned.into()), "test's");
+            assert_eq!(cleaner.clean(Cow::from(owned)), "test's");
         }
 
         #[test]
         fn test_accepts_str() {
             let cleaner = UniversalCleaner::new();
-            assert_eq!(cleaner.clean("test&#39;s".into()), "test's");
+            assert_eq!(cleaner.clean(Cow::from("test&#39;s")), "test's");
         }
     }
 
@@ -747,16 +725,16 @@ mod tests {
         fn test_citation_markers() {
             let cleaner = DatasetArtifactCleaner::new();
             assert_eq!(
-                cleaner.clean("This is a fact[1].".into()),
+                cleaner.clean(Cow::from("This is a fact[1].")),
                 "This is a fact."
             );
             assert_eq!(
-                cleaner.clean("Multiple[1][2][3] refs".into()),
+                cleaner.clean(Cow::from("Multiple[1][2][3] refs")),
                 "Multiple refs"
             );
-            assert_eq!(cleaner.clean("Test[123].".into()), "Test.");
+            assert_eq!(cleaner.clean(Cow::from("Test[123].")), "Test.");
             assert_eq!(
-                cleaner.clean("Test[1], continues".into()),
+                cleaner.clean(Cow::from("Test[1], continues")),
                 "Test, continues"
             );
         }
@@ -764,54 +742,54 @@ mod tests {
         #[test]
         fn test_malformed_citations() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("Test 1].".into()), "Test.");
-            assert_eq!(cleaner.clean("Test 42], here".into()), "Test, here");
+            assert_eq!(cleaner.clean(Cow::from("Test 1].")), "Test.");
+            assert_eq!(cleaner.clean(Cow::from("Test 42], here")), "Test, here");
         }
 
         #[test]
         fn test_citation_with_newline() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("Test[1].\nNext".into()), "Test.\nNext");
+            assert_eq!(cleaner.clean(Cow::from("Test[1].\nNext")), "Test.\nNext");
         }
 
         #[test]
         fn test_news_agency_parentheses() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("(AP) The story".into()), "The story");
+            assert_eq!(cleaner.clean(Cow::from("(AP) The story")), "The story");
             assert_eq!(
-                cleaner.clean("(Reuters) Breaking news".into()),
+                cleaner.clean(Cow::from("(Reuters) Breaking news")),
                 "Breaking news"
             );
-            assert_eq!(cleaner.clean("(UPI) Update".into()), "Update");
-            assert_eq!(cleaner.clean("(AFP) Report".into()), "Report");
-            assert_eq!(cleaner.clean("(Bloomberg) Markets".into()), "Markets");
+            assert_eq!(cleaner.clean(Cow::from("(UPI) Update")), "Update");
+            assert_eq!(cleaner.clean(Cow::from("(AFP) Report")), "Report");
+            assert_eq!(cleaner.clean(Cow::from("(Bloomberg) Markets")), "Markets");
         }
 
         #[test]
         fn test_news_agency_dash() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("AP - The story".into()), "The story");
-            assert_eq!(cleaner.clean("Reuters — Breaking".into()), "Breaking");
-            assert_eq!(cleaner.clean("UPI - Update".into()), "Update");
+            assert_eq!(cleaner.clean(Cow::from("AP - The story")), "The story");
+            assert_eq!(cleaner.clean(Cow::from("Reuters — Breaking")), "Breaking");
+            assert_eq!(cleaner.clean(Cow::from("UPI - Update")), "Update");
         }
 
         #[test]
         fn test_dateline_cities() {
             let cleaner = DatasetArtifactCleaner::new();
             assert_eq!(
-                cleaner.clean("WASHINGTON — The president".into()),
+                cleaner.clean(Cow::from("WASHINGTON — The president")),
                 "The president"
             );
-            assert_eq!(cleaner.clean("NEW YORK, Officials".into()), "Officials");
-            assert_eq!(cleaner.clean("LONDON — Markets".into()), "Markets");
-            assert_eq!(cleaner.clean("PARIS, The summit".into()), "The summit");
+            assert_eq!(cleaner.clean(Cow::from("NEW YORK, Officials")), "Officials");
+            assert_eq!(cleaner.clean(Cow::from("LONDON — Markets")), "Markets");
+            assert_eq!(cleaner.clean(Cow::from("PARIS, The summit")), "The summit");
         }
 
         #[test]
         fn test_dateline_cities_after_newline() {
             let cleaner = DatasetArtifactCleaner::new();
             assert_eq!(
-                cleaner.clean("Previous.\nWASHINGTON — Next".into()),
+                cleaner.clean(Cow::from("Previous.\nWASHINGTON — Next")),
                 "Previous.\nNext"
             );
         }
@@ -819,95 +797,113 @@ mod tests {
         #[test]
         fn test_extended_dateline_cities() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("TOKYO — Report".into()), "Report");
-            assert_eq!(cleaner.clean("BRUSSELS, Meeting".into()), "Meeting");
-            assert_eq!(cleaner.clean("SYDNEY — News".into()), "News");
+            assert_eq!(cleaner.clean(Cow::from("TOKYO — Report")), "Report");
+            assert_eq!(cleaner.clean(Cow::from("BRUSSELS, Meeting")), "Meeting");
+            assert_eq!(cleaner.clean(Cow::from("SYDNEY — News")), "News");
         }
 
         #[test]
         fn test_state_abbreviations() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("City, Calif. Story".into()), "City, Story");
-            assert_eq!(cleaner.clean("Town, N.Y. News".into()), "Town, News");
-            assert_eq!(cleaner.clean("Place, Mass. Update".into()), "Place, Update");
+            assert_eq!(
+                cleaner.clean(Cow::from("City, Calif. Story")),
+                "City, Story"
+            );
+            assert_eq!(cleaner.clean(Cow::from("Town, N.Y. News")), "Town, News");
+            assert_eq!(
+                cleaner.clean(Cow::from("Place, Mass. Update")),
+                "Place, Update"
+            );
         }
 
         #[test]
         fn test_dateline_endings() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("CITY — The story".into()), "The story");
-            assert_eq!(cleaner.clean("PLACE — A report".into()), "A report");
+            assert_eq!(cleaner.clean(Cow::from("CITY — The story")), "The story");
+            assert_eq!(cleaner.clean(Cow::from("PLACE — A report")), "A report");
         }
 
         #[test]
         fn test_em_dash_parentheses() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("(AP) — Story".into()), "— Story");
+            assert_eq!(cleaner.clean(Cow::from("(AP) — Story")), "— Story");
         }
 
         #[test]
         fn test_academic_keywords() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("ABSTRACT: Text here".into()), "Text here");
-            assert_eq!(cleaner.clean("INTRODUCTION Text".into()), "Text");
-            assert_eq!(cleaner.clean("METHODS: Study".into()), "Study");
-            assert_eq!(cleaner.clean("RESULTS Data".into()), "Data");
-            assert_eq!(cleaner.clean("CONCLUSION: Final".into()), "Final");
+            assert_eq!(cleaner.clean(Cow::from("ABSTRACT: Text here")), "Text here");
+            assert_eq!(cleaner.clean(Cow::from("INTRODUCTION Text")), "Text");
+            assert_eq!(cleaner.clean(Cow::from("METHODS: Study")), "Study");
+            assert_eq!(cleaner.clean(Cow::from("RESULTS Data")), "Data");
+            assert_eq!(cleaner.clean(Cow::from("CONCLUSION: Final")), "Final");
         }
 
         #[test]
         fn test_academic_section_headers() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("ABSTRACT: Study".into()), "Study");
-            assert_eq!(cleaner.clean("\nMETHODS: Data".into()), "\nData");
-            assert_eq!(cleaner.clean("DISCUSSION: Findings".into()), "Findings");
+            assert_eq!(cleaner.clean(Cow::from("ABSTRACT: Study")), "Study");
+            assert_eq!(cleaner.clean(Cow::from("\nMETHODS: Data")), "\nData");
+            assert_eq!(cleaner.clean(Cow::from("DISCUSSION: Findings")), "Findings");
         }
 
         #[test]
         fn test_wikipedia_headers() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("Text. Biography\nMore".into()), "Text.\nMore");
             assert_eq!(
-                cleaner.clean("Info. Early life\nData".into()),
+                cleaner.clean(Cow::from("Text. Biography\nMore")),
+                "Text.\nMore"
+            );
+            assert_eq!(
+                cleaner.clean(Cow::from("Info. Early life\nData")),
                 "Info.\nData"
             );
-            assert_eq!(cleaner.clean("Story. Career\nNext".into()), "Story.\nNext");
+            assert_eq!(
+                cleaner.clean(Cow::from("Story. Career\nNext")),
+                "Story.\nNext"
+            );
         }
 
         #[test]
         fn test_wikipedia_headers_at_start() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("Biography\nText".into()), "Text");
-            assert_eq!(cleaner.clean("History\nContent".into()), "Content");
+            assert_eq!(cleaner.clean(Cow::from("Biography\nText")), "Text");
+            assert_eq!(cleaner.clean(Cow::from("History\nContent")), "Content");
         }
 
         #[test]
         fn test_description_headers() {
             let cleaner = DatasetArtifactCleaner::new();
             assert_eq!(
-                cleaner.clean("Intro. Description\nText".into()),
+                cleaner.clean(Cow::from("Intro. Description\nText")),
                 "Intro.\nText"
             );
-            assert_eq!(cleaner.clean("Description\nContent".into()), "Content");
+            assert_eq!(cleaner.clean(Cow::from("Description\nContent")), "Content");
         }
 
         #[test]
         fn test_timezone_abbreviations() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("Meeting EST today".into()), "Meeting today");
-            assert_eq!(cleaner.clean("Call PST, tomorrow".into()), "Call, tomorrow");
-            assert_eq!(cleaner.clean("Event GMT. here".into()), "Event. here");
+            assert_eq!(
+                cleaner.clean(Cow::from("Meeting EST today")),
+                "Meeting today"
+            );
+            assert_eq!(
+                cleaner.clean(Cow::from("Call PST, tomorrow")),
+                "Call, tomorrow"
+            );
+            assert_eq!(cleaner.clean(Cow::from("Event GMT. here")), "Event. here");
         }
 
         #[test]
         fn test_time_patterns() {
             let cleaner = DatasetArtifactCleaner::new();
             assert_eq!(
-                cleaner.clean("Call at 3:00 PM EST today".into()),
+                cleaner.clean(Cow::from("Call at 3:00 PM EST today")),
                 "Call today"
             );
             assert_eq!(
-                cleaner.clean("Meeting at 10:30 tomorrow".into()),
+                cleaner.clean(Cow::from("Meeting at 10:30 tomorrow")),
                 "Meeting tomorrow"
             );
         }
@@ -916,19 +912,22 @@ mod tests {
         fn test_academic_prompts() {
             let cleaner = DatasetArtifactCleaner::new();
             assert_eq!(
-                cleaner.clean("This paper presents a method".into()),
+                cleaner.clean(Cow::from("This paper presents a method")),
                 "a method"
             );
-            assert_eq!(cleaner.clean("This study shows results".into()), "results");
-            assert_eq!(cleaner.clean("\nThis article discusses".into()), "\n");
+            assert_eq!(
+                cleaner.clean(Cow::from("This study shows results")),
+                "results"
+            );
+            assert_eq!(cleaner.clean(Cow::from("\nThis article discusses")), "\n");
         }
 
         #[test]
         fn test_numbered_lists() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("1. First item".into()), "First item");
-            assert_eq!(cleaner.clean("Text\n2. Second".into()), "Text\nSecond");
-            assert_eq!(cleaner.clean("123. Many".into()), "Many");
+            assert_eq!(cleaner.clean(Cow::from("1. First item")), "First item");
+            assert_eq!(cleaner.clean(Cow::from("Text\n2. Second")), "Text\nSecond");
+            assert_eq!(cleaner.clean(Cow::from("123. Many")), "Many");
         }
 
         #[test]
@@ -936,7 +935,7 @@ mod tests {
             let cleaner = DatasetArtifactCleaner::new();
             let input = "WASHINGTON — (AP) The president said[1] today.";
             let expected = "The president said today.";
-            assert_eq!(cleaner.clean(input.into()), expected);
+            assert_eq!(cleaner.clean(Cow::from(input)), expected);
         }
 
         #[test]
@@ -944,18 +943,18 @@ mod tests {
             let cleaner = DatasetArtifactCleaner::new();
             let input = "ABSTRACT: This study presents[1] results.\nMETHODS: Data collected.";
             let expected = "results.\nData collected.";
-            assert_eq!(cleaner.clean(input.into()), expected);
+            assert_eq!(cleaner.clean(Cow::from(input)), expected);
         }
 
         #[test]
         fn test_raid_bench_artifacts() {
             let cleaner = DatasetArtifactCleaner::new();
             assert_eq!(
-                cleaner.clean("This is important!!".into()),
+                cleaner.clean(Cow::from("This is important!!")),
                 "This is important!!"
             );
             assert_eq!(
-                cleaner.clean("Alert!! Please read".into()),
+                cleaner.clean(Cow::from("Alert!! Please read")),
                 "Alert!! Please read"
             );
         }
@@ -1141,14 +1140,14 @@ mod tests {
         #[test]
         fn test_extremely_long_citation() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("Text[123456789]".into()), "Text");
+            assert_eq!(cleaner.clean(Cow::from("Text[123456789]")), "Text");
         }
 
         #[test]
         fn test_mixed_quote_styles() {
             let cleaner = UniversalCleaner::new();
             assert_eq!(
-                cleaner.clean("&#39;single&#39; and &quot;double&quot;".into()),
+                cleaner.clean(Cow::from("&#39;single&#39; and &quot;double&quot;")),
                 "'single' and \"double\""
             );
         }
@@ -1157,7 +1156,7 @@ mod tests {
         fn test_nested_html_tags() {
             let cleaner = UniversalCleaner::new();
             assert_eq!(
-                cleaner.clean("<div><p><strong>nested</strong></p></div>".into()),
+                cleaner.clean(Cow::from("<div><p><strong>nested</strong></p></div>")),
                 "nested"
             );
         }
@@ -1166,7 +1165,7 @@ mod tests {
         #[test]
         fn test_consecutive_artifacts() {
             let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean("[1][2][3][4][5]".into()), "");
+            assert_eq!(cleaner.clean(Cow::from("[1][2][3][4][5]")), "");
         }
 
         #[cfg(feature = "training")]
@@ -1212,6 +1211,158 @@ mod tests {
             assert_eq!(batch_results.len(), sequential.len());
             for (i, (batch, seq)) in batch_results.iter().zip(sequential.iter()).enumerate() {
                 assert_eq!(batch, seq, "clean_batch and clean disagree at index {i}");
+            }
+        }
+    }
+
+    mod offsets {
+        use super::*;
+
+        /// Inputs that exercise every cleaning step: entities, tags, markdown, invisible and
+        /// non-ASCII characters, mojibake, whitespace runs and outer quotes.
+        const CORPUS: &[&str] = &[
+            "",
+            "   ",
+            "plain text",
+            "  padded  ",
+            "\"quoted\"",
+            "' \"mixed\" '",
+            "Tom &amp; Jerry &lt;tag&gt; &quot;hi&quot; &#39;x&#39; &nbsp;y",
+            "partial #39; and quot; and &#65; numeric",
+            "line<br/>break<br />and <p>para</p> <strong>bold</strong>",
+            "**bold** __bold__ *italic* `code` ***both***",
+            "# Heading\n## Sub\n> quote\n- bullet\n1. numbered\n| a | b |\n|---|---|\n| 1 | 2 |",
+            "```rust\nlet x = 1;\n```\nafter fence",
+            "zero\u{200B}width\u{200D}joiner\u{FEFF}bom and\u{a0}nbsp\u{a0}\u{a0}runs",
+            "Itâ€™s â€œquotedâ€\u{9d} and dashâ€\"here",
+            "too   many    spaces\n\n\n\nand newlines \n with \n padding",
+            "日本語 &amp; 🎉 emoji &quot;mixed&quot; ünïcödé\u{200B}!",
+            "he said *this* and   **that**  with \u{a0}\u{a0} 日本語",
+        ];
+
+        fn cleaners() -> Vec<&'static TextCleaner> {
+            #[cfg(feature = "training")]
+            {
+                vec![
+                    text_cleaner_for_inference(),
+                    text_cleaner_for_training(),
+                    text_cleaner_for_training_keeping_markdown(),
+                ]
+            }
+            #[cfg(not(feature = "training"))]
+            {
+                vec![text_cleaner_for_inference()]
+            }
+        }
+
+        #[test]
+        fn the_cleaned_text_is_exactly_what_clean_returns() {
+            for cleaner in cleaners() {
+                for raw in CORPUS {
+                    let (text, origin) = cleaner.clean_with_offsets(raw);
+                    assert_eq!(text, cleaner.clean(raw), "text of {raw:?}");
+                    assert_eq!(origin.len(), text.len(), "one entry per byte of {raw:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn every_range_is_a_slice_of_the_raw_text() {
+            for cleaner in cleaners() {
+                for raw in CORPUS {
+                    let (_, origin) = cleaner.clean_with_offsets(raw);
+                    for range in &origin {
+                        assert!(range.start < range.end, "{raw:?}: empty {range:?}");
+                        assert!(
+                            raw.is_char_boundary(range.start) && raw.is_char_boundary(range.end),
+                            "{raw:?}: {range:?} is not on character boundaries"
+                        );
+                    }
+                }
+            }
+        }
+
+        /// The raw text each cleaned character stands for.
+        fn sources<'a>(
+            raw: &'a str,
+            cleaned: &str,
+            origin: &[Range<usize>],
+        ) -> Vec<(char, &'a str)> {
+            cleaned
+                .char_indices()
+                .map(|(at, c)| (c, &raw[origin[at].clone()]))
+                .collect()
+        }
+
+        #[test]
+        fn untouched_text_maps_to_itself_after_a_trimmed_margin() {
+            let raw = "  hello wörld  ";
+            let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
+            assert_eq!(text, "hello wörld");
+            for (c, source) in sources(raw, &text, &origin) {
+                assert_eq!(source, c.to_string());
+            }
+            assert_eq!(origin[0], 2..3, "the margin shifts every offset");
+        }
+
+        #[test]
+        fn replacements_map_to_the_whole_text_they_replaced() {
+            let raw = "A&amp;B &quot;c&quot;<br/>d";
+            let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
+            assert_eq!(text, "A&B \"c\" d");
+            let map = sources(raw, &text, &origin);
+            assert_eq!(map[0], ('A', "A"));
+            assert_eq!(map[1], ('&', "&amp;"));
+            assert_eq!(map[2], ('B', "B"));
+            assert_eq!(map[4], ('"', "&quot;"));
+            assert_eq!(map[5], ('c', "c"));
+            assert_eq!(map[6], ('"', "&quot;"));
+            assert_eq!(map[7], (' ', "<br/>"));
+            assert_eq!(map[8], ('d', "d"));
+        }
+
+        #[test]
+        fn deleted_text_shifts_the_offsets_after_it() {
+            // Zero-width characters are deleted and the NBSP is rewritten; `end` must still point
+            // at its own bytes in the raw text, which are far from where a naive offset would land.
+            let raw = "a\u{200B}\u{200B}\u{200B} b\u{a0}c   end";
+            let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
+            assert_eq!(text, "a b c end");
+            let end_at = text.find("end").unwrap();
+            assert_eq!(&raw[origin[end_at].start..origin[end_at + 2].end], "end");
+            let nbsp = text.find('c').unwrap() - 1;
+            assert_eq!(&raw[origin[nbsp].clone()], "\u{a0}");
+        }
+
+        #[test]
+        fn collapsed_runs_keep_the_first_character_of_the_run() {
+            let raw = "one     two\n\n\n\nthree";
+            let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
+            assert_eq!(text, "one two\n\nthree");
+            let two = text.find("two").unwrap();
+            assert_eq!(&raw[origin[two].start..origin[two + 2].end], "two");
+            let three = text.find("three").unwrap();
+            assert_eq!(&raw[origin[three].start..origin[three + 4].end], "three");
+        }
+
+        #[test]
+        fn markdown_markers_vanish_and_the_words_keep_their_place() {
+            let raw = "Some **bold** and `code` words";
+            let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
+            assert_eq!(text, "Some bold and code words");
+            let words = text.find("words").unwrap();
+            assert_eq!(&raw[origin[words].start..origin[words + 4].end], "words");
+            // `bold` is rewritten from `**bold**`, so it maps to at least those bytes.
+            let bold = text.find("bold").unwrap();
+            let covered = &raw[origin[bold].start..origin[bold + 3].end];
+            assert!(covered.contains("bold"), "{covered:?}");
+        }
+
+        #[test]
+        fn empty_and_blank_input_have_no_offsets() {
+            for raw in ["", "   ", "\n\t "] {
+                let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
+                assert!(text.is_empty() && origin.is_empty(), "{raw:?}");
             }
         }
     }

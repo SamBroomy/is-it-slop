@@ -13,8 +13,7 @@ use burn::{
     tensor::{Device, Int, Tensor},
 };
 pub use is_it_slop_preprocessing::encoder::{
-    DocumentEncoder, EncodedDocument, EncoderBundleConfig, EncoderError, O200K_CEILING,
-    TextCleaning, Vocabulary,
+    CHUNK_SIZE, DocumentEncoder, EncodedDocument, EncoderBundleConfig, EncoderError, TextCleaning,
 };
 pub use splits::{SplitData, read_split};
 

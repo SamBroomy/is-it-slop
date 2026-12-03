@@ -9,7 +9,7 @@ Text preprocessing for AI text detection: cleaning, BPE tokenization, and docume
 This crate provides the text side of the is-it-slop pipeline — the one implementation both training and inference encode through:
 
 - **Text cleaning** (two-stage: universal + dataset artifacts)
-- **Tokenization** (tiktoken BPE o200k_base)
+- **Tokenization** (embedded `joint-32k` BPE)
 - **Document encoding** (frequency-ranked vocabulary + fixed-size token-grid chunking)
 
 ## Quick Start

@@ -1,17 +1,123 @@
-//! Text tokenization using BPE encoding.
+//! Text tokenization with the embedded `joint-32k` byte-level BPE.
 //!
-//! Uses the `o200k_base` encoding from openai vocab to convert text into token IDs.
+//! The dictionary (32,768 tokens, rank = id) ships gzipped in the crate and is expanded once on
+//! first use. Text is split with the `o200k` pre-tokenization pattern, then each piece is encoded
+//! by the `bpe` crate; the pattern and ranks match the Hugging Face tokenizer the model trains on.
+//! Byte-level BPE has no out-of-vocabulary tokens.
+//!
 //! Automatically switches between sequential and parallel processing based on workload:
 //!
 //! - Parallel: >= 1,000 texts OR >= 1MB total bytes
 //! - Sequential: smaller workloads (avoids thread overhead)
 
-use bpe_openai::o200k_base;
+use std::{io::Read, sync::LazyLock};
+
+use bpe::byte_pair_encoding::{BytePairEncoding, read_tiktoken};
+use flate2::read::GzDecoder;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 #[cfg(feature = "parallel")]
 use rayon::slice::ParallelSlice; // For par_chunks
+use regex_automata::{Anchored, Input, meta::Regex};
 use tracing::{debug, instrument};
+
+const DICTIONARY_GZ: &[u8] = include_bytes!("../../assets/joint-32k.tiktoken.gz");
+
+/// Number of tokens in the `joint-32k` vocabulary; token ids are `0..VOCAB_SIZE`.
+pub const VOCAB_SIZE: usize = 32_768;
+
+/// The id the encoder pads grids with: one past the last token.
+pub const PAD_ID: u16 = 32_768;
+
+/// The `o200k` pre-tokenization pattern. The look-ahead `\s+(?!\S)` is rewritten as `\s+\s`
+/// (marked by [`LOOKAHEAD_PATTERN`], so [`Pieces`] drops its last character) plus `\s+$` for the
+/// end of input, since the automata engines have no look-ahead.
+const SPLIT_PATTERNS: [&str; 3] = [
+    concat!(
+        r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?",
+        r"|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?",
+        r"|\p{N}{1,3}",
+        r"| ?[^\s\p{L}\p{N}]+[\r\n/]*",
+        r"|\s*[\r\n]+",
+        r"|\s+$",
+    ),
+    r"\s+\s",
+    r"\s+",
+];
+
+/// Index of the look-ahead pattern in [`SPLIT_PATTERNS`].
+const LOOKAHEAD_PATTERN: usize = 1;
+
+struct Tokenizer {
+    bpe: BytePairEncoding,
+    split: Regex,
+}
+
+static TOKENIZER: LazyLock<Tokenizer> = LazyLock::new(Tokenizer::load);
+
+impl Tokenizer {
+    fn load() -> Self {
+        let mut dictionary = String::new();
+        GzDecoder::new(DICTIONARY_GZ)
+            .read_to_string(&mut dictionary)
+            .expect("the embedded joint-32k dictionary decompresses");
+        let tokens = read_tiktoken(&dictionary).expect("the embedded dictionary is tiktoken");
+        assert_eq!(
+            tokens.len(),
+            VOCAB_SIZE,
+            "joint-32k has {VOCAB_SIZE} tokens"
+        );
+        Self {
+            bpe: BytePairEncoding::from_dictionary(tokens, None),
+            split: Regex::new_many(&SPLIT_PATTERNS).expect("the split patterns are valid"),
+        }
+    }
+
+    fn encode(&self, text: &str) -> Vec<u32> {
+        let mut tokens = Vec::new();
+        for piece in self.pieces(text) {
+            tokens.extend(self.bpe.encode_via_backtracking(piece.as_bytes()));
+        }
+        tokens
+    }
+
+    const fn pieces<'a>(&'a self, text: &'a str) -> Pieces<'a> {
+        Pieces {
+            split: &self.split,
+            text,
+            last: 0,
+        }
+    }
+}
+
+/// Pre-tokenization pieces of a text. Emulates the `\s+(?!\S)` look-ahead by dropping the final
+/// character of a [`LOOKAHEAD_PATTERN`] match.
+struct Pieces<'a> {
+    split: &'a Regex,
+    text: &'a str,
+    last: usize,
+}
+
+impl<'a> Iterator for Pieces<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<&'a str> {
+        let input = Input::new(&self.text[self.last..]).anchored(Anchored::Yes);
+        let found = self.split.find(input)?;
+        let start = self.last;
+        let mut end = start + found.end();
+        if found.pattern().as_usize() == LOOKAHEAD_PATTERN {
+            let last = self.text[start..end]
+                .chars()
+                .next_back()
+                .expect("a look-ahead match holds at least one character");
+            end -= last.len_utf8();
+        }
+        assert_ne!(end, start, "a split pattern must consume a character");
+        self.last = end;
+        Some(&self.text[start..end])
+    }
+}
 
 /// Minimum number of texts before even considering parallelization.
 /// Below this threshold, thread overhead exceeds benefit regardless of text size.
@@ -30,7 +136,7 @@ const MIN_BYTES_FOR_PARALLEL: usize = 1_000_000;
 #[instrument(level = "debug", skip(texts), fields(num_texts = texts.len()))]
 fn tokenize_texts_par(texts: &[&str]) -> Vec<Vec<u32>> {
     debug!(num_texts = texts.len(), "Using parallel tokenization");
-    let bpe = o200k_base();
+    let tokenizer = &*TOKENIZER;
 
     // Use chunking to reduce thread synchronization overhead
     // Process ~100-1000 chunks instead of creating millions of parallel tasks
@@ -38,7 +144,7 @@ fn tokenize_texts_par(texts: &[&str]) -> Vec<Vec<u32>> {
 
     let token_chunks: Vec<Vec<Vec<u32>>> = texts
         .par_chunks(chunk_size)
-        .map(|chunk| chunk.iter().map(|text| bpe.encode(text)).collect())
+        .map(|chunk| chunk.iter().map(|text| tokenizer.encode(text)).collect())
         .collect();
 
     // Flatten chunks into single Vec
@@ -48,8 +154,7 @@ fn tokenize_texts_par(texts: &[&str]) -> Vec<Vec<u32>> {
 #[instrument(level = "debug", skip(texts), fields(num_texts = texts.len()))]
 fn tokenize_texts(texts: &[&str]) -> Vec<Vec<u32>> {
     debug!(num_texts = texts.len(), "Using sequential tokenization");
-    let bpe = o200k_base();
-    texts.iter().map(|text| bpe.encode(text)).collect()
+    texts.iter().map(|text| TOKENIZER.encode(text)).collect()
 }
 
 /// Determine if parallel processing should be used based on workload characteristics.
@@ -80,13 +185,13 @@ fn should_use_parallel(texts: &[&str]) -> bool {
     let total_bytes: usize = texts.iter().map(|s| s.len()).sum();
     total_bytes >= MIN_BYTES_FOR_PARALLEL
 }
-/// Tokenize a single text using bpe-openai `o200k_base` encoding.
+/// Tokenize a single text with `joint-32k`.
 #[must_use]
 pub fn tokenize_one(text: &str) -> Vec<u32> {
-    o200k_base().encode(text)
+    TOKENIZER.encode(text)
 }
 
-/// Tokenize texts using bpe-openai `o200k_base` encoding.
+/// Tokenize texts with `joint-32k`.
 ///
 /// Automatically parallelizes for large workloads (>= 1,000 texts or >= 1MB bytes) when the
 /// `parallel` feature is enabled.
@@ -100,11 +205,23 @@ pub fn tokenize<T: AsRef<str>>(texts: &[T]) -> Vec<Vec<u32>> {
     tokenize_strs(&crate::as_strs(texts))
 }
 
-/// Byte length of one `o200k_base` token: the encoding is byte-level, so a text's tokens'
-/// lengths sum to its byte length and prefix sums give token positions back in the text.
+/// Byte length of one token: the encoding is byte-level, so a text's tokens' lengths sum to its
+/// byte length and prefix sums give token positions back in the text.
 #[must_use]
 pub fn token_len(token: u32) -> usize {
-    o200k_base().bpe.token_len(token)
+    TOKENIZER.bpe.token_len(token)
+}
+
+/// The bytes of one token.
+#[must_use]
+pub fn token_bytes(token: u32) -> &'static [u8] {
+    TOKENIZER.bpe.token_bytes(token)
+}
+
+/// Decode token ids back to the bytes they encode.
+#[must_use]
+pub fn decode(tokens: &[u32]) -> Vec<u8> {
+    TOKENIZER.bpe.decode_tokens(tokens)
 }
 
 #[cfg(feature = "parallel")]
@@ -505,17 +622,14 @@ mod tests {
             .collect();
 
         // Sequential reference
-        let bpe = o200k_base();
-        let tokens_sequential: Vec<Vec<u32>> = texts.iter().map(|text| bpe.encode(text)).collect();
+        let tokens_sequential: Vec<Vec<u32>> =
+            texts.iter().map(|text| tokenize_one(text)).collect();
 
         // Chunked parallel (mimics the actual implementation in tokenize_texts_par)
         let chunk_size = (texts.len() / 100).max(1000);
         let token_chunks: Vec<Vec<Vec<u32>>> = texts
             .par_chunks(chunk_size)
-            .map(|chunk| {
-                let bpe_local = o200k_base();
-                chunk.iter().map(|text| bpe_local.encode(text)).collect()
-            })
+            .map(|chunk| chunk.iter().map(|text| tokenize_one(text)).collect())
             .collect();
         let tokens_chunked: Vec<Vec<u32>> = token_chunks.into_iter().flatten().collect();
 

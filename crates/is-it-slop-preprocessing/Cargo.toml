@@ -12,10 +12,11 @@ categories.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bpe-openai = { workspace = true }
+bpe = { workspace = true }
+flate2 = { workspace = true }
 rayon = { workspace = true, optional = true }
 regex = { workspace = true }
-safetensors = { workspace = true }
+regex-automata = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -28,9 +29,6 @@ parallel = ["dep:rayon"]
 # Training-only dataset artifact cleaner. Off by default so inference binaries do not compile it.
 training = ["regex/unicode-perl"]
 all-testable = ["parallel", "training"]
-
-[dev-dependencies]
-tempfile = { workspace = true }
 
 [lints]
 workspace = true

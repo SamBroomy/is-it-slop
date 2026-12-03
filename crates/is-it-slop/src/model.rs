@@ -6,8 +6,8 @@
 //! # Model Artifacts
 //!
 //! - **Weights** (`model.f16.safetensors`): the hierarchical classifier, half precision
-//! - **Vocabulary** (`token_vocabulary.safetensors`): raw token id → compact embedding row
-//! - **Encoder config** (`encoder_config.json`): chunking and vocabulary parameters
+//! - **Encoder config** (`encoder_config.json`): chunking and vocabulary parameters; the
+//!   `joint-32k` tokenizer itself ships inside `is-it-slop-preprocessing`
 //! - **Model config** (`model_config.json`): network shape
 //! - **Decision contract**: [`CLASSIFICATION_THRESHOLD`] and [`CALIBRATION_TEMPERATURE`], baked
 //!   into `threshold.rs` by the build script
@@ -130,13 +130,6 @@ static WEIGHTS_BYTES: &[u8] = include_bytes!(concat!(
     env!("MODEL_WEIGHTS_FILENAME")
 ));
 
-/// Raw vocabulary lookup table embedded at compile time.
-static VOCABULARY_BYTES: &[u8] = include_bytes!(concat!(
-    env!("MODEL_ARTIFACTS_DIR"),
-    "/",
-    env!("VOCABULARY_FILENAME")
-));
-
 /// The bundle's encoder configuration JSON.
 static ENCODER_CONFIG: &str = include_str!(concat!(
     env!("MODEL_ARTIFACTS_DIR"),
@@ -182,8 +175,7 @@ fn load(device: &Device) -> HierarchicalSlopClassifier {
 /// The document encoder, reconstructing the exact encoding the bundle was trained with
 /// (inference cleaning on for raw user input).
 pub(crate) static ENCODER: LazyLock<DocumentEncoder> = LazyLock::new(|| {
-    DocumentEncoder::from_bundle(VOCABULARY_BYTES, ENCODER_CONFIG)
-        .expect("embedded bundle artifacts agree")
+    DocumentEncoder::from_bundle(ENCODER_CONFIG).expect("embedded encoder config is compatible")
 });
 
 #[cfg(test)]
@@ -217,10 +209,6 @@ mod tests {
             "Weights should be at least 1KB (sanity check)"
         );
         assert!(
-            !VOCABULARY_BYTES.is_empty(),
-            "Vocabulary bytes should be non-empty"
-        );
-        assert!(
             !ENCODER_CONFIG.is_empty(),
             "Encoder config should be non-empty"
         );
@@ -241,9 +229,10 @@ mod tests {
         let chunk_size =
             usize::try_from(config["chunk_size"].as_u64().unwrap()).expect("chunk_size fits usize");
         assert_eq!(ENCODER.chunk_size(), chunk_size);
-        let vocab_size =
-            usize::try_from(config["vocab_size"].as_u64().unwrap()).expect("vocab_size fits usize");
-        assert_eq!(ENCODER.vocabulary().vocab_size(), vocab_size);
+        assert_eq!(
+            ENCODER.bundle_config().vocab_size,
+            usize::try_from(config["vocab_size"].as_u64().unwrap()).expect("vocab_size fits usize")
+        );
     }
 
     #[test]

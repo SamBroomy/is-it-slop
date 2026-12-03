@@ -33,7 +33,7 @@ def clean_for_training(texts: Iterable[str], *, strip_markdown: bool = True) -> 
 
 
 def count_tokens(texts: Iterable[str]) -> list[int]:
-    """Count `o200k_base` tokens in each text, in parallel.
+    """Count `joint-32k` tokens in each text, in parallel.
 
     Args:
         texts: Texts to count (any iterable of strings).

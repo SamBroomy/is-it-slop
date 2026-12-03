@@ -5,9 +5,9 @@
 //!
 //! # Pipeline Flow
 //!
-//! 1. **Encoding**: clean (universal rules), tokenize with tiktoken `o200k_base`, map tokens
-//!    through the bundle vocabulary, and tile into 192-token chunks — the exact encoding the model
-//!    was trained with, reconstructed from the shipped bundle
+//! 1. **Encoding**: clean (universal rules), tokenize with the embedded `joint-32k` BPE, and tile
+//!    into 192-token chunks — the exact encoding the model was trained with, reconstructed from the
+//!    shipped bundle
 //! 2. **Forward pass**: Burn forwards over `[docs, chunks, 192]`, spread over passes and threads by
 //!    the compiled backend's [`Strategy`] (one document per pass, concurrent, on the CPU; many per
 //!    pass, sequential, on a GPU, with calls too small to be worth a GPU launch routed to a CPU

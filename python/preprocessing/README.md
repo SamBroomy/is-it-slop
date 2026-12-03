@@ -8,7 +8,7 @@ Rust training crate and the model expect. Internal: not published, not a support
 from is_it_slop_preprocessing import clean_for_training, count_tokens
 
 clean_for_training(["  Some   raw text "])  # ["Some raw text"]
-count_tokens(["Some raw text"])  # [3]   (o200k_base)
+count_tokens(["Some raw text"])  # [3]   (joint-32k)
 ```
 
 Both functions take any iterable of strings (a list, a polars `Series`) and return a list. The

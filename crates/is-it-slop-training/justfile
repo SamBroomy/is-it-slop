@@ -36,7 +36,6 @@ package-artifacts:
     REQUIRED_FILES=(
         "model.safetensors"
         "model.f16.safetensors"
-        "token_vocabulary.safetensors"
         "encoder_config.json"
         "model_config.json"
         "training_config.json"

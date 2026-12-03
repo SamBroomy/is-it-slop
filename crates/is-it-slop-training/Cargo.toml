@@ -54,7 +54,6 @@ tracing-subscriber = { workspace = true, features = ["env-filter"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-safetensors = { workspace = true }
 
 [lints]
 workspace = true

@@ -26,7 +26,7 @@ use burn::{
 use clap::{Parser, Subcommand};
 use is_it_slop_training::{
     data::{
-        DocumentEncoder, EncodedDocument, SlopBatcher, SplitData, TextCleaning, Vocabulary,
+        CHUNK_SIZE, DocumentEncoder, EncodedDocument, SlopBatcher, SplitData, TextCleaning,
         read_split,
     },
     evaluation::{
@@ -63,17 +63,14 @@ struct TrainArgs {
     /// Directory holding the released split parquets (train/validation/test).
     #[arg(long, default_value = "data/3.0.0")]
     data_dir: PathBuf,
-    /// Where metric logs, the vocabulary, and the trained model land.
+    /// Where metric logs and the trained model land.
     #[arg(long, default_value = "model_artifacts/burn")]
     artifact_dir: PathBuf,
-    /// Vocabulary rows: 16384 for the accuracy/balanced picks, 8192 for minimal.
-    #[arg(long, default_value_t = 16384)]
-    vocab_size: usize,
     /// Embedding width: 64 for the accuracy pick, 48 for balanced/minimal.
     #[arg(long, default_value_t = 64)]
     embed_dim: usize,
     /// Tokens per chunk (must be a multiple of `--group`).
-    #[arg(long, default_value_t = 192)]
+    #[arg(long, default_value_t = CHUNK_SIZE)]
     chunk_size: usize,
     /// Training-time chunk budget per window.
     #[arg(long, default_value_t = 8)]
@@ -404,21 +401,16 @@ fn launch(args: &TrainArgs, backend: &str, device: &Device) -> Result<()> {
     let train_split = load(&args.data_dir, args.limit, "train")?;
     let valid_split = load(&args.data_dir, args.limit, "validation")?;
 
-    let vocabulary = Vocabulary::build(&train_split.texts, args.vocab_size);
     std::fs::create_dir_all(&args.artifact_dir)
         .with_context(|| format!("creating {}", args.artifact_dir.display()))?;
     // Clear the previous run's training outputs (as Burn's guide does) so the summary, metric
     // logs, and checkpoints describe this run only. Nothing resumes from old checkpoints, and the
-    // model, vocabulary, and configs are re-saved below.
+    // model and configs are re-saved below.
     std::fs::remove_file(args.artifact_dir.join("experiment.log")).ok();
     for stale in ["train", "valid", "checkpoint"] {
         std::fs::remove_dir_all(args.artifact_dir.join(stale)).ok();
     }
-    vocabulary
-        .save(&args.artifact_dir.join("token_vocabulary.safetensors"))
-        .context("saving the vocabulary")?;
-    let encoder =
-        DocumentEncoder::new(vocabulary).with_grid(args.chunk_size, args.max_chunks, 0.10);
+    let encoder = DocumentEncoder::new().with_grid(args.chunk_size, args.max_chunks, 0.10);
     let batcher = SlopBatcher {
         max_chunks: encoder.max_chunks(),
         chunk_size: encoder.chunk_size(),
@@ -447,7 +439,8 @@ fn launch(args: &TrainArgs, backend: &str, device: &Device) -> Result<()> {
     }
     let model_config = HierarchicalModelConfig::new()
         .with_chunk_size(args.chunk_size)
-        .with_vocab_size(args.vocab_size)
+        // The model pads with row `vocab_size + 1`, which must be the encoder's padding id.
+        .with_vocab_size(usize::from(encoder.pad_id()) - 1)
         .with_embed_dim(args.embed_dim)
         .with_group(args.group)
         .with_hidden(args.hidden)
@@ -644,19 +637,12 @@ impl burn::module::ModuleMapper for MatrixQuantizer {
     }
 }
 
-/// Reconstruct the bundle's exact encoder from `encoder_config.json` and
-/// `token_vocabulary.safetensors`, with cleaning off (the curated splits are already cleaned).
+/// Reconstruct the bundle's exact encoder from `encoder_config.json`, with cleaning off (the
+/// curated splits are already cleaned).
 fn encoder_from_dir(dir: &Path) -> Result<DocumentEncoder> {
-    let vocab_bytes =
-        std::fs::read(dir.join("token_vocabulary.safetensors")).with_context(|| {
-            format!(
-                "reading token_vocabulary.safetensors from {}",
-                dir.display()
-            )
-        })?;
     let config_json = std::fs::read_to_string(dir.join("encoder_config.json"))
         .with_context(|| format!("reading encoder_config.json from {}", dir.display()))?;
-    Ok(DocumentEncoder::from_bundle(&vocab_bytes, &config_json)
+    Ok(DocumentEncoder::from_bundle(&config_json)
         .context("loading bundle encoder")?
         .with_cleaning(TextCleaning::Off))
 }

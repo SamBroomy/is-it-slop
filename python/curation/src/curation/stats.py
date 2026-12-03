@@ -53,7 +53,7 @@ def summarise(values: pl.Expr) -> list[pl.Expr]:
 
 
 def length_stats(df: pl.DataFrame, *, seed: int, sample: int = 50_000) -> dict[str, dict[str, Any]]:
-    """Summarise text length in characters and in o200k tokens (tokens on a sample, for speed)."""
+    """Summarise text length in characters and in joint-32k tokens (tokens on a sample, for speed)."""
     if df.is_empty():
         return {}
     texts = df["text"] if len(df) <= sample else df.sample(sample, seed=seed)["text"]

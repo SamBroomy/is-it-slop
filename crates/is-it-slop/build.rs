@@ -20,7 +20,6 @@ const MODEL_VERSION: &str = "4.0.0";
 /// validation-AUC cost in the 1e-6 range. `model.safetensors` (f32) stays in the release
 /// tarball as the canonical reference but is not embedded.
 const MODEL_WEIGHTS_FILENAME: &str = "model.f16.safetensors";
-const VOCABULARY_FILENAME: &str = "token_vocabulary.safetensors";
 const ENCODER_CONFIG_FILENAME: &str = "encoder_config.json";
 const MODEL_CONFIG_FILENAME: &str = "model_config.json";
 const THRESHOLD_FILENAME: &str = "classification_threshold.txt";
@@ -29,7 +28,6 @@ const CALIBRATION_TEMPERATURE_FILENAME: &str = "calibration_temperature.txt";
 /// Required artifact filenames (relative to version directory)
 const REQUIRED_ARTIFACTS: &[&str] = &[
     MODEL_WEIGHTS_FILENAME,
-    VOCABULARY_FILENAME,
     ENCODER_CONFIG_FILENAME,
     MODEL_CONFIG_FILENAME,
     THRESHOLD_FILENAME,
@@ -78,12 +76,11 @@ fn create_stub_artifacts(target_dir: &Path) -> Result<(), Box<dyn std::error::Er
     // Create empty/minimal stub files
     // These will compile but panic at runtime if used
     fs::write(target_dir.join(MODEL_WEIGHTS_FILENAME), b"")?;
-    fs::write(target_dir.join(VOCABULARY_FILENAME), b"")?;
     // The workspace pins the preprocessing crate to this crate's version, so the stub claims it.
     fs::write(
         target_dir.join(ENCODER_CONFIG_FILENAME),
         format!(
-            r#"{{"preprocessing_version": "{}", "tokenizer": "o200k_base", "chunk_size": 192, "max_chunks_seen_in_training": 8, "min_fill": 0.1, "overlap": 0, "vocab_size": 0, "oov_id": 0, "pad_id": 1}}"#,
+            r#"{{"preprocessing_version": "{}", "tokenizer": "joint-32k", "chunk_size": 256, "max_chunks_seen_in_training": 8, "min_fill": 0.1, "overlap": 0, "vocab_size": 32768, "pad_id": 32768}}"#,
             env!("CARGO_PKG_VERSION")
         ),
     )?;
@@ -283,7 +280,6 @@ fn main() {
         out_artifacts_dir.display()
     );
     println!("cargo:rustc-env=MODEL_WEIGHTS_FILENAME={MODEL_WEIGHTS_FILENAME}");
-    println!("cargo:rustc-env=VOCABULARY_FILENAME={VOCABULARY_FILENAME}");
     println!("cargo:rustc-env=ENCODER_CONFIG_FILENAME={ENCODER_CONFIG_FILENAME}");
     println!("cargo:rustc-env=MODEL_CONFIG_FILENAME={MODEL_CONFIG_FILENAME}");
 

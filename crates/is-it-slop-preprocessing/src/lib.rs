@@ -3,7 +3,7 @@
 //! Turns raw text into the token-level representation the model consumes:
 //!
 //! 1. **Cleaning** — HTML entities, encoding artifacts, dataset-specific patterns
-//! 2. **Tokenization** — text → BPE token IDs using tiktoken `o200k_base`
+//! 2. **Tokenization** — text → BPE token IDs using the embedded `joint-32k` BPE
 //! 3. **Chunking** — token IDs → fixed-size segments for long documents
 //!
 //! Used from both training and inference so text becomes the same token grid

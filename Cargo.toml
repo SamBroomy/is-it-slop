@@ -47,8 +47,8 @@ is-it-slop-preprocessing = { path = "crates/is-it-slop-preprocessing", version =
 anyhow = "1.0.100"
 arrow-array = "60"
 burn = { version = "0.22", default-features = false }
-safetensors = "0.8"
-bpe-openai = "0.3.1"
+bpe = { version = "0.2.3", features = ["tiktoken"] }
+regex-automata = "0.4"
 jni = "0.22"
 clap = { version = "4.5.53", features = ["derive", "env"] }
 owo-colors = "4.3"

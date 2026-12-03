@@ -1,63 +1,35 @@
 //! Text to the model's rectangular id grid — the one encoding shared by training and inference.
 //!
-//! Strip (optionally clean), tokenize, apply the vocabulary, and cut constant-size
-//! non-overlapping chunks, padding the remainder. Training builds the encoder from a fresh
-//! [`Vocabulary`]; inference reconstructs the exact same encoding from a shipped bundle via
-//! [`DocumentEncoder::from_bundle`].
-
-mod vocabulary;
+//! Strip (optionally clean), tokenize with the embedded `joint-32k` BPE, and cut constant-size
+//! non-overlapping chunks, padding the remainder. Token ids are the embedding rows directly; the
+//! padding row is [`PAD_ID`]. Inference reconstructs the encoding a model was trained with from
+//! its shipped config via [`DocumentEncoder::from_bundle`].
 
 use std::{borrow::Cow, ops::Range};
 
-pub use vocabulary::{O200K_CEILING, Vocabulary};
-
 use crate::{
     as_strs,
-    pre_processor::{text_cleaner_for_inference, token_len, tokenize, tokenize_one},
+    pre_processor::{
+        PAD_ID, VOCAB_SIZE, text_cleaner_for_inference, token_len, tokenize, tokenize_one,
+    },
 };
 
-/// Tokenizer owned by [`DocumentEncoder`]; adding a custom tokenizer adds a variant here without
-/// touching call sites.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tokenizer {
-    O200k,
-}
+/// The tokenizer name a bundle's `encoder_config.json` records.
+pub const TOKENIZER_NAME: &str = "joint-32k";
 
-impl Tokenizer {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::O200k => "o200k_base",
-        }
-    }
+/// Tokens per chunk.
+pub const CHUNK_SIZE: usize = 256;
 
-    fn encode_one(self, text: &str) -> Vec<u32> {
-        match self {
-            Self::O200k => tokenize_one(text),
-        }
-    }
+/// Chunks per training window.
+pub const TRAINING_MAX_CHUNKS: usize = 8;
 
-    fn encode_batch(self, texts: &[&str]) -> Vec<Vec<u32>> {
-        match self {
-            Self::O200k => tokenize(texts),
-        }
-    }
-
-    fn token_len(self, token: u32) -> usize {
-        match self {
-            Self::O200k => token_len(token),
-        }
-    }
-}
+/// Chunks per document when evaluating on a fixed-size grid ([`DocumentEncoder::encode_batch`]).
+/// Inference ([`DocumentEncoder::encode_chunks`]) is not capped.
+pub const EVAL_MAX_CHUNKS: usize = 32;
 
 /// Failures loading or validating encoder artifacts.
 #[derive(Debug, thiserror::Error)]
 pub enum EncoderError {
-    /// Filesystem failure.
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-    /// Vocabulary (de)serialization failure.
-    #[error(transparent)]
-    Safetensors(#[from] safetensors::SafeTensorError),
     /// `encoder_config.json` (de)serialization failure.
     #[error(transparent)]
     Config(#[from] serde_json::Error),
@@ -71,36 +43,22 @@ pub enum EncoderError {
         current: String,
     },
     /// The bundle was encoded with a tokenizer this crate does not ship.
-    #[error("bundle tokenizer {0:?} is not o200k_base")]
+    #[error("bundle tokenizer {0:?} is not {TOKENIZER_NAME}")]
     UnsupportedTokenizer(String),
     /// The bundle used overlapping chunks; this encoder cuts contiguous ones.
     #[error("bundle overlap {0} is not 0; this encoder cuts contiguous chunks")]
     UnsupportedOverlap(usize),
-    /// `token_vocabulary.safetensors` and `encoder_config.json` describe different vocabularies.
-    #[error("vocabulary {vocabulary} disagrees with encoder_config.json {config}")]
-    VocabularyMismatch {
-        /// What the lookup table holds.
-        vocabulary: VocabularyShape,
-        /// What the config claims.
-        config: VocabularyShape,
-    },
-    /// The lookup table tensor is not the `i32 [O200K_CEILING]` this crate writes.
+    /// `encoder_config.json` describes a different vocabulary than the embedded one.
     #[error(
-        "token_to_row must be i32 [{}], got {dtype:?} {shape:?}",
-        O200K_CEILING
+        "bundle vocabulary (size {vocab_size}, pad {pad_id}) is not {TOKENIZER_NAME} \
+         (size {VOCAB_SIZE}, pad {PAD_ID})"
     )]
-    LookupTableShape {
-        /// Element type found.
-        dtype: safetensors::Dtype,
-        /// Shape found.
-        shape: Vec<usize>,
+    VocabularyMismatch {
+        /// The bundle's vocabulary size.
+        vocab_size: usize,
+        /// The bundle's padding id.
+        pad_id: u16,
     },
-    /// A lookup table entry is not a compact row.
-    #[error("token_to_row value {0} outside the compact row range")]
-    RowOutOfRange(i32),
-    /// The vocabulary is too large for u16 rows once OOV and padding are added.
-    #[error("vocabulary of {0} rows no longer fits u16 with OOV and padding")]
-    VocabularyTooLarge(usize),
     /// Grid dimensions or `min_fill` are invalid and would panic during chunking.
     #[error(
         "invalid encoder grid (chunk_size={chunk_size}, max_chunks={max_chunks}, min_fill={min_fill})"
@@ -113,27 +71,6 @@ pub enum EncoderError {
         /// Minimum trailing chunk fill ratio (must be in `[0.0, 1.0]`).
         min_fill: f64,
     },
-}
-
-/// The three numbers that pin a vocabulary's row layout.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct VocabularyShape {
-    /// Ranked token rows.
-    pub vocab_size: usize,
-    /// The row rare tokens collapse onto.
-    pub oov_id: u16,
-    /// The row the encoder pads with.
-    pub pad_id: u16,
-}
-
-impl std::fmt::Display for VocabularyShape {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "({} rows, oov {}, pad {})",
-            self.vocab_size, self.oov_id, self.pad_id
-        )
-    }
 }
 
 /// The bundle's `encoder_config.json`: everything inference needs to reproduce this encoding.
@@ -151,25 +88,32 @@ pub struct EncoderBundleConfig {
     pub min_fill: f64,
     /// Chunks are contiguous and non-overlapping.
     pub overlap: usize,
-    /// Distinct token rows kept.
+    /// Number of tokens; ids are `0..vocab_size`.
     pub vocab_size: usize,
-    /// Row for tokens outside the vocabulary.
-    pub oov_id: u16,
-    /// Row for padding.
+    /// Id for padding.
     pub pad_id: u16,
 }
 
-/// One document, encoded to the rectangular `[max_chunks * chunk_size]` grid of compact token
-/// ids (padding included), plus its label.
+/// One document, encoded to the rectangular `[max_chunks * chunk_size]` grid of token ids
+/// (padding included), plus its label.
 ///
-/// Ids are `u16`: the vocabulary asserts `vocab_size + 2` fits, and the compact width keeps a
-/// full encoded split ~4x smaller in memory than wide ids would.
+/// Ids are `u16`: the vocabulary and the padding id fit, and the compact width keeps a full
+/// encoded split ~4x smaller in memory than wide ids would.
 #[derive(Debug, Clone)]
 pub struct EncodedDocument {
-    /// Compact token ids, row-major `[max_chunks, chunk_size]`.
+    /// Token ids, row-major `[max_chunks, chunk_size]`.
     pub ids: Vec<u16>,
     /// 1.0 for AI, 0.0 for human.
     pub label: f32,
+}
+
+/// A token and the bytes of the raw input it came from; see [`DocumentEncoder::encode_with_spans`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenSpan {
+    /// The token id.
+    pub id: u16,
+    /// Byte range of the raw input this token covers.
+    pub span: Range<usize>,
 }
 
 /// Whether the encoder cleans text before tokenizing.
@@ -184,40 +128,42 @@ pub enum TextCleaning {
     Inference,
 }
 
-/// Encodes documents into `[max_chunks, chunk_size]` grids of compact ids.
+/// Encodes documents into `[max_chunks, chunk_size]` grids of token ids.
 #[derive(Debug)]
 pub struct DocumentEncoder {
-    tokenizer: Tokenizer,
-    vocabulary: Vocabulary,
     chunk_size: usize,
     max_chunks: usize,
     min_fill: f64,
     cleaning: TextCleaning,
 }
 
+impl Default for DocumentEncoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DocumentEncoder {
-    /// The id padding is filled with (the vocabulary's padding row).
+    /// The id padding is filled with.
     #[must_use]
     pub const fn pad_id(&self) -> u16 {
-        self.vocabulary.pad_id()
+        PAD_ID
     }
 
-    /// The frozen encoding: 192-token chunks, 8-chunk training budget, 10% minimum fill.
+    /// The frozen encoding: 256-token chunks, 8-chunk training budget, 10% minimum fill.
     /// Cleaning is off — the training path encodes curated data.
     #[must_use]
-    pub const fn new(vocabulary: Vocabulary) -> Self {
+    pub const fn new() -> Self {
         Self {
-            tokenizer: Tokenizer::O200k,
-            vocabulary,
-            chunk_size: 192,
-            max_chunks: 8,
+            chunk_size: CHUNK_SIZE,
+            max_chunks: TRAINING_MAX_CHUNKS,
             min_fill: 0.10,
             cleaning: TextCleaning::Off,
         }
     }
 
-    /// Reconstruct the encoder a bundle shipped: the exact grid shape and vocabulary the model
-    /// was trained with, with inference cleaning on for raw user input.
+    /// Reconstruct the encoder a bundle shipped: the exact grid shape the model was trained
+    /// with, with inference cleaning on for raw user input.
     ///
     /// Refuses a bundle whose `preprocessing_version` is not semver-compatible with this crate,
     /// since a different encoder would load fine and be quietly worse.
@@ -225,8 +171,8 @@ impl DocumentEncoder {
     /// # Errors
     ///
     /// Returns [`EncoderError`] if the config is invalid, the preprocessing version is
-    /// incompatible, or the vocabulary cannot be parsed.
-    pub fn from_bundle(vocab_bytes: &[u8], config_json: &str) -> Result<Self, EncoderError> {
+    /// incompatible, or the config describes a different tokenizer than the embedded one.
+    pub fn from_bundle(config_json: &str) -> Result<Self, EncoderError> {
         let config: EncoderBundleConfig = serde_json::from_str(config_json)?;
         let current = env!("CARGO_PKG_VERSION");
         if !compatible_versions(&config.preprocessing_version, current) {
@@ -235,10 +181,9 @@ impl DocumentEncoder {
                 current: current.to_owned(),
             });
         }
-        let tokenizer = match config.tokenizer.as_str() {
-            "o200k_base" => Tokenizer::O200k,
-            _ => return Err(EncoderError::UnsupportedTokenizer(config.tokenizer)),
-        };
+        if config.tokenizer != TOKENIZER_NAME {
+            return Err(EncoderError::UnsupportedTokenizer(config.tokenizer));
+        }
         if config.overlap != 0 {
             return Err(EncoderError::UnsupportedOverlap(config.overlap));
         }
@@ -252,26 +197,13 @@ impl DocumentEncoder {
                 min_fill: config.min_fill,
             });
         }
-        let vocabulary = Vocabulary::from_bytes(vocab_bytes)?;
-        let found = VocabularyShape {
-            vocab_size: vocabulary.vocab_size(),
-            oov_id: vocabulary.oov_id(),
-            pad_id: vocabulary.pad_id(),
-        };
-        let claimed = VocabularyShape {
-            vocab_size: config.vocab_size,
-            oov_id: config.oov_id,
-            pad_id: config.pad_id,
-        };
-        if found != claimed {
+        if config.vocab_size != VOCAB_SIZE || config.pad_id != PAD_ID {
             return Err(EncoderError::VocabularyMismatch {
-                vocabulary: found,
-                config: claimed,
+                vocab_size: config.vocab_size,
+                pad_id: config.pad_id,
             });
         }
         Ok(Self {
-            tokenizer,
-            vocabulary,
             chunk_size: config.chunk_size,
             max_chunks: config.max_chunks_seen_in_training,
             min_fill: config.min_fill,
@@ -317,25 +249,18 @@ impl DocumentEncoder {
         self.max_chunks
     }
 
-    /// The vocabulary this encoder applies.
-    #[must_use]
-    pub const fn vocabulary(&self) -> &Vocabulary {
-        &self.vocabulary
-    }
-
     /// Everything the bundle's `encoder_config.json` records.
     #[must_use]
     pub fn bundle_config(&self) -> EncoderBundleConfig {
         EncoderBundleConfig {
             preprocessing_version: env!("CARGO_PKG_VERSION").to_string(),
-            tokenizer: self.tokenizer.name().to_string(),
+            tokenizer: TOKENIZER_NAME.to_string(),
             chunk_size: self.chunk_size,
             max_chunks_seen_in_training: self.max_chunks,
             min_fill: self.min_fill,
             overlap: 0,
-            vocab_size: self.vocabulary.vocab_size(),
-            oov_id: self.vocabulary.oov_id(),
-            pad_id: self.vocabulary.pad_id(),
+            vocab_size: VOCAB_SIZE,
+            pad_id: PAD_ID,
         }
     }
 
@@ -345,13 +270,13 @@ impl DocumentEncoder {
         match self.cleaning {
             TextCleaning::Off => {
                 let trimmed: Vec<&str> = texts.iter().map(|t| t.trim()).collect();
-                self.tokenizer.encode_batch(&trimmed)
+                tokenize(&trimmed)
             }
             TextCleaning::Inference => {
                 let cleaner = text_cleaner_for_inference();
                 let cleaned: Vec<String> = cleaner.clean_batch(texts);
                 let trimmed: Vec<&str> = cleaned.iter().map(|t| t.trim()).collect();
-                self.tokenizer.encode_batch(&trimmed)
+                tokenize(&trimmed)
             }
         }
     }
@@ -389,14 +314,14 @@ impl DocumentEncoder {
     #[must_use]
     pub fn chunk_texts(&self, text: &str) -> Vec<String> {
         let cleaned = self.cleaned(text);
-        let tokens = self.tokenizer.encode_one(&cleaned);
+        let tokens = tokenize_one(&cleaned);
 
         // Byte offset of every token boundary; byte-level BPE covers the text exactly.
         let mut starts = Vec::with_capacity(tokens.len() + 1);
         let mut end = 0;
         starts.push(end);
         for &token in &tokens {
-            end += self.tokenizer.token_len(token);
+            end += token_len(token);
             starts.push(end);
         }
         debug_assert_eq!(
@@ -415,6 +340,53 @@ impl DocumentEncoder {
                 cleaned[boundary(starts[chunk.start])..boundary(starts[chunk.end])].to_owned()
             })
             .collect()
+    }
+
+    /// Tokenize `raw` the way the encoder does and pair every token with the bytes of `raw` it
+    /// covers, so a token (or a run of them, such as a chunk) maps back to exact source text.
+    ///
+    /// Cleaning is tracked byte by byte (see [`TextCleaner::clean_with_offsets`]), so a token that
+    /// overlaps text the cleaner rewrote covers the whole original text. Two tokens that split a
+    /// multi-byte character share its range. Spans always lie on character boundaries of `raw`,
+    /// and tokens stay in text order.
+    ///
+    /// [`TextCleaner::clean_with_offsets`]: crate::pre_processor::TextCleaner::clean_with_offsets
+    #[must_use]
+    pub fn encode_with_spans(&self, raw: &str) -> Vec<TokenSpan> {
+        let (cleaned, origin) = self.cleaned_with_offsets(raw);
+        let tokens = tokenize_one(&cleaned);
+        let mut start = 0;
+        tokens
+            .into_iter()
+            .map(|token| {
+                let end = start + token_len(token);
+                let covered = &origin[start..end];
+                start = end;
+                TokenSpan {
+                    id: token_id(token),
+                    span: covered.iter().map(|r| r.start).min().unwrap_or(0)
+                        ..covered.iter().map(|r| r.end).max().unwrap_or(0),
+                }
+            })
+            .collect()
+    }
+
+    /// The tokenizer's input for `raw` — [`Self::cleaned`] — with, for each of its bytes, the byte
+    /// range of `raw` it came from.
+    fn cleaned_with_offsets(&self, raw: &str) -> (String, Vec<Range<usize>>) {
+        let (text, origin) = match self.cleaning {
+            TextCleaning::Off => {
+                let origin = raw
+                    .char_indices()
+                    .flat_map(|(at, c)| std::iter::repeat_n(at..at + c.len_utf8(), c.len_utf8()))
+                    .collect();
+                (raw.to_owned(), origin)
+            }
+            TextCleaning::Inference => text_cleaner_for_inference().clean_with_offsets(raw),
+        };
+        let start = text.len() - text.trim_start().len();
+        let end = (start + text.trim().len()).max(start);
+        (text[start..end].to_owned(), origin[start..end].to_vec())
     }
 
     /// Encode a batch of raw texts with their labels, one grid per document.
@@ -481,7 +453,7 @@ impl DocumentEncoder {
     #[must_use]
     pub fn encode_chunks(&self, text: &str) -> Vec<u16> {
         let cleaned = self.cleaned(text);
-        let tokens = self.tokenizer.encode_one(&cleaned);
+        let tokens = tokenize_one(&cleaned);
         self.chunk_ids(&tokens)
     }
 
@@ -507,10 +479,10 @@ impl DocumentEncoder {
     fn chunk_ids(&self, tokens: &[u32]) -> Vec<u16> {
         let cs = self.chunk_size;
         let ranges: Vec<Range<usize>> = self.chunk_ranges(tokens.len()).collect();
-        let mut out = vec![self.vocabulary.pad_id(); ranges.len() * cs];
+        let mut out = vec![PAD_ID; ranges.len() * cs];
         for (k, chunk) in ranges.into_iter().enumerate() {
             for (slot, &token) in out[k * cs..].iter_mut().zip(&tokens[chunk]) {
-                *slot = self.vocabulary.row(token);
+                *slot = token_id(token);
             }
         }
         out
@@ -530,10 +502,10 @@ impl DocumentEncoder {
     /// measurably harmful and padding is masked out by the model.
     fn grid(&self, tokens: &[u32]) -> Vec<u16> {
         let cs = self.chunk_size;
-        let mut out = vec![self.vocabulary.pad_id(); self.max_chunks * cs];
+        let mut out = vec![PAD_ID; self.max_chunks * cs];
         for (k, chunk) in self.chunk_ranges_in(0..tokens.len()).enumerate() {
             for (slot, &token) in out[k * cs..].iter_mut().zip(&tokens[chunk]) {
-                *slot = self.vocabulary.row(token);
+                *slot = token_id(token);
             }
         }
         out
@@ -578,6 +550,11 @@ impl DocumentEncoder {
     }
 }
 
+/// The embedding row of a token: its id.
+fn token_id(token: u32) -> u16 {
+    u16::try_from(token).expect("joint-32k token ids fit u16")
+}
+
 /// Cargo's compatibility rule: the same major, and also the same minor while the major is 0.
 /// Pre-release and build tags are ignored; anything unparseable is incompatible.
 fn compatible_versions(a: &str, b: &str) -> bool {
@@ -597,21 +574,38 @@ fn compatible_versions(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pre_processor::{decode, token_bytes};
 
     fn encoder(chunk_size: usize, max_chunks: usize) -> DocumentEncoder {
-        // Identity-ish vocabulary over tokens 0..6: rank = first-seen order of a fixed corpus.
-        let vocab = Vocabulary::from_token_lists(&[vec![0, 1, 2, 3, 4, 5]], 6);
-        DocumentEncoder::new(vocab).with_grid(chunk_size, max_chunks, 0.10)
+        DocumentEncoder::new().with_grid(chunk_size, max_chunks, 0.10)
     }
 
     fn grid(enc: &DocumentEncoder, tokens: &[u32]) -> Vec<u16> {
         enc.grid(tokens)
     }
 
+    /// Token ids `0..n`, which `joint-32k` assigns to single bytes, so tests can chunk without
+    /// caring what the text tokenizes to.
+    fn ids(n: u32) -> Vec<u32> {
+        (0..n).collect()
+    }
+
+    #[test]
+    fn defaults_are_the_frozen_recipe() {
+        let enc = DocumentEncoder::new();
+        assert_eq!(enc.chunk_size(), 256);
+        assert_eq!(enc.max_chunks(), 8);
+        assert_eq!(enc.pad_id(), 32_768);
+        assert_eq!(EVAL_MAX_CHUNKS, 32);
+        let config = enc.bundle_config();
+        assert_eq!(config.tokenizer, "joint-32k");
+        assert_eq!((config.vocab_size, config.pad_id), (32_768, 32_768));
+    }
+
     #[test]
     fn chunking_matches_python_semantics() {
         let enc = encoder(4, 3);
-        let pad = enc.vocabulary().pad_id();
+        let pad = enc.pad_id();
 
         // Empty: all pad (the model's slot-0 clamp keeps the forward finite).
         assert_eq!(grid(&enc, &[]), vec![pad; 12]);
@@ -636,8 +630,7 @@ mod tests {
         });
 
         // Longer than the budget: truncated at max_chunks.
-        let long: Vec<u32> = (0..20).map(|i| i % 6).collect();
-        let got = grid(&enc, &long);
+        let got = grid(&enc, &ids(20));
         assert_eq!(got.len(), 12);
         assert!(got.iter().all(|&r| r != pad), "a full grid has no padding");
     }
@@ -647,19 +640,17 @@ mod tests {
         // chunk_size 10, min_fill 0.2: the threshold is 2 tokens, and Python's rule is
         // `remainder >= min_fill * chunk_size` — at the boundary the tail is kept.
         let enc = encoder(10, 2).with_grid(10, 2, 0.2);
-        let pad = enc.vocabulary().pad_id();
+        let pad = enc.pad_id();
 
         // remainder 1 < 2 (=0.2*10): tail dropped.
-        let tokens: Vec<u32> = (0..11).map(|i| i % 6).collect();
-        let got = enc.grid(&tokens);
+        let got = enc.grid(&ids(11));
         assert!(
             got[10..].iter().all(|&r| r == pad),
             "tail below min_fill is dropped"
         );
 
         // remainder 2 == 2: tail kept.
-        let tokens: Vec<u32> = (0..12).map(|i| i % 6).collect();
-        let got = enc.grid(&tokens);
+        let got = enc.grid(&ids(12));
         assert!(
             got[10..12].iter().all(|&r| r != pad),
             "tail at min_fill is kept"
@@ -671,50 +662,38 @@ mod tests {
         // chunk_size 4, max_chunks 3: a window spans 12 tokens; min_fill 0.10 keeps any tail
         // window of >= 0.4 tokens, i.e. any non-empty one.
         let enc = encoder(4, 3);
+        let pad = enc.pad_id();
 
-        // 30 tokens: two full windows plus a 6-token tail -> three grids, recursively. Period 5
-        // over the 6-token vocabulary so each window's first token differs.
-        let tokens: Vec<u32> = (0..30).map(|i| i % 5).collect();
+        // 30 tokens: two full windows plus a 6-token tail -> three grids.
+        let tokens = ids(30);
         let grids = enc.split_grids(&tokens);
         assert_eq!(grids.len(), 3);
-        let pad = enc.vocabulary().pad_id();
         assert!(grids[0].iter().all(|&r| r != pad), "window 0 is full");
         assert!(grids[1].iter().all(|&r| r != pad), "window 1 is full");
         // The tail window holds 6 tokens: one full chunk plus a kept 2-token remainder.
         assert_eq!(grids[2].iter().filter(|&&r| r != pad).count(), 6);
 
         // Windows tile the document: window w starts at token 12*w.
-        assert_eq!(grids[1][0], enc.vocabulary().row(tokens[12]));
-        assert_eq!(grids[2][0], enc.vocabulary().row(tokens[24]));
+        assert_eq!(grids[1][0], token_id(tokens[12]));
+        assert_eq!(grids[2][0], token_id(tokens[24]));
 
         // A short document is one grid, identical to the truncating path.
-        let short: Vec<u32> = (0..5).collect();
+        let short = ids(5);
         assert_eq!(enc.split_grids(&short), vec![enc.grid(&short)]);
         assert_eq!(enc.split_grids(&[]), vec![enc.grid(&[])]);
 
         // A runt tail below min_fill of one chunk is dropped: threshold 2 tokens at min_fill 0.2.
         let enc = encoder(10, 2).with_grid(10, 2, 0.2);
-        let tokens: Vec<u32> = (0..21).map(|i| i % 6).collect();
         assert_eq!(
-            enc.split_grids(&tokens).len(),
+            enc.split_grids(&ids(21)).len(),
             1,
             "1-token tail window dropped"
         );
-        let tokens: Vec<u32> = (0..22).map(|i| i % 6).collect();
         assert_eq!(
-            enc.split_grids(&tokens).len(),
+            enc.split_grids(&ids(22)).len(),
             2,
             "tail at the threshold kept"
         );
-    }
-
-    #[test]
-    fn oov_tokens_collapse_onto_the_oov_row() {
-        let enc = encoder(4, 1);
-        let got = enc.grid(&[0, 99_999, 3]);
-        assert_eq!(got[0], 0);
-        assert_eq!(got[1], enc.vocabulary().oov_id());
-        assert_eq!(got[2], 3);
     }
 
     /// Chunks the model would score for `text`.
@@ -727,10 +706,9 @@ mod tests {
         // The training tiling pads every window to max_chunks rows; inference keeps just the real
         // rows. Both must agree on which tokens land in which chunk, including the tail rules.
         let enc = encoder(4, 3);
-        let pad = enc.vocabulary().pad_id();
-        for n in [0usize, 1, 3, 4, 5, 12, 13, 24, 25, 30, 100] {
-            let n32 = u32::try_from(n).expect("test sizes fit u32");
-            let tokens: Vec<u32> = (0..n32).map(|i| i % 6).collect();
+        let pad = enc.pad_id();
+        for n in [0u32, 1, 3, 4, 5, 12, 13, 24, 25, 30, 100] {
+            let tokens = ids(n);
             let from_windows: Vec<u16> = enc
                 .split_grids(&tokens)
                 .iter()
@@ -790,56 +768,249 @@ mod tests {
         assert!(chunks.iter().all(|c| !c.contains('\u{FFFD}')));
     }
 
+    /// A document of `n` tokens: every word is one token.
+    fn words(n: usize) -> String {
+        vec!["the"; n].join(" ")
+    }
+
+    #[test]
+    fn chunks_are_256_tokens_by_default() {
+        let enc = DocumentEncoder::new();
+        // 600 tokens: two full chunks and an 88-token remainder (>= 10% of 256).
+        let tokens = tokenize_one(&words(600));
+        assert_eq!(tokens.len(), 600, "one token per word");
+        let ids = enc.chunk_ids(&tokens);
+        assert_eq!(ids.len(), 3 * 256);
+        assert!(ids[..600].iter().all(|&id| id != PAD_ID));
+        assert!(ids[600..].iter().all(|&id| id == PAD_ID));
+        // Exactly one chunk's worth is one chunk, not two.
+        let tokens = tokenize_one(&words(256));
+        assert_eq!(enc.chunk_ids(&tokens).len(), 256);
+    }
+
+    #[test]
+    fn inference_keeps_every_chunk_past_the_training_budget() {
+        let enc = DocumentEncoder::new().with_cleaning(TextCleaning::Inference);
+        for chunks in [9usize, 32, 33, 50] {
+            let text = words(chunks * 256);
+            assert_eq!(
+                real_chunks(&enc, &text),
+                chunks,
+                "{chunks} chunks of text are all scored"
+            );
+        }
+        // The fixed evaluation grid is the one that truncates, at the configured budget.
+        let eval = DocumentEncoder::new().with_grid(CHUNK_SIZE, EVAL_MAX_CHUNKS, 0.10);
+        let long = words(40 * 256);
+        let [doc] = eval.encode_batch(&[long], &[0.0]).try_into().unwrap();
+        assert_eq!(doc.ids.len(), 32 * 256);
+        assert!(doc.ids.iter().all(|&id| id != PAD_ID));
+    }
+
+    #[test]
+    fn ids_round_trip_with_no_out_of_vocabulary_tokens() {
+        let texts = [
+            "The quick brown fox jumps over the lazy dog.",
+            "Punctuation: (a) [b] {c}; \"quoted\" — it's 100% fine! #1 @home ~tilde `tick`",
+            "Emoji 🎉🚀👨‍👩‍👧‍👦 and 日本語のテキスト and Привет мир and مرحبا",
+            "tabs\tand\nnewlines\r\n  and   runs of   spaces\n\n\n\nend",
+            "A very long_snake_case_identifier and a URL https://example.com/a/b?c=d&e=f#frag",
+            "",
+        ];
+        for text in texts {
+            let tokens = tokenize_one(text);
+            assert!(
+                tokens.iter().all(|&t| (t as usize) < VOCAB_SIZE),
+                "every token is in the vocabulary: {text:?}"
+            );
+            assert_eq!(decode(&tokens), text.as_bytes(), "round trip of {text:?}");
+        }
+    }
+
+    #[test]
+    fn every_byte_is_a_token() {
+        // Byte-level BPE can encode anything because all 256 single bytes are in the vocabulary.
+        for byte in 0..=u8::MAX {
+            let found = (0..u32::try_from(VOCAB_SIZE).unwrap()).any(|t| token_bytes(t) == [byte]);
+            assert!(found, "byte {byte:#04x} is a token");
+        }
+    }
+
+    /// `(token text, raw text it maps to)` for every token of `raw`.
+    fn spans(enc: &DocumentEncoder, raw: &str) -> Vec<(String, String)> {
+        enc.encode_with_spans(raw)
+            .into_iter()
+            .map(|t| {
+                let token = String::from_utf8_lossy(token_bytes(u32::from(t.id))).into_owned();
+                (token, raw[t.span].to_owned())
+            })
+            .collect()
+    }
+
+    fn inference() -> DocumentEncoder {
+        DocumentEncoder::new().with_cleaning(TextCleaning::Inference)
+    }
+
+    #[test]
+    fn spans_of_untouched_text_are_the_token_text() {
+        for enc in [DocumentEncoder::new(), inference()] {
+            let raw = "Hello, world! This is plain text.";
+            let tokens = enc.encode_with_spans(raw);
+            assert_eq!(
+                tokens.iter().map(|t| u32::from(t.id)).collect::<Vec<_>>(),
+                tokenize_one(raw)
+            );
+            for (token, source) in spans(&enc, raw) {
+                assert_eq!(token, source);
+            }
+            let rebuilt: String = tokens.iter().map(|t| &raw[t.span.clone()]).collect();
+            assert_eq!(rebuilt, raw, "spans tile untouched text");
+        }
+    }
+
+    #[test]
+    fn spans_skip_the_trimmed_margin() {
+        let raw = "   \n  padded text  \n";
+        for enc in [DocumentEncoder::new(), inference()] {
+            let tokens = enc.encode_with_spans(raw);
+            let first = tokens.first().unwrap();
+            let last = tokens.last().unwrap();
+            assert_eq!(first.span.start, raw.find("padded").unwrap());
+            assert_eq!(last.span.end, raw.find("text").unwrap() + "text".len());
+            assert_eq!(&raw[first.span.start..last.span.end], "padded text");
+        }
+    }
+
+    #[test]
+    fn spans_map_entities_and_tags_to_the_text_they_replaced() {
+        let enc = inference();
+        let raw = "Tom &amp; Jerry said &quot;hi&quot;<br/>then left";
+        let spans = spans(&enc, raw);
+        // The cleaned text is `Tom & Jerry said "hi" then left`; the ampersand token covers all
+        // of `&amp;` and the line break its whole tag.
+        let amp = spans.iter().find(|(token, _)| token.contains('&')).unwrap();
+        assert!(amp.1.contains("&amp;"), "{amp:?}");
+        assert!(
+            spans.iter().any(|(_, source)| source.contains("<br/>")),
+            "{spans:?}"
+        );
+        for (_, source) in &spans {
+            assert!(
+                !source.is_empty() && raw.contains(source.as_str()),
+                "every span is real text of the input: {source:?}"
+            );
+        }
+        // Words the cleaner left alone map exactly.
+        for word in ["Jerry", "said", "then", "left"] {
+            assert!(
+                spans
+                    .iter()
+                    .any(|(t, s)| t.contains(word) && s.contains(word)),
+                "{word}: {spans:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn spans_survive_unicode_scrubbing_and_whitespace_collapse() {
+        let enc = inference();
+        // Zero-width characters vanish and NBSP becomes a space: byte lengths change, so offsets
+        // after them only line up if the map is tracked rather than assumed.
+        let raw = "caf\u{e9}\u{200B}\u{200B} na\u{a0}\u{a0}ve   \u{1F389} end";
+        let tokens = enc.encode_with_spans(raw);
+        let end = tokens.last().unwrap();
+        assert_eq!(&raw[end.span.clone()], " end");
+        let party = tokens
+            .iter()
+            .find(|t| raw[t.span.clone()].contains('\u{1F389}'))
+            .unwrap();
+        assert!(raw.is_char_boundary(party.span.start) && raw.is_char_boundary(party.span.end));
+        // Spans only move forward through the document.
+        for pair in tokens.windows(2) {
+            assert!(pair[0].span.start <= pair[1].span.start, "{tokens:?}");
+        }
+        // Mojibake quotes (3 raw chars each) collapse to one; the following word maps cleanly.
+        let raw = "he said â€œstopâ€\u{9d} now";
+        let tokens = enc.encode_with_spans(raw);
+        let now = tokens.last().unwrap();
+        assert_eq!(&raw[now.span.clone()], " now");
+    }
+
+    #[test]
+    fn spans_through_urls_and_markdown_stay_on_the_source_text() {
+        let enc = inference();
+        let raw = "See **bold** at https://example.com/a?x=1&amp;y=2 or `code` here.";
+        let spans = spans(&enc, raw);
+        let bold = spans.iter().find(|(t, _)| t.contains("bold")).unwrap();
+        assert!(bold.1.contains("bold"), "{bold:?}");
+        let query = spans.iter().find(|(t, _)| t.contains('y')).unwrap();
+        assert!(query.1.contains('y'), "{query:?}");
+        let code = spans.iter().find(|(t, _)| t.contains("code")).unwrap();
+        assert!(code.1.contains("code"), "{code:?}");
+        let here = spans.last().unwrap();
+        assert_eq!(here.1, ".");
+    }
+
+    #[test]
+    fn spans_of_empty_and_blank_text() {
+        for enc in [DocumentEncoder::new(), inference()] {
+            assert_eq!(enc.encode_with_spans(""), vec![]);
+            assert_eq!(enc.encode_with_spans("  \n\t "), vec![]);
+        }
+    }
+
     #[test]
     fn from_bundle_round_trips_the_shipped_encoding() {
-        let vocab = Vocabulary::from_token_lists(&[vec![0, 1, 2, 3, 4, 5]], 6);
-        let training_encoder = DocumentEncoder::new(vocab).with_grid(4, 3, 0.10);
+        let training_encoder = DocumentEncoder::new().with_grid(4, 3, 0.10);
         let config_json = serde_json::to_string(&training_encoder.bundle_config()).unwrap();
 
-        let dir = tempfile::tempdir().unwrap();
-        let vocab_path = dir.path().join("token_vocabulary.safetensors");
-        training_encoder.vocabulary().save(&vocab_path).unwrap();
-        let vocab_bytes = std::fs::read(&vocab_path).unwrap();
-
-        let restored = DocumentEncoder::from_bundle(&vocab_bytes, &config_json).unwrap();
+        let restored = DocumentEncoder::from_bundle(&config_json).unwrap();
         assert_eq!(restored.chunk_size(), 4);
         assert_eq!(restored.max_chunks(), 3);
         assert_eq!(restored.cleaning, TextCleaning::Inference);
 
         // Grids agree between the training encoder and the reconstructed one.
-        let tokens: Vec<u32> = (0..10).collect();
+        let tokens = ids(10);
         assert_eq!(restored.grid(&tokens), training_encoder.grid(&tokens));
 
-        // A config that disagrees with the vocabulary is refused.
-        let mut bad: EncoderBundleConfig =
-            serde_json::from_str(&config_json).expect("config parses");
-        bad.vocab_size = 999;
-        let bad_json = serde_json::to_string(&bad).unwrap();
-        assert!(DocumentEncoder::from_bundle(&vocab_bytes, &bad_json).is_err());
+        let parse = |json: &str| serde_json::from_str::<EncoderBundleConfig>(json).unwrap();
+        let reject = |mutate: fn(&mut EncoderBundleConfig)| {
+            let mut config = parse(&config_json);
+            mutate(&mut config);
+            DocumentEncoder::from_bundle(&serde_json::to_string(&config).unwrap()).unwrap_err()
+        };
 
-        // So is a bundle from an incompatible preprocessing crate.
-        let mut old: EncoderBundleConfig = serde_json::from_str(&config_json).unwrap();
-        old.preprocessing_version = "0.1.0".to_owned();
-        let old_json = serde_json::to_string(&old).unwrap();
+        // A config for a different vocabulary is refused.
         assert!(matches!(
-            DocumentEncoder::from_bundle(&vocab_bytes, &old_json),
-            Err(EncoderError::IncompatibleVersion { .. })
+            reject(|c| c.vocab_size = 999),
+            EncoderError::VocabularyMismatch { .. }
+        ));
+        assert!(matches!(
+            reject(|c| c.pad_id = 16_385),
+            EncoderError::VocabularyMismatch { .. }
+        ));
+
+        // So is another tokenizer, such as the previous o200k bundles.
+        assert!(matches!(
+            reject(|c| c.tokenizer = "o200k_base".to_owned()),
+            EncoderError::UnsupportedTokenizer(_)
+        ));
+
+        // And a bundle from an incompatible preprocessing crate.
+        assert!(matches!(
+            reject(|c| c.preprocessing_version = "0.1.0".to_owned()),
+            EncoderError::IncompatibleVersion { .. }
         ));
 
         // Zero chunk_size, zero max_chunks, or out-of-range min_fill are rejected before chunking.
-        for mutate in [
-            |c: &mut EncoderBundleConfig| c.chunk_size = 0,
-            |c: &mut EncoderBundleConfig| c.max_chunks_seen_in_training = 0,
-            |c: &mut EncoderBundleConfig| c.min_fill = -0.1,
-            |c: &mut EncoderBundleConfig| c.min_fill = 1.5,
-        ] {
-            let mut invalid: EncoderBundleConfig = serde_json::from_str(&config_json).unwrap();
-            mutate(&mut invalid);
-            let invalid_json = serde_json::to_string(&invalid).unwrap();
-            assert!(matches!(
-                DocumentEncoder::from_bundle(&vocab_bytes, &invalid_json),
-                Err(EncoderError::InvalidGrid { .. })
-            ));
+        let invalid_grids: [fn(&mut EncoderBundleConfig); 4] = [
+            |c| c.chunk_size = 0,
+            |c| c.max_chunks_seen_in_training = 0,
+            |c| c.min_fill = -0.1,
+            |c| c.min_fill = 1.5,
+        ];
+        for mutate in invalid_grids {
+            assert!(matches!(reject(mutate), EncoderError::InvalidGrid { .. }));
         }
     }
 
