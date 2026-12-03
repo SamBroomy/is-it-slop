@@ -13,14 +13,17 @@ Every row of every output file has the same columns:
 
     id, group    stable row id, and an id shared by all variants of one source document
     dataset      beemo | mixset | roft | seqxgpt | coauthor | apt_eval | editlens | editlens_grammarly
-                 | detectrl_x | tweets
+                 | detectrl_x | tweets | wildai_monthly
     domain       the source's own genre or task label
-    kind         human | machine | hybrid
+    kind         human | machine | hybrid | unlabelled (no ground truth, see `reference_label`)
     provenance   how the text came about (human, machine, human_edited_machine, llm_edited_machine,
                  llm_revised_human, human_prefix_machine_suffix, human_with_ai_suggestions)
     label        0 human, 1 machine, null for hybrid (a hybrid has no single binary label)
     ai_fraction  share of characters written by a model, where the source says (null if unknown)
     edit_score   the source's own graded measure of how much AI changed a text (EditLens only)
+    reference_label, reference_ai_fraction
+                 another detector's verdict and AI share for the text (WildAI only): an opinion
+                 to compare tools against, never ground truth
     spans        [{start, end, source: human|ai}] in Unicode code points of `text`, where known
     generator    the model behind the machine text, where known
     flags        repairs and caveats applied to this row
@@ -36,6 +39,7 @@ import json
 import os
 import re
 import sys
+import tomllib
 import urllib.request
 import zipfile
 from collections import Counter
@@ -73,6 +77,8 @@ SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     "label": pl.Int8,
     "ai_fraction": pl.Float64,
     "edit_score": pl.Float64,
+    "reference_label": pl.Utf8,
+    "reference_ai_fraction": pl.Float64,
     "spans": pl.List(SPAN),
     "generator": pl.Utf8,
     "flags": pl.List(pl.Utf8),
@@ -107,6 +113,8 @@ class Row:
     label: int | None = None
     ai_fraction: float | None = None
     edit_score: float | None = None
+    reference_label: str | None = None
+    reference_ai_fraction: float | None = None
     spans: list[Span] | None = None
     generator: str | None = None
     flags: list[str] = field(default_factory=list)
@@ -659,6 +667,69 @@ def load_detectrl_x(files: Iterable[tuple[str, Path]]) -> Loaded:
     return out
 
 
+# --- WildAI-monthly (comparison with another tool) ---------------------------------------------
+
+SOURCES_TOML = Path(__file__).resolve().parents[1] / "src" / "curation" / "sources.toml"
+WILDAI_TRAINING_SOURCE = "wildai-web-pre-chatgpt"
+WILDAI_PARTS = 4
+WILDAI_MIN_CHARS = 300
+
+
+def wildai_training_use(path: Path = SOURCES_TOML) -> tuple[frozenset[str], frozenset[str]]:
+    """Return the months and page formats the training data already takes from WildAI-monthly.
+
+    They are read from the curation config, so the comparison set cannot drift into data the model
+    trains on: that would be a second test split, not a comparison.
+    """
+    config = tomllib.loads(path.read_text(encoding="utf-8"))
+    source = next(s for s in config["source"] if s["name"] == WILDAI_TRAINING_SOURCE)
+    return frozenset(source["keep"]["month"]), frozenset(source["exclude"]["format"])
+
+
+def load_wildai_monthly(
+    parts: Iterable[Path],
+    *,
+    per_month: int,
+    seed: int,
+    training_months: frozenset[str],
+    excluded_formats: frozenset[str],
+) -> Loaded:
+    """WildAI-monthly pages from months the training data does not use, with Pangram's verdicts.
+
+    This is a comparison set, not an eval set: `reference_label` is Pangram's opinion (the draw is
+    label-blind), so agreement with it measures agreement with Pangram, and `label` stays empty.
+    `per_month` pages are taken per month by a seeded hash of the page id, so the draw is repeatable.
+    """
+    sample = (
+        pl
+        .scan_parquet(list(parts))
+        .filter(~pl.col("month").is_in(list(training_months)) & ~pl.col("format").is_in(list(excluded_formats)))
+        .filter(pl.col("text").str.len_chars() >= WILDAI_MIN_CHARS)
+        .with_columns(pl.col("id").hash(seed).rank("ordinal").over("month").alias("_rank"))
+        .filter(pl.col("_rank") <= per_month)
+        .select("id", "month", "format", "pangram_label", "pangram_fraction_ai", "text")
+        .sort("month", "id")
+        .collect()
+    )
+    out = Loaded()
+    for record in sample.iter_rows(named=True):
+        out.add(
+            Row(
+                f"wildai_monthly:{record['id']}",
+                f"wildai_monthly:{record['id']}",
+                "wildai_monthly",
+                snake(record["format"]),
+                "unlabelled",
+                "wild_web",
+                record["text"],
+                reference_label=record["pangram_label"],
+                reference_ai_fraction=record["pangram_fraction_ai"],
+                flags=[f"month:{record['month']}"],
+            )
+        )
+    return out
+
+
 # --- duplicates --------------------------------------------------------------------------------
 
 PRIORITY = (
@@ -719,7 +790,7 @@ def drop_shared_prefixes(entries: list[Entry], rank: dict[str, int], drop: dict[
     candidates = [
         (at, entry)
         for at, entry in enumerate(entries)
-        if at not in drop and entry.row.kind != "hybrid" and len(entry.norm) >= PREFIX_CHARS
+        if at not in drop and entry.row.kind in {"human", "machine"} and len(entry.norm) >= PREFIX_CHARS
     ]
     best: dict[tuple[str, str], str] = {}
     for _, entry in candidates:
@@ -783,9 +854,22 @@ def coauthor_archive(cache: Path) -> Path:
     return target
 
 
-def sources(cache: Path, detectrl_strategies: Iterable[str] = (GENERAL_STRATEGY,)) -> dict[str, Callable[[], Loaded]]:
+def sources(
+    cache: Path, detectrl_strategies: Iterable[str] = (GENERAL_STRATEGY,), *, wildai_per_month: int = 200, seed: int = 0
+) -> dict[str, Callable[[], Loaded]]:
     """Return the loaders, keyed by dataset name; each downloads its files on first use."""
     editlens = "pangram/editlens_iclr"
+
+    def wildai() -> Loaded:
+        months, formats = wildai_training_use()
+        parts = [
+            hf_file(cache, "pangram/WildAI-monthly", f"monthly_sample/part-{i:05d}.parquet")
+            for i in range(WILDAI_PARTS)
+        ]
+        return load_wildai_monthly(
+            parts, per_month=wildai_per_month, seed=seed, training_months=months, excluded_formats=formats
+        )
+
     return {
         "beemo": lambda: load_beemo(hf_file(cache, "toloka/beemo", "data/train-00000-of-00001.parquet")),
         "mixset": lambda: load_mixset(hf_file(cache, "ONE-Lab/MixSet", f"Mixset_{s}.json") for s in ("train", "test")),
@@ -807,6 +891,7 @@ def sources(cache: Path, detectrl_strategies: Iterable[str] = (GENERAL_STRATEGY,
         "detectrl_x": lambda: load_detectrl_x(
             (s, hf_file(cache, "WUJUNCHAO/DetectRL-X", f"Ternary/trinary_{s}_open.json")) for s in detectrl_strategies
         ),
+        "wildai_monthly": wildai,
     }
 
 
@@ -856,6 +941,13 @@ def main() -> int:
         default=[GENERAL_STRATEGY],
         help="DetectRL-X strategy files to read, each ~1.2 GB; strategies other than `general` add stress-test machine text",
     )
+    parser.add_argument(
+        "--wildai-per-month",
+        type=int,
+        default=200,
+        help="WildAI-monthly pages to draw from each month the training data does not use",
+    )
+    parser.add_argument("--seed", type=int, default=0, help="seed for the WildAI-monthly draw")
     args = parser.parse_args()
     load_dotenv(args.env_file.expanduser() if args.env_file else find_dotenv(usecwd=True))
     out_dir = args.out_dir.expanduser()
@@ -864,7 +956,8 @@ def main() -> int:
 
     loaded: dict[str, Loaded] = {}
     skipped: dict[str, str] = {}
-    for name, load in sources(cache, args.detectrl_strategies).items():
+    available = sources(cache, args.detectrl_strategies, wildai_per_month=args.wildai_per_month, seed=args.seed)
+    for name, load in available.items():
         if args.only and name not in args.only:
             continue
         try:
@@ -874,14 +967,18 @@ def main() -> int:
             print(f"WARNING: skipped {name}: {skipped[name]}", file=sys.stderr)
     dedupe(loaded)
 
-    manifest: dict[str, object] = {}
+    manifest_path = out_dir / "MANIFEST.json"
+    # A partial build (`--only`) adds to the manifest of the earlier ones instead of replacing it.
+    manifest: dict[str, object] = (
+        json.loads(manifest_path.read_text("utf-8")) if args.only and manifest_path.exists() else {}
+    )
     for name, source in loaded.items():
         frame = pl.DataFrame([asdict(r) for r in source.rows], schema=SCHEMA)
         frame.write_parquet(out_dir / f"{name}.parquet")
         manifest[name] = summarise(source)
         print(f"{name}: {frame.height} rows")
     manifest["_skipped"] = skipped
-    (out_dir / "MANIFEST.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if skipped:
         print(
             f"WARNING: the set is incomplete, {len(skipped)} source(s) skipped: {', '.join(skipped)}", file=sys.stderr

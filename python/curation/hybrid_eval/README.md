@@ -1,7 +1,7 @@
 # Hybrid human/AI eval sets
 
 Text that is partly human and partly machine, for checking how a detector treats it, plus a few
-stress tests. **Eval only: none of this feeds training.** [`build_hybrid_eval.py`](build_hybrid_eval.py)
+stress tests and one comparison set against another tool. **Eval only: none of this feeds training.** [`build_hybrid_eval.py`](build_hybrid_eval.py)
 downloads public sources and writes one parquet each plus a `MANIFEST.json` (row counts, what was
 dropped or repaired, which sources were skipped) in a common schema (columns are listed at the top
 of the script):
@@ -11,8 +11,8 @@ uv run --script build_hybrid_eval.py --out-dir ~/src/scratch/is-it-slop-experime
     --env-file ~/src/personal/is-it-slop/.env
 ```
 
-Every row has a `kind` (`human`, `machine`, `hybrid`) and a `provenance` saying how a hybrid came
-about. A hybrid has no binary `label`. `ai_fraction` and `spans` (code-point offsets into `text`) are
+Every row has a `kind` (`human`, `machine`, `hybrid`, or `unlabelled` for the WildAI comparison set)
+and a `provenance` saying how a hybrid came about. A hybrid has no binary `label`. `ai_fraction` and `spans` (code-point offsets into `text`) are
 set only where the source supports them; `edit_score` is a source's own graded edit measure.
 
 ## Duplicates, and sources that cannot be loaded
@@ -52,6 +52,7 @@ Hugging Face and an `HF_TOKEN` of that account, from the environment or `--env-f
 | APT-Eval | HF `smksaha/apt-eval` | MIT | 13,733 | human text polished by 5 LLMs at graded strengths |
 | DetectRL-X | HF `WUJUNCHAO/DetectRL-X` (`general`, English test rows) | MIT | 17,997 | LLM-refined human text (5,999) |
 | Tweets (stress test) | HF `poseljacob/tweet-human-vs-ai-v5` (eval split) | MIT (the uploader's; the tweets are others') | 327 | none: human vs AI, some from humanizer-tuned writers |
+| WildAI-monthly (comparison) | HF `pangram/WildAI-monthly` | CC BY-NC-SA 4.0 | 8,347 | none: no ground truth, only Pangram's verdict in `reference_label` |
 | SeqXGPT (mirror) | HF `TheItCrOw/SeqXGPT` | none on the mirror (source repo is Apache-2.0) | 37,723 | none: whole-document human or AI, older generators |
 
 - **EditLens** has human, fully AI-written and AI-edited texts; each edit is linked to its human
@@ -95,6 +96,14 @@ Hugging Face and an `HF_TOKEN` of that account, from the environment or `--env-f
   `adversarial`). The source labels human as 1; here human is 0. Author handles are not kept (ids are
   hashed). The human rows are real people's tweets, so keep the output local. The AI rows use paragraph
   breaks far more than the human ones (82-94% vs 47%), a shortcut a detector can take.
+- **WildAI-monthly** (`kind` is `unlabelled`, `label` is empty): English web pages drawn label-blind,
+  200 per month, with `reference_label` (Human, AI or Mixed) and `reference_ai_fraction` from
+  Pangram's detector. Those are Pangram's opinion, not ground truth, so the use is to benchmark our
+  tool against theirs: how often do we agree, and does our AI share by year follow theirs (Pangram's
+  rises from 0.5% in December 2022 to 17% in 2026 in this draw)? Only the 42 months from 2022-12 to
+  2026-08 are used. The training data already takes WildAI's earlier months (source
+  `wildai-web-pre-chatgpt`), and the months and excluded page formats are read from `sources.toml`
+  at build time, so the two cannot overlap. The draw is seeded (`--seed`, `--wildai-per-month`).
 - **SeqXGPT** is a third-party mirror with no span labels (`type` is `fulltext` for every row), so it is
   a legacy-generator check (GPT-2, GPT-J, GPT-Neo, GPT-3, LLaMA), not a hybrid set. Sentence-level labels
   exist only in the source repo, which I did not load.
@@ -121,13 +130,11 @@ beyond the repairs above.
 - **Other languages.** DetectRL-X covers 8 languages (the files hold all of them) and would be the first place
   to add non-English eval; the loader keeps English only for now.
 - **`pangram/WildAI`** (CC BY-NC-SA 4.0): ~90M Common Crawl pages from 2024 to mid-2026, labelled human, AI or
-  mixed *by Pangram's detector*, so the labels are not ground truth and agreeing with them measures
-  agreement with Pangram. It over-represents AI text by design. Useful as a distribution-shift probe,
-  not as eval.
-- **`pangram/WildAI-monthly`** (CC BY-NC-SA 4.0): 5,000 label-blind English web pages for each month from
-  January 2021 to August 2026, with the same Pangram labels and WebOrganizer `format` and `topic`.
-  Not an eval set for the same reason, but its pre-November-2022 months are real web text from before
-  ChatGPT, which is the best lead for a polished-human holdout.
+  mixed by Pangram's detector and pre-selected by another detector, so it over-represents AI text by
+  design. The label-blind `WildAI-monthly` sample above is the right one to compare against.
+- **A blog holdout.** Dropped on purpose. WildAI's pre-ChatGPT blogs are already training data, and a
+  holdout should be a source the model has never seen, not a second test split; data that can be
+  trained on is better used for training.
 - `WUJUNCHAO/DetectRL-X`'s Binary subset and the `train` rows of every set (kept for training-side
   use elsewhere).
 

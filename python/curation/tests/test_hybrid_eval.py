@@ -242,3 +242,48 @@ def test_an_unavailable_source_is_skipped_with_a_reason_and_strict_fails(
         sys, "argv", ["build", "--out-dir", str(tmp_path), "--strict", "--env-file", str(tmp_path / "none.env")]
     )
     assert hybrid.main() == 1
+
+
+def test_the_real_training_config_names_the_wildai_months_and_formats_to_avoid() -> None:
+    months, formats = hybrid.wildai_training_use()
+    assert {"2021-01", "2022-10"} <= months
+    assert "2022-12" not in months
+    assert "Product Page" in formats
+
+
+def wildai_page(ident: str, month: str, fmt: str = "Personal Blog", text: str = "x" * 400) -> dict[str, object]:
+    """Build a WildAI-monthly row with the columns the loader reads."""
+    return {
+        "id": ident,
+        "month": month,
+        "format": fmt,
+        "pangram_label": "Human",
+        "pangram_fraction_ai": 0.0,
+        "text": text,
+    }
+
+
+def test_wildai_comparison_set_skips_training_months_and_formats_and_caps_each_month(tmp_path: Path) -> None:
+    pages = [wildai_page(f"new{i}", "2024-05") for i in range(10)]
+    pages += [
+        wildai_page("old", "2021-03"),
+        wildai_page("shop", "2024-05", "Product Page"),
+        wildai_page("short", "2024-05", text="tiny"),
+    ]
+    pages += [wildai_page(f"other{i}", "2025-01") for i in range(3)]
+    path = tmp_path / "part.parquet"
+    pl.DataFrame(pages).write_parquet(path)
+    kwargs = {
+        "per_month": 4,
+        "seed": 7,
+        "training_months": frozenset({"2021-03"}),
+        "excluded_formats": frozenset({"Product Page"}),
+    }
+
+    out = hybrid.load_wildai_monthly([path], **kwargs)
+    months = [flag for r in out.rows for flag in r.flags]
+    assert months.count("month:2024-05") == 4
+    assert months.count("month:2025-01") == 3
+    assert not any(r.id.endswith(("old", "shop", "short")) for r in out.rows)
+    assert all((r.kind, r.label, r.reference_label) == ("unlabelled", None, "Human") for r in out.rows)
+    assert [r.id for r in hybrid.load_wildai_monthly([path], **kwargs).rows] == [r.id for r in out.rows]
