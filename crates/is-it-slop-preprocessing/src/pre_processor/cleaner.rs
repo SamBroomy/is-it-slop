@@ -42,42 +42,26 @@ use std::{borrow::Cow, sync::LazyLock};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use regex::Regex;
 
-/// Universal text cleaning - applied at BOTH training and inference
+/// Universal text cleaning - applied at BOTH training and inference.
+///
+/// Only the patterns that genuinely need regexes are compiled here; literal encoding/entity
+/// fixes and whitespace normalization run in fast, allocation-free passes when nothing matches.
 #[derive(Debug, Clone)]
 struct UniversalCleaner {
-    // Encoding artifacts
-    zero_width_spaces: Regex,
-    non_breaking_space: Regex,
-    // Malformed UTF-8 quotes/dashes
-    right_single_quote: Regex,
-    left_double_quote: Regex,
-    right_double_quote: Regex,
-    em_dash_1: Regex,
-    en_dash: Regex,
-    // HTML entities
-    html_apostrophe: Regex,
-    html_quote: Regex,
-    html_amp: Regex,
-    html_lt: Regex,
-    html_gt: Regex,
-    html_nbsp: Regex,
+    // HTML entities / tags that require pattern matching
     html_numeric: Regex,
     partial_apostrophe: Regex,
     partial_quote: Regex,
-    // HTML tags
     br_tag: Regex,
     common_tags: Regex,
     // Markdown: markers go, the words stay (`None` keeps markdown, for comparison experiments)
     markdown: Option<[(Regex, &'static str); 12]>,
-    // Whitespace normalization
-    multiple_spaces: Regex,
-    multiple_newlines: Regex,
-    space_newline: Regex,
-    newline_space: Regex,
 }
 
 /// What markdown leaves behind once its markers are removed: each step deletes the markers and
 /// keeps the words. Order matters (fences before inline code, bold before italics).
+///
+/// Patterns use ASCII classes so `regex` does not need Unicode tables in inference builds.
 const MARKDOWN_STEPS: [(&str, &str); 12] = [
     (r"(?m)^[ \t]*```[A-Za-z0-9_+-]*[ \t]*$\n?", ""), // code fences
     (r"`([^`\n]+)`", "${1}"),                         // inline code
@@ -89,12 +73,82 @@ const MARKDOWN_STEPS: [(&str, &str); 12] = [
     ), // table rules
     (r"(?m)^([ \t]*)\|[ \t]*", "${1}"),               // table row starts
     (r"[ \t]*\|[ \t]*", " "),                         // table cell bars
-    (r"(?m)^[ \t]*(?:[-*\u{2022}+]|\d+[.)])[ \t]+", ""), // list markers
+    (r"(?m)^[ \t]*(?:[-*\u{2022}+]|[0-9]+[.)])[ \t]+", ""), // list markers
     (r"\*\*\*([^*\n]+)\*\*\*", "${1}"),               // bold italic
     (r"\*\*([^*\n]+)\*\*", "${1}"),                   // bold
     (r"__([^_\n]+)__", "${1}"),                       // bold (underscores)
-    (r"(?:^|[ \t(])\*([^*\s][^*\n]*?)\*", " ${1}"),   // italics
+    (r"(?:^|[ \t(])\*([^*\t\n\r ][^*\n]*?)\*", " ${1}"), // italics
 ];
+
+fn replace_literal<'a>(text: Cow<'a, str>, needle: &str, replacement: &str) -> Cow<'a, str> {
+    if text.contains(needle) {
+        Cow::Owned(text.replace(needle, replacement))
+    } else {
+        text
+    }
+}
+
+fn clean_non_ascii(mut text: Cow<'_, str>) -> Cow<'_, str> {
+    if text.is_ascii() {
+        return text;
+    }
+    if text
+        .chars()
+        .any(|c| matches!(c, '\u{200B}'..='\u{200D}' | '\u{FEFF}'))
+    {
+        text = Cow::Owned(
+            text.chars()
+                .filter(|c| !matches!(c, '\u{200B}'..='\u{200D}' | '\u{FEFF}'))
+                .collect(),
+        );
+    }
+    text = replace_literal(text, "\u{00A0}", " ");
+    // Malformed UTF-8 quotes/dashes (matches legacy cleaner behavior exactly; mojibake en-dash
+    // fix is deferred to the next retrain so inference and trained weights stay aligned).
+    text = replace_literal(text, "â€™", "'");
+    text = replace_literal(text, "â€œ", "\"");
+    text = replace_literal(text, "â€\u{009D}", "\"");
+    text = replace_literal(text, "â€\"", "—");
+    text
+}
+
+fn normalize_whitespace(mut text: Cow<'_, str>) -> Cow<'_, str> {
+    if text.contains("  ") {
+        let mut out = String::with_capacity(text.len());
+        let mut prev_space = false;
+        for ch in text.chars() {
+            if ch == ' ' {
+                if !prev_space {
+                    out.push(' ');
+                    prev_space = true;
+                }
+            } else {
+                prev_space = false;
+                out.push(ch);
+            }
+        }
+        text = Cow::Owned(out);
+    }
+    if text.contains("\n\n\n") {
+        let mut out = String::with_capacity(text.len());
+        let mut newlines = 0usize;
+        for ch in text.chars() {
+            if ch == '\n' {
+                newlines += 1;
+                if newlines <= 2 {
+                    out.push('\n');
+                }
+            } else {
+                newlines = 0;
+                out.push(ch);
+            }
+        }
+        text = Cow::Owned(out);
+    }
+    text = replace_literal(text, " \n", "\n");
+    text = replace_literal(text, "\n ", "\n");
+    text
+}
 
 impl UniversalCleaner {
     /// The cleaner that ships: markdown is stripped.
@@ -113,78 +167,83 @@ impl UniversalCleaner {
     fn build(markdown: Option<[(Regex, &'static str); 12]>) -> Self {
         Self {
             markdown,
-            // Encoding artifacts
-            zero_width_spaces: Regex::new(r"[\u{200B}-\u{200D}\u{FEFF}]").unwrap(),
-            non_breaking_space: Regex::new(r"\u{00A0}").unwrap(),
-
-            // Malformed UTF-8
-            right_single_quote: Regex::new(r"â€™").unwrap(),
-            left_double_quote: Regex::new(r"â€œ").unwrap(),
-            right_double_quote: Regex::new(r"â€\u{009D}").unwrap(),
-            em_dash_1: Regex::new(r#"â€""#).unwrap(),
-            en_dash: Regex::new(r#"â€""#).unwrap(),
-
-            // HTML entities
-            html_apostrophe: Regex::new(r"&#39;").unwrap(),
-            html_quote: Regex::new(r"&quot;").unwrap(),
-            html_amp: Regex::new(r"&amp;").unwrap(),
-            html_lt: Regex::new(r"&lt;").unwrap(),
-            html_gt: Regex::new(r"&gt;").unwrap(),
-            html_nbsp: Regex::new(r"&nbsp;").unwrap(),
-            html_numeric: Regex::new(r"&#(\d+);").unwrap(),
+            html_numeric: Regex::new(r"&#([0-9]+);").unwrap(),
             partial_apostrophe: Regex::new(r"&?#39;?").unwrap(),
             partial_quote: Regex::new(r"&?quot;").unwrap(),
-
-            // HTML tags
-            br_tag: Regex::new(r"<br\s*/?>").unwrap(),
+            br_tag: Regex::new(r"<br[ \t\r\n]*/?>").unwrap(),
             common_tags: Regex::new(r"</?(p|div|span|strong|em|b|i|ul|ol|li|h[1-6])>").unwrap(),
-
-            // Whitespace
-            multiple_spaces: Regex::new(r"  +").unwrap(),
-            multiple_newlines: Regex::new(r"\n\n\n+").unwrap(),
-            space_newline: Regex::new(r" \n").unwrap(),
-            newline_space: Regex::new(r"\n ").unwrap(),
         }
     }
 
-    fn clean<'a>(&self, mut text: Cow<'a, str>) -> Cow<'a, str> {
+    fn clean<'a>(&self, text: Cow<'a, str>) -> Cow<'a, str> {
         macro_rules! apply {
-            ($regex:expr, $replacement:expr) => {
-                if let Cow::Owned(new) = $regex.replace_all(text.as_ref(), $replacement) {
-                    text = Cow::Owned(new);
+            ($text:expr, $regex:expr, $replacement:expr) => {
+                if let Cow::Owned(new) = $regex.replace_all($text.as_ref(), $replacement) {
+                    $text = Cow::Owned(new);
                 }
             };
         }
 
-        apply!(self.zero_width_spaces, "");
-        apply!(self.non_breaking_space, " ");
-        apply!(self.right_single_quote, "'");
-        apply!(self.left_double_quote, "\"");
-        apply!(self.right_double_quote, "\"");
-        apply!(self.em_dash_1, "—");
-        apply!(self.en_dash, "–");
-        apply!(self.html_apostrophe, "'");
-        apply!(self.html_quote, "\"");
-        apply!(self.html_amp, "&");
-        apply!(self.html_lt, "<");
-        apply!(self.html_gt, ">");
-        apply!(self.html_nbsp, " ");
-        apply!(self.html_numeric, "");
-        apply!(self.partial_apostrophe, "'");
-        apply!(self.partial_quote, "\"");
-        apply!(self.br_tag, " ");
-        apply!(self.common_tags, "");
-        if let Some(steps) = &self.markdown {
-            for (regex, replacement) in steps {
-                apply!(regex, *replacement);
+        let mut text = clean_non_ascii(text);
+
+        if text.as_bytes().contains(&b'&') {
+            text = replace_literal(text, "&#39;", "'");
+            text = replace_literal(text, "&quot;", "\"");
+            text = replace_literal(text, "&amp;", "&");
+            text = replace_literal(text, "&lt;", "<");
+            text = replace_literal(text, "&gt;", ">");
+            text = replace_literal(text, "&nbsp;", " ");
+            if text.contains("&#") {
+                apply!(text, self.html_numeric, "");
             }
         }
-        apply!(self.multiple_spaces, " ");
-        apply!(self.multiple_newlines, "\n\n");
-        apply!(self.space_newline, "\n");
-        apply!(self.newline_space, "\n");
+        if text.contains("#39") {
+            apply!(text, self.partial_apostrophe, "'");
+        }
+        if text.contains("quot;") {
+            apply!(text, self.partial_quote, "\"");
+        }
+        if text.as_bytes().contains(&b'<') {
+            apply!(text, self.br_tag, " ");
+            apply!(text, self.common_tags, "");
+        }
+        if let Some(steps) = &self.markdown {
+            // Each markdown step can only match if its trigger byte appears in the text.
+            if text.as_bytes().contains(&b'`') {
+                apply!(text, steps[0].0, steps[0].1);
+                apply!(text, steps[1].0, steps[1].1);
+            }
+            if text.as_bytes().contains(&b'#') {
+                apply!(text, steps[2].0, steps[2].1);
+            }
+            if text.as_bytes().contains(&b'>') {
+                apply!(text, steps[3].0, steps[3].1);
+            }
+            if text.as_bytes().contains(&b'|') {
+                apply!(text, steps[4].0, steps[4].1);
+                apply!(text, steps[5].0, steps[5].1);
+                apply!(text, steps[6].0, steps[6].1);
+            }
+            if text
+                .as_bytes()
+                .iter()
+                .any(|&b| matches!(b, b'-' | b'*' | b'+' | b'0'..=b'9' | 0xE2))
+            {
+                apply!(text, steps[7].0, steps[7].1);
+            }
+            if text.as_bytes().contains(&b'*') {
+                apply!(text, steps[8].0, steps[8].1);
+                apply!(text, steps[9].0, steps[9].1);
+            }
+            if text.as_bytes().contains(&b'_') {
+                apply!(text, steps[10].0, steps[10].1);
+            }
+            if text.as_bytes().contains(&b'*') {
+                apply!(text, steps[11].0, steps[11].1);
+            }
+        }
 
-        text
+        normalize_whitespace(text)
     }
 }
 

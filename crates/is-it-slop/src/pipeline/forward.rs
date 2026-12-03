@@ -63,26 +63,40 @@ fn run_with(
         .into_data()
         .try_to_vec()
         .expect("chunk probabilities");
-    // Read the mask through int: GPU backends store bools as bytes, which `to_vec::<bool>` rejects.
-    let chunk_mask: Vec<bool> = output
-        .chunk_mask
-        .int()
-        .into_data()
-        .iter::<i64>()
-        .map(|real| real != 0)
-        .collect();
+
+    // Each document's real chunks are a contiguous prefix of length `doc.len() / chunk_size`
+    // (always at least 1 because empty-after-cleaning inputs get slot 0). Verify against the
+    // model's mask in debug builds without paying for a bool->int readback in release.
+    #[cfg(debug_assertions)]
+    {
+        let chunk_mask: Vec<bool> = output
+            .chunk_mask
+            .int()
+            .into_data()
+            .iter::<i64>()
+            .map(|real| real != 0)
+            .collect();
+        for (row, doc) in docs.iter().enumerate() {
+            let real_chunks = (doc.len() / chunk_size).max(1);
+            let slots = row * max_chunks..(row + 1) * max_chunks;
+            for (k, &real) in chunk_mask[slots].iter().enumerate() {
+                debug_assert_eq!(
+                    real,
+                    k < real_chunks,
+                    "chunk_mask disagrees with encoded chunk count at doc {row} chunk {k}"
+                );
+            }
+        }
+    }
 
     doc_probs
         .iter()
+        .zip(docs)
         .enumerate()
-        .map(|(row, &doc_prob)| {
-            let slots = row * max_chunks..(row + 1) * max_chunks;
-            let real_chunk_probs: Vec<f32> = chunk_probs[slots.clone()]
-                .iter()
-                .zip(&chunk_mask[slots])
-                .filter_map(|(&prob, &real)| real.then_some(prob))
-                .collect();
-            UnifiedPrediction::new(doc_prob, &real_chunk_probs)
+        .map(|(row, (&doc_prob, doc))| {
+            let real_chunks = (doc.len() / chunk_size).max(1);
+            let start = row * max_chunks;
+            UnifiedPrediction::new(doc_prob, &chunk_probs[start..start + real_chunks])
         })
         .collect()
 }

@@ -52,16 +52,32 @@ impl Strategy {
 /// Score non-blank texts under `strategy`, one `forward` per group, results in input order.
 pub(crate) fn run(texts: &[&str], strategy: Strategy, forward: Forward) -> Vec<UnifiedPrediction> {
     let chunk_size = ENCODER.chunk_size();
+    let max_ids = MAX_CHUNKS_PER_DOCUMENT * chunk_size;
+
+    // For single-document passes (the CPU default), fuse clean -> tokenize -> chunk -> forward per
+    // document so single calls never touch rayon and medium batches (like CLI 256-doc windows)
+    // parallelize tokenization alongside inference with no batch-wide intermediate buffers.
+    if strategy.docs_per_forward == 1 {
+        let score_one = |text: &str| {
+            let mut doc = ENCODER.encode_chunks(text);
+            doc.truncate(max_ids);
+            forward(&[doc.as_slice()]).remove(0)
+        };
+        #[cfg(feature = "parallel")]
+        if matches!(strategy.concurrency, Concurrency::Concurrent) && texts.len() > 1 {
+            return texts.par_iter().map(|&text| score_one(text)).collect();
+        }
+        return texts.iter().map(|&text| score_one(text)).collect();
+    }
+
     let mut docs = ENCODER.encode_batch_chunks(texts);
     for doc in &mut docs {
-        doc.truncate(MAX_CHUNKS_PER_DOCUMENT * chunk_size);
+        doc.truncate(max_ids);
     }
 
     // Neighbours in length share a pass, so each pass pads as little as possible.
     let mut order: Vec<usize> = (0..docs.len()).collect();
-    if strategy.docs_per_forward > 1 {
-        order.sort_by_key(|&i| docs[i].len());
-    }
+    order.sort_by_key(|&i| docs[i].len());
     let groups: Vec<&[usize]> = order.chunks(strategy.docs_per_forward).collect();
     let score = |group: &[usize]| {
         let batch: Vec<&[u16]> = group.iter().map(|&i| docs[i].as_slice()).collect();

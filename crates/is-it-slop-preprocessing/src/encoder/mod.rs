@@ -13,8 +13,41 @@ pub use vocabulary::{O200K_CEILING, Vocabulary};
 
 use crate::{
     as_strs,
-    pre_processor::{text_cleaner_for_inference, token_len, tokenize},
+    pre_processor::{text_cleaner_for_inference, token_len, tokenize, tokenize_one},
 };
+
+/// Tokenizer owned by [`DocumentEncoder`]; adding a custom tokenizer adds a variant here without
+/// touching call sites.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tokenizer {
+    O200k,
+}
+
+impl Tokenizer {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::O200k => "o200k_base",
+        }
+    }
+
+    fn encode_one(self, text: &str) -> Vec<u32> {
+        match self {
+            Self::O200k => tokenize_one(text),
+        }
+    }
+
+    fn encode_batch(self, texts: &[&str]) -> Vec<Vec<u32>> {
+        match self {
+            Self::O200k => tokenize(texts),
+        }
+    }
+
+    fn token_len(self, token: u32) -> usize {
+        match self {
+            Self::O200k => token_len(token),
+        }
+    }
+}
 
 /// Failures loading or validating encoder artifacts.
 #[derive(Debug, thiserror::Error)]
@@ -154,6 +187,7 @@ pub enum TextCleaning {
 /// Encodes documents into `[max_chunks, chunk_size]` grids of compact ids.
 #[derive(Debug)]
 pub struct DocumentEncoder {
+    tokenizer: Tokenizer,
     vocabulary: Vocabulary,
     chunk_size: usize,
     max_chunks: usize,
@@ -173,6 +207,7 @@ impl DocumentEncoder {
     #[must_use]
     pub const fn new(vocabulary: Vocabulary) -> Self {
         Self {
+            tokenizer: Tokenizer::O200k,
             vocabulary,
             chunk_size: 192,
             max_chunks: 8,
@@ -200,9 +235,10 @@ impl DocumentEncoder {
                 current: current.to_owned(),
             });
         }
-        if config.tokenizer != "o200k_base" {
-            return Err(EncoderError::UnsupportedTokenizer(config.tokenizer));
-        }
+        let tokenizer = match config.tokenizer.as_str() {
+            "o200k_base" => Tokenizer::O200k,
+            _ => return Err(EncoderError::UnsupportedTokenizer(config.tokenizer)),
+        };
         if config.overlap != 0 {
             return Err(EncoderError::UnsupportedOverlap(config.overlap));
         }
@@ -234,6 +270,7 @@ impl DocumentEncoder {
             });
         }
         Ok(Self {
+            tokenizer,
             vocabulary,
             chunk_size: config.chunk_size,
             max_chunks: config.max_chunks_seen_in_training,
@@ -291,7 +328,7 @@ impl DocumentEncoder {
     pub fn bundle_config(&self) -> EncoderBundleConfig {
         EncoderBundleConfig {
             preprocessing_version: env!("CARGO_PKG_VERSION").to_string(),
-            tokenizer: "o200k_base".to_string(),
+            tokenizer: self.tokenizer.name().to_string(),
             chunk_size: self.chunk_size,
             max_chunks_seen_in_training: self.max_chunks,
             min_fill: self.min_fill,
@@ -308,13 +345,13 @@ impl DocumentEncoder {
         match self.cleaning {
             TextCleaning::Off => {
                 let trimmed: Vec<&str> = texts.iter().map(|t| t.trim()).collect();
-                tokenize(&trimmed)
+                self.tokenizer.encode_batch(&trimmed)
             }
             TextCleaning::Inference => {
                 let cleaner = text_cleaner_for_inference();
                 let cleaned: Vec<String> = cleaner.clean_batch(texts);
                 let trimmed: Vec<&str> = cleaned.iter().map(|t| t.trim()).collect();
-                tokenize(&trimmed)
+                self.tokenizer.encode_batch(&trimmed)
             }
         }
     }
@@ -323,9 +360,17 @@ impl DocumentEncoder {
     fn cleaned<'a>(&self, text: &'a str) -> Cow<'a, str> {
         match self.cleaning {
             TextCleaning::Off => Cow::Borrowed(text.trim()),
-            TextCleaning::Inference => {
-                Cow::Owned(text_cleaner_for_inference().clean(text).trim().to_owned())
-            }
+            TextCleaning::Inference => match text_cleaner_for_inference().clean(text) {
+                Cow::Borrowed(cleaned) => Cow::Borrowed(cleaned.trim()),
+                Cow::Owned(cleaned) => {
+                    let trimmed = cleaned.trim();
+                    if trimmed.len() == cleaned.len() {
+                        Cow::Owned(cleaned)
+                    } else {
+                        Cow::Owned(trimmed.to_owned())
+                    }
+                }
+            },
         }
     }
 
@@ -344,14 +389,14 @@ impl DocumentEncoder {
     #[must_use]
     pub fn chunk_texts(&self, text: &str) -> Vec<String> {
         let cleaned = self.cleaned(text);
-        let tokens = tokenize(&[cleaned.as_ref()]).remove(0);
+        let tokens = self.tokenizer.encode_one(&cleaned);
 
         // Byte offset of every token boundary; byte-level BPE covers the text exactly.
         let mut starts = Vec::with_capacity(tokens.len() + 1);
         let mut end = 0;
         starts.push(end);
         for &token in &tokens {
-            end += token_len(token);
+            end += self.tokenizer.token_len(token);
             starts.push(end);
         }
         debug_assert_eq!(
@@ -429,6 +474,15 @@ impl DocumentEncoder {
                     .map(move |ids| EncodedDocument { ids, label })
             })
             .collect()
+    }
+
+    /// Encode a single document for inference: its real chunks, row-major `[chunks, chunk_size]`,
+    /// with only the last chunk padded.
+    #[must_use]
+    pub fn encode_chunks(&self, text: &str) -> Vec<u16> {
+        let cleaned = self.cleaned(text);
+        let tokens = self.tokenizer.encode_one(&cleaned);
+        self.chunk_ids(&tokens)
     }
 
     /// Encode a batch for inference: each document's real chunks, row-major

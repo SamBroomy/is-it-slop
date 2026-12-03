@@ -80,6 +80,12 @@ fn should_use_parallel(texts: &[&str]) -> bool {
     let total_bytes: usize = texts.iter().map(|s| s.len()).sum();
     total_bytes >= MIN_BYTES_FOR_PARALLEL
 }
+/// Tokenize a single text using bpe-openai `o200k_base` encoding.
+#[must_use]
+pub fn tokenize_one(text: &str) -> Vec<u32> {
+    o200k_base().encode(text)
+}
+
 /// Tokenize texts using bpe-openai `o200k_base` encoding.
 ///
 /// Automatically parallelizes for large workloads (>= 1,000 texts or >= 1MB bytes) when the
