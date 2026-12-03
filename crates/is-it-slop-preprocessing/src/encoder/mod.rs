@@ -10,7 +10,7 @@ use std::{borrow::Cow, ops::Range};
 use crate::{
     as_strs,
     pre_processor::{
-        PAD_ID, VOCAB_SIZE, text_cleaner_for_inference, token_len, tokenize, tokenize_one,
+        PAD_ID, TokenId, VOCAB_SIZE, text_cleaner_for_inference, token_len, tokenize, tokenize_one,
     },
 };
 
@@ -111,7 +111,7 @@ pub struct EncodedDocument {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenSpan {
     /// The token id.
-    pub id: u16,
+    pub id: TokenId,
     /// Byte range of the raw input this token covers.
     pub span: Range<usize>,
 }
@@ -266,7 +266,7 @@ impl DocumentEncoder {
 
     /// Clean (per the encoder's mode), trim, and tokenize; tokenization parallelizes internally
     /// for large batches.
-    fn token_lists(&self, texts: &[&str]) -> Vec<Vec<u32>> {
+    fn token_lists(&self, texts: &[&str]) -> Vec<Vec<TokenId>> {
         match self.cleaning {
             TextCleaning::Off => {
                 let trimmed: Vec<&str> = texts.iter().map(|t| t.trim()).collect();
@@ -363,7 +363,7 @@ impl DocumentEncoder {
                 let covered = &origin[start..end];
                 start = end;
                 TokenSpan {
-                    id: token_id(token),
+                    id: token,
                     span: covered.iter().map(|r| r.start).min().unwrap_or(0)
                         ..covered.iter().map(|r| r.end).max().unwrap_or(0),
                 }
@@ -476,13 +476,13 @@ impl DocumentEncoder {
     }
 
     /// Every real chunk of the tokens, `chunk_size` ids each, the last padded.
-    fn chunk_ids(&self, tokens: &[u32]) -> Vec<u16> {
+    fn chunk_ids(&self, tokens: &[TokenId]) -> Vec<u16> {
         let cs = self.chunk_size;
         let ranges: Vec<Range<usize>> = self.chunk_ranges(tokens.len()).collect();
         let mut out = vec![PAD_ID; ranges.len() * cs];
         for (k, chunk) in ranges.into_iter().enumerate() {
             for (slot, &token) in out[k * cs..].iter_mut().zip(&tokens[chunk]) {
-                *slot = token_id(token);
+                *slot = token.get();
             }
         }
         out
@@ -490,7 +490,7 @@ impl DocumentEncoder {
 
     /// One grid per `max_chunks * chunk_size` window of the tokens; see
     /// [`Self::encode_batch_split`] for the tail rule.
-    fn split_grids(&self, tokens: &[u32]) -> Vec<Vec<u16>> {
+    fn split_grids(&self, tokens: &[TokenId]) -> Vec<Vec<u16>> {
         self.window_ranges(tokens.len())
             .map(|window| self.grid(&tokens[window]))
             .collect()
@@ -500,12 +500,12 @@ impl DocumentEncoder {
     ///
     /// The final chunk is padded rather than back-filled from earlier text: duplication is
     /// measurably harmful and padding is masked out by the model.
-    fn grid(&self, tokens: &[u32]) -> Vec<u16> {
+    fn grid(&self, tokens: &[TokenId]) -> Vec<u16> {
         let cs = self.chunk_size;
         let mut out = vec![PAD_ID; self.max_chunks * cs];
         for (k, chunk) in self.chunk_ranges_in(0..tokens.len()).enumerate() {
             for (slot, &token) in out[k * cs..].iter_mut().zip(&tokens[chunk]) {
-                *slot = token_id(token);
+                *slot = token.get();
             }
         }
         out
@@ -550,11 +550,6 @@ impl DocumentEncoder {
     }
 }
 
-/// The embedding row of a token: its id.
-fn token_id(token: u32) -> u16 {
-    u16::try_from(token).expect("joint-32k token ids fit u16")
-}
-
 /// Cargo's compatibility rule: the same major, and also the same minor while the major is 0.
 /// Pre-release and build tags are ignored; anything unparseable is incompatible.
 fn compatible_versions(a: &str, b: &str) -> bool {
@@ -580,14 +575,18 @@ mod tests {
         DocumentEncoder::new().with_grid(chunk_size, max_chunks, 0.10)
     }
 
-    fn grid(enc: &DocumentEncoder, tokens: &[u32]) -> Vec<u16> {
+    fn grid(enc: &DocumentEncoder, tokens: &[TokenId]) -> Vec<u16> {
         enc.grid(tokens)
     }
 
     /// Token ids `0..n`, which `joint-32k` assigns to single bytes, so tests can chunk without
     /// caring what the text tokenizes to.
-    fn ids(n: u32) -> Vec<u32> {
-        (0..n).collect()
+    fn ids(n: u16) -> Vec<TokenId> {
+        (0..n).map(|id| TokenId::new(id).unwrap()).collect()
+    }
+
+    fn tokens_of(raw: &[u16]) -> Vec<TokenId> {
+        raw.iter().map(|&id| TokenId::new(id).unwrap()).collect()
     }
 
     #[test]
@@ -612,18 +611,18 @@ mod tests {
 
         // Exact multiple: two full chunks, third slot padded.
         assert_eq!(
-            grid(&enc, &[0, 1, 2, 3, 4, 5, 0, 1]),
+            grid(&enc, &tokens_of(&[0, 1, 2, 3, 4, 5, 0, 1])),
             vec![0, 1, 2, 3, 4, 5, 0, 1, pad, pad, pad, pad]
         );
 
         // Remainder above min_fill (1 >= 0.4): trailing partial chunk kept.
         assert_eq!(
-            grid(&enc, &[0, 1, 2, 3, 4]),
+            grid(&enc, &tokens_of(&[0, 1, 2, 3, 4])),
             vec![0, 1, 2, 3, 4, pad, pad, pad, pad, pad, pad, pad]
         );
 
         // A short single chunk is always kept even below min_fill of a *second* chunk.
-        assert_eq!(grid(&enc, &[5]), {
+        assert_eq!(grid(&enc, &tokens_of(&[5])), {
             let mut want = vec![pad; 12];
             want[0] = 5;
             want
@@ -674,8 +673,8 @@ mod tests {
         assert_eq!(grids[2].iter().filter(|&&r| r != pad).count(), 6);
 
         // Windows tile the document: window w starts at token 12*w.
-        assert_eq!(grids[1][0], token_id(tokens[12]));
-        assert_eq!(grids[2][0], token_id(tokens[24]));
+        assert_eq!(grids[1][0], tokens[12].get());
+        assert_eq!(grids[2][0], tokens[24].get());
 
         // A short document is one grid, identical to the truncating path.
         let short = ids(5);
@@ -707,7 +706,7 @@ mod tests {
         // rows. Both must agree on which tokens land in which chunk, including the tail rules.
         let enc = encoder(4, 3);
         let pad = enc.pad_id();
-        for n in [0u32, 1, 3, 4, 5, 12, 13, 24, 25, 30, 100] {
+        for n in [0u16, 1, 3, 4, 5, 12, 13, 24, 25, 30, 100] {
             let tokens = ids(n);
             let from_windows: Vec<u16> = enc
                 .split_grids(&tokens)
@@ -818,11 +817,8 @@ mod tests {
             "",
         ];
         for text in texts {
+            // Every token is a `TokenId`, so is in the vocabulary by construction.
             let tokens = tokenize_one(text);
-            assert!(
-                tokens.iter().all(|&t| (t as usize) < VOCAB_SIZE),
-                "every token is in the vocabulary: {text:?}"
-            );
             assert_eq!(decode(&tokens), text.as_bytes(), "round trip of {text:?}");
         }
     }
@@ -831,7 +827,9 @@ mod tests {
     fn every_byte_is_a_token() {
         // Byte-level BPE can encode anything because all 256 single bytes are in the vocabulary.
         for byte in 0..=u8::MAX {
-            let found = (0..u32::try_from(VOCAB_SIZE).unwrap()).any(|t| token_bytes(t) == [byte]);
+            let found = (0..u16::MAX)
+                .filter_map(TokenId::new)
+                .any(|t| token_bytes(t) == [byte]);
             assert!(found, "byte {byte:#04x} is a token");
         }
     }
@@ -841,7 +839,7 @@ mod tests {
         enc.encode_with_spans(raw)
             .into_iter()
             .map(|t| {
-                let token = String::from_utf8_lossy(token_bytes(u32::from(t.id))).into_owned();
+                let token = String::from_utf8_lossy(token_bytes(t.id)).into_owned();
                 (token, raw[t.span].to_owned())
             })
             .collect()
@@ -857,7 +855,7 @@ mod tests {
             let raw = "Hello, world! This is plain text.";
             let tokens = enc.encode_with_spans(raw);
             assert_eq!(
-                tokens.iter().map(|t| u32::from(t.id)).collect::<Vec<_>>(),
+                tokens.iter().map(|t| t.id).collect::<Vec<_>>(),
                 tokenize_one(raw)
             );
             for (token, source) in spans(&enc, raw) {

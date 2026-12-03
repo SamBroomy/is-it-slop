@@ -21,6 +21,8 @@ use rayon::slice::ParallelSlice; // For par_chunks
 use regex_automata::{Anchored, Input, meta::Regex};
 use tracing::{debug, instrument};
 
+use super::TokenId;
+
 const DICTIONARY_GZ: &[u8] = include_bytes!("../../assets/joint-32k.tiktoken.gz");
 
 /// Number of tokens in the `joint-32k` vocabulary; token ids are `0..VOCAB_SIZE`.
@@ -73,10 +75,19 @@ impl Tokenizer {
         }
     }
 
-    fn encode(&self, text: &str) -> Vec<u32> {
+    fn encode(&self, text: &str) -> Vec<TokenId> {
         let mut tokens = Vec::new();
         for piece in self.pieces(text) {
-            tokens.extend(self.bpe.encode_via_backtracking(piece.as_bytes()));
+            // The `bpe` crate speaks `u32`; narrow once here. The dictionary has `VOCAB_SIZE`
+            // entries, so every id it returns is a token.
+            tokens.extend(
+                self.bpe
+                    .encode_via_backtracking(piece.as_bytes())
+                    .into_iter()
+                    .map(|id| {
+                        TokenId::try_from(id).expect("the dictionary only yields vocabulary ids")
+                    }),
+            );
         }
         tokens
     }
@@ -134,7 +145,7 @@ const MIN_BYTES_FOR_PARALLEL: usize = 1_000_000;
 
 #[cfg(feature = "parallel")]
 #[instrument(level = "debug", skip(texts), fields(num_texts = texts.len()))]
-fn tokenize_texts_par(texts: &[&str]) -> Vec<Vec<u32>> {
+fn tokenize_texts_par(texts: &[&str]) -> Vec<Vec<TokenId>> {
     debug!(num_texts = texts.len(), "Using parallel tokenization");
     let tokenizer = &*TOKENIZER;
 
@@ -142,7 +153,7 @@ fn tokenize_texts_par(texts: &[&str]) -> Vec<Vec<u32>> {
     // Process ~100-1000 chunks instead of creating millions of parallel tasks
     let chunk_size = (texts.len() / 100).max(1000);
 
-    let token_chunks: Vec<Vec<Vec<u32>>> = texts
+    let token_chunks: Vec<Vec<Vec<TokenId>>> = texts
         .par_chunks(chunk_size)
         .map(|chunk| chunk.iter().map(|text| tokenizer.encode(text)).collect())
         .collect();
@@ -152,7 +163,7 @@ fn tokenize_texts_par(texts: &[&str]) -> Vec<Vec<u32>> {
 }
 
 #[instrument(level = "debug", skip(texts), fields(num_texts = texts.len()))]
-fn tokenize_texts(texts: &[&str]) -> Vec<Vec<u32>> {
+fn tokenize_texts(texts: &[&str]) -> Vec<Vec<TokenId>> {
     debug!(num_texts = texts.len(), "Using sequential tokenization");
     texts.iter().map(|text| TOKENIZER.encode(text)).collect()
 }
@@ -187,7 +198,7 @@ fn should_use_parallel(texts: &[&str]) -> bool {
 }
 /// Tokenize a single text with `joint-32k`.
 #[must_use]
-pub fn tokenize_one(text: &str) -> Vec<u32> {
+pub fn tokenize_one(text: &str) -> Vec<TokenId> {
     TOKENIZER.encode(text)
 }
 
@@ -201,32 +212,33 @@ pub fn tokenize_one(text: &str) -> Vec<u32> {
 ///
 /// # Returns
 /// Vector of token ID sequences, one per input text
-pub fn tokenize<T: AsRef<str>>(texts: &[T]) -> Vec<Vec<u32>> {
+pub fn tokenize<T: AsRef<str>>(texts: &[T]) -> Vec<Vec<TokenId>> {
     tokenize_strs(&crate::as_strs(texts))
 }
 
 /// Byte length of one token: the encoding is byte-level, so a text's tokens' lengths sum to its
 /// byte length and prefix sums give token positions back in the text.
 #[must_use]
-pub fn token_len(token: u32) -> usize {
-    TOKENIZER.bpe.token_len(token)
+pub fn token_len(token: TokenId) -> usize {
+    TOKENIZER.bpe.token_len(token.into())
 }
 
 /// The bytes of one token.
 #[must_use]
-pub fn token_bytes(token: u32) -> &'static [u8] {
-    TOKENIZER.bpe.token_bytes(token)
+pub fn token_bytes(token: TokenId) -> &'static [u8] {
+    TOKENIZER.bpe.token_bytes(token.into())
 }
 
 /// Decode token ids back to the bytes they encode.
 #[must_use]
-pub fn decode(tokens: &[u32]) -> Vec<u8> {
-    TOKENIZER.bpe.decode_tokens(tokens)
+pub fn decode(tokens: &[TokenId]) -> Vec<u8> {
+    let raw: Vec<u32> = tokens.iter().map(|&token| token.into()).collect();
+    TOKENIZER.bpe.decode_tokens(&raw)
 }
 
 #[cfg(feature = "parallel")]
 #[instrument(level = "debug", skip(texts), fields(num_texts = texts.len(), use_parallel = should_use_parallel(texts)))]
-fn tokenize_strs(texts: &[&str]) -> Vec<Vec<u32>> {
+fn tokenize_strs(texts: &[&str]) -> Vec<Vec<TokenId>> {
     if should_use_parallel(texts) {
         tokenize_texts_par(texts)
     } else {
@@ -236,7 +248,7 @@ fn tokenize_strs(texts: &[&str]) -> Vec<Vec<u32>> {
 
 #[cfg(not(feature = "parallel"))]
 #[instrument(level = "debug", skip(texts), fields(num_texts = texts.len()))]
-fn tokenize_strs(texts: &[&str]) -> Vec<Vec<u32>> {
+fn tokenize_strs(texts: &[&str]) -> Vec<Vec<TokenId>> {
     tokenize_texts(texts)
 }
 
@@ -622,16 +634,16 @@ mod tests {
             .collect();
 
         // Sequential reference
-        let tokens_sequential: Vec<Vec<u32>> =
+        let tokens_sequential: Vec<Vec<TokenId>> =
             texts.iter().map(|text| tokenize_one(text)).collect();
 
         // Chunked parallel (mimics the actual implementation in tokenize_texts_par)
         let chunk_size = (texts.len() / 100).max(1000);
-        let token_chunks: Vec<Vec<Vec<u32>>> = texts
+        let token_chunks: Vec<Vec<Vec<TokenId>>> = texts
             .par_chunks(chunk_size)
             .map(|chunk| chunk.iter().map(|text| tokenize_one(text)).collect())
             .collect();
-        let tokens_chunked: Vec<Vec<u32>> = token_chunks.into_iter().flatten().collect();
+        let tokens_chunked: Vec<Vec<TokenId>> = token_chunks.into_iter().flatten().collect();
 
         // Verify lengths match
         assert_eq!(
