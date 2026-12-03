@@ -11,10 +11,10 @@ bench:
 
 # Inference throughput on a GPU backend (`metal`, `wgpu`, `vulkan`, `cuda`, `rocm`)
 [no-cd]
-bench-gpu backend="metal":
+bench-gpu backend="cuda":
     cargo bench -p is-it-slop --bench inference --features {{ backend }}
 
 # Run inference tests (including golden parity) on a GPU backend
 [no-cd]
-test-gpu backend="metal":
+test-gpu backend="cuda":
     cargo test -p is-it-slop --features {{ backend }}
