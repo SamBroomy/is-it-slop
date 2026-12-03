@@ -9,7 +9,7 @@
 #   $env:ISITSLOP_VERSION='v0.6.0'; Invoke-RestMethod https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/install.ps1 | Invoke-Expression
 
 param(
-    [string]$Version = if ($env:ISITSLOP_VERSION) { $env:ISITSLOP_VERSION } else { "latest" }
+    [string]$Version = $(if ($env:ISITSLOP_VERSION) { $env:ISITSLOP_VERSION } else { "latest" })
 )
 
 $ErrorActionPreference = "Stop"
@@ -142,7 +142,10 @@ function Install-Binary {
         }
         Write-Host ""
 
-        $currentUserPath = [Environment]::GetEnvironmentVariable("PATH", "User") ?? ""
+        $currentUserPath = [Environment]::GetEnvironmentVariable("PATH", "User")
+        if ($null -eq $currentUserPath) {
+            $currentUserPath = ""
+        }
         if (($currentUserPath -split ';') -contains $InstallDir) {
             Write-Info "$InstallDir is in your User PATH"
             Write-Host ""

@@ -48,9 +48,16 @@ repos:
       # Justfile hooks
       - id: just-fmt
         name: just fmt
-        entry: sh -c 'for f in "$@"; do just --unstable --fmt -f "$f"; done' --
+        entry: sh -ec 'for f in "$@"; do just --unstable --fmt -f "$f"; done' --
         language: system
         files: '(^|/)justfile$'
+        stages: [pre-commit]
+      - id: pwsh-syntax
+        name: pwsh syntax check
+        description: Parse-check PowerShell scripts with pwsh
+        entry: sh -ec 'for f in "$@"; do PS1_FILE="$f" pwsh -NoLogo -NoProfile -Command "\$errors = \$null; \$tokens = \$null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path \$env:PS1_FILE), [ref]\$tokens, [ref]\$errors); if (\$errors.Count -gt 0) { \$errors | ForEach-Object { Write-Error \$_ }; exit 1 }"; done' --
+        language: system
+        files: '\.ps1$'
         stages: [pre-commit]
       # Cargo shear (only when any Cargo.toml changes)
       - id: cargo-shear

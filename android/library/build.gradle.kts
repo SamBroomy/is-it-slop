@@ -1,4 +1,6 @@
 import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
+import com.vanniktech.maven.publish.JavadocJar
+import com.vanniktech.maven.publish.SourcesJar
 
 plugins {
     alias(libs.plugins.android.library)
@@ -74,7 +76,13 @@ dependencies {
 // (ORG_GRADLE_PROJECT_mavenCentralUsername / mavenCentralPassword / signingInMemoryKey /
 // signingInMemoryKeyPassword); without them only `publishToMavenLocal` works.
 mavenPublishing {
-    configure(AndroidSingleVariantLibrary(variant = "release", sourcesJar = true, publishJavadocJar = false))
+    configure(
+        AndroidSingleVariantLibrary(
+            variant = "release",
+            javadocJar = JavadocJar.None(),
+            sourcesJar = SourcesJar.Sources(),
+        )
+    )
     coordinates("io.github.sambroomy", "is-it-slop", libraryVersion)
     if (providers.gradleProperty("signingInMemoryKey").isPresent) {
         publishToMavenCentral()
