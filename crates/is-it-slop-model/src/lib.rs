@@ -33,6 +33,8 @@
 //! and both document pools are masked reductions. Padding is masked out of every pooling step: a
 //! global max over mostly-pad positions would otherwise let padding decide the representation.
 
+mod conv_lex;
+
 use burn::{
     config::Config,
     module::Module,
@@ -42,6 +44,7 @@ use burn::{
     },
     tensor::{Bool, Device, Distribution, Int, Tensor, activation::softmax},
 };
+pub use conv_lex::{ConvLex, ConvLexConfig, ConvLexLoadError, ConvLexOutput};
 
 /// A configuration the network cannot be built from.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

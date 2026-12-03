@@ -12,7 +12,7 @@ categories.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-burn = { workspace = true, features = ["std"] }
+burn = { workspace = true, features = ["std", "safetensors"] }
 thiserror = { workspace = true }
 
 [features]
@@ -20,6 +20,7 @@ all-testable = []
 
 [dev-dependencies]
 burn = { workspace = true, features = ["std", "flex"] }
+safetensors = { workspace = true }
 
 [lints]
 workspace = true

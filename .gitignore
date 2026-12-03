@@ -56,6 +56,8 @@
 # Embedded tokenizer dictionary
 !/crates/is-it-slop-preprocessing/assets/*.gz
 !/crates/is-it-slop-preprocessing/tests/fixtures/*.json
+!/crates/is-it-slop-model/tests/fixtures/*.safetensors
+!/crates/is-it-slop-model/tests/parity/*.py
 # Golden-vector fixtures: small trained weights + expected outputs the parity tests assert against.
 !/crates/is-it-slop-training/tests/fixtures/*.safetensors
 !/crates/is-it-slop-training/tests/fixtures/*.json
