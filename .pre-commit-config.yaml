@@ -9,6 +9,9 @@ repos:
         stages: [pre-commit]
         args: ["--maxkb=500"]
         exclude: '^(plots/.*\.png|uv\.lock)$' # Exclude plots and uv.lock
+      - id: check-json
+        stages: [pre-commit]
+        exclude: '^\.vscode/'
       - id: check-toml
         stages: [pre-commit]
       - id: check-yaml
@@ -34,14 +37,13 @@ repos:
     hooks:
       - id: ruff-check
         args: [--fix, --exit-non-zero-on-fix, --unsafe-fixes]
-        types_or: [python]
+        types_or: [python, pyi]
         stages: [pre-commit]
-        files: '^(python|scripts)/.*\.py$'
-        types: [python]
+        files: '^(python|scripts)/.*\.pyi?$'
       - id: ruff-format
         name: ruff format
-        files: '^(python|scripts)/.*\.py$'
-        types: [python]
+        types_or: [python, pyi]
+        files: '^(python|scripts)/.*\.pyi?$'
 
   - repo: local
     hooks:
@@ -55,9 +57,34 @@ repos:
       - id: pwsh-syntax
         name: pwsh syntax check
         description: Parse-check PowerShell scripts with pwsh
-        entry: sh -ec 'for f in "$@"; do PS1_FILE="$f" pwsh -NoLogo -NoProfile -Command "\$errors = \$null; \$tokens = \$null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path \$env:PS1_FILE), [ref]\$tokens, [ref]\$errors); if (\$errors.Count -gt 0) { \$errors | ForEach-Object { Write-Error \$_ }; exit 1 }"; done' --
+        entry: sh -ec 'for f in "$@"; do PS1_FILE="$f" pwsh -NoLogo -NoProfile -Command "\$errors = \$null; \$tokens = \$null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath \$env:PS1_FILE), [ref]\$tokens, [ref]\$errors); if (\$errors.Count -gt 0) { \$errors | ForEach-Object { Write-Error \$_ }; exit 1 }"; done' --
         language: system
         files: '\.ps1$'
+        stages: [pre-commit]
+      - id: shellcheck
+        name: shellcheck
+        description: Lint shell scripts with shellcheck
+        entry: shellcheck -e SC3043
+        language: system
+        files: '\.sh$'
+        types: [shell]
+        stages: [pre-commit]
+      - id: nix-fmt
+        name: nix fmt
+        description: Format Nix files with nixfmt
+        entry: nix fmt
+        language: system
+        files: '\.nix$'
+        pass_filenames: false
+        stages: [pre-commit]
+      - id: ty-check
+        name: ty check
+        description: Type-check Python code with ty
+        entry: uv run --no-sync ty check
+        language: system
+        files: '^(python|scripts)/.*\.pyi?$'
+        types_or: [python, pyi]
+        pass_filenames: false
         stages: [pre-commit]
       # Cargo shear (only when any Cargo.toml changes)
       - id: cargo-shear

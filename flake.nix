@@ -12,7 +12,6 @@
         "x86_64-linux"
         "aarch64-linux"
         "aarch64-darwin"
-        "x86_64-darwin"
       ];
       forAllSystems =
         f:
@@ -38,6 +37,7 @@
             cargo-audit
             prek
             powershell
+            shellcheck
           ];
 
           # Android SDK and NDK are unfree and ~2 GB, so keep them in an opt-in shell (`nix develop .#android`).
@@ -82,7 +82,7 @@
 
             shellHook = ''
               required_targets="aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android"
-              installed_targets="$(rustup target list --installed 2>/dev/null || true)"
+              installed_targets="$(rustup target list --installed 2>/dev/null | tr '\n' ' ' || true)"
               missing_targets=""
               for target in $required_targets; do
                 case " $installed_targets " in

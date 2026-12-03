@@ -18,4 +18,4 @@ test:
 
 # Publish to ~/.m2 to try the library from another project.
 publish-local:
-    ./gradlew publishReleasePublicationToMavenLocal
+    ./gradlew publishToMavenLocal

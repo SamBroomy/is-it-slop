@@ -75,6 +75,7 @@ jobs:
         run: |
           uv sync --all-packages --locked -q
           uv run ruff check
+          uv run ty check
           uv run pytest python/preprocessing/tests python/curation/tests -q
 
       - name: Minimize uv cache
