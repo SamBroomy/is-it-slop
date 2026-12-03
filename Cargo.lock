@@ -4133,26 +4133,19 @@ dependencies = [
 name = "is-it-slop"
 version = "0.7.0-alpha.1"
 dependencies = [
- "anyhow",
  "burn",
- "clap",
  "criterion",
  "directories",
- "dirs 7.0.0",
  "flate2",
  "is-it-slop-model",
  "is-it-slop-preprocessing",
- "owo-colors 4.4.0",
- "pyo3",
  "rayon",
  "serde",
  "serde_json",
- "supports-color",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
  "ureq 3.5.2",
- "which 8.0.6",
 ]
 
 [[package]]
@@ -4161,6 +4154,22 @@ version = "0.7.0-alpha.1"
 dependencies = [
  "is-it-slop",
  "jni",
+]
+
+[[package]]
+name = "is-it-slop-cli"
+version = "0.7.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "dirs 7.0.0",
+ "is-it-slop",
+ "owo-colors 4.4.0",
+ "serde",
+ "serde_json",
+ "supports-color",
+ "tempfile",
+ "which 8.0.6",
 ]
 
 [[package]]
@@ -4176,7 +4185,6 @@ name = "is-it-slop-preprocessing"
 version = "0.7.0-alpha.1"
 dependencies = [
  "bpe-openai",
- "pyo3",
  "rayon",
  "regex",
  "safetensors 0.8.0",
@@ -4185,6 +4193,24 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "is-it-slop-preprocessing-python"
+version = "0.7.0-alpha.1"
+dependencies = [
+ "is-it-slop-preprocessing",
+ "pyo3",
+]
+
+[[package]]
+name = "is-it-slop-python"
+version = "0.7.0-alpha.1"
+dependencies = [
+ "clap",
+ "is-it-slop",
+ "is-it-slop-cli",
+ "pyo3",
 ]
 
 [[package]]

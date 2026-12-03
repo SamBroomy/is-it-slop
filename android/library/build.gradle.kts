@@ -37,11 +37,6 @@ android {
     }
 
     sourceSets["main"].jniLibs.srcDir(rustJniLibs)
-
-    packaging {
-        // cargo-ndk also copies the core crate's own cdylib (used by the Python bindings); not needed here.
-        jniLibs.excludes += "**/libis_it_slop.so"
-    }
 }
 
 // Build the Rust JNI crate for each ABI with cargo-ndk (`cargo install cargo-ndk`;

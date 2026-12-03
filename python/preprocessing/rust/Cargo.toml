@@ -1,0 +1,30 @@
+[package]
+name = "is-it-slop-preprocessing-python"
+description = "PyO3 bindings for the internal is-it-slop-preprocessing Python package"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_is_it_slop_preprocessing_rust_bindings"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+is-it-slop-preprocessing = { workspace = true, features = [
+    "parallel",
+    "training",
+] }
+pyo3 = { workspace = true }
+
+[features]
+default = []
+all-testable = []
+
+[lints]
+workspace = true

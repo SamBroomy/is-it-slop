@@ -21,18 +21,15 @@
 //! # Usage
 //!
 //! ```rust
-//! use is_it_slop_preprocessing::pre_processor::{
-//!     text_cleaner_for_inference, text_cleaner_for_training,
-//! };
+//! use is_it_slop_preprocessing::pre_processor::text_cleaner_for_inference;
 //!
 //! // Inference: Universal cleaning only
 //! let cleaner = text_cleaner_for_inference();
 //! let cleaned = cleaner.clean("Text with &quot;quotes&quot;");
-//!
-//! // Training: Universal + dataset artifact cleaning
-//! let cleaner = text_cleaner_for_training();
-//! let cleaned = cleaner.clean("WASHINGTON — News text [1]");
 //! ```
+//!
+//! With the `training` feature enabled, `text_cleaner_for_training()` adds dataset artifact
+//! cleaning on top of universal cleaning.
 
 #![expect(
     clippy::unwrap_used,
@@ -41,6 +38,7 @@
 
 use std::{borrow::Cow, sync::LazyLock};
 
+#[cfg(feature = "parallel")]
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use regex::Regex;
 
@@ -107,6 +105,7 @@ impl UniversalCleaner {
     }
 
     /// The same cleaner without markdown stripping, for comparison experiments.
+    #[cfg(feature = "training")]
     fn keeping_markdown() -> Self {
         Self::build(None)
     }
@@ -195,7 +194,8 @@ impl Default for UniversalCleaner {
     }
 }
 
-/// Dataset-specific artifact cleaning - applied ONLY during training
+/// Dataset-specific artifact cleaning - applied only during training
+#[cfg(feature = "training")]
 #[derive(Debug, Clone)]
 struct DatasetArtifactCleaner {
     // Citation markers (Wikipedia/academic artifacts)
@@ -240,6 +240,7 @@ struct DatasetArtifactCleaner {
     numbered_newline: Regex,
 }
 
+#[cfg(feature = "training")]
 impl DatasetArtifactCleaner {
     fn new() -> Self {
         Self {
@@ -360,18 +361,17 @@ impl DatasetArtifactCleaner {
     }
 }
 
+#[cfg(feature = "training")]
 impl Default for DatasetArtifactCleaner {
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// Main text cleaner that combines universal and dataset-specific cleaning
-#[derive(Debug, Clone)]
 /// Two-stage text cleaner for training and inference.
 ///
 /// Combines universal cleaning (always applied) with optional dataset artifact
-/// cleaning (training only).
+/// cleaning (training only, behind the `training` feature).
 ///
 /// # Stages
 ///
@@ -383,20 +383,15 @@ impl Default for DatasetArtifactCleaner {
 /// # Usage
 ///
 /// ```rust
-/// use is_it_slop_preprocessing::pre_processor::{
-///     text_cleaner_for_inference, text_cleaner_for_training,
-/// };
+/// use is_it_slop_preprocessing::pre_processor::text_cleaner_for_inference;
 ///
-/// // Inference: Universal cleaning only
 /// let cleaner = text_cleaner_for_inference();
 /// let result = cleaner.clean("Text with &quot;HTML&quot;");
-///
-/// // Training: Both stages
-/// let cleaner = text_cleaner_for_training();
-/// let result = cleaner.clean("Article text [1] with citations");
 /// ```
+#[derive(Debug, Clone)]
 pub struct TextCleaner {
     universal: UniversalCleaner,
+    #[cfg(feature = "training")]
     dataset_artifacts: Option<DatasetArtifactCleaner>,
 }
 
@@ -405,10 +400,13 @@ impl TextCleaner {
     #[must_use]
     pub fn clean<'a>(&self, text: &'a str) -> Cow<'a, str> {
         // Apply dataset cleaning first if enabled
+        #[cfg(feature = "training")]
         let text = self
             .dataset_artifacts
             .as_ref()
             .map_or_else(|| text.into(), |cleaner| cleaner.clean(text.into()));
+        #[cfg(not(feature = "training"))]
+        let text: Cow<'a, str> = text.into();
 
         // Apply universal cleaning
         let text = self.universal.clean(text);
@@ -421,24 +419,41 @@ impl TextCleaner {
         }
     }
 
-    /// Clean a batch of texts in parallel
+    /// Clean a batch of texts in parallel (when the `parallel` feature is enabled).
     pub fn clean_batch<T: AsRef<str>>(&self, texts: &[T]) -> Vec<String> {
         self.clean_strs(&crate::as_strs(texts))
     }
 
+    #[cfg(feature = "parallel")]
     fn clean_strs(&self, texts: &[&str]) -> Vec<String> {
+        if texts.len() <= 1 {
+            return texts
+                .iter()
+                .map(|text| self.clean(text).into_owned())
+                .collect();
+        }
         texts
             .par_iter()
-            .map(|text| self.clean(text).to_string())
+            .map(|text| self.clean(text).into_owned())
+            .collect()
+    }
+
+    #[cfg(not(feature = "parallel"))]
+    fn clean_strs(&self, texts: &[&str]) -> Vec<String> {
+        texts
+            .iter()
+            .map(|text| self.clean(text).into_owned())
             .collect()
     }
 }
 
 // Use lazy lock to avoid recompiling regexes on each call
 static UNIVERSAL_CLEANER: LazyLock<UniversalCleaner> = LazyLock::new(UniversalCleaner::new);
+#[cfg(feature = "training")]
 static DATASET_ARTIFACT_CLEANER: LazyLock<DatasetArtifactCleaner> =
     LazyLock::new(DatasetArtifactCleaner::new);
 
+#[cfg(feature = "training")]
 static TRAINING_CLEANER: LazyLock<TextCleaner> = LazyLock::new(|| TextCleaner {
     universal: UNIVERSAL_CLEANER.clone(),
     dataset_artifacts: Some(DATASET_ARTIFACT_CLEANER.clone()),
@@ -446,9 +461,11 @@ static TRAINING_CLEANER: LazyLock<TextCleaner> = LazyLock::new(|| TextCleaner {
 
 static INFERENCE_CLEANER: LazyLock<TextCleaner> = LazyLock::new(|| TextCleaner {
     universal: UNIVERSAL_CLEANER.clone(),
+    #[cfg(feature = "training")]
     dataset_artifacts: None,
 });
 
+#[cfg(feature = "training")]
 static TRAINING_CLEANER_KEEPING_MARKDOWN: LazyLock<TextCleaner> = LazyLock::new(|| TextCleaner {
     universal: UniversalCleaner::keeping_markdown(),
     dataset_artifacts: Some(DATASET_ARTIFACT_CLEANER.clone()),
@@ -461,6 +478,7 @@ pub fn text_cleaner_for_inference() -> &'static TextCleaner {
 }
 
 /// Create a `TextCleaner` for training
+#[cfg(feature = "training")]
 #[must_use]
 pub fn text_cleaner_for_training() -> &'static TextCleaner {
     &TRAINING_CLEANER
@@ -470,6 +488,7 @@ pub fn text_cleaner_for_training() -> &'static TextCleaner {
 ///
 /// Only for comparison experiments: a model trained on text cleaned this way must be run on text
 /// cleaned this way, and the shipped inference cleaner strips markdown.
+#[cfg(feature = "training")]
 #[must_use]
 pub fn text_cleaner_for_training_keeping_markdown() -> &'static TextCleaner {
     &TRAINING_CLEANER_KEEPING_MARKDOWN
@@ -506,6 +525,7 @@ mod tests {
             assert_eq!(strip("| a | b |\n|---|---|\n| 1 | 2 |"), "a b\n1 2 ");
         }
 
+        #[cfg(feature = "training")]
         #[test]
         fn markdown_can_be_kept_for_experiments() {
             let keep = UniversalCleaner::keeping_markdown();
@@ -660,6 +680,7 @@ mod tests {
     // Dataset Artifact Cleaner Tests (training only)
     // ============================================================================
 
+    #[cfg(feature = "training")]
     mod dataset_artifact_cleaner {
         use super::*;
 
@@ -905,6 +926,7 @@ mod tests {
             assert_eq!(cleaner.clean(input), "WASHINGTON — Story");
         }
 
+        #[cfg(feature = "training")]
         #[test]
         fn test_training_mode_both_cleaners() {
             let cleaner = text_cleaner_for_training();
@@ -937,6 +959,7 @@ mod tests {
             assert_eq!(cleaner.clean("  'text'  "), "text");
         }
 
+        #[cfg(feature = "training")]
         #[test]
         fn test_empty_after_cleaning() {
             let cleaner = text_cleaner_for_training();
@@ -946,6 +969,7 @@ mod tests {
             assert_eq!(cleaner.clean("[1][2][3]"), "");
         }
 
+        #[cfg(feature = "training")]
         #[test]
         fn test_complex_mixed_artifacts() {
             let cleaner = text_cleaner_for_training();
@@ -955,6 +979,7 @@ mod tests {
             assert_eq!(cleaner.clean(input), expected);
         }
 
+        #[cfg(feature = "training")]
         #[test]
         fn test_real_world_news_article() {
             let cleaner = text_cleaner_for_training();
@@ -966,6 +991,7 @@ mod tests {
             assert_eq!(cleaner.clean(input), expected);
         }
 
+        #[cfg(feature = "training")]
         #[test]
         fn test_real_world_academic_paper() {
             let cleaner = text_cleaner_for_training();
@@ -1024,6 +1050,7 @@ mod tests {
             assert_eq!(cleaner.clean("Привет"), "Привет");
         }
 
+        #[cfg(feature = "training")]
         #[test]
         fn test_long_text_performance() {
             use std::fmt::Write;
@@ -1051,6 +1078,7 @@ mod tests {
     mod edge_cases {
         use super::*;
 
+        #[cfg(feature = "training")]
         #[test]
         fn test_extremely_long_citation() {
             let cleaner = DatasetArtifactCleaner::new();
@@ -1075,12 +1103,14 @@ mod tests {
             );
         }
 
+        #[cfg(feature = "training")]
         #[test]
         fn test_consecutive_artifacts() {
             let cleaner = DatasetArtifactCleaner::new();
             assert_eq!(cleaner.clean("[1][2][3][4][5]".into()), "");
         }
 
+        #[cfg(feature = "training")]
         #[test]
         fn test_only_whitespace_and_artifacts() {
             let cleaner = text_cleaner_for_training();
@@ -1109,15 +1139,15 @@ mod tests {
         #[test]
         fn test_clean_batch_equivalence() {
             let texts: Vec<&str> = vec![
-                "Hello &amp; world [1]",
+                "Hello &amp; world",
                 "",
                 "Text with &quot;quotes&quot; and  multiple  spaces",
             ];
 
-            let batch_results = text_cleaner_for_training().clean_batch(&texts);
+            let batch_results = text_cleaner_for_inference().clean_batch(&texts);
             let sequential: Vec<String> = texts
                 .iter()
-                .map(|t| text_cleaner_for_training().clean(t).to_string())
+                .map(|t| text_cleaner_for_inference().clean(t).to_string())
                 .collect();
 
             assert_eq!(batch_results.len(), sequential.len());

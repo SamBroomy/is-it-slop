@@ -69,8 +69,7 @@ build-backend = "maturin"
 
 [tool.maturin]
 bindings = "pyo3"
-features = ["python", "cli"]
 python-source = "src"
-manifest-path = "../../crates/is-it-slop/Cargo.toml"
+manifest-path = "rust/Cargo.toml"
 module-name = "is_it_slop._is_it_slop_rust_bindings"
 profile = "dist"

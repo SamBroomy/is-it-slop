@@ -7,20 +7,26 @@
 //! - Sequential: smaller workloads (avoids thread overhead)
 
 use bpe_openai::o200k_base;
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
+#[cfg(feature = "parallel")]
 use rayon::slice::ParallelSlice; // For par_chunks
 use tracing::{debug, instrument};
 
 /// Minimum number of texts before even considering parallelization.
 /// Below this threshold, thread overhead exceeds benefit regardless of text size.
+#[cfg(feature = "parallel")]
 const MIN_TEXTS_FOR_PARALLEL_CONSIDERATION: usize = 8;
 
 /// Minimum number of texts to always parallelize
+#[cfg(feature = "parallel")]
 const MIN_TEXTS_FOR_PARALLEL: usize = 1_000;
 
 /// Minimum total bytes to consider parallelization (~1MB)
+#[cfg(feature = "parallel")]
 const MIN_BYTES_FOR_PARALLEL: usize = 1_000_000;
 
+#[cfg(feature = "parallel")]
 #[instrument(level = "debug", skip(texts), fields(num_texts = texts.len()))]
 fn tokenize_texts_par(texts: &[&str]) -> Vec<Vec<u32>> {
     debug!(num_texts = texts.len(), "Using parallel tokenization");
@@ -54,6 +60,7 @@ fn tokenize_texts(texts: &[&str]) -> Vec<Vec<u32>> {
 ///
 /// This heuristic balances thread spawning overhead against tokenization work.
 /// Very small workloads (< 8 texts) never parallelize, regardless of size.
+#[cfg(feature = "parallel")]
 #[inline]
 fn should_use_parallel(texts: &[&str]) -> bool {
     let num_texts = texts.len();
@@ -75,7 +82,8 @@ fn should_use_parallel(texts: &[&str]) -> bool {
 }
 /// Tokenize texts using bpe-openai `o200k_base` encoding.
 ///
-/// Automatically parallelizes for large workloads (>= 1,000 texts or >= 1MB bytes).
+/// Automatically parallelizes for large workloads (>= 1,000 texts or >= 1MB bytes) when the
+/// `parallel` feature is enabled.
 ///
 /// # Arguments
 /// * `texts` - Input documents
@@ -93,6 +101,7 @@ pub fn token_len(token: u32) -> usize {
     o200k_base().bpe.token_len(token)
 }
 
+#[cfg(feature = "parallel")]
 #[instrument(level = "debug", skip(texts), fields(num_texts = texts.len(), use_parallel = should_use_parallel(texts)))]
 fn tokenize_strs(texts: &[&str]) -> Vec<Vec<u32>> {
     if should_use_parallel(texts) {
@@ -100,6 +109,12 @@ fn tokenize_strs(texts: &[&str]) -> Vec<Vec<u32>> {
     } else {
         tokenize_texts(texts)
     }
+}
+
+#[cfg(not(feature = "parallel"))]
+#[instrument(level = "debug", skip(texts), fields(num_texts = texts.len()))]
+fn tokenize_strs(texts: &[&str]) -> Vec<Vec<u32>> {
+    tokenize_texts(texts)
 }
 
 #[cfg(test)]
@@ -129,6 +144,7 @@ mod tests {
 
     // Threshold boundaries
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_tokenize_exactly_1000_texts_parallel() {
         // Exactly at MIN_TEXTS_FOR_PARALLEL threshold should trigger parallel
@@ -142,6 +158,7 @@ mod tests {
         assert_eq!(tokens.len(), 1000);
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_tokenize_999_texts_sequential() {
         // One below threshold: should check byte size
@@ -159,6 +176,7 @@ mod tests {
         assert_eq!(tokens.len(), 999);
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_tokenize_1mb_single_text_parallel() {
         // Single text >= 1MB should now use SEQUENTIAL (< 8 texts threshold)
@@ -175,6 +193,7 @@ mod tests {
         assert_ne!(tokens[0].len(), 0);
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_tokenize_below_1mb_sequential() {
         // Below 1MB and < 1000 texts should use sequential
@@ -190,6 +209,7 @@ mod tests {
         assert_eq!(tokens.len(), 1);
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_parallel_threshold_with_byte_check() {
         // 500 texts, each 3KB = 1.5MB total -> should parallelize
@@ -209,6 +229,7 @@ mod tests {
         assert_eq!(tokens.len(), 500);
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_min_texts_threshold() {
         // Test the MIN_TEXTS_FOR_PARALLEL_CONSIDERATION boundary
@@ -239,6 +260,7 @@ mod tests {
 
     // Sequential/parallel equivalence
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_parallel_sequential_same_result() {
         // Force both paths and compare results
@@ -359,6 +381,7 @@ mod tests {
 
     // Boundary conditions
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_tokenize_very_long_single_text() {
         // Test with a 10MB text (should use SEQUENTIAL - only 1 text)
@@ -426,6 +449,7 @@ mod tests {
         assert_eq!(tokens1, tokens3);
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_should_use_parallel_edge_cases() {
         // Empty
@@ -464,6 +488,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_chunked_tokenization_correctness() {
         // Test that chunked parallel tokenization produces identical results to sequential

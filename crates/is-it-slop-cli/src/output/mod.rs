@@ -14,9 +14,9 @@ mod tsv;
 use std::io::{self, Write};
 
 use clap::ValueEnum;
+use is_it_slop::{Classification, Threshold, UnifiedPrediction};
 
 use super::input::DocumentId;
-use crate::{Classification, Threshold, UnifiedPrediction};
 
 /// A prediction with the classification the run's threshold gives it.
 #[derive(Debug)]
@@ -322,7 +322,7 @@ pub(super) mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::cli::input::Source;
+    use crate::input::Source;
 
     pub(crate) fn scored(ai: f32, chunks: &[f32]) -> Scored {
         Scored::new(UnifiedPrediction::new(ai, chunks), Threshold::new(0.5))

@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 
 use super::{RunSummary, Scored, Sink, error_row, ok_row};
-use crate::cli::input::DocumentId;
+use crate::input::DocumentId;
 
 #[derive(Default)]
 pub(crate) struct Json {

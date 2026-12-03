@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 
 use super::{Scored, Sink, error_row, ok_row};
-use crate::cli::input::DocumentId;
+use crate::input::DocumentId;
 
 pub(crate) struct Jsonl;
 

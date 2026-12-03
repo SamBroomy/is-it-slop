@@ -1,0 +1,70 @@
+[package]
+name = "is-it-slop-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Command-line tool to detect AI-generated slop text."
+repository.workspace = true
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "is-it-slop"
+path = "src/main.rs"
+
+[dependencies]
+is-it-slop = { workspace = true, features = ["flex-simd", "parallel", "serde"] }
+
+anyhow = { workspace = true }
+clap = { workspace = true }
+dirs = { workspace = true }
+owo-colors = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+supports-color = { workspace = true }
+which = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+
+[features]
+default = []
+# Enable self-update for standalone binaries (not package manager installs).
+self-update = []
+# Inference backend forwarding features.
+flex-rayon = ["is-it-slop/flex-rayon"]
+wgpu = ["is-it-slop/wgpu"]
+metal = ["is-it-slop/metal"]
+vulkan = ["is-it-slop/vulkan"]
+webgpu = ["is-it-slop/webgpu"]
+cuda = ["is-it-slop/cuda"]
+rocm = ["is-it-slop/rocm"]
+cpu = ["is-it-slop/cpu"]
+ndarray = ["is-it-slop/ndarray"]
+accelerate = ["is-it-slop/accelerate"]
+apple-amx = ["is-it-slop/apple-amx"]
+stub-model = ["is-it-slop/stub-model"]
+
+all-testable = ["self-update"]
+
+[package.metadata.docs.rs]
+features = ["stub-model"]
+
+[lints]
+workspace = true
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/is-it-slop-{ target }{ archive-suffix }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
+pkg-url = "{ repo }/releases/download/v{ version }/is-it-slop-{ target }.zip"
+
+[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
+pkg-fmt = "zip"
+pkg-url = "{ repo }/releases/download/v{ version }/is-it-slop-{ target }.zip"

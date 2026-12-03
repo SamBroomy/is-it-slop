@@ -33,9 +33,8 @@ build-backend = "maturin"
 
 [tool.maturin]
 bindings = "pyo3"
-features = ["python"]
 python-source = "src"
-manifest-path = "../../crates/is-it-slop-preprocessing/Cargo.toml"
+manifest-path = "rust/Cargo.toml"
 module-name = "is_it_slop_preprocessing._is_it_slop_preprocessing_rust_bindings"
 profile = "release"
 

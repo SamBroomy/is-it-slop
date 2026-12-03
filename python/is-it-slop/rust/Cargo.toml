@@ -1,0 +1,29 @@
+[package]
+name = "is-it-slop-python"
+description = "PyO3 bindings for the is-it-slop Python package"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_is_it_slop_rust_bindings"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+clap = { workspace = true }
+is-it-slop = { workspace = true, features = ["flex-simd", "parallel"] }
+is-it-slop-cli = { workspace = true }
+pyo3 = { workspace = true }
+
+[features]
+default = []
+all-testable = []
+
+[lints]
+workspace = true

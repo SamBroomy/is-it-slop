@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 
 use clap::Parser;
-use is_it_slop::cli::{self, Cli, Commands, SelfCommand};
+use is_it_slop_cli::{self as cli, Cli, Commands, SelfCommand};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();

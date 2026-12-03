@@ -10,35 +10,19 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 rust-version.workspace = true
-# Model artifacts are downloaded at build time if not present
-# See build.rs for download logic
+# Model artifacts are downloaded at build time if not present.
+# See build.rs for download logic.
 exclude = ["model_artifacts/**", "benches/**", "tests/fixtures/**"]
-
-[lib]
-name = "is_it_slop"
-filename = "is_it_slop_lib"
-crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 is-it-slop-model = { workspace = true }
 is-it-slop-preprocessing = { workspace = true }
 
 burn = { workspace = true, features = ["std", "flex", "safetensors"] }
-rayon = { workspace = true }
+rayon = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-# CLI-only dependencies
-anyhow = { workspace = true, optional = true }
-clap = { workspace = true, optional = true }
-owo-colors = { workspace = true, optional = true }
-supports-color = { workspace = true, optional = true }
-# Install source detection dependencies
-dirs = { workspace = true }
-which = { workspace = true }
-# Python bindings dependencies
-pyo3 = { workspace = true, optional = true }
-# pyo3-log = { workspace = true, optional = true }
 
 [dev-dependencies]
 criterion = { workspace = true }
@@ -46,32 +30,16 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 
-[[bin]]
-name = "is-it-slop"
-required-features = ["cli"]
-
-[[test]]
-name = "cli"
-required-features = ["cli"]
-
 [[bench]]
 name = "inference"
 harness = false
 
 [features]
-default = ["cli", "flex-simd"]
-python = ["pyo3"]
-pyo3 = ["dep:pyo3"]
-cli = [
-    "dep:clap",
-    "serde",
-    "dep:anyhow",
-    "dep:owo-colors",
-    "dep:supports-color",
-]
+default = ["flex-simd", "parallel"]
+# Multi-threaded CPU batch inference and preprocessing via rayon. Disable for single-threaded
+# targets such as wasm32-unknown-unknown.
+parallel = ["dep:rayon", "is-it-slop-preprocessing/parallel"]
 serde = ["dep:serde"]
-# Enable self-update for standalone binaries (not package manager installs).
-self-update = []
 # Inference backends. The primary backend is chosen by precedence: cuda, rocm, metal, vulkan, webgpu,
 # wgpu (accelerators, which set `cfg(accelerated)` and batch documents per pass), then the CPU
 # backend: cpu (burn-cpu), ndarray (which `accelerate` implies), else Flex, burn's pure-Rust CPU
@@ -99,11 +67,10 @@ apple-amx = ["burn/apple-amx"]
 # Build with empty model artifacts (for docs, won't work at runtime)
 stub-model = []
 
-
 # The feature set CI builds, tests and docs with. `--all-features` is never a valid build of this
-# crate: `python` links as an extension module, the backends are mutually exclusive platform choices,
-# and `vulkan` needs the Vulkan SDK on macOS.
-all-testable = ["cli", "self-update"]
+# crate: the backends are mutually exclusive platform choices, and `vulkan` needs the Vulkan SDK on
+# macOS.
+all-testable = ["flex-simd", "parallel", "serde"]
 
 [package.metadata.docs.rs]
 features = ["stub-model"]
@@ -117,16 +84,3 @@ ureq = { workspace = true }
 
 [lints]
 workspace = true
-
-
-[package.metadata.binstall]
-pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"
-pkg-fmt = "tgz"
-
-[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
-pkg-fmt = "zip"
-pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }.zip"
-
-[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
-pkg-fmt = "zip"
-pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }.zip"

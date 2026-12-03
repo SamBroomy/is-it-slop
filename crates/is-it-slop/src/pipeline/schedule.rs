@@ -3,6 +3,7 @@
 //! The two knobs trade against each other differently per backend, which is why the defaults live
 //! in the backend module (`cpu` or `accelerated`) and the bench sweeps both.
 
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 use super::{MAX_CHUNKS_PER_DOCUMENT, UnifiedPrediction, forward::Forward};
@@ -66,12 +67,18 @@ pub(crate) fn run(texts: &[&str], strategy: Strategy, forward: Forward) -> Vec<U
         let batch: Vec<&[u16]> = group.iter().map(|&i| docs[i].as_slice()).collect();
         forward(&batch)
     };
-    let scored: Vec<Vec<UnifiedPrediction>> =
-        if matches!(strategy.concurrency, Concurrency::Concurrent) {
+    let scored: Vec<Vec<UnifiedPrediction>> = {
+        #[cfg(feature = "parallel")]
+        if matches!(strategy.concurrency, Concurrency::Concurrent) && groups.len() > 1 {
             groups.par_iter().map(|group| score(group)).collect()
         } else {
             groups.iter().map(|group| score(group)).collect()
-        };
+        }
+        #[cfg(not(feature = "parallel"))]
+        {
+            groups.iter().map(|group| score(group)).collect()
+        }
+    };
 
     let mut out: Vec<Option<UnifiedPrediction>> = vec![None; texts.len()];
     for (group, predictions) in groups.iter().zip(scored) {

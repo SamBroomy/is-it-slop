@@ -53,12 +53,6 @@
 // This is the public crate: document failure modes and panics on its API.
 #![warn(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
-#[cfg(feature = "python")]
-mod python;
-
-#[cfg(feature = "cli")]
-pub mod cli;
-
 pub mod model;
 pub mod pipeline;
 

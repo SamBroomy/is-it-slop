@@ -2,10 +2,11 @@
 
 use std::io::{self, Write};
 
+use is_it_slop::{Classification, Prediction};
 use owo_colors::{OwoColorize, Style};
 
 use super::{Detail, RunSummary, Scored, Sink, SinkOptions, report_error};
-use crate::{Classification, Prediction, cli::input::DocumentId};
+use crate::input::DocumentId;
 
 const STYLE_HEADER: Style = Style::new().bold();
 const STYLE_DIM: Style = Style::new().dimmed();
@@ -301,7 +302,7 @@ fn render_bar(value: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::{super::tests::*, *};
-    use crate::cli::input::Source;
+    use crate::input::Source;
 
     #[expect(
         clippy::fn_params_excessive_bools,

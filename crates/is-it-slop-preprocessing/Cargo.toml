@@ -11,13 +11,9 @@ keywords.workspace = true
 categories.workspace = true
 rust-version.workspace = true
 
-[lib]
-crate-type = ["rlib", "cdylib"]
-
 [dependencies]
 bpe-openai = { workspace = true }
-pyo3 = { workspace = true, optional = true }
-rayon = { workspace = true }
+rayon = { workspace = true, optional = true }
 regex = { workspace = true }
 safetensors = { workspace = true }
 serde = { workspace = true }
@@ -26,9 +22,12 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [features]
-# Python bindings (built by python/preprocessing); internal, for the data pipeline.
-python = ["dep:pyo3"]
-all-testable = []
+default = ["parallel"]
+# Multi-threaded cleaning and tokenization via rayon.
+parallel = ["dep:rayon"]
+# Training-only dataset artifact cleaner. Off by default so inference binaries do not compile it.
+training = []
+all-testable = ["parallel", "training"]
 
 [dev-dependencies]
 tempfile = { workspace = true }

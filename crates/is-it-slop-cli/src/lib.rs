@@ -43,11 +43,10 @@ pub mod output;
 pub mod self_update;
 
 use input::{Document, DocumentId, Framing, Input, SourceError};
+use is_it_slop::{Predictor, Threshold, ThresholdError, pipeline};
 use output::{
     ColorChoice, Detail, ExitPolicy, Item, OutputFormat, RunSummary, Scored, Sink, SinkOptions,
 };
-
-use crate::{Predictor, Threshold, ThresholdError, pipeline};
 
 fn parse_threshold(s: &str) -> std::result::Result<Threshold, ThresholdError> {
     s.try_into()
@@ -88,7 +87,7 @@ fn output_welcome(color: ColorChoice) {
     };
     println!(
         "{} v{version} — {}",
-        bold(env!("CARGO_PKG_NAME")),
+        bold("is-it-slop"),
         bold("Detect AI-generated text")
     );
     println!();
@@ -130,9 +129,9 @@ pub enum SelfCommand {
 /// Command-line arguments for the is-it-slop text classifier.
 #[derive(Debug, Parser)]
 #[command(
-    name = env!("CARGO_PKG_NAME"),
+    name = "is-it-slop",
     author = env!("CARGO_PKG_AUTHORS"),
-    bin_name = env!("CARGO_PKG_NAME"),
+    bin_name = "is-it-slop",
     version = env!("CARGO_PKG_VERSION"),
     about = "Detect AI-generated text",
     long_about = "Detect AI-generated text using machine learning.\n\n\
@@ -202,7 +201,7 @@ pub struct Cli {
     #[arg(
         short = 't',
         long,
-        default_value_t = Threshold::classification_threshold(),
+        default_value_t = Threshold::default(),
         value_parser = parse_threshold,
         help_heading = HEADING_CLASSIFICATION
     )]

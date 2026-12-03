@@ -11,7 +11,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use is_it_slop::cli::BATCH_SIZE;
+use is_it_slop_cli::BATCH_SIZE;
 
 fn run(args: &[&str], stdin: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_is-it-slop"))

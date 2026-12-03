@@ -34,9 +34,8 @@
     reason = "PyO3 bindings take owned Vec<String> parameters"
 )]
 
+use is_it_slop::{Predictor, Threshold, UnifiedPrediction, pipeline::PipelineError};
 use pyo3::{exceptions::PyValueError, prelude::*};
-
-use crate::{Predictor, Threshold, UnifiedPrediction, pipeline::PipelineError};
 
 /// Python prediction result containing probabilities and classification.
 ///
@@ -173,12 +172,10 @@ fn is_this_slop_each(
 ///
 /// **Note:** GIL is automatically released for the entire function since we don't
 /// take `py: Python<'_>` parameter. This allows optimal rayon parallelization.
-#[cfg(feature = "cli")]
 #[pyfunction]
 fn cli_main() -> PyResult<()> {
     use clap::Parser;
-
-    use crate::cli::{Cli, Commands, run};
+    use is_it_slop_cli::{Cli, Commands, SelfCommand, run};
 
     let argv: Vec<String> = std::env::args().skip(1).collect();
 
@@ -191,7 +188,7 @@ fn cli_main() -> PyResult<()> {
     if let Some(command) = &cli.command {
         match command {
             Commands::Self_(namespace) => match namespace.command {
-                crate::cli::SelfCommand::Update => {
+                SelfCommand::Update => {
                     eprintln!(
                         "Error: The 'self update' command is not available for Python installations."
                     );
@@ -220,19 +217,18 @@ fn cli_main() -> PyResult<()> {
 
 #[pymodule]
 #[pyo3(name = "_is_it_slop_rust_bindings")]
-fn is_it_slop(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    // pyo3_log::init();
-
+fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
-    m.add("CLASSIFICATION_THRESHOLD", crate::CLASSIFICATION_THRESHOLD)?;
-    m.add("MODEL_VERSION", crate::MODEL_VERSION)?;
+    m.add(
+        "CLASSIFICATION_THRESHOLD",
+        is_it_slop::CLASSIFICATION_THRESHOLD,
+    )?;
+    m.add("MODEL_VERSION", is_it_slop::MODEL_VERSION)?;
 
     m.add_class::<PredictionResult>()?;
     m.add_function(wrap_pyfunction!(is_this_slop, m)?)?;
     m.add_function(wrap_pyfunction!(is_this_slop_batch, m)?)?;
     m.add_function(wrap_pyfunction!(is_this_slop_each, m)?)?;
-
-    #[cfg(feature = "cli")]
     m.add_function(wrap_pyfunction!(cli_main, m)?)?;
 
     Ok(())

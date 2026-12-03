@@ -14,11 +14,10 @@
 //!
 //! All artifacts are downloaded from GitHub releases during build if not present locally.
 //!
-//! # Global Statics
+//! # Internal Statics
 //!
-//! - [`MODEL`]: the classifier on the primary [`device`] (immutable after initialization), and in
-//!   accelerated builds `CPU_MODEL`, the same weights on the [`cpu_device`]
-//! - [`ENCODER`]: the document encoder reconstructing the bundle's exact text→grid encoding
+//! The classifier weights and [`DocumentEncoder`] are kept in crate-private [`LazyLock`] statics
+//! initialized on first inference call so callers do not need to manage model lifetimes.
 
 use std::sync::LazyLock;
 
@@ -68,7 +67,7 @@ pub const BACKEND: &str = if cfg!(feature = "cuda") {
 /// Inference must run on a device without autodiff: forward passes with autodiff on accumulate
 /// graph state and leak.
 #[must_use]
-pub fn device() -> Device {
+pub(crate) fn device() -> Device {
     #[cfg(feature = "cuda")]
     return Device::cuda(0);
     #[cfg(all(feature = "rocm", not(feature = "cuda")))]
@@ -109,7 +108,7 @@ pub fn device() -> Device {
 /// Flex, burn's pure-Rust CPU backend. It is [`device`] itself in a CPU build and the fallback for
 /// small calls in an accelerated one (see `pipeline::accelerated`).
 #[must_use]
-pub fn cpu_device() -> Device {
+pub(crate) fn cpu_device() -> Device {
     #[cfg(feature = "cpu")]
     return Device::cpu();
     #[cfg(all(feature = "ndarray", not(feature = "cpu")))]
@@ -156,7 +155,7 @@ static MODEL_CONFIG: &str = include_str!(concat!(
 ///
 /// Burn modules are immutable at inference time, so no lock is needed; the forward pass
 /// takes `&self` and is safe to share across threads.
-pub static MODEL: LazyLock<HierarchicalSlopClassifier> = LazyLock::new(|| load(&device()));
+pub(crate) static MODEL: LazyLock<HierarchicalSlopClassifier> = LazyLock::new(|| load(&device()));
 
 /// The same classifier on the [`cpu_device`], for the calls too small to be worth a GPU pass.
 /// Loaded on first such call, so a build that only ever batches never pays for it.
@@ -182,7 +181,7 @@ fn load(device: &Device) -> HierarchicalSlopClassifier {
 
 /// The document encoder, reconstructing the exact encoding the bundle was trained with
 /// (inference cleaning on for raw user input).
-pub static ENCODER: LazyLock<DocumentEncoder> = LazyLock::new(|| {
+pub(crate) static ENCODER: LazyLock<DocumentEncoder> = LazyLock::new(|| {
     DocumentEncoder::from_bundle(VOCABULARY_BYTES, ENCODER_CONFIG)
         .expect("embedded bundle artifacts agree")
 });

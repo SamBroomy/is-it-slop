@@ -56,9 +56,10 @@ jobs:
       - uses: taiki-e/upload-rust-binary-action@v1
         with:
           bin: is-it-slop
+          manifest_path: crates/is-it-slop-cli/Cargo.toml
           target: ${{ matrix.target }}
           tar: all
           zip: windows
-          features: cli,self-update
+          features: self-update
           profile: dist
           token: ${{ secrets.GITHUB_TOKEN }}

@@ -4,7 +4,7 @@
 use std::io::{self, Write};
 
 use super::{Scored, Sink, report_error};
-use crate::cli::input::DocumentId;
+use crate::input::DocumentId;
 
 pub(crate) struct Tsv;
 

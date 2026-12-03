@@ -12,6 +12,7 @@
 !/crates/**/*.rs
 !/crates/**/README.md
 !/crates/**/Cargo.toml
+!/crates/**/justfile
 !/Cargo.toml
 !/Cargo.lock
 !justfile
@@ -37,6 +38,9 @@
 !/python/**/*.pyi
 !/python/**/py.typed
 !/python/**/LICENSE
+!/python/**/justfile
+!/python/**/rust/**/*.rs
+!/python/**/rust/Cargo.toml
 !/.cargo/config.toml
 !/python/**/README.md
 !.pre-commit-config.yaml

@@ -29,11 +29,26 @@ release = true
 git_release_enable = true
 
 [[package]]
+name = "is-it-slop-cli"
+version_group = "main"
+release = true
+git_release_enable = false
+git_tag_enable = false
+
+[[package]]
 name = "is-it-slop-training"
 release = false
 
 [[package]]
 name = "is-it-slop-android"
+release = false
+
+[[package]]
+name = "is-it-slop-python"
+release = false
+
+[[package]]
+name = "is-it-slop-preprocessing-python"
 release = false
 
 

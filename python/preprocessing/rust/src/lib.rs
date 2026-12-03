@@ -36,9 +36,9 @@ fn clean_for_training(
     let texts = texts(iterable)?;
     Ok(py.detach(|| {
         let cleaner = if strip_markdown {
-            crate::pre_processor::text_cleaner_for_training()
+            is_it_slop_preprocessing::pre_processor::text_cleaner_for_training()
         } else {
-            crate::pre_processor::text_cleaner_for_training_keeping_markdown()
+            is_it_slop_preprocessing::pre_processor::text_cleaner_for_training_keeping_markdown()
         };
         cleaner.clean_batch(&texts)
     }))
@@ -49,7 +49,7 @@ fn clean_for_training(
 fn count_tokens(py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
     let texts = texts(iterable)?;
     Ok(py.detach(|| {
-        crate::pre_processor::tokenize(&texts)
+        is_it_slop_preprocessing::pre_processor::tokenize(&texts)
             .into_iter()
             .map(|tokens| tokens.len())
             .collect()

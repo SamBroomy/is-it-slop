@@ -40,7 +40,10 @@ burn = { workspace = true, features = [
 ] }
 clap = { workspace = true }
 is-it-slop-model = { workspace = true }
-is-it-slop-preprocessing = { workspace = true }
+is-it-slop-preprocessing = { workspace = true, features = [
+    "parallel",
+    "training",
+] }
 arrow-array = { workspace = true }
 parquet = { workspace = true }
 serde = { workspace = true }
