@@ -1,19 +1,19 @@
 //! Text tokenization with the embedded `joint-32k` byte-level BPE.
 //!
-//! The dictionary (32,768 tokens, rank = id) ships gzipped in the crate and is expanded once on
-//! first use. Text is split with the `o200k` pre-tokenization pattern, then each piece is encoded
-//! by the `bpe` crate; the pattern and ranks match the Hugging Face tokenizer the model trains on.
-//! Byte-level BPE has no out-of-vocabulary tokens.
+//! The byte-pair automaton (32,768 tokens, rank = id) is built from `assets/joint-32k.tiktoken.gz`
+//! by `build.rs`, embedded, and deserialized once on first use. Text is split with the `o200k`
+//! pre-tokenization pattern, then each piece is encoded by the `bpe` crate; the pattern and ranks
+//! match the Hugging Face tokenizer the model trains on. Byte-level BPE has no out-of-vocabulary
+//! tokens.
 //!
 //! Automatically switches between sequential and parallel processing based on workload:
 //!
 //! - Parallel: >= 1,000 texts OR >= 1MB total bytes
 //! - Sequential: smaller workloads (avoids thread overhead)
 
-use std::{io::Read, sync::LazyLock};
+use std::sync::LazyLock;
 
-use bpe::byte_pair_encoding::{BytePairEncoding, read_tiktoken};
-use flate2::read::GzDecoder;
+use bpe::byte_pair_encoding::BytePairEncoding;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 #[cfg(feature = "parallel")]
@@ -23,7 +23,8 @@ use tracing::{debug, instrument};
 
 use super::TokenId;
 
-const DICTIONARY_GZ: &[u8] = include_bytes!("../../assets/joint-32k.tiktoken.gz");
+/// The serialized automaton `build.rs` writes.
+const AUTOMATON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/joint-32k.bpe"));
 
 /// Number of tokens in the `joint-32k` vocabulary; token ids are `0..VOCAB_SIZE`.
 pub const VOCAB_SIZE: usize = 32_768;
@@ -59,18 +60,15 @@ static TOKENIZER: LazyLock<Tokenizer> = LazyLock::new(Tokenizer::load);
 
 impl Tokenizer {
     fn load() -> Self {
-        let mut dictionary = String::new();
-        GzDecoder::new(DICTIONARY_GZ)
-            .read_to_string(&mut dictionary)
-            .expect("the embedded joint-32k dictionary decompresses");
-        let tokens = read_tiktoken(&dictionary).expect("the embedded dictionary is tiktoken");
+        let bpe: BytePairEncoding = rmp_serde::from_slice(AUTOMATON)
+            .expect("the embedded joint-32k automaton deserializes");
         assert_eq!(
-            tokens.len(),
+            bpe.num_tokens(),
             VOCAB_SIZE,
             "joint-32k has {VOCAB_SIZE} tokens"
         );
         Self {
-            bpe: BytePairEncoding::from_dictionary(tokens, None),
+            bpe,
             split: Regex::new_many(&SPLIT_PATTERNS).expect("the split patterns are valid"),
         }
     }

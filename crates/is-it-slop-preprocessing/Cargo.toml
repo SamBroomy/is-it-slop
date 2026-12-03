@@ -13,14 +13,20 @@ rust-version.workspace = true
 
 [dependencies]
 bpe = { workspace = true }
-flate2 = { workspace = true }
 rayon = { workspace = true, optional = true }
 regex = { workspace = true }
 regex-automata = { workspace = true }
+rmp-serde = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+
+[build-dependencies]
+bpe = { workspace = true, features = ["tiktoken"] }
+flate2 = { workspace = true }
+rmp-serde = { workspace = true }
+serde = { workspace = true }
 
 [features]
 default = ["parallel"]
