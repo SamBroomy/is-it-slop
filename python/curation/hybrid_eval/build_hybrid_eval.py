@@ -1,8 +1,8 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["polars==2.2.0", "huggingface-hub>=2.4.0"]
+# dependencies = ["polars==2.2.0", "huggingface-hub>=2.4.0", "ijson>=3.3", "python-dotenv>=1.2.4"]
 # ///
-"""Build eval-only parquets of human/AI hybrid text from six public sources.
+"""Build eval-only parquets of human/AI hybrid text from public sources.
 
 Nothing here feeds training: the output is a local offline check of how a detector treats text that
 is partly human and partly machine. See `README.md` in this folder for the audit of each source.
@@ -12,13 +12,15 @@ is partly human and partly machine. See `README.md` in this folder for the audit
 Every row of every output file has the same columns:
 
     id, group    stable row id, and an id shared by all variants of one source document
-    dataset      beemo | mixset | roft | seqxgpt | coauthor | apt_eval
+    dataset      beemo | mixset | roft | seqxgpt | coauthor | apt_eval | editlens | editlens_grammarly
+                 | detectrl_x | tweets
     domain       the source's own genre or task label
     kind         human | machine | hybrid
     provenance   how the text came about (human, machine, human_edited_machine, llm_edited_machine,
                  llm_revised_human, human_prefix_machine_suffix, human_with_ai_suggestions)
     label        0 human, 1 machine, null for hybrid (a hybrid has no single binary label)
     ai_fraction  share of characters written by a model, where the source says (null if unknown)
+    edit_score   the source's own graded measure of how much AI changed a text (EditLens only)
     spans        [{start, end, source: human|ai}] in Unicode code points of `text`, where known
     generator    the model behind the machine text, where known
     flags        repairs and caveats applied to this row
@@ -31,16 +33,22 @@ import argparse
 import ast
 import hashlib
 import json
+import os
 import re
+import sys
 import urllib.request
 import zipfile
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
+from urllib.error import URLError
 
+import ijson
 import polars as pl
+from dotenv import find_dotenv, load_dotenv
 from huggingface_hub import hf_hub_download
+from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, RepositoryNotFoundError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -64,6 +72,7 @@ SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     "provenance": pl.Utf8,
     "label": pl.Int8,
     "ai_fraction": pl.Float64,
+    "edit_score": pl.Float64,
     "spans": pl.List(SPAN),
     "generator": pl.Utf8,
     "flags": pl.List(pl.Utf8),
@@ -97,6 +106,7 @@ class Row:
     text: str
     label: int | None = None
     ai_fraction: float | None = None
+    edit_score: float | None = None
     spans: list[Span] | None = None
     generator: str | None = None
     flags: list[str] = field(default_factory=list)
@@ -456,11 +466,311 @@ def load_apt_eval(polished: Path, originals: Path) -> Loaded:
     return out
 
 
+# --- Tweets (stress test) ----------------------------------------------------------------------
+
+TWEET_WRITERS = {
+    "ai_opus_std": ("claude-opus", []),
+    "ai_opus_casual": ("claude-opus", ["casual_prompt"]),
+    "ai_writer_v3": ("writer-v3", ["humanizer_tuned"]),
+    "ai_writer_v4": ("writer-v4", ["humanizer_tuned", "adversarial"]),
+}
+
+
+def load_tweets(path: Path) -> Loaded:
+    """Tweets (eval split): matched-topic human and AI tweets, some from writers tuned to sound human.
+
+    The source labels human as 1; here human is 0. Author handles are left out, and the ids that
+    contain them are hashed.
+    """
+    out = Loaded()
+    for record in pl.read_ndjson(path).iter_rows(named=True):
+        ident = f"tweets:{digest(record['id'])}"
+        group = f"tweets:{digest(record['group_id'])}"
+        if record["source"] == "human":
+            out.add(Row(ident, group, "tweets", "tweet", "human", "human", record["text"], label=0))
+            continue
+        generator, flags = TWEET_WRITERS[record["source"]]
+        out.add(
+            Row(
+                ident,
+                group,
+                "tweets",
+                "tweet",
+                "machine",
+                "machine",
+                record["text"],
+                label=1,
+                generator=generator,
+                flags=flags,
+            )
+        )
+    return out
+
+
+# --- EditLens ----------------------------------------------------------------------------------
+
+EDITLENS_KINDS = {
+    "human_written": ("human", "human", 0),
+    "ai_generated": ("machine", "machine", 1),
+    "ai_edited": ("hybrid", "llm_revised_human", None),
+}
+
+
+def load_editlens(paths: Iterable[tuple[str, Path]]) -> Loaded:
+    """EditLens: human texts, fully AI-written texts, and AI edits of the human texts.
+
+    `edit_score` is the source's soft n-gram score: 0 for human text, 1 for generated text, and
+    in between for an edit, graded by how much was changed.
+    """
+    out = Loaded()
+    for split, path in paths:
+        for record in pl.read_parquet(path).iter_rows(named=True):
+            kind, provenance, label = EDITLENS_KINDS[record["text_type"]]
+            out.add(
+                Row(
+                    f"editlens:{record['text_id']}",
+                    f"editlens:{record['source']}:{record['source_id']}",
+                    "editlens",
+                    record["source"],
+                    kind,
+                    provenance,
+                    record["text"],
+                    label=label,
+                    generator=None if kind == "human" else record["model"],
+                    edit_score=record["soft_ngrams_score"],
+                    flags=[f"split:{split}"],
+                )
+            )
+    return out
+
+
+def load_editlens_grammarly(path: Path) -> Loaded:
+    """EditLens' Grammarly set: edited versions of human student essays, with the instruction given.
+
+    The card does not say which model made the edits, so `generator` is empty.
+    """
+    out = Loaded()
+    for record in pl.read_parquet(path).iter_rows(named=True):
+        group = f"editlens_grammarly:{digest(record['source_text'])}"
+        out.add(
+            Row(
+                f"{group}:source",
+                group,
+                "editlens_grammarly",
+                "student_essay",
+                "human",
+                "human",
+                record["source_text"],
+                label=0,
+            )
+        )
+        out.add(
+            Row(
+                f"{group}:{snake(record['edit_instructions'])}",
+                group,
+                "editlens_grammarly",
+                "student_essay",
+                "hybrid",
+                "llm_revised_human",
+                record["text"],
+                flags=[f"instruction:{snake(record['edit_instructions'])}", "editor_unstated"],
+            )
+        )
+    return out
+
+
+# --- DetectRL-X --------------------------------------------------------------------------------
+
+# Some human texts open with the task prompt the benchmark was built from.
+DETECTRL_INSTRUCTION = re.compile(r"^\s*Given a document to generate the summary of the document\.\s*(?:Article:\s*)?")
+GENERAL_STRATEGY = "general"
+
+
+def detectrl_english_test(path: Path) -> Iterable[dict[str, Any]]:
+    """Stream the English test rows out of a DetectRL-X file (a ~1.2 GB JSON array of all languages).
+
+    Yields:
+        Each English test row as the source gives it.
+
+    """
+    with path.open("rb") as handle:
+        for item in ijson.items(handle, "item", use_float=True):
+            if item["lang"] == "english" and item["split"] == "test":
+                yield item
+
+
+def load_detectrl_x(files: Iterable[tuple[str, Path]]) -> Loaded:
+    """DetectRL-X, English test rows: human text, LLM text and LLM-refined human text.
+
+    Only the `general` file is used whole. In a strategy file the transform is applied to the LLM
+    text (character noise, paraphrase, back-translation, condensing, ...), so just that text is
+    kept, as machine text flagged `evasion:<strategy>`: a stress test, not a hybrid.
+    """
+    out = Loaded()
+    for strategy, path in files:
+        for n, item in enumerate(detectrl_english_test(path)):
+            domain, model = snake(item["domain"]), item["model"]
+            group = f"detectrl_x:{digest(item['human_written_text'])}"
+            base = f"detectrl_x:{strategy}:{n}"
+            if strategy != GENERAL_STRATEGY:
+                out.add(
+                    Row(
+                        f"{base}:machine",
+                        group,
+                        "detectrl_x",
+                        domain,
+                        "machine",
+                        "machine",
+                        item["llm_generated_text"],
+                        label=1,
+                        generator=model,
+                        flags=[f"evasion:{strategy}"],
+                    )
+                )
+                continue
+            human = DETECTRL_INSTRUCTION.sub("", item["human_written_text"], count=1)
+            flags = ["instruction_stripped"] if human != item["human_written_text"] else []
+            out.add(Row(f"{base}:human", group, "detectrl_x", domain, "human", "human", human, label=0, flags=flags))
+            out.add(
+                Row(
+                    f"{base}:machine",
+                    group,
+                    "detectrl_x",
+                    domain,
+                    "machine",
+                    "machine",
+                    item["llm_generated_text"],
+                    label=1,
+                    generator=model,
+                )
+            )
+            out.add(
+                Row(
+                    f"{base}:refined",
+                    group,
+                    "detectrl_x",
+                    domain,
+                    "hybrid",
+                    "llm_revised_human",
+                    item["llm_refined_text"],
+                    generator=model,
+                )
+            )
+    return out
+
+
+# --- duplicates --------------------------------------------------------------------------------
+
+PRIORITY = (
+    "coauthor",
+    "editlens",
+    "editlens_grammarly",
+    "roft",
+    "beemo",
+    "mixset",
+    "apt_eval",
+    "detectrl_x",
+    "tweets",
+    "seqxgpt",
+)
+"""When two datasets hold the same text, the one earlier here keeps it."""
+PREFIX_CHARS = 200
+"""Texts of the same kind that start alike for this many characters are near-duplicates."""
+
+
+def normalise(text: str) -> str:
+    """Lower-case with whitespace collapsed, as the curation guards compare texts."""
+    return re.sub(r"\s+", " ", text.lower()).strip()
+
+
+class Entry(NamedTuple):
+    """One row with the dataset it came from and its normalised text."""
+
+    dataset: str
+    row: Row
+    norm: str
+
+
+def drop_conflicts(entries: list[Entry], by_text: dict[str, list[int]]) -> dict[int, str]:
+    """Pick rows to drop because their text is both human and machine, or a hybrid equal to pure text."""
+    drop: dict[int, str] = {}
+    for members in by_text.values():
+        kinds = {entries[at].row.kind for at in members}
+        if {"human", "machine"} <= kinds:
+            drop.update(dict.fromkeys(members, "label_conflict"))
+        elif "hybrid" in kinds and kinds != {"hybrid"}:
+            drop.update({at: "hybrid_identical_to_pure" for at in members if entries[at].row.kind == "hybrid"})
+    return drop
+
+
+def drop_repeats(
+    entries: list[Entry], by_text: dict[str, list[int]], rank: dict[str, int], drop: dict[int, str]
+) -> None:
+    """Add exact repeats to `drop`; in each group the highest-priority dataset keeps its first row."""
+    for members in by_text.values():
+        alive = sorted((at for at in members if at not in drop), key=lambda at: (rank[entries[at].dataset], at))
+        for at in alive[1:]:
+            kept = entries[alive[0]].dataset
+            drop[at] = "duplicate_within_dataset" if kept == entries[at].dataset else f"duplicate_of:{kept}"
+
+
+def drop_shared_prefixes(entries: list[Entry], rank: dict[str, int], drop: dict[int, str]) -> None:
+    """Add human or machine texts that start like one from a higher-priority dataset to `drop`."""
+    candidates = [
+        (at, entry)
+        for at, entry in enumerate(entries)
+        if at not in drop and entry.row.kind != "hybrid" and len(entry.norm) >= PREFIX_CHARS
+    ]
+    best: dict[tuple[str, str], str] = {}
+    for _, entry in candidates:
+        key = (entry.row.kind, entry.norm[:PREFIX_CHARS])
+        if key not in best or rank[entry.dataset] < rank[best[key]]:
+            best[key] = entry.dataset
+    for at, entry in candidates:
+        winner = best[entry.row.kind, entry.norm[:PREFIX_CHARS]]
+        if rank[entry.dataset] > rank[winner]:
+            drop[at] = f"shared_prefix_with:{winner}"
+
+
+def dedupe(loaded: dict[str, Loaded]) -> None:
+    """Remove duplicates within and across datasets, as the curation guards do for training data.
+
+    In order, comparing normalised text:
+
+    * `label_conflict`: the same text is human in one place and machine in another; both go.
+    * `hybrid_identical_to_pure`: a hybrid that equals a human or machine text is not a hybrid.
+    * `duplicate_of:<dataset>`: an exact repeat; the dataset earlier in `PRIORITY` keeps it.
+    * `shared_prefix_with:<dataset>`: a human or machine text whose first `PREFIX_CHARS`
+      characters match one in a higher-priority dataset (a re-wrapped or lightly changed copy).
+
+    Variants of one document inside a single dataset are kept (Beemo's edits, MixSet's revisions)
+    unless they are exact repeats. Hybrids are compared exactly only: two datasets that polish the
+    same original give different texts that start alike, and those graded variants are the point.
+    """
+    rank = {name: PRIORITY.index(name) if name in PRIORITY else len(PRIORITY) for name in loaded}
+    entries = [Entry(name, row, normalise(row.text)) for name, source in loaded.items() for row in source.rows]
+    by_text: dict[str, list[int]] = {}
+    for at, entry in enumerate(entries):
+        by_text.setdefault(entry.norm, []).append(at)
+
+    drop = drop_conflicts(entries, by_text)
+    drop_repeats(entries, by_text, rank, drop)
+    drop_shared_prefixes(entries, rank, drop)
+
+    for source in loaded.values():
+        source.rows = []
+    for at, entry in enumerate(entries):
+        if at in drop:
+            loaded[entry.dataset].dropped[drop[at]] += 1
+        else:
+            loaded[entry.dataset].rows.append(entry.row)
+
+
 # --- driver ------------------------------------------------------------------------------------
 
 
 def hf_file(cache: Path, repo: str, filename: str) -> Path:
-    """Download one file of a Hugging Face dataset into the cache."""
+    """Download one file of a Hugging Face dataset into the cache (using `HF_TOKEN` if set)."""
     return Path(hf_hub_download(repo, filename, repo_type="dataset", cache_dir=cache / "hf"))
 
 
@@ -473,8 +783,9 @@ def coauthor_archive(cache: Path) -> Path:
     return target
 
 
-def sources(cache: Path) -> dict[str, Callable[[], Loaded]]:
+def sources(cache: Path, detectrl_strategies: Iterable[str] = (GENERAL_STRATEGY,)) -> dict[str, Callable[[], Loaded]]:
     """Return the loaders, keyed by dataset name; each downloads its files on first use."""
+    editlens = "pangram/editlens_iclr"
     return {
         "beemo": lambda: load_beemo(hf_file(cache, "toloka/beemo", "data/train-00000-of-00001.parquet")),
         "mixset": lambda: load_mixset(hf_file(cache, "ONE-Lab/MixSet", f"Mixset_{s}.json") for s in ("train", "test")),
@@ -485,7 +796,33 @@ def sources(cache: Path) -> dict[str, Callable[[], Loaded]]:
             hf_file(cache, "smksaha/apt-eval", "merged_apt_eval_dataset.csv"),
             hf_file(cache, "smksaha/apt-eval", "original.csv"),
         ),
+        "tweets": lambda: load_tweets(hf_file(cache, "poseljacob/tweet-human-vs-ai-v5", "human_vs_ai_eval_v5.jsonl")),
+        "editlens": lambda: load_editlens(
+            (split, hf_file(cache, editlens, f"data/{split}-00000-of-00001.parquet"))
+            for split in ("test", "test_enron", "test_llama")
+        ),
+        "editlens_grammarly": lambda: load_editlens_grammarly(
+            hf_file(cache, "pangram/editlens_iclr_grammarly", "data/train-00000-of-00001.parquet")
+        ),
+        "detectrl_x": lambda: load_detectrl_x(
+            (s, hf_file(cache, "WUJUNCHAO/DetectRL-X", f"Ternary/trinary_{s}_open.json")) for s in detectrl_strategies
+        ),
     }
+
+
+def explain(error: Exception) -> str:
+    """Say why a source could not be loaded, and what to do about it."""
+    token = "HF_TOKEN is set" if os.environ.get("HF_TOKEN") else "HF_TOKEN is not set"
+    if isinstance(error, GatedRepoError):
+        return (
+            f"gated dataset ({token}): accept its terms on its Hugging Face page, then provide an HF_TOKEN "
+            f"of that account in the environment or a .env file ({error})"
+        )
+    if isinstance(error, RepositoryNotFoundError):
+        return f"not found, or private to this token ({token}): {error}"
+    if isinstance(error, HfHubHTTPError | URLError | OSError):
+        return f"download failed, {type(error).__name__}: {error}"
+    return f"{type(error).__name__}: {error}"
 
 
 def summarise(loaded: Loaded) -> dict[str, object]:
@@ -495,34 +832,62 @@ def summarise(loaded: Loaded) -> dict[str, object]:
         "rows": frame.height,
         "by_provenance": dict(sorted(Counter(r.provenance for r in loaded.rows).items())),
         "by_domain": dict(sorted(Counter(r.domain for r in loaded.rows).items())),
-        "dropped": dict(loaded.dropped),
+        "dropped": dict(sorted(loaded.dropped.items())),
         "flagged": dict(Counter(f.split(":")[0] for r in loaded.rows for f in r.flags)),
         "median_chars": frame["text"].str.len_chars().median(),
     }
 
 
-def main() -> None:
-    """Build the requested datasets and write one parquet each, plus a manifest."""
+def main() -> int:
+    """Build the requested datasets and write one parquet each, plus a manifest.
+
+    A source that cannot be loaded (a gated dataset without a token, no network, ...) is skipped
+    with a warning that says why; `--strict` turns that into a failing exit code.
+    """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--cache-dir", type=Path, help="where downloads go (default: <out-dir>/raw)")
     parser.add_argument("--only", nargs="+", choices=sorted(sources(Path())), help="build just these datasets")
+    parser.add_argument("--env-file", type=Path, help="a .env holding HF_TOKEN (default: the nearest one up from here)")
+    parser.add_argument("--strict", action="store_true", help="exit non-zero if any source was skipped")
+    parser.add_argument(
+        "--detectrl-strategies",
+        nargs="+",
+        default=[GENERAL_STRATEGY],
+        help="DetectRL-X strategy files to read, each ~1.2 GB; strategies other than `general` add stress-test machine text",
+    )
     args = parser.parse_args()
+    load_dotenv(args.env_file.expanduser() if args.env_file else find_dotenv(usecwd=True))
     out_dir = args.out_dir.expanduser()
     cache = (args.cache_dir or out_dir / "raw").expanduser()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    manifest: dict[str, object] = {}
-    for name, load in sources(cache).items():
+    loaded: dict[str, Loaded] = {}
+    skipped: dict[str, str] = {}
+    for name, load in sources(cache, args.detectrl_strategies).items():
         if args.only and name not in args.only:
             continue
-        loaded = load()
-        frame = pl.DataFrame([asdict(r) for r in loaded.rows], schema=SCHEMA)
+        try:
+            loaded[name] = load()
+        except (HfHubHTTPError, URLError, OSError) as error:
+            skipped[name] = explain(error)
+            print(f"WARNING: skipped {name}: {skipped[name]}", file=sys.stderr)
+    dedupe(loaded)
+
+    manifest: dict[str, object] = {}
+    for name, source in loaded.items():
+        frame = pl.DataFrame([asdict(r) for r in source.rows], schema=SCHEMA)
         frame.write_parquet(out_dir / f"{name}.parquet")
-        manifest[name] = summarise(loaded)
+        manifest[name] = summarise(source)
         print(f"{name}: {frame.height} rows")
+    manifest["_skipped"] = skipped
     (out_dir / "MANIFEST.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if skipped:
+        print(
+            f"WARNING: the set is incomplete, {len(skipped)} source(s) skipped: {', '.join(skipped)}", file=sys.stderr
+        )
+    return 1 if skipped and args.strict else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

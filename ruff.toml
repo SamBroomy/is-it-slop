@@ -81,6 +81,9 @@ split-on-trailing-comma = false
     "float-equality-comparison",
     "no-self-use",
     "pytest-raises-too-broad",
+    "any-type",                           # helpers over a module loaded by path have no importable types
+    "raise-vanilla-args",                 # test doubles raise with short literal messages
+    "raw-string-in-exception",
 ]
 
 

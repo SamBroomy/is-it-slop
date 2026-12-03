@@ -12,6 +12,7 @@ dependencies = [
     "is-it-slop-preprocessing",
     "polars==2.2.0",            # pinned: hash() (which picks the rows) is only stable within a version
     "huggingface-hub>=2.4.0",
+    "ijson>=3.3",
     "kagglehub>=1.0.3",
     "python-dotenv>=1.2.4",
     "loguru>=0.7.3",

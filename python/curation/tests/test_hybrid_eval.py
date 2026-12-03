@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
+
+import polars as pl
+from huggingface_hub.errors import GatedRepoError
+
+if TYPE_CHECKING:
+    import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "hybrid_eval" / "build_hybrid_eval.py"
 spec = importlib.util.spec_from_file_location("build_hybrid_eval", SCRIPT)
@@ -104,3 +112,133 @@ def test_preambles_are_stripped_and_reported() -> None:
     assert hybrid.strip_preamble("Refined response: Hello there.") == ("Hello there.", ["preamble_stripped"])
     assert hybrid.strip_preamble("Here is the revised text:\nHello there.") == ("Hello there.", ["preamble_stripped"])
     assert hybrid.strip_preamble("Certainly, the answer is no.") == ("Certainly, the answer is no.", [])
+
+
+def row(dataset: str, ident: str, text: str, kind: str = "human") -> Any:
+    """Build a minimal row for the dedupe tests."""
+    return hybrid.Row(f"{dataset}:{ident}", ident, dataset, "d", kind, kind, text)
+
+
+def loaded(*rows: Any) -> Any:
+    """Wrap rows as one source's loader result."""
+    source = hybrid.Loaded()
+    source.rows.extend(rows)
+    return source
+
+
+def test_dedupe_keeps_a_text_in_the_higher_priority_dataset_only() -> None:
+    sources = {
+        "apt_eval": loaded(row("apt_eval", "1", "Same  text\nhere"), row("apt_eval", "2", "other")),
+        "mixset": loaded(row("mixset", "1", "same text here")),
+    }
+    hybrid.dedupe(sources)
+    assert [r.text for r in sources["mixset"].rows] == ["same text here"]
+    assert [r.text for r in sources["apt_eval"].rows] == ["other"]
+    assert sources["apt_eval"].dropped == {"duplicate_of:mixset": 1}
+
+
+def test_dedupe_drops_label_conflicts_and_hybrids_that_equal_pure_text() -> None:
+    sources = {
+        "seqxgpt": loaded(row("seqxgpt", "1", "both ways", "human"), row("seqxgpt", "2", "both ways", "machine")),
+        "apt_eval": loaded(row("apt_eval", "3", "unchanged", "human"), row("apt_eval", "4", "unchanged", "hybrid")),
+    }
+    hybrid.dedupe(sources)
+    assert sources["seqxgpt"].rows == []
+    assert sources["seqxgpt"].dropped == {"label_conflict": 2}
+    assert [r.kind for r in sources["apt_eval"].rows] == ["human"]
+    assert sources["apt_eval"].dropped == {"hybrid_identical_to_pure": 1}
+
+
+def test_dedupe_keeps_variants_in_one_dataset_and_graded_hybrids_across_datasets() -> None:
+    stem = "A shared opening sentence that runs well past the prefix limit. " * 5
+    sources = {
+        "mixset": loaded(row("mixset", "1", stem + "ending one", "hybrid")),
+        "apt_eval": loaded(row("apt_eval", "2", stem + "ending two", "hybrid")),
+        "beemo": loaded(
+            row("beemo", "3", stem + "variant a", "machine"), row("beemo", "3b", stem + "variant b", "machine")
+        ),
+    }
+    hybrid.dedupe(sources)
+    assert [len(s.rows) for s in sources.values()] == [1, 1, 2]
+
+
+def test_dedupe_drops_a_pure_text_that_starts_like_one_in_a_higher_priority_dataset() -> None:
+    stem = "The same human document, re-wrapped and lightly changed at the end. " * 5
+    sources = {
+        "roft": loaded(row("roft", "1", stem + "tail a")),
+        "seqxgpt": loaded(row("seqxgpt", "2", stem + "tail b")),
+    }
+    hybrid.dedupe(sources)
+    assert sources["seqxgpt"].rows == []
+    assert sources["seqxgpt"].dropped == {"shared_prefix_with:roft": 1}
+
+
+def test_tweets_flip_the_label_and_hide_the_handles(tmp_path: Path) -> None:
+    path = tmp_path / "tweets.jsonl"
+    pl.DataFrame([
+        {
+            "id": "x_alice_1_hum",
+            "group_id": "x_alice_1",
+            "author": "@alice",
+            "source": "human",
+            "label": 1,
+            "text": "hi",
+        },
+        {
+            "id": "x_alice_1_w4",
+            "group_id": "x_alice_1",
+            "author": "@alice",
+            "source": "ai_writer_v4",
+            "label": 0,
+            "text": "hey",
+        },
+    ]).write_ndjson(path)
+    out = hybrid.load_tweets(path)
+    human, machine = out.rows
+    assert (human.kind, human.label, machine.kind, machine.label) == ("human", 0, "machine", 1)
+    assert machine.flags == ["humanizer_tuned", "adversarial"]
+    assert all("alice" not in field for r in out.rows for field in (r.id, r.group))
+
+
+def test_detectrl_x_keeps_english_test_rows_and_strips_the_leaked_instruction(tmp_path: Path) -> None:
+    item = {
+        "human_written_text": "Given a document to generate the summary of the document. Article: Real news text.",
+        "llm_generated_text": "Machine text.",
+        "llm_refined_text": "Refined text.",
+        "lang": "english",
+        "split": "test",
+        "model": "gpt-4o",
+        "domain": "News",
+    }
+    path = tmp_path / "trinary_general_open.json"
+    path.write_text(json.dumps([item, {**item, "lang": "german"}, {**item, "split": "train"}]), encoding="utf-8")
+    out = hybrid.load_detectrl_x([("general", path)])
+    assert [(r.kind, r.text) for r in out.rows] == [
+        ("human", "Real news text."),
+        ("machine", "Machine text."),
+        ("hybrid", "Refined text."),
+    ]
+    assert out.rows[0].flags == ["instruction_stripped"]
+
+
+def test_an_unavailable_source_is_skipped_with_a_reason_and_strict_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def gated() -> Any:
+        raise GatedRepoError("401 gated", response=MagicMock(headers={}))
+
+    available = {"editlens": gated, "tweets": lambda: loaded(row("tweets", "1", "ok"))}
+    monkeypatch.setattr(hybrid, "sources", lambda *_args, **_kwargs: available)
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.setattr(sys, "argv", ["build", "--out-dir", str(tmp_path), "--env-file", str(tmp_path / "none.env")])
+    assert hybrid.main() == 0
+    err = capsys.readouterr().err
+    assert "skipped editlens" in err
+    assert "gated dataset" in err
+    assert "HF_TOKEN is not set" in err
+    assert (tmp_path / "tweets.parquet").exists()
+
+    monkeypatch.setattr(
+        sys, "argv", ["build", "--out-dir", str(tmp_path), "--strict", "--env-file", str(tmp_path / "none.env")]
+    )
+    assert hybrid.main() == 1

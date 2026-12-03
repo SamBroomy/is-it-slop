@@ -32,12 +32,7 @@ from curation import loaders
 SEED = 42
 
 
-def source(
-    name: str = "s",
-    *,
-    take: Quota | str | int | dict | None = "all",
-    **fields: Any,  # ruff: ignore[any-type]
-) -> Source:
+def source(name: str = "s", *, take: Quota | str | int | dict | None = "all", **fields: Any) -> Source:
     """Build a source with sensible defaults for tests."""
     quota = take if isinstance(take, Quota) else Quota.parse(take)
     fields = {"loader": "frame", "label_column": "label", **fields}
