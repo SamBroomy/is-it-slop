@@ -12,3 +12,7 @@ dev = [
     "ruff>=0.17.6",
     "ty>=1.0.0",
 ]
+
+# Standalone scripts that declare their own dependencies (PEP 723), outside the workspace environment.
+[tool.ty.src]
+exclude = ["crates/**/tests/parity"]

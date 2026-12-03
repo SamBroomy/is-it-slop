@@ -44,6 +44,15 @@ split-on-trailing-comma = false
     "print", # the command line reports its result on stdout
 ]
 "scripts/**" = ["docstring-missing-returns", "print"]
+# Standalone fixture generator for the Rust parity tests (PEP 723 script, not part of the workspace).
+"crates/**/tests/parity/*.py" = [
+    "undocumented-public-function",
+    "missing-return-type-public-function",
+    "missing-type-function-argument",
+    "import-outside-top-level",            # the reference code is imported after its path is set
+    "print",
+    "too-many-locals",
+]
 "python/**/tests/**" = [
     "implicit-namespace-package",         # test folders are not packages (one pytest run covers several)
     "import-outside-top-level",           # tests import what they exercise lazily

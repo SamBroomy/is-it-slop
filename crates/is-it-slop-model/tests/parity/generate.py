@@ -53,12 +53,7 @@ def run_plain(model, ids):
 
 def run_span(model, ids):
     doc, chunk, _, pos, chunk_mask = model(ids)
-    return {
-        "doc_logits": doc,
-        "chunk_logits": chunk,
-        "chunk_mask": chunk_mask,
-        "pos_logits": pos,
-    }
+    return {"doc_logits": doc, "chunk_logits": chunk, "chunk_mask": chunk_mask, "pos_logits": pos}
 
 
 def write(out_dir: Path, name: str, model, ids: torch.Tensor, run) -> None:
@@ -98,9 +93,7 @@ def tiny(args: argparse.Namespace) -> None:
     write(args.out_dir, "conv_lex_plain", plain, ids, run_plain)
 
     torch.manual_seed(0)
-    span = train_span_exp.ConvLexSpan(
-        n_embeddings, embed_dim, pad, chunk_size, hidden=hidden, trunk_dim=trunk_dim
-    )
+    span = train_span_exp.ConvLexSpan(n_embeddings, embed_dim, pad, chunk_size, hidden=hidden, trunk_dim=trunk_dim)
     randomise(span)
     write(args.out_dir, "conv_lex_pos", span, ids, run_span)
 
@@ -114,9 +107,7 @@ def real(args: argparse.Namespace) -> None:
         model = train_span_exp.ConvLexSpan(pad + 1, 64, pad, chunk_size, hidden=256, trunk_dim=128)
         name, run = "conv_lex_real_pos", run_span
     else:
-        model = train_exp.HierarchicalSlopNet(
-            "conv_lex", pad + 1, 64, pad, chunk_size, hidden=256, trunk_dim=128
-        )
+        model = train_exp.HierarchicalSlopNet("conv_lex", pad + 1, 64, pad, chunk_size, hidden=256, trunk_dim=128)
         name, run = "conv_lex_real", run_plain
     model.load_state_dict(torch.load(args.checkpoint, map_location="cpu", weights_only=True))
 
@@ -128,9 +119,7 @@ def real(args: argparse.Namespace) -> None:
 
     # The same chunking as the reference's full-document evaluation.
     n_chunks = np.clip(
-        np.maximum(lengths // chunk_size + ((lengths % chunk_size) >= min_fill * chunk_size), 1),
-        1,
-        max_chunks,
+        np.maximum(lengths // chunk_size + ((lengths % chunk_size) >= min_fill * chunk_size), 1), 1, max_chunks
     )
     c = int(n_chunks[picked].max())
     grid = np.full((len(picked), c * chunk_size), pad, dtype=np.int64)
