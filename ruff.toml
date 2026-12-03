@@ -40,6 +40,10 @@ split-on-trailing-comma = false
     "docstring-missing-returns",   # one-line summaries plus type hints say enough here
     "docstring-missing-exception",
 ]
+"python/curation/hybrid_eval/*.py" = [
+    "docstring-missing-returns", # one-line summaries plus type hints say enough here
+    "print",                     # a command line script reports on stdout
+]
 "python/curation/src/curation/cli.py" = [
     "print", # the command line reports its result on stdout
 ]
