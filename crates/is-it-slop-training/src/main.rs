@@ -25,7 +25,10 @@ use burn::{
 };
 use clap::{Parser, Subcommand};
 use is_it_slop_training::{
-    data::{DocumentEncoder, EncodedDocument, SlopBatcher, SplitData, Vocabulary, read_split},
+    data::{
+        DocumentEncoder, EncodedDocument, SlopBatcher, SplitData, TextCleaning, Vocabulary,
+        read_split,
+    },
     evaluation::{
         ThresholdMetrics, confidence_ranking_auc, fit_temperature, roc_auc, score,
         threshold_at_best_f1, threshold_at_precision,
@@ -69,6 +72,39 @@ struct TrainArgs {
     /// Embedding width: 64 for the accuracy pick, 48 for balanced/minimal.
     #[arg(long, default_value_t = 64)]
     embed_dim: usize,
+    /// Tokens per chunk (must be a multiple of `--group`).
+    #[arg(long, default_value_t = 192)]
+    chunk_size: usize,
+    /// Training-time chunk budget per window.
+    #[arg(long, default_value_t = 8)]
+    max_chunks: usize,
+    /// Adjacent tokens grouped per trunk position.
+    #[arg(long, default_value_t = 2)]
+    group: usize,
+    /// Trunk hidden width.
+    #[arg(long, default_value_t = 256)]
+    hidden: usize,
+    /// Elementwise dropout inside the trunk and document head.
+    #[arg(long, default_value_t = 0.1)]
+    dropout: f64,
+    /// Channel dropout on token embeddings.
+    #[arg(long, default_value_t = 0.1)]
+    spatial_dropout: f64,
+    /// Peak learning rate after one epoch of linear warmup.
+    #[arg(long, default_value_t = 1e-3)]
+    lr: f64,
+    /// `AdamW` matrix weight decay.
+    #[arg(long, default_value_t = 0.01)]
+    weight_decay: f32,
+    /// Documents per step.
+    #[arg(long, default_value_t = 128)]
+    batch_size: usize,
+    /// Early-stopping patience on validation AUC.
+    #[arg(long, default_value_t = 6)]
+    patience: usize,
+    /// Auxiliary per-chunk loss weight.
+    #[arg(long, default_value_t = 0.3)]
+    chunk_loss_weight: f64,
     /// Varies init, shuffling, and dropout draws.
     #[arg(long, default_value_t = 42)]
     seed: u64,
@@ -268,6 +304,9 @@ struct RunResults<'a> {
     uncertainty: UncertaintySignals,
     validation: SplitResults,
     test: SplitResults,
+    /// Scored automatically when `holdout.parquet` exists beside the other splits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    holdout: Option<SplitResults>,
 }
 
 /// Uncertainty candidates, each scored by how well it ranks correct validation predictions
@@ -378,7 +417,8 @@ fn launch(args: &TrainArgs, backend: &str, device: &Device) -> Result<()> {
     vocabulary
         .save(&args.artifact_dir.join("token_vocabulary.safetensors"))
         .context("saving the vocabulary")?;
-    let encoder = DocumentEncoder::new(vocabulary);
+    let encoder =
+        DocumentEncoder::new(vocabulary).with_grid(args.chunk_size, args.max_chunks, 0.10);
     let batcher = SlopBatcher {
         max_chunks: encoder.max_chunks(),
         chunk_size: encoder.chunk_size(),
@@ -395,13 +435,27 @@ fn launch(args: &TrainArgs, backend: &str, device: &Device) -> Result<()> {
         "training examples after long-document splitting"
     );
 
-    let mut config = TrainingConfig::new().with_seed(args.seed);
+    let mut config = TrainingConfig::new()
+        .with_lr(args.lr)
+        .with_weight_decay(args.weight_decay)
+        .with_batch_size(args.batch_size)
+        .with_patience(args.patience)
+        .with_chunk_loss_weight(args.chunk_loss_weight)
+        .with_seed(args.seed);
     if let Some(epochs) = args.epochs {
         config = config.with_epochs(epochs);
     }
     let model_config = HierarchicalModelConfig::new()
+        .with_chunk_size(args.chunk_size)
         .with_vocab_size(args.vocab_size)
-        .with_embed_dim(args.embed_dim);
+        .with_embed_dim(args.embed_dim)
+        .with_group(args.group)
+        .with_hidden(args.hidden)
+        .with_dropout(args.dropout)
+        .with_spatial_dropout(args.spatial_dropout);
+    model_config
+        .validate()
+        .context("invalid model configuration")?;
     let dataloader_train = DataLoaderBuilder::new(batcher.clone())
         .batch_size(config.batch_size)
         .shuffle(config.seed)
@@ -511,6 +565,25 @@ fn launch(args: &TrainArgs, backend: &str, device: &Device) -> Result<()> {
     )
     .context("saving calibration_temperature.txt")?;
 
+    let holdout = if args.data_dir.join("holdout.parquet").exists() {
+        let holdout_split = load(&args.data_dir, args.limit, "holdout")?;
+        let encoded_holdout = encoder.encode_batch(&holdout_split.texts, &holdout_split.labels);
+        let ho = predictions(&result.model.model, &batcher, &encoded_holdout, device);
+        println!(
+            "holdout AUC (full split): {:.6}",
+            roc_auc(&ho.labels, &ho.logits)
+        );
+        let ho_cal = calibrate(&ho.logits, temperature);
+        Some(SplitResults::new(
+            &ho.labels,
+            &ho_cal,
+            thr_precision,
+            thr_f1,
+        ))
+    } else {
+        None
+    };
+
     let results = RunResults {
         model_config: &model_config,
         training_config: &config,
@@ -520,6 +593,7 @@ fn launch(args: &TrainArgs, backend: &str, device: &Device) -> Result<()> {
         uncertainty: uncertainty_signals(&val, &val_cal, thr_f1, temperature),
         validation: SplitResults::new(&val.labels, &val_cal, thr_precision, thr_f1),
         test: SplitResults::new(&test.labels, &test_cal, thr_precision, thr_f1),
+        holdout,
     };
     std::fs::write(
         args.artifact_dir.join("results.json"),
@@ -570,6 +644,23 @@ impl burn::module::ModuleMapper for MatrixQuantizer {
     }
 }
 
+/// Reconstruct the bundle's exact encoder from `encoder_config.json` and
+/// `token_vocabulary.safetensors`, with cleaning off (the curated splits are already cleaned).
+fn encoder_from_dir(dir: &Path) -> Result<DocumentEncoder> {
+    let vocab_bytes =
+        std::fs::read(dir.join("token_vocabulary.safetensors")).with_context(|| {
+            format!(
+                "reading token_vocabulary.safetensors from {}",
+                dir.display()
+            )
+        })?;
+    let config_json = std::fs::read_to_string(dir.join("encoder_config.json"))
+        .with_context(|| format!("reading encoder_config.json from {}", dir.display()))?;
+    Ok(DocumentEncoder::from_bundle(&vocab_bytes, &config_json)
+        .context("loading bundle encoder")?
+        .with_cleaning(TextCleaning::Off))
+}
+
 fn evaluate(args: &EvaluateArgs, device: &Device) -> Result<()> {
     use burn::{
         module::Quantizer,
@@ -583,9 +674,7 @@ fn evaluate(args: &EvaluateArgs, device: &Device) -> Result<()> {
     model_config
         .validate()
         .context("model_config.json in the artifact dir")?;
-    let vocabulary = Vocabulary::load(&dir.join("token_vocabulary.safetensors"))
-        .context("loading the bundle vocabulary")?;
-    let encoder = DocumentEncoder::new(vocabulary);
+    let encoder = encoder_from_dir(dir)?;
     let batcher = SlopBatcher {
         max_chunks: encoder.max_chunks(),
         chunk_size: encoder.chunk_size(),
@@ -661,9 +750,7 @@ fn run_score(args: &ScoreArgs, device: &Device) -> Result<()> {
     model_config
         .validate()
         .context("model_config.json in the artifact dir")?;
-    let vocabulary = Vocabulary::load(&dir.join("token_vocabulary.safetensors"))
-        .context("loading the bundle vocabulary")?;
-    let encoder = DocumentEncoder::new(vocabulary);
+    let encoder = encoder_from_dir(dir)?;
     let batcher = SlopBatcher {
         max_chunks: encoder.max_chunks(),
         chunk_size: encoder.chunk_size(),
