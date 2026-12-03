@@ -1,7 +1,7 @@
 //! Loading a `PyTorch` state dict into [`ConvLex`](super::ConvLex).
 
 use burn::{
-    store::{ModuleSnapshot, PyTorchToBurnAdapter, SafetensorsStore},
+    store::{ApplyError, ModuleSnapshot, PyTorchToBurnAdapter, SafetensorsStore},
     tensor::Device,
 };
 
@@ -10,15 +10,70 @@ use super::{ConvLex, ConvLexConfig};
 /// A `PyTorch` state dict that does not fit the configured network.
 #[derive(Debug, thiserror::Error)]
 pub enum ConvLexLoadError {
-    /// The safetensors bytes could not be read or a tensor had the wrong shape.
-    #[error("reading the weights failed: {0}")]
-    Read(String),
+    /// The bytes could not be read as a safetensors file.
+    #[error("the weights could not be read as safetensors")]
+    Unreadable(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// A tensor's shape differs from the network's parameter.
+    #[error("tensor `{path}` has shape {found:?}, but the network expects {expected:?}")]
+    ShapeMismatch {
+        /// The tensor's path in the network.
+        path: String,
+        /// The network's shape.
+        expected: Vec<usize>,
+        /// The state dict's shape.
+        found: Vec<usize>,
+    },
+    /// A tensor's element type differs from the network's parameter.
+    #[error("tensor `{path}` has type {found}, but the network expects {expected}")]
+    DTypeMismatch {
+        /// The tensor's path in the network.
+        path: String,
+        /// The network's element type.
+        expected: String,
+        /// The state dict's element type.
+        found: String,
+    },
+    /// A tensor could not be converted to the network's layout or read.
+    #[error("tensor `{path}` could not be loaded: {message}")]
+    Tensor {
+        /// The tensor's path in the network.
+        path: String,
+        /// What went wrong.
+        message: String,
+    },
     /// The network has parameters the state dict does not hold.
     #[error("the weights lack {} tensors, such as {:?}", .0.len(), .0.first())]
     Missing(Vec<String>),
     /// The state dict holds tensors the network has no parameter for.
     #[error("the weights hold {} unexpected tensors, such as {:?}", .0.len(), .0.first())]
     Unexpected(Vec<String>),
+}
+
+impl ConvLexLoadError {
+    fn from_apply(error: ApplyError) -> Self {
+        match error {
+            ApplyError::ShapeMismatch {
+                path,
+                expected,
+                found,
+            } => Self::ShapeMismatch {
+                path,
+                expected: expected.to_vec(),
+                found: found.to_vec(),
+            },
+            ApplyError::DTypeMismatch {
+                path,
+                expected,
+                found,
+            } => Self::DTypeMismatch {
+                path,
+                expected: format!("{expected:?}"),
+                found: format!("{found:?}"),
+            },
+            ApplyError::AdapterError { path, message }
+            | ApplyError::LoadError { path, message } => Self::Tensor { path, message },
+        }
+    }
 }
 
 impl ConvLexConfig {
@@ -32,24 +87,27 @@ impl ConvLexConfig {
     ///
     /// # Errors
     ///
-    /// Returns [`ConvLexLoadError`] if the bytes are not safetensors, a tensor's shape differs
-    /// from the network's, or the state dict and the network disagree on which parameters exist.
+    /// Returns [`ConvLexLoadError`] if the bytes are not safetensors, a tensor's shape or type
+    /// differs from the network's, or the state dict and the network disagree on which parameters
+    /// exist.
     pub fn load_pytorch(
         &self,
         safetensors: &[u8],
         device: &Device,
     ) -> Result<ConvLex, ConvLexLoadError> {
         let mut model = self.init(device);
-        // Partial loading lets the store report absent tensors in its result; they are rejected
-        // below, with the paths, rather than as an opaque store error.
+        // The store flattens its findings into one message unless told not to. Partial loading
+        // and no validation hand back the structured result instead, and every entry of it is
+        // rejected below as a typed error.
         let mut store = SafetensorsStore::from_bytes(Some(safetensors.to_vec()))
             .with_from_adapter(PyTorchToBurnAdapter)
-            .allow_partial(true);
+            .allow_partial(true)
+            .validate(false);
         let result = model
             .load_from(&mut store)
-            .map_err(|e| ConvLexLoadError::Read(e.to_string()))?;
-        if let Some(error) = result.errors.first() {
-            return Err(ConvLexLoadError::Read(error.to_string()));
+            .map_err(|error| ConvLexLoadError::Unreadable(Box::new(error)))?;
+        if let Some(error) = result.errors.into_iter().next() {
+            return Err(ConvLexLoadError::from_apply(error));
         }
         if !result.missing.is_empty() {
             return Err(ConvLexLoadError::Missing(

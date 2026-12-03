@@ -166,11 +166,22 @@ fn a_state_dict_with_the_position_head_does_not_fit_a_model_without_one() {
 fn weights_of_the_wrong_shape_are_refused() {
     let weights = fs::read(fixtures().join("conv_lex_plain.weights.safetensors")).unwrap();
     let wider = small_config().with_hidden(64);
-    assert!(wider.load_pytorch(&weights, &Device::flex()).is_err());
+    let error = wider.load_pytorch(&weights, &Device::flex()).unwrap_err();
     assert!(
-        small_config()
-            .load_pytorch(b"not safetensors", &Device::flex())
-            .is_err()
+        matches!(&error, ConvLexLoadError::ShapeMismatch { expected, found, .. } if expected != found),
+        "{error}"
+    );
+}
+
+#[test]
+fn bytes_that_are_not_safetensors_keep_their_cause() {
+    let error = small_config()
+        .load_pytorch(b"not safetensors", &Device::flex())
+        .unwrap_err();
+    assert!(matches!(error, ConvLexLoadError::Unreadable(_)), "{error}");
+    assert!(
+        std::error::Error::source(&error).is_some(),
+        "the store's error is the source"
     );
 }
 
