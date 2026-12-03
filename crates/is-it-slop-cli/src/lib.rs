@@ -22,6 +22,7 @@
 
 use std::{
     io::{self, Write},
+    num::NonZeroUsize,
     path::PathBuf,
 };
 
@@ -43,14 +44,10 @@ pub mod output;
 pub mod self_update;
 
 use input::{Document, DocumentId, Framing, Input, SourceError};
-use is_it_slop::{Predictor, Threshold, ThresholdError, pipeline};
+use is_it_slop::{Predictor, Threshold, pipeline};
 use output::{
     ColorChoice, Detail, ExitPolicy, Item, OutputFormat, RunSummary, Scored, Sink, SinkOptions,
 };
-
-fn parse_threshold(s: &str) -> std::result::Result<Threshold, ThresholdError> {
-    s.try_into()
-}
 
 const AFTER_LONG_HELP: &str = "\
 \u{1b}[1;33mConfidence:\u{1b}[0m
@@ -202,10 +199,18 @@ pub struct Cli {
         short = 't',
         long,
         default_value_t = Threshold::default(),
-        value_parser = parse_threshold,
         help_heading = HEADING_CLASSIFICATION
     )]
     pub threshold: Threshold,
+
+    /// Documents buffered before each inference pass (use 1 for line-by-line streaming)
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = DEFAULT_BATCH_SIZE,
+        help_heading = HEADING_INPUT
+    )]
+    pub batch_size: NonZeroUsize,
 
     /// Exit 0 if any document is AI, 1 if none are, 2 on error
     #[arg(short, long, help_heading = HEADING_CLASSIFICATION)]
@@ -291,7 +296,13 @@ pub fn run(cli: &Cli) -> Result<u8> {
     } else {
         ExitPolicy::Standard
     };
-    match drive(&input, &predictor, sink.as_mut(), &mut out) {
+    match drive(
+        &input,
+        &predictor,
+        sink.as_mut(),
+        &mut out,
+        cli.batch_size.get(),
+    ) {
         Ok(summary) => Ok(summary.exit_code(exit_policy)),
         // A consumer such as `head` closed the pipe: it got what it asked for.
         Err(e) if is_broken_pipe(&e) => Ok(0),
@@ -311,6 +322,8 @@ fn is_broken_pipe(error: &anyhow::Error) -> bool {
 /// ~85 ms to first output) and holds four of the GPU backend's 64-document passes.
 pub const BATCH_SIZE: usize = 256;
 
+const DEFAULT_BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(BATCH_SIZE).expect("BATCH_SIZE > 0");
+
 /// Stream documents through the model in batches, handing each result to the sink in input
 /// order as soon as its batch is scored.
 fn drive(
@@ -318,27 +331,30 @@ fn drive(
     predictor: &Predictor,
     sink: &mut dyn Sink,
     out: &mut dyn Write,
+    batch_size: usize,
 ) -> Result<RunSummary> {
     let mut run = Run {
         predictor,
         sink,
         out,
         summary: RunSummary::default(),
-        pending: Vec::with_capacity(BATCH_SIZE),
+        pending: Vec::with_capacity(batch_size),
     };
     run.sink.begin(run.out)?;
     for document in input.documents() {
         match document {
             Ok(document) => {
                 run.pending.push(document);
-                if run.pending.len() == BATCH_SIZE {
+                if run.pending.len() == batch_size {
                     run.score_pending()?;
+                    run.out.flush()?;
                 }
             }
             Err(SourceError { id, error }) => {
                 // Flush first so the failure lands where the source produced it.
                 run.score_pending()?;
                 run.emit(&id, &Err(error))?;
+                run.out.flush()?;
             }
         }
     }

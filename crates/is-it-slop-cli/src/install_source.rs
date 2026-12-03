@@ -31,10 +31,11 @@ impl InstallSource {
         }
 
         // Check for pip/uv site-packages
-        if canonical.components().any(|c| {
-            let s = c.as_os_str().to_string_lossy();
-            s.contains("site-packages") || s.contains("lib/python")
-        }) {
+        let path_str = canonical.to_string_lossy();
+        if path_str.contains("site-packages")
+            || path_str.contains("lib/python")
+            || path_str.contains(r"lib\python")
+        {
             // Prefer uv if uv is in PATH
             if which::which("uv").is_ok() {
                 return Some(Self::Uv);
@@ -70,7 +71,7 @@ impl InstallSource {
             Self::Pip => "pip install --upgrade is-it-slop",
             Self::Uv => "uv tool upgrade is-it-slop",
             Self::Homebrew => "brew upgrade is-it-slop",
-            Self::Cargo => "cargo install is-it-slop --locked --force",
+            Self::Cargo => "cargo install is-it-slop-cli --locked --force",
         }
     }
 }

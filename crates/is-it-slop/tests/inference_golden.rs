@@ -63,7 +63,7 @@ fn select_texts(predictor: &Predictor) -> Vec<(String, String)> {
         predictor
             .predict(text)
             .expect("predict")
-            .chunk_predictions
+            .chunk_predictions()
             .iter()
             .filter(|p| {
                 let p = p.ai_probability();
@@ -145,9 +145,9 @@ fn record(predictor: &Predictor) -> Golden {
             let prediction = predictor.predict(&text).expect("predict");
             Case {
                 name,
-                doc_ai_probability: prediction.prediction.ai_probability(),
+                doc_ai_probability: prediction.ai_probability(),
                 chunk_ai_probabilities: prediction
-                    .chunk_predictions
+                    .chunk_predictions()
                     .iter()
                     .map(Prediction::ai_probability)
                     .collect(),
@@ -159,7 +159,7 @@ fn record(predictor: &Predictor) -> Golden {
 }
 
 fn assert_matches(case: &Case, got: &UnifiedPrediction, how: &str) {
-    let doc = got.prediction.ai_probability();
+    let doc = got.ai_probability();
     assert!(
         (doc - case.doc_ai_probability).abs() <= TOLERANCE,
         "{} via {how}: document {doc} vs golden {}",
@@ -167,7 +167,7 @@ fn assert_matches(case: &Case, got: &UnifiedPrediction, how: &str) {
         case.doc_ai_probability
     );
     let chunks: Vec<f32> = got
-        .chunk_predictions
+        .chunk_predictions()
         .iter()
         .map(Prediction::ai_probability)
         .collect();

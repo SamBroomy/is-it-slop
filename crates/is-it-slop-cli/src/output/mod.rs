@@ -42,16 +42,16 @@ impl Scored {
         }
     }
 
-    /// Attach the chunk texts, index for index with `prediction.chunk_predictions`.
+    /// Attach the chunk texts, index for index with `prediction.chunk_predictions()`.
     ///
     /// # Panics
     ///
-    /// Panics if `chunk_texts` is not the same length as `prediction.chunk_predictions`.
+    /// Panics if `chunk_texts` is not the same length as `prediction.chunk_predictions()`.
     #[must_use]
     pub fn with_chunk_texts(mut self, chunk_texts: Vec<String>) -> Self {
         assert_eq!(
             chunk_texts.len(),
-            self.prediction.chunk_predictions.len(),
+            self.prediction.chunk_predictions().len(),
             "chunk texts must match the prediction chunk count"
         );
         self.chunk_texts = Some(chunk_texts);
@@ -262,23 +262,19 @@ fn ok_row(id: &DocumentId, scored: &Scored) -> serde_json::Value {
     serde_json::json!({
         "status": "ok",
         "id": id.to_json(),
-        "class": scored.class,
-        "class_label": scored.class.to_string(),
+        "classification": scored.class,
         "probabilities": {
-            "human": prediction.prediction.human_probability(),
-            "ai": prediction.prediction.ai_probability(),
+            "human": prediction.human_probability(),
+            "ai": prediction.ai_probability(),
         },
-        "confidence": {
-            "confidence": prediction.confidence(),
-            "chunk_dispersion": prediction.chunk_dispersion(),
+        "confidence": prediction.confidence(),
+        "chunks": {
+            "count": prediction.num_chunks(),
+            "dispersion": prediction.chunk_dispersion(),
+            "predictions": prediction.chunk_predictions().iter().map(|p| {
+                (p.human_probability(), p.ai_probability())
+            }).collect::<Vec<_>>(),
         },
-        "chunk_info": {
-            "num_chunks": prediction.num_chunks(),
-            "chunk_dispersion": prediction.chunk_dispersion(),
-        },
-        "chunk_predictions": prediction.chunk_predictions.iter().map(|p| {
-            (p.human_probability(), p.ai_probability())
-        }).collect::<Vec<_>>(),
     })
 }
 

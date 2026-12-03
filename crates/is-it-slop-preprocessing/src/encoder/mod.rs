@@ -68,6 +68,18 @@ pub enum EncoderError {
     /// The vocabulary is too large for u16 rows once OOV and padding are added.
     #[error("vocabulary of {0} rows no longer fits u16 with OOV and padding")]
     VocabularyTooLarge(usize),
+    /// Grid dimensions or `min_fill` are invalid and would panic during chunking.
+    #[error(
+        "invalid encoder grid (chunk_size={chunk_size}, max_chunks={max_chunks}, min_fill={min_fill})"
+    )]
+    InvalidGrid {
+        /// Tokens per chunk (must be > 0).
+        chunk_size: usize,
+        /// Chunks per training window (must be > 0).
+        max_chunks: usize,
+        /// Minimum trailing chunk fill ratio (must be in `[0.0, 1.0]`).
+        min_fill: f64,
+    },
 }
 
 /// The three numbers that pin a vocabulary's row layout.
@@ -194,6 +206,16 @@ impl DocumentEncoder {
         if config.overlap != 0 {
             return Err(EncoderError::UnsupportedOverlap(config.overlap));
         }
+        if config.chunk_size == 0
+            || config.max_chunks_seen_in_training == 0
+            || !(0.0..=1.0).contains(&config.min_fill)
+        {
+            return Err(EncoderError::InvalidGrid {
+                chunk_size: config.chunk_size,
+                max_chunks: config.max_chunks_seen_in_training,
+                min_fill: config.min_fill,
+            });
+        }
         let vocabulary = Vocabulary::from_bytes(vocab_bytes)?;
         let found = VocabularyShape {
             vocab_size: vocabulary.vocab_size(),
@@ -221,8 +243,18 @@ impl DocumentEncoder {
     }
 
     /// Override the grid shape (for tests and experiments; the defaults are the frozen recipe).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `chunk_size` or `max_chunks` is zero, or if `min_fill` is outside `[0.0, 1.0]`.
     #[must_use]
-    pub const fn with_grid(mut self, chunk_size: usize, max_chunks: usize, min_fill: f64) -> Self {
+    pub fn with_grid(mut self, chunk_size: usize, max_chunks: usize, min_fill: f64) -> Self {
+        assert!(chunk_size > 0, "chunk_size must be positive");
+        assert!(max_chunks > 0, "max_chunks must be positive");
+        assert!(
+            (0.0..=1.0).contains(&min_fill),
+            "min_fill must be in [0.0, 1.0], got {min_fill}"
+        );
         self.chunk_size = chunk_size;
         self.max_chunks = max_chunks;
         self.min_fill = min_fill;
@@ -739,6 +771,22 @@ mod tests {
             DocumentEncoder::from_bundle(&vocab_bytes, &old_json),
             Err(EncoderError::IncompatibleVersion { .. })
         ));
+
+        // Zero chunk_size, zero max_chunks, or out-of-range min_fill are rejected before chunking.
+        for mutate in [
+            |c: &mut EncoderBundleConfig| c.chunk_size = 0,
+            |c: &mut EncoderBundleConfig| c.max_chunks_seen_in_training = 0,
+            |c: &mut EncoderBundleConfig| c.min_fill = -0.1,
+            |c: &mut EncoderBundleConfig| c.min_fill = 1.5,
+        ] {
+            let mut invalid: EncoderBundleConfig = serde_json::from_str(&config_json).unwrap();
+            mutate(&mut invalid);
+            let invalid_json = serde_json::to_string(&invalid).unwrap();
+            assert!(matches!(
+                DocumentEncoder::from_bundle(&vocab_bytes, &invalid_json),
+                Err(EncoderError::InvalidGrid { .. })
+            ));
+        }
     }
 
     #[test]

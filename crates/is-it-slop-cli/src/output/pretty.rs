@@ -57,8 +57,8 @@ impl Pretty {
 
     fn write_block(&self, out: &mut dyn Write, scored: &Scored) -> io::Result<()> {
         let prediction = &scored.prediction;
-        let human_prob = prediction.prediction.human_probability();
-        let ai_prob = prediction.prediction.ai_probability();
+        let human_prob = prediction.human_probability();
+        let ai_prob = prediction.ai_probability();
         let margin = prediction.confidence();
         let dispersion = prediction.chunk_dispersion();
 
@@ -87,7 +87,7 @@ impl Pretty {
             return Ok(());
         }
 
-        if self.detail == Detail::Verbose && prediction.chunk_predictions.len() > 1 {
+        if self.detail == Detail::Verbose && prediction.num_chunks() > 1 {
             let num_chunks = prediction.num_chunks();
             let chunk_dispersion = prediction.chunk_dispersion();
             writeln!(out)?;
@@ -140,7 +140,7 @@ impl Pretty {
 
         // Last: the list can be long, and the summary above should not scroll away.
         if let Some(chunk_texts) = &scored.chunk_texts {
-            self.write_chunks(out, &prediction.chunk_predictions, chunk_texts)?;
+            self.write_chunks(out, prediction.chunk_predictions(), chunk_texts)?;
         }
         Ok(())
     }

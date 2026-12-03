@@ -31,37 +31,65 @@ use crate::Threshold;
 /// let predictor = Predictor::new();
 /// let result = predictor.predict("some text")?;
 ///
-/// println!(
-///     "Human: {:.2}%",
-///     result.prediction.human_probability() * 100.0
-/// );
-/// println!("AI: {:.2}%", result.prediction.ai_probability() * 100.0);
+/// println!("Human: {:.2}%", result.human_probability() * 100.0);
+/// println!("AI: {:.2}%", result.ai_probability() * 100.0);
 /// # Ok::<(), PipelineError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Prediction(f32, f32);
 
+/// Invalid probability values passed to [`Prediction`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum PredictionError {
+    /// A probability outside `[0.0, 1.0]` or `NaN`.
+    #[error("probability must be in [0.0, 1.0], got {0}")]
+    OutOfRange(f32),
+    /// Human and AI probabilities do not sum to `1.0`.
+    #[error("probabilities must sum to 1.0, got {human} + {ai}")]
+    InvalidSum {
+        /// Supplied human probability.
+        human: f32,
+        /// Supplied AI probability.
+        ai: f32,
+    },
+}
+
 impl Prediction {
     /// Create a new `Prediction` instance.
-    ///
-    /// # Panics
-    /// Panics in debug mode if `human_prob` + `ai_prob` does not equal 1.0.
     pub(crate) fn new(human_prob: f32, ai_prob: f32) -> Self {
         debug_assert!(
-            (human_prob + ai_prob - 1.0).abs() < 1e-6,
-            "Probabilities must sum to 1.0, got {} + {} = {}",
-            human_prob,
-            ai_prob,
+            (0.0..=1.0).contains(&human_prob) && (0.0..=1.0).contains(&ai_prob),
+            "Probabilities must be in [0.0, 1.0], got ({human_prob}, {ai_prob})"
+        );
+        debug_assert!(
+            (human_prob + ai_prob - 1.0).abs() < 1e-5,
+            "Probabilities must sum to 1.0, got {human_prob} + {ai_prob} = {}",
             human_prob + ai_prob
         );
         Self(human_prob, ai_prob)
     }
 
-    /// Create a prediction from AI probability (P(Human) = 1 - P(AI)).
+    /// Create a prediction from AI probability (`P(Human) = 1 - P(AI)`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PredictionError::OutOfRange`] if `ai_prob` is outside `[0.0, 1.0]` or `NaN`.
+    pub fn try_from_ai_probability(ai_prob: f32) -> Result<Self, PredictionError> {
+        if !(0.0..=1.0).contains(&ai_prob) {
+            return Err(PredictionError::OutOfRange(ai_prob));
+        }
+        Ok(Self::new(1.0 - ai_prob, ai_prob))
+    }
+
+    /// Create a prediction from AI probability (`P(Human) = 1 - P(AI)`).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `ai_prob` is outside `[0.0, 1.0]` or `NaN`.
     #[must_use]
     pub fn from_ai_probability(ai_prob: f32) -> Self {
-        let human_prob = 1.0 - ai_prob;
-        Self::new(human_prob, ai_prob)
+        Self::try_from_ai_probability(ai_prob).unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// Get the probability that the text is human-written (0.0 to 1.0).
@@ -83,7 +111,7 @@ impl Prediction {
     #[inline]
     #[must_use]
     pub fn classification(&self, threshold: Threshold) -> Classification {
-        if self.1 >= *threshold {
+        if self.1 >= threshold.value() {
             Classification::AI
         } else {
             Classification::Human
@@ -103,9 +131,20 @@ impl fmt::Display for Prediction {
     }
 }
 
-impl From<[f32; 2]> for Prediction {
-    fn from(probs: [f32; 2]) -> Self {
-        Self::new(probs[0], probs[1])
+impl TryFrom<[f32; 2]> for Prediction {
+    type Error = PredictionError;
+
+    fn try_from([human, ai]: [f32; 2]) -> Result<Self, Self::Error> {
+        if !(0.0..=1.0).contains(&human) {
+            return Err(PredictionError::OutOfRange(human));
+        }
+        if !(0.0..=1.0).contains(&ai) {
+            return Err(PredictionError::OutOfRange(ai));
+        }
+        if (human + ai - 1.0).abs() >= 1e-5 {
+            return Err(PredictionError::InvalidSum { human, ai });
+        }
+        Ok(Self::new(human, ai))
     }
 }
 
@@ -117,13 +156,17 @@ impl From<[f32; 2]> for Prediction {
 #[derive(Debug, Clone)]
 pub struct UnifiedPrediction {
     /// Calibrated prediction for the full document.
-    pub prediction: Prediction,
+    prediction: Prediction,
     /// Per-chunk predictions (real chunks only, uncalibrated).
-    pub chunk_predictions: Vec<Prediction>,
+    chunk_predictions: Vec<Prediction>,
 }
 
 impl UnifiedPrediction {
     /// Build from the calibrated document probability and the real chunks' AI probabilities.
+    ///
+    /// # Panics
+    ///
+    /// Panics if any probability is outside `[0.0, 1.0]` or `NaN`.
     #[must_use]
     pub fn new(doc_ai_probability: f32, chunk_ai_probabilities: &[f32]) -> Self {
         Self {
@@ -133,6 +176,18 @@ impl UnifiedPrediction {
                 .map(|&p| Prediction::from_ai_probability(p))
                 .collect(),
         }
+    }
+
+    /// Calibrated document-level prediction.
+    #[must_use]
+    pub const fn prediction(&self) -> Prediction {
+        self.prediction
+    }
+
+    /// Per-chunk predictions (real chunks only, uncalibrated).
+    #[must_use]
+    pub fn chunk_predictions(&self) -> &[Prediction] {
+        &self.chunk_predictions
     }
 
     /// Calibrated probability that the document is AI-generated, in `[0.0, 1.0]`.
@@ -171,17 +226,23 @@ impl UnifiedPrediction {
     /// that.
     #[must_use]
     pub fn chunk_dispersion(&self) -> Option<f32> {
-        if self.chunk_predictions.len() < 2 {
+        let len = self.chunk_predictions.len();
+        if len < 2 {
             return None;
         }
-        let probs: Vec<f32> = self
+        let count = f32::from(u16::try_from(len).expect("chunk count fits u16"));
+        let mean = self
             .chunk_predictions
             .iter()
             .map(Prediction::ai_probability)
-            .collect();
-        let count = f32::from(u16::try_from(probs.len()).expect("chunk count fits u16"));
-        let mean = probs.iter().sum::<f32>() / count;
-        let variance = probs.iter().map(|p| (p - mean).powi(2)).sum::<f32>() / count;
+            .sum::<f32>()
+            / count;
+        let variance = self
+            .chunk_predictions
+            .iter()
+            .map(|p| (p.ai_probability() - mean).powi(2))
+            .sum::<f32>()
+            / count;
         Some(variance.sqrt())
     }
 

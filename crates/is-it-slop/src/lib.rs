@@ -17,10 +17,7 @@
 //!
 //! // Get raw probabilities
 //! let result = predictor.predict("Some text to analyze")?;
-//! println!(
-//!     "AI probability: {:.2}%",
-//!     result.prediction.ai_probability() * 100.0
-//! );
+//! println!("AI probability: {:.2}%", result.ai_probability() * 100.0);
 //!
 //! // Or get a classification directly
 //! let class = predictor.classify("Some text to analyze")?;
@@ -56,13 +53,14 @@
 pub mod model;
 pub mod pipeline;
 
-use std::{fmt, ops::Deref, result::Result};
+use std::{fmt, result::Result, str::FromStr};
 
 use is_it_slop_preprocessing::as_strs;
 pub use model::{CLASSIFICATION_THRESHOLD, MODEL_VERSION};
 pub use pipeline::{Classification, Prediction, UnifiedPrediction};
 
 /// A value that is not a classification threshold.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ThresholdError {
     /// Outside `[0.0, 1.0]`.
@@ -80,7 +78,7 @@ pub enum ThresholdError {
 ///
 /// Construct with [`Threshold::new`] (panics on invalid input) or
 /// [`Threshold::try_new`] (returns `Err` on invalid input). Also constructible
-/// via [`TryFrom`] for `f32`, `f64`, and `&str`.
+/// via [`TryFrom`] for `f32` and `f64`, and via [`FromStr`].
 ///
 /// The default value is [`CLASSIFICATION_THRESHOLD`], chosen by the training process to maximise
 /// overall F1. Prefer it; a custom threshold is an escape hatch for a deliberate precision/recall
@@ -89,18 +87,20 @@ pub enum ThresholdError {
 /// # Examples
 ///
 /// ```rust
-/// use is_it_slop::Threshold;
+/// use is_it_slop::{Threshold, ThresholdError};
 ///
 /// let t = Threshold::new(0.7);
 ///
 /// // Fallible construction
-/// let t = Threshold::try_new(0.7).unwrap();
-/// let err = Threshold::try_new(1.5);
-/// assert!(err.is_err());
+/// let t = Threshold::try_new(0.7)?;
+/// assert!(Threshold::try_new(1.5).is_err());
 ///
-/// // From numeric types
-/// let t = Threshold::try_from(0.7_f32).unwrap();
-/// let t = Threshold::try_from(0.7_f64).unwrap();
+/// // From numeric types or strings
+/// let t = Threshold::try_from(0.7_f32)?;
+/// let t = Threshold::try_from(0.7_f64)?;
+/// let t: Threshold = "0.7".parse()?;
+/// assert!((t.value() - 0.7).abs() < 1e-6);
+/// # Ok::<(), ThresholdError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -136,12 +136,25 @@ impl Threshold {
         }
     }
 
+    /// The underlying threshold value in `[0.0, 1.0]`.
+    #[must_use]
+    pub const fn value(self) -> f32 {
+        self.0
+    }
+
     /// Get the default classification threshold, fitted on calibrated validation probabilities.
     /// The default value is [`CLASSIFICATION_THRESHOLD`].
     const fn classification_threshold() -> Self {
         Self(CLASSIFICATION_THRESHOLD)
     }
 }
+
+impl From<Threshold> for f32 {
+    fn from(threshold: Threshold) -> Self {
+        threshold.0
+    }
+}
+
 impl TryFrom<f64> for Threshold {
     type Error = ThresholdError;
 
@@ -150,6 +163,9 @@ impl TryFrom<f64> for Threshold {
         reason = "thresholds are in [0, 1]; f64 to f32 is intentional"
     )]
     fn try_from(value: f64) -> Result<Self, Self::Error> {
+        if !(0.0..=1.0).contains(&value) {
+            return Err(ThresholdError::OutOfRange(value as f32));
+        }
         Self::try_new(value as f32)
     }
 }
@@ -162,10 +178,10 @@ impl TryFrom<f32> for Threshold {
     }
 }
 
-impl TryFrom<&str> for Threshold {
-    type Error = ThresholdError;
+impl FromStr for Threshold {
+    type Err = ThresholdError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::try_new(value.parse::<f32>()?)
     }
 }
@@ -179,14 +195,6 @@ impl Default for Threshold {
 impl fmt::Display for Threshold {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0)
-    }
-}
-
-impl Deref for Threshold {
-    type Target = f32;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
     }
 }
 
@@ -223,9 +231,9 @@ pub struct Predictor {
 impl Predictor {
     /// Create a new predictor with the default classification threshold.
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
-            threshold: Threshold::default(),
+            threshold: Threshold::classification_threshold(),
         }
     }
 
@@ -362,7 +370,7 @@ mod tests {
         let prediction = predictor
             .predict("This is a test text")
             .expect("Prediction should succeed");
-        assert!(prediction.chunk_predictions.iter().all(|p| {
+        assert!(prediction.chunk_predictions().iter().all(|p| {
             p.human_probability() >= 0.0
                 && p.human_probability() <= 1.0
                 && p.ai_probability() >= 0.0
@@ -370,16 +378,11 @@ mod tests {
                 && (p.human_probability() + p.ai_probability() - 1.0).abs() < 0.001
         }));
 
-        assert!(prediction.prediction.human_probability() >= 0.0);
-        assert!(prediction.prediction.human_probability() <= 1.0);
-        assert!(prediction.prediction.ai_probability() >= 0.0);
-        assert!(prediction.prediction.ai_probability() <= 1.0);
-        assert!(
-            (prediction.prediction.human_probability() + prediction.prediction.ai_probability()
-                - 1.0)
-                .abs()
-                < 0.001
-        );
+        assert!(prediction.human_probability() >= 0.0);
+        assert!(prediction.human_probability() <= 1.0);
+        assert!(prediction.ai_probability() >= 0.0);
+        assert!(prediction.ai_probability() <= 1.0);
+        assert!((prediction.human_probability() + prediction.ai_probability() - 1.0).abs() < 0.001);
     }
 
     #[test]
@@ -413,25 +416,25 @@ mod tests {
 
         assert_eq!(predictions.len(), 3);
         for pred in predictions {
-            assert!(pred.prediction.human_probability() >= 0.0);
-            assert!(pred.prediction.human_probability() <= 1.0);
-            assert!(pred.prediction.ai_probability() >= 0.0);
-            assert!(pred.prediction.ai_probability() <= 1.0);
+            assert!(pred.human_probability() >= 0.0);
+            assert!(pred.human_probability() <= 1.0);
+            assert!(pred.ai_probability() >= 0.0);
+            assert!(pred.ai_probability() <= 1.0);
         }
     }
 
     #[test]
     fn test_threshold_accessor() {
         let predictor = Predictor::new().with_threshold(0.50.try_into().unwrap());
-        assert!((*predictor.threshold() - 0.50).abs() < f32::EPSILON);
+        assert!((predictor.threshold().value() - 0.50).abs() < f32::EPSILON);
         let predictor = predictor.with_threshold(0.75.try_into().unwrap());
-        assert!((*predictor.threshold() - 0.75).abs() < f32::EPSILON);
+        assert!((predictor.threshold().value() - 0.75).abs() < f32::EPSILON);
     }
 
     #[test]
     fn test_default_threshold() {
         let predictor = Predictor::default();
-        assert!((*predictor.threshold() - CLASSIFICATION_THRESHOLD).abs() < f32::EPSILON);
+        assert!((predictor.threshold().value() - CLASSIFICATION_THRESHOLD).abs() < f32::EPSILON);
     }
 
     #[test]
@@ -452,7 +455,7 @@ mod tests {
     fn test_default_predictor_equals_new() {
         let default = Predictor::default();
         let new = Predictor::new();
-        assert!((*default.threshold() - *new.threshold()).abs() < f32::EPSILON);
+        assert!((default.threshold().value() - new.threshold().value()).abs() < f32::EPSILON);
     }
 
     #[test]
@@ -470,10 +473,17 @@ mod tests {
     #[test]
     fn test_with_threshold_accepts_edge_values() {
         let p = Predictor::new().with_threshold(Threshold::new(0.0));
-        assert!((*p.threshold() - 0.0).abs() < f32::EPSILON);
+        assert!((p.threshold().value() - 0.0).abs() < f32::EPSILON);
 
         let p = Predictor::new().with_threshold(Threshold::new(1.0));
-        assert!((*p.threshold() - 1.0).abs() < f32::EPSILON);
+        assert!((p.threshold().value() - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_threshold_from_str() {
+        assert!((("0.65".parse::<Threshold>().unwrap()).value() - 0.65).abs() < 1e-6);
+        assert!("1.5".parse::<Threshold>().is_err());
+        assert!("not-a-number".parse::<Threshold>().is_err());
     }
 
     #[test]

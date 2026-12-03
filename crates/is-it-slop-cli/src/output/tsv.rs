@@ -14,7 +14,7 @@ impl Sink for Tsv {
             out,
             "{id}\t{}\t{:.4}",
             scored.class,
-            scored.prediction.prediction.ai_probability()
+            scored.prediction.ai_probability()
         )
     }
 

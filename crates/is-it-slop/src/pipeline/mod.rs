@@ -31,18 +31,16 @@
 //! # Example
 //!
 //! ```rust
-//! use is_it_slop::Predictor;
+//! use is_it_slop::{Predictor, pipeline::PipelineError};
 //!
 //! let predictor = Predictor::new();
-//! let result = predictor.predict("Example text").unwrap();
-//! println!(
-//!     "AI probability: {:.2}%",
-//!     result.prediction.ai_probability() * 100.0
-//! );
+//! let result = predictor.predict("Example text")?;
+//! println!("AI probability: {:.2}%", result.ai_probability() * 100.0);
 //! println!(
 //!     "Classification: {}",
 //!     result.classification(predictor.threshold())
 //! );
+//! # Ok::<(), PipelineError>(())
 //! ```
 
 mod classification;
@@ -61,7 +59,7 @@ pub use classification::Classification;
 #[cfg(not(accelerated))]
 use cpu as backend;
 pub use error::{PipelineError, Result};
-pub use prediction::{Prediction, UnifiedPrediction};
+pub use prediction::{Prediction, PredictionError, UnifiedPrediction};
 pub use schedule::{Concurrency, Strategy};
 
 use crate::model::ENCODER;
@@ -95,10 +93,7 @@ pub const MAX_CHUNKS_PER_DOCUMENT: usize = 256;
 /// use is_it_slop::pipeline::{PipelineError, predict};
 ///
 /// let result = predict("Some text")?;
-/// println!(
-///     "AI probability: {:.2}%",
-///     result.prediction.ai_probability() * 100.0
-/// );
+/// println!("AI probability: {:.2}%", result.ai_probability() * 100.0);
 /// # Ok::<(), PipelineError>(())
 /// ```
 pub fn predict(input: &str) -> Result<UnifiedPrediction> {
@@ -186,22 +181,18 @@ fn each_valid(
 /// let results = predict_batch(&texts)?;
 ///
 /// for (i, result) in results.iter().enumerate() {
-///     println!(
-///         "Text {}: {:.2}% AI",
-///         i + 1,
-///         result.prediction.ai_probability() * 100.0
-///     );
+///     println!("Text {}: {:.2}% AI", i + 1, result.ai_probability() * 100.0);
 /// }
 /// # Ok::<(), PipelineError>(())
 /// ```
 pub fn predict_batch(inputs: &[&str]) -> Result<Vec<UnifiedPrediction>> {
-    if inputs.is_empty() {
+    if inputs.is_empty() || inputs.iter().any(|text| text.trim().is_empty()) {
         return Err(PipelineError::EmptyInput);
     }
-    predict_each(inputs).into_iter().collect()
+    Ok(backend::infer_each(inputs))
 }
 
-/// The text of each chunk behind [`predict`]'s `chunk_predictions` for `input`, in order.
+/// The text of each chunk behind [`predict`]'s chunk predictions for `input`, in order.
 ///
 /// This is the cleaned text the model saw, cut at the same chunk boundaries and capped at
 /// [`MAX_CHUNKS_PER_DOCUMENT`], so it lines up index for index with the chunk predictions.
@@ -214,7 +205,7 @@ pub fn predict_batch(inputs: &[&str]) -> Result<Vec<UnifiedPrediction>> {
 /// let text = "Some text";
 /// let result = predict(text)?;
 /// let chunks = chunk_texts(text);
-/// assert_eq!(chunks.len(), result.chunk_predictions.len());
+/// assert_eq!(chunks.len(), result.chunk_predictions().len());
 /// # Ok::<(), PipelineError>(())
 /// ```
 #[must_use]
@@ -231,6 +222,7 @@ mod error {
     pub type Result<T> = std::result::Result<T, PipelineError>;
 
     /// Errors that can occur during the prediction pipeline.
+    #[non_exhaustive]
     #[derive(Debug, Error)]
     pub enum PipelineError {
         /// The input text is empty or reduces to nothing after cleaning.
@@ -252,15 +244,11 @@ mod tests {
         let result =
             predict("This is a test sentence for the full pipeline.").expect("predict succeeds");
 
-        assert!(result.prediction.human_probability() >= 0.0);
-        assert!(result.prediction.human_probability() <= 1.0);
-        assert!(result.prediction.ai_probability() >= 0.0);
-        assert!(result.prediction.ai_probability() <= 1.0);
-        assert!(
-            (result.prediction.human_probability() + result.prediction.ai_probability() - 1.0)
-                .abs()
-                < 1e-5
-        );
+        assert!(result.human_probability() >= 0.0);
+        assert!(result.human_probability() <= 1.0);
+        assert!(result.ai_probability() >= 0.0);
+        assert!(result.ai_probability() <= 1.0);
+        assert!((result.human_probability() + result.ai_probability() - 1.0).abs() < 1e-5);
         assert_ne!(result.num_chunks(), 0);
     }
 
@@ -275,8 +263,8 @@ mod tests {
 
         assert_eq!(results.len(), 3);
         for result in &results {
-            assert!(result.prediction.human_probability() >= 0.0);
-            assert!(result.prediction.ai_probability() <= 1.0);
+            assert!(result.human_probability() >= 0.0);
+            assert!(result.ai_probability() <= 1.0);
         }
     }
 
@@ -290,13 +278,12 @@ mod tests {
         for (text, from_batch) in texts.iter().zip(&batched) {
             let alone = predict(text).expect("single");
             assert!(
-                (alone.prediction.ai_probability() - from_batch.prediction.ai_probability()).abs()
-                    < 1e-5,
+                (alone.ai_probability() - from_batch.ai_probability()).abs() < 1e-5,
                 "batched and single predictions disagree for {text:?}"
             );
             assert_eq!(
-                alone.chunk_predictions.len(),
-                from_batch.chunk_predictions.len()
+                alone.chunk_predictions().len(),
+                from_batch.chunk_predictions().len()
             );
         }
     }
@@ -328,20 +315,18 @@ mod tests {
                     (None, Err(PipelineError::EmptyInput)) => {}
                     (Some(want), Ok(got)) => {
                         assert!(
-                            (want.prediction.ai_probability() - got.prediction.ai_probability())
-                                .abs()
-                                < 1e-5,
+                            (want.ai_probability() - got.ai_probability()).abs() < 1e-5,
                             "{strategy:?} text {i}"
                         );
                         assert_eq!(
-                            want.chunk_predictions.len(),
-                            got.chunk_predictions.len(),
+                            want.chunk_predictions().len(),
+                            got.chunk_predictions().len(),
                             "{strategy:?} text {i}"
                         );
                         for (k, (w, g)) in want
-                            .chunk_predictions
+                            .chunk_predictions()
                             .iter()
-                            .zip(&got.chunk_predictions)
+                            .zip(got.chunk_predictions())
                             .enumerate()
                         {
                             assert!(
@@ -367,7 +352,7 @@ mod tests {
             let prediction = predict(text).expect("predict");
             assert_eq!(
                 chunks.len(),
-                prediction.chunk_predictions.len(),
+                prediction.chunk_predictions().len(),
                 "{text:.40?}"
             );
         }
@@ -386,9 +371,9 @@ mod tests {
             .repeat(150);
         let result = predict(&long).expect("long predict succeeds");
         assert!(
-            result.chunk_predictions.len() > 8,
+            result.chunk_predictions().len() > 8,
             "expected more than one window of chunks, got {}",
-            result.chunk_predictions.len()
+            result.chunk_predictions().len()
         );
     }
 
@@ -407,9 +392,7 @@ mod tests {
         assert!(matches!(results[2], Err(PipelineError::EmptyInput)));
         let alone = predict("More real text.").unwrap();
         let batched = results[3].as_ref().unwrap();
-        assert!(
-            (alone.prediction.ai_probability() - batched.prediction.ai_probability()).abs() < 1e-5
-        );
+        assert!((alone.ai_probability() - batched.ai_probability()).abs() < 1e-5);
 
         assert!(predict_each(&[]).is_empty());
         assert!(predict_each(&["  "]).iter().all(Result::is_err));
@@ -433,7 +416,7 @@ mod tests {
     fn test_dispersion_present_for_multichunk() {
         let long = "Different sentences with varied content and structure appear here. ".repeat(60);
         let result = predict(&long).expect("predict succeeds");
-        assert!(result.chunk_predictions.len() > 1);
+        assert!(result.chunk_predictions().len() > 1);
         assert!(result.chunk_dispersion().is_some());
     }
 }

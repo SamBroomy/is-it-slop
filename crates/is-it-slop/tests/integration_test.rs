@@ -17,16 +17,16 @@ fn test_predict_single_text() {
 
     // Verify probabilities are valid
     assert!(
-        prediction.prediction.ai_probability() >= 0.0,
+        prediction.ai_probability() >= 0.0,
         "AI probability should be non-negative"
     );
     assert!(
-        prediction.prediction.ai_probability() <= 1.0,
+        prediction.ai_probability() <= 1.0,
         "AI probability should be at most 1.0"
     );
 
     // Verify probabilities sum to 1.0
-    let total = prediction.prediction.ai_probability() + prediction.prediction.human_probability();
+    let total = prediction.ai_probability() + prediction.human_probability();
     assert!(
         (total - 1.0).abs() < 1e-5,
         "Probabilities should sum to 1.0, got {total}"
@@ -41,7 +41,7 @@ fn test_predict_single_text() {
 
     // Verify chunk predictions exist
     assert!(
-        !prediction.chunk_predictions.is_empty(),
+        !prediction.chunk_predictions().is_empty(),
         "Should have at least one chunk prediction"
     );
 
@@ -65,7 +65,7 @@ fn test_predict_short_text() {
 
     // Short text should produce single chunk
     assert_eq!(
-        prediction.chunk_predictions.len(),
+        prediction.chunk_predictions().len(),
         1,
         "Short text should produce exactly one chunk"
     );
@@ -89,13 +89,13 @@ fn test_predict_long_text() {
 
     // Long text should produce multiple chunks
     assert!(
-        prediction.chunk_predictions.len() > 1,
+        prediction.chunk_predictions().len() > 1,
         "Long text should produce multiple chunks, got {}",
-        prediction.chunk_predictions.len()
+        prediction.chunk_predictions().len()
     );
 
     // Verify all chunk predictions are valid
-    for (i, chunk_pred) in prediction.chunk_predictions.iter().enumerate() {
+    for (i, chunk_pred) in prediction.chunk_predictions().iter().enumerate() {
         assert!(
             chunk_pred.ai_probability() >= 0.0 && chunk_pred.ai_probability() <= 1.0,
             "Chunk {i} has invalid probability: {}",
@@ -133,12 +133,11 @@ fn test_predict_batch() {
     // Verify all predictions are valid
     for (i, prediction) in predictions.iter().enumerate() {
         assert!(
-            prediction.prediction.ai_probability() >= 0.0
-                && prediction.prediction.ai_probability() <= 1.0,
+            prediction.ai_probability() >= 0.0 && prediction.ai_probability() <= 1.0,
             "Prediction {i} has invalid probability"
         );
         assert!(
-            !prediction.chunk_predictions.is_empty(),
+            !prediction.chunk_predictions().is_empty(),
             "Prediction {i} should have chunk predictions"
         );
     }
@@ -149,18 +148,13 @@ fn test_predict_batch() {
 fn test_predict_batch_empty() {
     let texts: Vec<&str> = vec![];
     let predictor = Predictor::new();
-    let results = predictor.predict_batch(&texts);
-
-    // Empty batch may either succeed with empty results or fail gracefully
-    match results {
-        Ok(predictions) => {
-            assert_eq!(predictions.len(), 0, "Empty batch should return no results");
-        }
-        Err(e) => {
-            // Error is acceptable for empty batch
-            assert!(!e.to_string().is_empty(), "Error should be descriptive");
-        }
-    }
+    let err = predictor
+        .predict_batch(&texts)
+        .expect_err("empty batch must return EmptyInput");
+    assert!(
+        matches!(err, is_it_slop::pipeline::PipelineError::EmptyInput),
+        "unexpected error: {err}"
+    );
 }
 
 /// Test prediction determinism
@@ -174,8 +168,8 @@ fn test_predict_deterministic() {
 
     // Same input should produce identical results
     assert_eq!(
-        result1.prediction.ai_probability(),
-        result2.prediction.ai_probability(),
+        result1.ai_probability(),
+        result2.ai_probability(),
         "Predictions should be deterministic"
     );
     assert_eq!(
@@ -184,8 +178,8 @@ fn test_predict_deterministic() {
         "Classifications should be deterministic"
     );
     assert_eq!(
-        result1.chunk_predictions.len(),
-        result2.chunk_predictions.len(),
+        result1.chunk_predictions().len(),
+        result2.chunk_predictions().len(),
         "Chunk counts should be deterministic"
     );
 }
@@ -209,7 +203,7 @@ fn test_batch_vs_single_consistency() {
     assert_eq!(batch_results.len(), single_results.len());
     let threshold = predictor.threshold();
     for (batch, single) in batch_results.iter().zip(single_results.iter()) {
-        let diff = (batch.prediction.ai_probability() - single.prediction.ai_probability()).abs();
+        let diff = (batch.ai_probability() - single.ai_probability()).abs();
         assert!(
             diff < 1e-6,
             "Batch and single predictions should match (diff = {diff:e})"
@@ -294,8 +288,8 @@ fn test_predict_large_batch() {
 
     // All predictions should be valid
     for prediction in &predictions {
-        assert!(prediction.prediction.ai_probability() >= 0.0);
-        assert!(prediction.prediction.ai_probability() <= 1.0);
+        assert!(prediction.ai_probability() >= 0.0);
+        assert!(prediction.ai_probability() <= 1.0);
     }
 }
 
@@ -342,11 +336,8 @@ fn test_confidence_metrics() {
 /// Test chunking behavior with boundary cases
 #[test]
 fn test_chunking_boundaries() {
-    // Test with text around chunking boundaries
-    // Default chunk size is 150 tokens, overlap is 15
-
-    // ~150 words (may be ~150 tokens depending on tokenization)
-    let boundary_text = "word ".repeat(150);
+    // Contiguous 192-token chunks with no overlap.
+    let boundary_text = "word ".repeat(192);
     let predictor = Predictor::new();
     let result = predictor.predict(&boundary_text);
 
@@ -361,22 +352,13 @@ fn test_chunking_boundaries() {
 #[test]
 fn test_predict_empty_text() {
     let predictor = Predictor::new();
-    let result = predictor.predict("");
-
-    // Empty text should be handled gracefully
-    // May return a valid prediction or error depending on implementation
-    match result {
-        Ok(prediction) => {
-            // If it succeeds, verify it's valid
-            assert!(prediction.prediction.ai_probability() >= 0.0);
-            assert!(prediction.prediction.ai_probability() <= 1.0);
-        }
-        Err(e) => {
-            // If it errors, error should be meaningful
-            let error_msg = e.to_string();
-            assert!(!error_msg.is_empty(), "Error message should be descriptive");
-        }
-    }
+    let err = predictor
+        .predict("")
+        .expect_err("empty text must return EmptyInput");
+    assert!(
+        matches!(err, is_it_slop::pipeline::PipelineError::EmptyInput),
+        "unexpected error: {err}"
+    );
 }
 
 /// Test mixed-length batch processing
@@ -398,8 +380,8 @@ fn test_predict_batch_mixed_lengths() {
     assert_eq!(predictions.len(), 3, "Should predict all three texts");
 
     // Verify chunk counts vary with text length
-    let short_chunks = predictions[0].chunk_predictions.len();
-    let long_chunks = predictions[2].chunk_predictions.len();
+    let short_chunks = predictions[0].chunk_predictions().len();
+    let long_chunks = predictions[2].chunk_predictions().len();
 
     // Long text should have more chunks than short text
     assert!(

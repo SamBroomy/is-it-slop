@@ -29,8 +29,8 @@ pub enum Framing {
     Lines,
     /// A JSON array of strings or `{"id": ..., "text": ...}` objects.
     Json,
-    /// One JSON string or `{"id": ..., "text": ...}` object per line; stops at the first
-    /// malformed record.
+    /// One JSON string or `{"id": ..., "text": ...}` object per line; malformed lines are
+    /// reported in place and processing continues.
     Jsonl,
 }
 
@@ -269,13 +269,33 @@ fn frame<'a>(
                 }))),
             }
         }
-        Framing::Jsonl => Box::new(
-            serde_json::Deserializer::from_reader(reader)
-                .into_iter::<JsonRecord>()
-                .enumerate()
-                .map(move |(i, record)| {
-                    let index = i + 1;
-                    record
+        Framing::Jsonl => {
+            let mut record_index = 0usize;
+            Box::new(reader.lines().enumerate().filter_map(move |(i, line)| {
+                let line_number = i + 1;
+                let line = match line {
+                    Ok(line) => line,
+                    Err(e) => {
+                        record_index += 1;
+                        return Some(Err(SourceError {
+                            id: DocumentId::Record {
+                                source: source.clone(),
+                                index: record_index,
+                                id: None,
+                            },
+                            error: anyhow::Error::new(e)
+                                .context(format!("Failed to read line {line_number} of {source}")),
+                        }));
+                    }
+                };
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    return None;
+                }
+                record_index += 1;
+                let index = record_index;
+                Some(
+                    serde_json::from_str::<JsonRecord>(trimmed)
                         .map(|record| record.into_document(source.clone(), index))
                         .map_err(|e| SourceError {
                             id: DocumentId::Record {
@@ -286,9 +306,10 @@ fn frame<'a>(
                             error: anyhow::Error::new(e).context(format!(
                                 "Failed to parse JSON record {index} from {source}"
                             )),
-                        })
-                }),
-        ),
+                        }),
+                )
+            }))
+        }
     }
 }
 
@@ -438,20 +459,19 @@ mod tests {
     }
 
     #[test]
-    fn jsonl_framing_yields_good_records_before_a_bad_one() {
+    fn jsonl_framing_recovers_after_a_bad_line() {
         let docs = collect(&argument(
-            "\"ok\"\n{not json}\n\"never reached\"\n",
+            "\"ok\"\n{not json}\n\"still reached\"\n",
             Framing::Jsonl,
         ));
+        assert_eq!(docs.len(), 3);
         assert!(docs[0].is_ok());
         let err = docs[1].as_ref().unwrap_err();
         assert_eq!(err.id, record(2, None));
         assert!(err.error.to_string().contains("record 2"), "{}", err.error);
-        assert_eq!(
-            docs.len(),
-            2,
-            "the stream stops at the first malformed record"
-        );
+        let third = docs[2].as_ref().unwrap();
+        assert_eq!(third.id, record(3, None));
+        assert_eq!(third.text, "still reached");
     }
 
     #[test]

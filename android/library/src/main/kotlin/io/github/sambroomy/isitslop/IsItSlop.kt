@@ -59,7 +59,7 @@ object IsItSlop {
 
     /** Blocking [predictAll]. Do not call from the main thread. */
     fun predictAllBlocking(texts: List<String>): List<Prediction> {
-        if (texts.isEmpty()) throw IsItSlopException.EmptyInput()
+        if (texts.isEmpty() || texts.any { it.isBlank() }) throw IsItSlopException.EmptyInput()
         return predictEachBlocking(texts).map { it ?: throw IsItSlopException.EmptyInput() }
     }
 

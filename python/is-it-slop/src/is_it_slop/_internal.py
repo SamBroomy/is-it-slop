@@ -169,12 +169,8 @@ def is_this_slop_batch(texts: Iterable[str], *, threshold: float | None = None) 
         >>> for text, result in zip(texts, is_this_slop_batch(texts)):
         ...     print(f"{text}: {result.classification}")
 
-    """
-    items = list(texts)
-    if not items:
-        msg = "Input texts must be a non-empty list"
-        raise ValueError(msg)
-    return [_to_prediction(r) for r in _is_this_slop_batch(items, threshold=threshold)]
+    """  # ruff: ignore[docstring-extraneous-exception]
+    return [_to_prediction(r) for r in _is_this_slop_batch(texts, threshold=threshold)]
 
 
 def is_this_slop_each(texts: Iterable[str], *, threshold: float | None = None) -> list[Prediction | None]:
@@ -196,7 +192,4 @@ def is_this_slop_each(texts: Iterable[str], *, threshold: float | None = None) -
         True
 
     """
-    items = list(texts)
-    if not items:
-        return []
-    return [None if r is None else _to_prediction(r) for r in _is_this_slop_each(items, threshold=threshold)]
+    return [None if r is None else _to_prediction(r) for r in _is_this_slop_each(texts, threshold=threshold)]

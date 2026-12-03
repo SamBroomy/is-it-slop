@@ -23,7 +23,7 @@ impl Sink for Score {
             out,
             "{}{:.4}",
             prefix(self.labelled, id),
-            scored.prediction.prediction.ai_probability()
+            scored.prediction.ai_probability()
         )
     }
 

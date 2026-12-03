@@ -29,11 +29,6 @@
 //! - `confidence`: calibrated margin in [0.0, 1.0]
 //! - `num_chunks` / `chunk_dispersion`: per-chunk analysis
 
-#![expect(
-    clippy::needless_pass_by_value,
-    reason = "PyO3 bindings take owned Vec<String> parameters"
-)]
-
 use is_it_slop::{Predictor, Threshold, UnifiedPrediction, pipeline::PipelineError};
 use pyo3::{exceptions::PyValueError, prelude::*};
 
@@ -111,7 +106,13 @@ fn pipeline_error(error: &PipelineError) -> PyErr {
         PipelineError::EmptyInput => {
             PyValueError::new_err("Input text is empty. Please provide a non-empty string.")
         }
+        other => PyValueError::new_err(other.to_string()),
     }
+}
+
+/// Collect any Python iterable of strings into a Rust `Vec` in a single pass.
+fn collect_texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+    iterable.try_iter()?.map(|item| item?.extract()).collect()
 }
 
 #[pyfunction]
@@ -129,10 +130,16 @@ fn is_this_slop(py: Python<'_>, text: &str, threshold: Option<f32>) -> PyResult<
 #[pyo3(signature = (texts, *, threshold=None))]
 fn is_this_slop_batch(
     py: Python<'_>,
-    texts: Vec<String>,
+    texts: &Bound<'_, PyAny>,
     threshold: Option<f32>,
 ) -> PyResult<Vec<PredictionResult>> {
     let predictor = predictor(threshold)?;
+    let texts = collect_texts(texts)?;
+    if texts.is_empty() {
+        return Err(PyValueError::new_err(
+            "Input texts must be a non-empty list",
+        ));
+    }
     py.detach(|| {
         let predictions = predictor
             .predict_batch(&texts)
@@ -149,20 +156,25 @@ fn is_this_slop_batch(
 #[pyo3(signature = (texts, *, threshold=None))]
 fn is_this_slop_each(
     py: Python<'_>,
-    texts: Vec<String>,
+    texts: &Bound<'_, PyAny>,
     threshold: Option<f32>,
 ) -> PyResult<Vec<Option<PredictionResult>>> {
     let predictor = predictor(threshold)?;
-    Ok(py.detach(|| {
+    let texts = collect_texts(texts)?;
+    if texts.is_empty() {
+        return Ok(Vec::new());
+    }
+    py.detach(|| {
         predictor
             .predict_each(&texts)
             .into_iter()
-            .map(|r| {
-                r.ok()
-                    .map(|p| PredictionResult::new(&p, predictor.threshold()))
+            .map(|result| match result {
+                Ok(p) => Ok(Some(PredictionResult::new(&p, predictor.threshold()))),
+                Err(PipelineError::EmptyInput) => Ok(None),
+                Err(other) => Err(pipeline_error(&other)),
             })
             .collect()
-    }))
+    })
 }
 
 /// CLI entry point for Python console scripts.
