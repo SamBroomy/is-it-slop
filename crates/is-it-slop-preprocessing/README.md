@@ -10,21 +10,23 @@ This crate provides the text side of the is-it-slop pipeline — the one impleme
 
 - **Text cleaning** (two-stage: universal + dataset artifacts)
 - **Tokenization** (embedded `joint-32k` BPE)
-- **Document encoding** (frequency-ranked vocabulary + fixed-size token-grid chunking)
+- **Document encoding** (fixed-size token-grid chunking, plus byte spans mapping tokens back to the raw text)
 
 ## Quick Start
 
 ```rust
-use is_it_slop_preprocessing::encoder::{DocumentEncoder, Vocabulary};
+use is_it_slop_preprocessing::encoder::DocumentEncoder;
 
-// Training: rank a vocabulary on the training corpus and encode documents.
+// Training: encode documents onto the 256-token chunk grid.
 let texts = ["some document", "another document"];
-let vocabulary = Vocabulary::build(&texts, 16_384);
-let encoder = DocumentEncoder::new(vocabulary);
+let encoder = DocumentEncoder::new();
 let encoded = encoder.encode_batch(&texts, &[0.0, 1.0]);
 
-// Inference: reconstruct the exact shipped encoding from bundle artifacts.
-// let encoder = DocumentEncoder::from_bundle(vocab_bytes, config_json)?;
+// Inference: reconstruct the exact shipped encoding from the bundle's config.
+// let encoder = DocumentEncoder::from_bundle(config_json)?;
+
+// Which raw bytes does each token cover?
+// let spans = encoder.encode_with_spans(raw_text);
 ```
 
 ## Architecture
@@ -37,7 +39,7 @@ let encoded = encoder.encode_batch(&texts, &[0.0, 1.0]);
 > Two cleaners ensure that the model learns actual patterns rather than overfitting to specific dataset quirks (which there are a lot that I could find and still likely missed many).
 
 **Encoding:**
-Tokens map through a frequency-ranked vocabulary onto compact embedding rows (rare tokens share one OOV row), then fill fixed-size chunk grids — padded, never back-filled — that the model consumes directly.
+Token ids are the embedding rows (`joint-32k` has no out-of-vocabulary tokens). They fill fixed-size chunk grids — padded, never back-filled — that the model consumes directly.
 
 ## For AI Text Detection
 
