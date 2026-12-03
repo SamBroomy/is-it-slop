@@ -58,8 +58,13 @@ pub struct ConvLexConfig {
 
 impl ConvLexConfig {
     /// The id padding uses: the last embedding row.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `n_embeddings` is zero.
     #[must_use]
     pub const fn pad_id(&self) -> usize {
+        assert!(self.n_embeddings > 0, "the embedding needs a padding row");
         self.n_embeddings - 1
     }
 
@@ -389,6 +394,40 @@ mod tests {
         let alone = logit(&[12], 2);
         let padded = logit(&[12, 20], 4);
         assert!((alone - padded).abs() < 1e-5, "{alone} vs {padded}");
+    }
+
+    #[test]
+    fn unusual_layouts_stay_finite() {
+        let cfg = small().with_pos_head(true);
+        let model = cfg.init(&flex());
+        let pad = i64_dim(cfg.pad_id());
+        // (token ids, chunks, chunk size) for one document each.
+        let cases = [
+            ("the shortest legal chunk", vec![3, 5], 1, 2),
+            (
+                "a real chunk after an all-pad one",
+                vec![pad, pad, 3, 5, 7, pad],
+                3,
+                2,
+            ),
+            (
+                "padding first, real tokens after",
+                vec![pad, 4, 6, pad],
+                2,
+                2,
+            ),
+        ];
+        for (what, data, chunks, len) in cases {
+            let ids =
+                Tensor::<1, Int>::from_ints(data.as_slice(), &flex()).reshape([1, chunks, len]);
+            let out = model.forward(ids);
+            let doc: Vec<f32> = out.doc_logits.into_data().try_to_vec().unwrap();
+            let chunk: Vec<f32> = out.chunk_logits.into_data().try_to_vec().unwrap();
+            let pos: Vec<f32> = out.pos_logits.unwrap().into_data().try_to_vec().unwrap();
+            for values in [&doc, &chunk, &pos] {
+                assert!(values.iter().all(|v| v.is_finite()), "{what}: {values:?}");
+            }
+        }
     }
 
     #[test]
