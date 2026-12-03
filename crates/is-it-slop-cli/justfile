@@ -1,0 +1,58 @@
+# CLI (`is-it-slop`) recipes. Run from repo root as `just cli::<recipe>`.
+
+default:
+    @just --list
+
+# Build the standalone CLI in dist profile (with self-update enabled)
+[no-cd]
+build:
+    cargo build --profile dist -p is-it-slop-cli --features self-update --bin is-it-slop
+
+# Install the standalone CLI into ~/.cargo/bin
+[no-cd]
+install:
+    cargo install --path crates/is-it-slop-cli --features self-update --force
+
+# Run the CLI on a single text with verbose output
+[no-cd]
+run TEXT:
+    cargo run --release -p is-it-slop-cli --bin is-it-slop -- "{{ TEXT }}" --verbose
+
+# Show CLI help
+[no-cd]
+help:
+    cargo run -p is-it-slop-cli --bin is-it-slop -- --help
+
+# Run the CLI across output formats
+[no-cd]
+examples:
+    @echo "=== Running is-it-slop examples ==="
+    cargo run --release -p is-it-slop-cli --bin is-it-slop -- "This is a test text to check if it's AI generated."
+    cargo run --release -p is-it-slop-cli --bin is-it-slop -- -o label "This is a test text."
+    cargo run --release -p is-it-slop-cli --bin is-it-slop -- -o tsv "This is a test text."
+    cargo run --release -p is-it-slop-cli --bin is-it-slop -- -o json "This is a test text."
+    cargo run --release -p is-it-slop-cli --bin is-it-slop -- -o jsonl "This is a test text."
+    cargo run --release -p is-it-slop-cli --bin is-it-slop -- -o score "This is a test text."
+
+# Test binary packaging locally for a given target triple
+[no-cd]
+package TARGET:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "Building for target: {{ TARGET }}"
+    cargo build --profile dist -p is-it-slop-cli --features self-update --target {{ TARGET }}
+
+    if [[ "{{ TARGET }}" == *"windows"* ]]; then
+        BINARY="is-it-slop.exe"
+        ARCHIVE="is-it-slop-{{ TARGET }}.zip"
+        cd target/{{ TARGET }}/dist
+        zip "../../../${ARCHIVE}" "${BINARY}"
+        cd ../../..
+    else
+        BINARY="is-it-slop"
+        ARCHIVE="is-it-slop-{{ TARGET }}.tar.gz"
+        tar -czf "target/${ARCHIVE}" -C "target/{{ TARGET }}/dist" "${BINARY}"
+    fi
+
+    SIZE=$(du -h "target/${ARCHIVE}" | cut -f1)
+    echo "Created target/${ARCHIVE} (${SIZE})"

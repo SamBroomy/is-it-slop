@@ -1,0 +1,208 @@
+# Model training and artifact release recipes.
+# Run from repo root as `just training::<recipe>`.
+
+default:
+    @just --list
+
+# Train the classifier (`--backend` selects cuda/rocm/metal/vulkan/wgpu/flex)
+[no-cd]
+train *args:
+    cargo run --release -p is-it-slop-training -- train {{ args }}
+
+# Re-score a trained bundle's shrunk weight forms (f16, Q8) on validation
+[no-cd]
+evaluate *args:
+    cargo run --release -p is-it-slop-training -- evaluate {{ args }}
+
+# Package model artifacts into a release tarball
+[no-cd]
+package-artifacts:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "=== Packaging model artifacts ==="
+
+    MODEL_VERSION=$(grep 'const MODEL_VERSION' crates/is-it-slop/build.rs | head -1 | cut -d'"' -f2)
+    if [ -z "${MODEL_VERSION}" ]; then
+        echo "Failed to determine MODEL_VERSION from build.rs"
+        exit 1
+    fi
+
+    ART_DIR="model_artifacts/${MODEL_VERSION}"
+    if [ ! -d "${ART_DIR}" ]; then
+        echo "No artifacts directory found at ${ART_DIR}"
+        exit 1
+    fi
+
+    REQUIRED_FILES=(
+        "model.safetensors"
+        "model.f16.safetensors"
+        "token_vocabulary.safetensors"
+        "encoder_config.json"
+        "model_config.json"
+        "training_config.json"
+        "classification_threshold.txt"
+        "calibration_temperature.txt"
+        "results.json"
+    )
+
+    for f in "${REQUIRED_FILES[@]}"; do
+        if [ ! -f "${ART_DIR}/${f}" ]; then
+            echo "Missing required file: ${ART_DIR}/${f}"
+            exit 1
+        fi
+    done
+
+    find "${ART_DIR}" -name '._*' -delete 2>/dev/null || true
+    find "${ART_DIR}" -name '.DS_Store' -delete 2>/dev/null || true
+
+    TEMP_DIR=$(mktemp -d)
+    trap 'rm -rf "${TEMP_DIR}"' EXIT
+
+    mkdir -p "${TEMP_DIR}/${MODEL_VERSION}"
+    for f in "${REQUIRED_FILES[@]}"; do
+        cp "${ART_DIR}/${f}" "${TEMP_DIR}/${MODEL_VERSION}/"
+    done
+
+    TAR_PATH="model_artifacts/model-v${MODEL_VERSION}.tar.gz"
+    rm -f "${TAR_PATH}"
+    COPYFILE_DISABLE=1 tar -czf "${TAR_PATH}" -C "${TEMP_DIR}" "${MODEL_VERSION}"
+    echo "Created ${TAR_PATH} ($(du -h "${TAR_PATH}" | cut -f1))"
+
+# Package training data splits into an uncompressed tarball
+[no-cd]
+package-training-data:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "=== Packaging training data ==="
+
+    MODEL_VERSION=$(grep 'const MODEL_VERSION' crates/is-it-slop/build.rs | head -1 | cut -d'"' -f2)
+    if [ -z "${MODEL_VERSION}" ]; then
+        echo "Failed to determine MODEL_VERSION from build.rs"
+        exit 1
+    fi
+
+    DATA_DIR="data/${MODEL_VERSION}"
+    if [ ! -d "${DATA_DIR}" ]; then
+        echo "No data directory found at ${DATA_DIR}"
+        exit 1
+    fi
+
+    REQUIRED_FILES=(
+        "train.parquet"
+        "test.parquet"
+        "validation.parquet"
+        "dataset_metadata.json"
+    )
+
+    for f in "${REQUIRED_FILES[@]}"; do
+        if [ ! -f "${DATA_DIR}/${f}" ]; then
+            echo "Missing required file: ${DATA_DIR}/${f}"
+            exit 1
+        fi
+    done
+
+    TEMP_DIR=$(mktemp -d)
+    trap 'rm -rf "${TEMP_DIR}"' EXIT
+
+    mkdir -p "${TEMP_DIR}/${MODEL_VERSION}"
+    for f in "${REQUIRED_FILES[@]}"; do
+        cp "${DATA_DIR}/${f}" "${TEMP_DIR}/${MODEL_VERSION}/"
+    done
+
+    TAR_PATH="data/data-v${MODEL_VERSION}.tar"
+    rm -f "${TAR_PATH}" "${TAR_PATH}.gz"
+    COPYFILE_DISABLE=1 tar -cf "${TAR_PATH}" -C "${TEMP_DIR}" "${MODEL_VERSION}"
+    echo "Created ${TAR_PATH} ($(du -h "${TAR_PATH}" | cut -f1))"
+
+# Check if MODEL_VERSION bump is needed before creating a model release
+[no-cd]
+check-model-version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    MODEL_VERSION=$(grep 'const MODEL_VERSION' crates/is-it-slop/build.rs | head -1 | cut -d'"' -f2)
+    ART_DIR="model_artifacts/${MODEL_VERSION}"
+
+    if gh release view "model-v${MODEL_VERSION}" &>/dev/null; then
+        TEMP_DIR=$(mktemp -d)
+        trap 'rm -rf "${TEMP_DIR}"' EXIT
+        curl --proto '=https' --tlsv1.2 -sL "https://github.com/SamBroomy/is-it-slop/releases/download/model-v${MODEL_VERSION}/model-v${MODEL_VERSION}.tar.gz" \
+            | tar -xz -C "${TEMP_DIR}"
+
+        MISMATCH=0
+        for f in "${ART_DIR}"/*; do
+            if [ -f "$f" ]; then
+                FILENAME=$(basename "$f")
+                LOCAL_SHA=$(shasum -a 256 "$f" | cut -d' ' -f1)
+                REMOTE_FILE="${TEMP_DIR}/${MODEL_VERSION}/${FILENAME}"
+                if [ ! -f "${REMOTE_FILE}" ] || [ "$LOCAL_SHA" != "$(shasum -a 256 "${REMOTE_FILE}" | cut -d' ' -f1)" ]; then
+                    echo "MISMATCH: ${FILENAME}"
+                    MISMATCH=1
+                fi
+            fi
+        done
+
+        if [ "$MISMATCH" -eq 1 ]; then
+            echo "Local artifacts differ from released model-v${MODEL_VERSION}; bump MODEL_VERSION in crates/is-it-slop/build.rs."
+            exit 1
+        fi
+        echo "Local artifacts match released model-v${MODEL_VERSION}."
+    else
+        echo "No existing release for model-v${MODEL_VERSION}; safe to proceed."
+    fi
+
+# Create GitHub release with model artifacts (and optional training data)
+[no-cd]
+create-model-release: check-model-version
+    #!/usr/bin/env bash
+    set -euo pipefail
+    MODEL_VERSION=$(grep 'const MODEL_VERSION' crates/is-it-slop/build.rs | head -1 | cut -d'"' -f2)
+    MODEL_TAR_PATH="model_artifacts/model-v${MODEL_VERSION}.tar.gz"
+    DATA_TAR_PATH="data/data-v${MODEL_VERSION}.tar"
+
+    if [ ! -f "${MODEL_TAR_PATH}" ]; then
+        echo "Model tarball not found at ${MODEL_TAR_PATH}; run 'just training::package-artifacts' first."
+        exit 1
+    fi
+
+    DATA_TARBALL_ARGS=()
+    if [ -f "${DATA_TAR_PATH}" ]; then
+        DATA_TARBALL_ARGS=("${DATA_TAR_PATH}")
+    fi
+
+    if gh release view "model-v${MODEL_VERSION}" &>/dev/null; then
+        echo "Release model-v${MODEL_VERSION} already exists and matches local artifacts."
+    else
+        gh release create "model-v${MODEL_VERSION}" \
+            --title "Model v${MODEL_VERSION}" \
+            --notes "Model artifacts for is-it-slop. Downloaded automatically during build or manually from this release." \
+            "${MODEL_TAR_PATH}" "${DATA_TARBALL_ARGS[@]}"
+    fi
+
+# Test downloading model artifacts from GitHub
+[no-cd]
+test-artifact-download:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    MODEL_VERSION=$(grep 'const MODEL_VERSION' crates/is-it-slop/build.rs | head -1 | cut -d'"' -f2)
+    LOCAL_ART_DIR="model_artifacts/${MODEL_VERSION}"
+    BACKUP_DIR=""
+
+    cleanup() {
+        if [ -n "${BACKUP_DIR}" ] && [ -d "${BACKUP_DIR}" ]; then
+            rm -rf "${LOCAL_ART_DIR}" 2>/dev/null || true
+            mv "${BACKUP_DIR}" "${LOCAL_ART_DIR}"
+        fi
+    }
+    trap cleanup EXIT
+
+    if [ -d "${LOCAL_ART_DIR}" ]; then
+        BACKUP_DIR="${LOCAL_ART_DIR}.backup.$$"
+        mv "${LOCAL_ART_DIR}" "${BACKUP_DIR}"
+    fi
+
+    cargo clean -p is-it-slop
+    cargo build -p is-it-slop
+
+# Full model release workflow
+[no-cd]
+release-model: package-artifacts package-training-data create-model-release test-artifact-download

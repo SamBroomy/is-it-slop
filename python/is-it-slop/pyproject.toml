@@ -9,7 +9,6 @@ requires-python = ">=3.10"
 keywords = [
     "AI-text-detector",
     "ML",
-    "TF-IDF",
     "Tokenization",
     "ai-detection",
     "ai-slop-detector",

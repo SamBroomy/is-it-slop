@@ -1,0 +1,24 @@
+# Python bindings recipes. Run from repo root as `just python::<recipe>`.
+
+default:
+    @just --list
+
+# Build and install editable inference bindings into the local venv
+[no-cd]
+build:
+    uv run --directory python/is-it-slop maturin develop --release --uv
+
+# Build release wheels for the inference package
+[no-cd]
+wheels:
+    uv run --directory python/is-it-slop maturin build --release
+
+# Build bindings and run inference Python tests
+[no-cd]
+test: build
+    uv run --directory python/is-it-slop pytest tests/ -v
+
+# Check Ruff lints across Python packages
+[no-cd]
+lint:
+    uv run ruff check

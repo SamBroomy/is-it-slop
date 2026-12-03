@@ -1,0 +1,20 @@
+# Core inference library benchmarks and GPU backend tests.
+# Run from repo root as `just inference::<recipe>`.
+
+default:
+    @just --list
+
+# Inference throughput on the CPU backend (set IS_IT_SLOP_BENCH_CORPUS=<jsonl> for custom text)
+[no-cd]
+bench:
+    cargo bench -p is-it-slop --bench inference
+
+# Inference throughput on a GPU backend (`metal`, `wgpu`, `vulkan`, `cuda`, `rocm`)
+[no-cd]
+bench-gpu backend="metal":
+    cargo bench -p is-it-slop --bench inference --features {{ backend }}
+
+# Run inference tests (including golden parity) on a GPU backend
+[no-cd]
+test-gpu backend="metal":
+    cargo test -p is-it-slop --features {{ backend }}

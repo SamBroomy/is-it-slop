@@ -114,38 +114,38 @@ is-it-slop --help
 
 ### Functions
 
-**`is_this_slop(text, threshold=None)`**
+**`is_this_slop(text, *, threshold=None)`**
 
 Predict whether a single text is AI-generated or human-written.
 
 **Parameters:**
 
-- `text` (str): Input text string
-- `threshold` (float, optional): Classification threshold (0.0-1.0). If not provided, uses the default optimized threshold.
+- `text` (str): Input text string (must be non-empty)
+- `threshold` (float, optional, keyword-only): Classification threshold in `[0.0, 1.0]`. If omitted, uses `CLASSIFICATION_THRESHOLD`.
 
-**Returns:** `PredictionResult` object
+**Returns:** `Prediction`
 
 **Example:**
 
 ```python
 result = is_this_slop("This text was written by a human.")
-print(result.classification)  # "Human" or "AI"
+print(result.classification)  # Classification.HUMAN (compares equal to "Human")
 print(result.ai_probability)  # 0.0 to 1.0
 print(result.human_probability)  # 0.0 to 1.0
 ```
 
 ---
 
-**`is_this_slop_batch(texts, threshold=None)`**
+**`is_this_slop_batch(texts, *, threshold=None)`**
 
-Predict whether multiple texts are AI-generated or human-written.
+Predict whether multiple texts are AI-generated or human-written, all or nothing (raises `ValueError` if empty or any text is blank).
 
 **Parameters:**
 
-- `texts` (list[str]): List of text strings
-- `threshold` (float, optional): Classification threshold (0.0-1.0)
+- `texts` (Iterable[str]): Input texts
+- `threshold` (float, optional, keyword-only): Classification threshold in `[0.0, 1.0]`
 
-**Returns:** List of `PredictionResult` objects
+**Returns:** `list[Prediction]`
 
 **Example:**
 
@@ -156,18 +156,29 @@ for i, result in enumerate(results):
     print(f"Text {i + 1}: {result.classification}")
 ```
 
-### PredictionResult Object
+---
 
-Result object with classification and probabilities:
+**`is_this_slop_each(texts, *, threshold=None)`**
 
-**Attributes:**
+Predict multiple texts with one entry per input in order. Blank texts yield `None` at their position instead of failing the batch; an empty iterable returns `[]`.
 
-- `classification` (str): Either `"Human"` or `"AI"`
-- `human_probability` (float): Probability of human-written text (0.0-1.0)
-- `ai_probability` (float): Probability of AI-generated text (0.0-1.0)
-- `confidence` (float): Calibrated confidence (0.0-1.0). 0.0 = coin flip, 1.0 = certain
+**Parameters:**
+
+- `texts` (Iterable[str]): Input texts
+- `threshold` (float, optional, keyword-only): Classification threshold in `[0.0, 1.0]`
+
+**Returns:** `list[Prediction | None]`
+
+### `Prediction` and `Classification`
+
+`Prediction` is a frozen dataclass with:
+
+- `classification` (`Classification`, a `StrEnum` with `Classification.HUMAN == "Human"` and `Classification.AI == "AI"`)
+- `human_probability` (float): Probability of human-written text (`0.0` to `1.0`)
+- `ai_probability` (float): Probability of AI-generated text (`0.0` to `1.0`)
+- `confidence` (float): Calibrated margin from 0.5 (`0.0` to `1.0`)
 - `num_chunks` (int): Number of 192-token chunks processed (1 for short texts, more for long)
-- `chunk_dispersion` (float | None): Std dev of per-chunk AI probabilities; high values suggest mixed human/AI content. None for single-chunk texts
+- `chunk_dispersion` (float | None): Std dev of per-chunk AI probabilities; high values suggest mixed human/AI content. `None` for single-chunk texts
 
 **Note:** `human_probability + ai_probability == 1.0`
 
@@ -177,9 +188,6 @@ Result object with classification and probabilities:
 >>> result = is_this_slop("Some text")
 >>> print(result)
 Human (AI: 12.3%)
-
->>> repr(result)
-'PredictionResult(human=0.877, ai=0.123, class=Human)'
 ```
 
 ### Constants
@@ -219,7 +227,9 @@ The same Rust encoding runs at training and inference time, so the two can never
 If you need faster startup time or want a standalone binary without Python, you can install the Rust CLI separately:
 
 ```bash
-cargo install is-it-slop --features cli
+cargo binstall is-it-slop-cli
+# or build from source:
+cargo install is-it-slop-cli --locked
 ```
 
 The standalone Rust binary has slightly faster startup but requires the Rust toolchain to install. The Python package CLI provides the same functionality and is easier to install.
