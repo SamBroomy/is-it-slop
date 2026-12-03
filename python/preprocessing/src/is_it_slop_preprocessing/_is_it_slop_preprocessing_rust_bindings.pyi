@@ -1,4 +1,4 @@
-# Type stubs for the compiled extension module (crates/is-it-slop-preprocessing/src/python/mod.rs).
+# Type stubs for the compiled extension module (python/preprocessing/rust/src/lib.rs).
 from collections.abc import Iterable
 
 __version__: str
