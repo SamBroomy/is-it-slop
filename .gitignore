@@ -5,6 +5,7 @@
 !.git/**
 
 /target
+/.direnv
 
 !.gitignore
 !.gitattributes
