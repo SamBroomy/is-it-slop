@@ -45,18 +45,9 @@ jobs:
         run: cargo test --workspace --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --features all-testable --locked
       - name: Run docs build
         run: cargo doc --workspace --no-deps --features all-testable --locked
-      - name: Published crates stay under crates.io's 10 MB limit
-        shell: bash
-        run: |
-          set -euo pipefail
-          for crate in is-it-slop-model is-it-slop-preprocessing is-it-slop; do
-            files=$(cargo package -p "$crate" --list --allow-dirty)
-            # Generated entries (Cargo.toml.orig, .cargo_vcs_info.json) are not files on disk.
-            bytes=$(cd "crates/$crate" && echo "$files" | while read -r f; do [ -f "$f" ] && stat -c %s "$f"; done | paste -sd+ | bc)
-            echo "$crate: $bytes bytes before compression"
-            test "$bytes" -gt 50000
-            test "$bytes" -lt 10000000
-          done
+      - uses: taiki-e/install-action@just
+      - name: Published crates stay under crates.io's size limit
+        run: just package-size
 
   python-test:
     runs-on: ubuntu-latest

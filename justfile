@@ -69,6 +69,20 @@ show-versions:
 cargo-docs:
     cargo doc --workspace --no-deps --features all-testable
 
+# Check that each published crate fits crates.io's 10 MB limit (the model's weights are most of it)
+[group('release')]
+package-size:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for crate in is-it-slop-model is-it-slop-preprocessing is-it-slop; do
+        files=$(cargo package -p "$crate" --list --allow-dirty)
+        # Generated entries (Cargo.toml.orig, .cargo_vcs_info.json) are not files on disk.
+        bytes=$(cd "crates/$crate" && echo "$files" | while read -r f; do [ -f "$f" ] && stat -c %s "$f"; done | paste -sd+ | bc)
+        echo "$crate: $bytes bytes before compression"
+        test "$bytes" -gt 50000
+        test "$bytes" -lt 10000000
+    done
+
 # Security and yank audit
 [group('lint')]
 cargo-audit:
