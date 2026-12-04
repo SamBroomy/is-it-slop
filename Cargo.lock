@@ -4159,6 +4159,7 @@ name = "is-it-slop-model"
 version = "0.7.0-alpha.1"
 dependencies = [
  "burn",
+ "half",
  "safetensors 0.8.0",
  "thiserror 2.0.21",
 ]

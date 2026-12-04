@@ -9,8 +9,9 @@
 use std::{fs, path::PathBuf};
 
 use burn::tensor::{Device, Int, Tensor};
+use half::f16;
 use is_it_slop_model::{ConvLex, ConvLexConfig, ConvLexLoadError, ConvLexOutput};
-use safetensors::{Dtype, SafeTensors};
+use safetensors::{Dtype, SafeTensors, tensor::TensorView};
 
 /// Largest allowed absolute difference in any logit.
 const TOLERANCE: f32 = 1e-4;
@@ -135,6 +136,53 @@ fn matches_pytorch_without_a_position_head() {
 fn matches_pytorch_with_a_position_head() {
     let (model, parity) = load_small(&small_config().with_pos_head(true), "conv_lex_pos");
     assert_matches_pytorch(&model, &parity, &Device::flex(), "with pos head");
+}
+
+/// The same weights stored as f16, as the shipped model is.
+fn as_f16(weights: &[u8]) -> Vec<u8> {
+    let tensors = SafeTensors::deserialize(weights).unwrap();
+    let converted: Vec<(String, Vec<usize>, Vec<u8>)> = tensors
+        .iter()
+        .map(|(name, view)| {
+            assert_eq!(view.dtype(), Dtype::F32, "{name}");
+            let bytes = view
+                .data()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|b| f16::from_f32(f32::from_le_bytes(*b)).to_le_bytes())
+                .collect();
+            (name.to_string(), view.shape().to_vec(), bytes)
+        })
+        .collect();
+    let views = converted.iter().map(|(name, shape, bytes)| {
+        (
+            name.as_str(),
+            TensorView::new(Dtype::F16, shape.clone(), bytes).unwrap(),
+        )
+    });
+    safetensors::serialize(views, None).unwrap()
+}
+
+#[test]
+fn half_precision_weights_load_and_stay_close() {
+    let config = small_config().with_pos_head(true);
+    let (full, parity) = load_small(&config, "conv_lex_pos");
+    let weights = fs::read(fixtures().join("conv_lex_pos.weights.safetensors")).unwrap();
+    let half = config
+        .load_pytorch(&as_f16(&weights), &Device::flex())
+        .unwrap();
+
+    let ids = {
+        let parity = SafeTensors::deserialize(&parity).unwrap();
+        let (shape, ids) = ints(&parity, "ids");
+        Tensor::<1, Int>::from_ints(ids.as_slice(), &Device::flex())
+            .reshape([shape[0], shape[1], shape[2]])
+    };
+    let want = to_vec(full.forward(ids.clone()).doc_logits);
+    let got = to_vec(half.forward(ids).doc_logits);
+    let worst = max_abs_diff(&got, &want, "doc logits");
+    assert!(worst < 0.05, "f16 weights move a logit by {worst}");
 }
 
 #[test]

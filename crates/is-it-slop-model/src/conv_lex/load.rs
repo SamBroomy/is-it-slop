@@ -1,8 +1,11 @@
 //! Loading a `PyTorch` state dict into [`ConvLex`](super::ConvLex).
 
 use burn::{
-    store::{ApplyError, ModuleSnapshot, PyTorchToBurnAdapter, SafetensorsStore},
-    tensor::Device,
+    store::{
+        ApplyError, FloatCastAdapter, ModuleAdapter, ModuleSnapshot, PyTorchToBurnAdapter,
+        SafetensorsStore,
+    },
+    tensor::{DType, Device},
 };
 
 use super::{ConvLex, ConvLexConfig};
@@ -78,6 +81,7 @@ impl ConvLexLoadError {
 
 impl ConvLexConfig {
     /// Build the network and load `safetensors`, a `PyTorch` `state_dict` saved as safetensors.
+    /// Half-precision files are widened to f32 on load.
     ///
     /// Keys are the `PyTorch` module paths (`blocks.0.dw.weight`), which this network mirrors.
     /// Linear weights are transposed (`PyTorch` stores `[out, in]`) and layer norm
@@ -100,7 +104,7 @@ impl ConvLexConfig {
         // and no validation hand back the structured result instead, and every entry of it is
         // rejected below as a typed error.
         let mut store = SafetensorsStore::from_bytes(Some(safetensors.to_vec()))
-            .with_from_adapter(PyTorchToBurnAdapter)
+            .with_from_adapter(PyTorchToBurnAdapter.chain(FloatCastAdapter::to(DType::F32)))
             .allow_partial(true)
             .validate(false);
         let result = model

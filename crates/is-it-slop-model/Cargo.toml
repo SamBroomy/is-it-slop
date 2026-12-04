@@ -20,6 +20,7 @@ all-testable = []
 
 [dev-dependencies]
 burn = { workspace = true, features = ["std", "flex"] }
+half = { workspace = true }
 safetensors = { workspace = true }
 
 [lints]
