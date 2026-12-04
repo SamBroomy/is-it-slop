@@ -12,8 +12,9 @@
 //! Each branch pools its chunk vectors into a document logit; the document logit is their mean.
 //! The chunk axis is dynamic, and padding is masked out of every reduction.
 //!
-//! A model built with [`ConvLexConfig::pos_head`] also scores every token from the aligned
-//! outputs of both branches, for locating the spans that drive a verdict.
+//! A model built with [`ConvLexConfig::pos_head`] also scores every token, for locating the spans
+//! that drive a verdict. The head sees each token's syntactic features, their 31- and 63-token
+//! local means, and the lexical features' 31-token mean and max (about 91 tokens of context).
 //!
 //! The network is inference-only: there is no dropout, and training happens in `PyTorch`. Weights
 //! come from a `PyTorch` state dict via [`ConvLexConfig::load_pytorch`].
@@ -22,8 +23,9 @@ mod blocks;
 mod load;
 
 use blocks::{
-    DILATIONS, DistributionalChunkPool, DsConvBlock, MASK_FILL, TokenEmbedder, i64_dim, masked_max,
-    masked_mean, with_first_on,
+    DILATIONS, DistributionalChunkPool, DsConvBlock, MASK_FILL, POOL_LONG, POOL_SHORT,
+    TokenEmbedder, i64_dim, masked_max, masked_mean, masked_window_max, masked_window_mean,
+    with_first_on,
 };
 use burn::{
     config::Config,
@@ -51,7 +53,8 @@ pub struct ConvLexConfig {
     /// Width of a chunk vector.
     #[config(default = 256)]
     pub hidden: usize,
-    /// Whether the model also scores every token.
+    /// Whether the model also scores every token, from the branches' features pooled over local
+    /// windows.
     #[config(default = false)]
     pub pos_head: bool,
 }
@@ -102,10 +105,13 @@ impl ConvLexConfig {
             lex_head: LinearConfig::new(4 * trunk, 1).init(device),
             pos_norm: self
                 .pos_head
-                .then(|| LayerNormConfig::new(2 * trunk).init(device)),
+                .then(|| LayerNormConfig::new(5 * trunk).init(device)),
+            pos_fc: self
+                .pos_head
+                .then(|| LinearConfig::new(5 * trunk, trunk).init(device)),
             pos_head: self
                 .pos_head
-                .then(|| LinearConfig::new(2 * trunk, 1).init(device)),
+                .then(|| LinearConfig::new(trunk, 1).init(device)),
             gelu: Gelu::new(),
             pad_id: self.pad_id(),
         }
@@ -131,6 +137,7 @@ pub struct ConvLex {
     lex_doc_norm: LayerNorm,
     lex_head: Linear,
     pos_norm: Option<LayerNorm>,
+    pos_fc: Option<Linear>,
     pos_head: Option<Linear>,
     gelu: Gelu,
     pad_id: usize,
@@ -246,10 +253,20 @@ impl ConvLex {
         }
         let syn = self.chunk_pool.forward(h.clone(), &real, &chunk_real);
 
-        let pos = match (&self.pos_norm, &self.pos_head) {
-            (Some(norm), Some(head)) => {
-                let aligned = align_pairs_to_tokens(lex_tokens, pair_f, &real_f);
-                let features = norm.forward(Tensor::cat(vec![h, aligned], 2));
+        let pos = match (&self.pos_norm, &self.pos_fc, &self.pos_head) {
+            (Some(norm), Some(fc), Some(head)) => {
+                let lex_tok = align_pairs_to_tokens(lex_tokens, pair_f, &real_f);
+                let features = Tensor::cat(
+                    vec![
+                        h.clone(),
+                        masked_window_mean(h.clone(), &real_f, POOL_SHORT),
+                        masked_window_mean(h, &real_f, POOL_LONG),
+                        masked_window_mean(lex_tok.clone(), &real_f, POOL_SHORT),
+                        masked_window_max(lex_tok, &real, &real_f, POOL_SHORT),
+                    ],
+                    2,
+                );
+                let features = self.gelu.forward(fc.forward(norm.forward(features)));
                 Some(head.forward(features).reshape([n, len]) * real.float())
             }
             _ => None,
@@ -353,9 +370,13 @@ mod tests {
         // `summary.json` of the conv_lex run reports 2,443,973 parameters.
         let model = ConvLexConfig::new().init(&flex());
         assert_eq!(model.num_params(), 2_443_973);
-        // The per-token head adds a layer norm over 256 channels and a 256 -> 1 linear layer.
+        // The per-token head adds a layer norm over 5 * 128 channels, a 640 -> 128 layer and a
+        // 128 -> 1 layer.
         let with_pos = ConvLexConfig::new().with_pos_head(true).init(&flex());
-        assert_eq!(with_pos.num_params(), 2_443_973 + 2 * 256 + 256 + 1);
+        assert_eq!(
+            with_pos.num_params(),
+            2_443_973 + 2 * 640 + 640 * 128 + 128 + 128 + 1
+        );
     }
 
     #[test]

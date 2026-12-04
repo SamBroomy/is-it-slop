@@ -9,7 +9,12 @@ use burn::{
         Embedding, Gelu, LayerNorm, LayerNormConfig, Linear, LinearConfig, PaddingConfig1d,
         conv::{Conv1d, Conv1dConfig},
     },
-    tensor::{Bool, Device, Int, Tensor, activation::softmax},
+    tensor::{
+        Bool, Device, Int, Tensor,
+        activation::softmax,
+        module::{avg_pool1d, max_pool1d},
+        ops::{AvgPoolOptions, MaxPoolOptions},
+    },
 };
 
 /// What masked-out positions are filled with before a max or softmax: finite, as in the `PyTorch`
@@ -53,6 +58,46 @@ pub(super) fn masked_max(x: Tensor<3>, keep: Tensor<2, Bool>) -> Tensor<2> {
     )
     .max_dim(1)
     .reshape([n, d])
+}
+
+/// Window of the local pools in the per-token head: short and long averages plus a short max.
+pub(super) const POOL_SHORT: usize = 31;
+pub(super) const POOL_LONG: usize = 63;
+
+/// Centered average of `x` `[n, len, c]` over `window` positions, counting only the real ones
+/// (`real_f` `[n, len, 1]`); padding comes out zero.
+pub(super) fn masked_window_mean(x: Tensor<3>, real_f: &Tensor<3>, window: usize) -> Tensor<3> {
+    let pool = |t: Tensor<3>| {
+        let options = AvgPoolOptions::new([window])
+            .with_stride([1])
+            .with_padding([window / 2]);
+        avg_pool1d(t.swap_dims(1, 2), options).swap_dims(1, 2) * window as f32
+    };
+    let total = pool(x * real_f.clone());
+    let count = pool(real_f.clone()).clamp_min(1.0);
+    total / count * real_f.clone()
+}
+
+/// Centered max of `x` `[n, len, c]` over `window` positions, ignoring padding (`real`
+/// `[n, len]`); padding comes out zero.
+pub(super) fn masked_window_max(
+    x: Tensor<3>,
+    real: &Tensor<2, Bool>,
+    real_f: &Tensor<3>,
+    window: usize,
+) -> Tensor<3> {
+    let [n, len, c] = x.dims();
+    let filled = x.mask_fill(
+        real.clone()
+            .bool_not()
+            .reshape([n, len, 1])
+            .expand([n, len, c]),
+        MASK_FILL,
+    );
+    let options = MaxPoolOptions::new([window])
+        .with_stride([1])
+        .with_padding([window / 2]);
+    max_pool1d(filled.swap_dims(1, 2), options).swap_dims(1, 2) * real_f.clone()
 }
 
 /// Token embedding table; the last row is padding.

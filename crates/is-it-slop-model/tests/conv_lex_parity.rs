@@ -204,7 +204,7 @@ fn matches_pytorch_on_real_holdout_documents() {
         ("conv_lex_real", ConvLexConfig::new()),
         (
             "conv_lex_real_pos",
-            ConvLexConfig::new().with_pos_head(true),
+            ConvLexConfig::new().with_trunk_dim(160).with_pos_head(true),
         ),
     ] {
         let Ok(weights) = fs::read(dir.join(format!("{name}.weights.safetensors"))) else {

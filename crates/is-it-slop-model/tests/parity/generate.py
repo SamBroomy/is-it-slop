@@ -93,7 +93,9 @@ def tiny(args: argparse.Namespace) -> None:
     write(args.out_dir, "conv_lex_plain", plain, ids, run_plain)
 
     torch.manual_seed(0)
-    span = train_span_exp.ConvLexSpan(n_embeddings, embed_dim, pad, chunk_size, hidden=hidden, trunk_dim=trunk_dim)
+    span = train_span_exp.ConvLexSpan(
+        n_embeddings, embed_dim, pad, chunk_size, hidden=hidden, trunk_dim=trunk_dim, multiscale_pos=True
+    )
     randomise(span)
     write(args.out_dir, "conv_lex_pos", span, ids, run_span)
 
@@ -104,10 +106,12 @@ def real(args: argparse.Namespace) -> None:
     pad, chunk_size, max_chunks, min_fill = 32_768, 256, 32, 0.10
 
     if args.span:
-        model = train_span_exp.ConvLexSpan(pad + 1, 64, pad, chunk_size, hidden=256, trunk_dim=128)
+        model = train_span_exp.ConvLexSpan(
+            pad + 1, 64, pad, chunk_size, hidden=256, trunk_dim=args.trunk_dim, multiscale_pos=True
+        )
         name, run = "conv_lex_real_pos", run_span
     else:
-        model = train_exp.HierarchicalSlopNet("conv_lex", pad + 1, 64, pad, chunk_size, hidden=256, trunk_dim=128)
+        model = train_exp.HierarchicalSlopNet("conv_lex", pad + 1, 64, pad, chunk_size, hidden=256, trunk_dim=args.trunk_dim)
         name, run = "conv_lex_real", run_plain
     model.load_state_dict(torch.load(args.checkpoint, map_location="cpu", weights_only=True))
 
@@ -149,6 +153,7 @@ def main() -> None:
     sub_real.add_argument("--checkpoint", type=Path, required=True)
     sub_real.add_argument("--out-dir", type=Path, required=True)
     sub_real.add_argument("--n-docs", type=int, default=32)
+    sub_real.add_argument("--trunk-dim", type=int, default=128)
     sub_real.add_argument("--span", action="store_true", help="the checkpoint is a ConvLexSpan (has a position head)")
     sub_real.set_defaults(run=real)
     args = parser.parse_args()
