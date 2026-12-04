@@ -5,7 +5,7 @@
 //! Supports multiple platforms including macOS (Apple Silicon), Linux, and Windows.
 //!
 //! This crate provides tools to classify whether text was written by AI or a human,
-//! using a hierarchical token-level classifier run natively with Burn — no runtime
+//! using a small convolutional network over BPE tokens, run natively with Burn — no runtime
 //! dependencies, the whole model ships inside the binary.
 //!
 //! ## Quick Start

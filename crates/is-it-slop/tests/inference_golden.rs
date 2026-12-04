@@ -230,7 +230,9 @@ fn shipped_model_reproduces_the_golden_outputs() {
             "regenerate the golden on the Flex backend only"
         );
         let golden = record(&predictor);
-        std::fs::write(&path, serde_json::to_string_pretty(&golden).unwrap() + "\n").unwrap();
+        let mut json = serde_json::to_string_pretty(&golden).unwrap();
+        json.push('\n');
+        std::fs::write(&path, json).unwrap();
         eprintln!("wrote {} cases to {}", golden.cases.len(), path.display());
         return;
     }

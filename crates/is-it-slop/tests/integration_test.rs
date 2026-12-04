@@ -336,8 +336,8 @@ fn test_confidence_metrics() {
 /// Test chunking behavior with boundary cases
 #[test]
 fn test_chunking_boundaries() {
-    // Contiguous 192-token chunks with no overlap.
-    let boundary_text = "word ".repeat(192);
+    // Contiguous 256-token chunks with no overlap.
+    let boundary_text = "word ".repeat(256);
     let predictor = Predictor::new();
     let result = predictor.predict(&boundary_text);
 

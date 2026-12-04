@@ -38,6 +38,8 @@ class ModelConfig:
     trunk_dim: int = 160
     hidden: int = 256
     chunk_size: int = 256
+    max_chunks: int = 8
+    """Chunks per training window; the network accepts any count, but the encoder config records it."""
     dropout: float = 0.15
     spatial_dropout: float = 0.15
 

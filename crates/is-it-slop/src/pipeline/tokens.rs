@@ -175,9 +175,15 @@ impl TokenScores {
                     .count();
             if verdict != Verdict::Neutral && end - start >= SMOOTHING_WINDOW {
                 let run = &tokens[start..end];
+                // Two tokens that split one character share its range; keep the spans apart.
+                let from = run[0]
+                    .span
+                    .start
+                    .max(spots.last().map_or(0, |s: &Hotspot| s.range.end));
+                let to = run[run.len() - 1].span.end.max(from);
                 spots.push(Hotspot {
                     verdict,
-                    range: run[0].span.start..run[run.len() - 1].span.end,
+                    range: from..to,
                     tokens: end - start,
                     probability: probabilities[start..end].iter().sum::<f32>()
                         / to_f32(end - start),

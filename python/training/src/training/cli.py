@@ -26,7 +26,7 @@ def _load_split(cache: Path, split: str) -> tuple[np.ndarray, np.ndarray]:
 def run_export(args: argparse.Namespace) -> None:
     """Calibrate a checkpoint and write the files the Rust crate embeds."""
     device = torch.device(args.device)
-    config = ModelConfig(trunk_dim=args.trunk_dim)
+    config = ModelConfig(trunk_dim=args.trunk_dim, max_chunks=args.max_chunks)
     model = ConvLex(config).to(device)
     model.load_state_dict(torch.load(args.checkpoint, map_location=device, weights_only=True))
     model.eval()
@@ -112,9 +112,10 @@ def main() -> None:
     exp = sub.add_parser("export", help=run_export.__doc__)
     exp.add_argument("--checkpoint", type=Path, required=True)
     exp.add_argument("--cache-dir", type=Path, required=True, help="the tokenized splits: validation.* and holdout.*")
-    exp.add_argument("--out", type=Path, default=REPO / "crates/is-it-slop/model")
+    exp.add_argument("--out", type=Path, default=REPO / "crates/is-it-slop-model/model")
     exp.add_argument("--reference-dir", type=Path, help="also write the f32 weights here")
     exp.add_argument("--trunk-dim", type=int, default=ModelConfig.trunk_dim)
+    exp.add_argument("--max-chunks", type=int, default=ModelConfig.max_chunks, help="the training window")
     exp.add_argument("--check-docs", type=int, default=20_000)
     exp.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     exp.set_defaults(run=run_export)

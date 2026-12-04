@@ -51,7 +51,6 @@
 !.taplo.toml
 !.vscode/settings.json
 !assets/pink-307853.svg
-!model_artifacts/.gitkeep
 !data/.gitkeep
 # Embedded tokenizer dictionary
 !/crates/is-it-slop-preprocessing/assets/*.gz

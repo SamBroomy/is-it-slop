@@ -1,4 +1,4 @@
-"""Write a trained checkpoint as the files `crates/is-it-slop` embeds.
+"""Write a trained checkpoint as the files `crates/is-it-slop-model` embeds.
 
     model.f16.safetensors   the weights, half precision, keyed by the PyTorch module paths
     model_config.json       the network's shape (Rust `ConvLexConfig`)
@@ -31,7 +31,6 @@ if TYPE_CHECKING:
 
 TOKENIZER = "joint-32k"
 VOCAB_SIZE = 32_768
-MAX_CHUNKS_SEEN_IN_TRAINING = 8
 MIN_FILL = 0.10
 
 
@@ -47,7 +46,7 @@ def encoder_config(config: ModelConfig) -> dict[str, object]:
         "preprocessing_version": preprocessing_version(),
         "tokenizer": TOKENIZER,
         "chunk_size": config.chunk_size,
-        "max_chunks_seen_in_training": MAX_CHUNKS_SEEN_IN_TRAINING,
+        "max_chunks_seen_in_training": config.max_chunks,
         "min_fill": MIN_FILL,
         "overlap": 0,
         "vocab_size": VOCAB_SIZE,
