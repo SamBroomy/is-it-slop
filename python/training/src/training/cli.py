@@ -42,7 +42,7 @@ def run_export(args: argparse.Namespace) -> None:
 
     calibration = fit_calibration(model, (val_ids, val_offsets, val_labels), suite, device)
     print(calibration)
-    half = export(model, calibration, args.out, args.reference_dir)
+    half = export(model, config, calibration, args.out, args.reference_dir)
 
     # Storing f16 must not move the model: check on a stratified slice of validation.
     rng = np.random.default_rng(0)

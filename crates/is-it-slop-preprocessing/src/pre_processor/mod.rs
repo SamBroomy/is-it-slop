@@ -12,5 +12,5 @@ mod tokenizer;
 pub use cleaner::{TextCleaner, text_cleaner_for_inference};
 #[cfg(feature = "training")]
 pub use cleaner::{text_cleaner_for_training, text_cleaner_for_training_keeping_markdown};
-pub use token_id::{OutOfVocabulary, TokenId};
-pub use tokenizer::{PAD_ID, VOCAB_SIZE, decode, token_bytes, token_len, tokenize, tokenize_one};
+pub use token_id::{OutOfVocabulary, PAD_ID, TokenId, VOCAB_SIZE};
+pub use tokenizer::{decode, token_bytes, token_len, tokenize, tokenize_one};

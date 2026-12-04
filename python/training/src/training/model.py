@@ -158,6 +158,7 @@ class ConvLex(nn.Module):
         self.config = config
         trunk, hidden, dropout = config.trunk_dim, config.hidden, config.dropout
         self.chunk_size = config.chunk_size
+        self.pad_id = config.pad_id
         self.hidden = hidden
         self.trunk_dim = trunk
         self.embedder = TokenEmbedder(config.n_embeddings, config.embed_dim, config.pad_id, config.spatial_dropout)

@@ -67,7 +67,7 @@ def fit_calibration(
     `data.build_synthetic_hybrid_eval`.
     """
     ids, offsets, labels = validation
-    chunk_size, pad_id = model.chunk_size, model.config.pad_id
+    chunk_size, pad_id = model.chunk_size, model.pad_id
     logits, pos_mean, _, _ = eval_docs_span(model, ids, offsets, chunk_size, pad_id, device)
 
     temperature = fit_temperature(labels, logits)

@@ -1,6 +1,10 @@
 //! The id of one `joint-32k` token.
 
-use super::tokenizer::VOCAB_SIZE;
+/// Number of tokens in the `joint-32k` vocabulary; token ids are `0..VOCAB_SIZE`.
+pub const VOCAB_SIZE: usize = 32_768;
+
+/// The id the encoder pads grids with: one past the last token.
+pub const PAD_ID: u16 = 32_768;
 
 /// The id of a `joint-32k` token: a rank in `0..VOCAB_SIZE`, which is also its embedding row.
 ///

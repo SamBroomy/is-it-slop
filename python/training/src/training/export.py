@@ -62,7 +62,7 @@ def half_precision_cost(
 ) -> tuple[float, float]:
     """How far storing the weights in f16 moves the model: the largest logit shift and the AUC change."""
     ids, offsets, labels = validation
-    args = (ids, offsets, model.chunk_size, model.config.pad_id, device)
+    args = (ids, offsets, model.chunk_size, model.pad_id, device)
     full, _, _, _ = eval_docs_span(model, *args)
     saved = {k: v.clone() for k, v in model.state_dict().items()}
     model.load_state_dict({k: v.float() for k, v in half_state.items()})
@@ -72,7 +72,7 @@ def half_precision_cost(
 
 
 def export(
-    model: ConvLex, calibration: Calibration, out_dir: Path, reference_dir: Path | None = None
+    model: ConvLex, config: ModelConfig, calibration: Calibration, out_dir: Path, reference_dir: Path | None = None
 ) -> dict[str, torch.Tensor]:
     """Write the shipped files to `out_dir`; returns the f16 state dict for checking."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -83,11 +83,7 @@ def export(
         reference_dir.mkdir(parents=True, exist_ok=True)
         save_file(state, reference_dir / "model.safetensors")
 
-    (out_dir / "model_config.json").write_text(
-        json.dumps(model.config.to_json_dict(), indent=2) + "\n", encoding="utf-8"
-    )
-    (out_dir / "encoder_config.json").write_text(
-        json.dumps(encoder_config(model.config), indent=2) + "\n", encoding="utf-8"
-    )
+    (out_dir / "model_config.json").write_text(json.dumps(config.to_json_dict(), indent=2) + "\n", encoding="utf-8")
+    (out_dir / "encoder_config.json").write_text(json.dumps(encoder_config(config), indent=2) + "\n", encoding="utf-8")
     calibration.write(out_dir / "calibration.json")
     return half

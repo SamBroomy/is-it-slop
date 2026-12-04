@@ -21,16 +21,10 @@ use rayon::slice::ParallelSlice; // For par_chunks
 use regex_automata::{Anchored, Input, meta::Regex};
 use tracing::{debug, instrument};
 
-use super::TokenId;
+use super::{TokenId, VOCAB_SIZE};
 
 /// The serialized automaton `build.rs` writes.
 const AUTOMATON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/joint-32k.bpe"));
-
-/// Number of tokens in the `joint-32k` vocabulary; token ids are `0..VOCAB_SIZE`.
-pub const VOCAB_SIZE: usize = 32_768;
-
-/// The id the encoder pads grids with: one past the last token.
-pub const PAD_ID: u16 = 32_768;
 
 /// The `o200k` pre-tokenization pattern. The look-ahead `\s+(?!\S)` is rewritten as `\s+\s`
 /// (marked by [`LOOKAHEAD_PATTERN`], so [`Pieces`] drops its last character) plus `\s+$` for the
