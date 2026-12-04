@@ -2,13 +2,13 @@
 //! git; run with the data directory:
 //!
 //! ```sh
-//! IS_IT_SLOP_DATA=/path/to/repo/data/3.0.0 cargo test -p is-it-slop-training -- --ignored
+//! IS_IT_SLOP_DATA=/path/to/repo/data/5.0.0 cargo test -p is-it-slop-training -- --ignored
 //! ```
 
 use is_it_slop_training::data::read_split;
 
 #[test]
-#[ignore = "needs the released data/3.0.0 parquets"]
+#[ignore = "needs the released data parquets"]
 fn reads_a_real_split() {
     let dir = std::env::var("IS_IT_SLOP_DATA").expect("set IS_IT_SLOP_DATA to the split directory");
     let split = read_split(

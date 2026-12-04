@@ -58,8 +58,14 @@ const AFTER_LONG_HELP: &str = "\
 
   Use --verbose to also show:
 
-\u{1b}[1mChunk Analysis\u{1b}[0m (multi-chunk documents, >192 tokens):
-    \u{1b}[1mChunks\u{1b}[0m       Number of 192-token chunks analyzed.
+\u{1b}[1mToken Shares\u{1b}[0m
+    The model also scores every token. Each score is averaged with its neighbours, then the
+    token counts as AI, human or neither (neutral). The three shares add up to 100%. The cut
+    offs were fitted so that a document written entirely by one side puts about 5% of its tokens
+    in the wrong share. Use --spans to see which text each share covers.
+
+\u{1b}[1mChunk Analysis\u{1b}[0m (multi-chunk documents, >256 tokens):
+    \u{1b}[1mChunks\u{1b}[0m       Number of 256-token chunks analyzed.
     \u{1b}[1mDispersion\u{1b}[0m   Standard deviation of per-chunk AI probabilities.
                 High dispersion = chunks disagree = possible mixed human/AI content.
 
@@ -184,6 +190,10 @@ pub struct Cli {
     #[command(flatten)]
     pub pretty: PrettyOptions,
 
+    /// Mark the stretches of text that read as AI or human (pretty, json and jsonl output)
+    #[arg(long, help_heading = HEADING_OUTPUT)]
+    pub spans: bool,
+
     /// When to colour output (`NO_COLOR` is honoured in auto)
     #[arg(
         long,
@@ -233,7 +243,7 @@ pub struct PrettyOptions {
     #[arg(short = 'q', long, help_heading = HEADING_OUTPUT)]
     pub quiet: bool,
 
-    /// Pretty output only: list every 192-token chunk with its own score and text
+    /// Pretty output only: list every 256-token chunk with its own score and text
     #[arg(long, conflicts_with = "quiet", help_heading = HEADING_OUTPUT)]
     pub chunks: bool,
 }
@@ -275,6 +285,17 @@ pub fn run(cli: &Cli) -> Result<u8> {
     if cli.output != OutputFormat::Pretty && cli.pretty.any() {
         anyhow::bail!("--verbose, --quiet and --chunks only apply to --output pretty");
     }
+    if cli.spans
+        && !matches!(
+            cli.output,
+            OutputFormat::Pretty | OutputFormat::Json | OutputFormat::Jsonl
+        )
+    {
+        anyhow::bail!("--spans only applies to --output pretty, json and jsonl");
+    }
+    if cli.spans && cli.pretty.quiet {
+        anyhow::bail!("--spans cannot be combined with --quiet");
+    }
 
     let Some(input) = Input::from_cli(cli) else {
         output_welcome(cli.color);
@@ -286,6 +307,7 @@ pub fn run(cli: &Cli) -> Result<u8> {
         color,
         detail: cli.pretty.detail(),
         chunks: cli.pretty.chunks,
+        spans: cli.spans,
     });
     let predictor = Predictor::default().with_threshold(cli.threshold);
 
@@ -380,15 +402,19 @@ impl Run<'_> {
         // Swapped out so the buffer keeps its capacity across batches.
         let mut batch = std::mem::take(&mut self.pending);
         let want_chunk_texts = self.sink.wants_chunk_texts();
+        let want_hotspots = self.sink.wants_hotspots();
         for (document, result) in batch.iter().zip(results) {
             let item = result
                 .map(|prediction| {
-                    let scored = Scored::new(prediction, self.predictor.threshold());
+                    let mut scored = Scored::new(prediction, self.predictor.threshold());
                     if want_chunk_texts {
-                        scored.with_chunk_texts(pipeline::chunk_texts(&document.text))
-                    } else {
-                        scored
+                        scored = scored.with_chunk_texts(pipeline::chunk_texts(&document.text));
                     }
+                    if want_hotspots {
+                        let hotspots = pipeline::hotspots(&document.text, &scored.prediction);
+                        scored = scored.with_hotspots(document.text.clone(), hotspots);
+                    }
+                    scored
                 })
                 .map_err(Into::into);
             self.emit(&document.id, &item)?;

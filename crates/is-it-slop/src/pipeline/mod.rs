@@ -6,15 +6,17 @@
 //! # Pipeline Flow
 //!
 //! 1. **Encoding**: clean (universal rules), tokenize with the embedded `joint-32k` BPE, and tile
-//!    into 192-token chunks — the exact encoding the model was trained with, reconstructed from the
-//!    shipped bundle
-//! 2. **Forward pass**: Burn forwards over `[docs, chunks, 192]`, spread over passes and threads by
+//!    into 256-token chunks — the exact encoding the model was trained with, reconstructed from the
+//!    shipped config
+//! 2. **Forward pass**: Burn forwards over `[docs, chunks, 256]`, spread over passes and threads by
 //!    the compiled backend's [`Strategy`] (one document per pass, concurrent, on the CPU; many per
 //!    pass, sequential, on a GPU, with calls too small to be worth a GPU launch routed to a CPU
 //!    copy of the model); the network's document head aggregates the chunks (learned end to end —
 //!    nothing outside the model recombines chunk scores)
 //! 3. **Calibration**: document probability = `sigmoid(doc_logit / T)`; the shipped classification
 //!    threshold was fitted on these calibrated probabilities
+//! 4. **Token scores**: the per-token logits become smoothed probabilities and the AI, human and
+//!    neutral shares (see [`TokenScores`]); [`hotspots`] maps runs of them back to the input text
 //!
 //! Long documents are *not* truncated: the chunk axis is dynamic, so every chunk of the
 //! document goes through the same forward pass (up to [`MAX_CHUNKS_PER_DOCUMENT`]), and a
@@ -27,6 +29,7 @@
 //! - [`predict_each`]: batch prediction with a result per text
 //! - [`predict_each_with`]: the same under an explicit scheduling [`Strategy`]
 //! - [`chunk_texts`]: the text behind each chunk prediction
+//! - [`hotspots`]: the stretches of the input that read as AI or human
 //!
 //! # Example
 //!
@@ -47,6 +50,7 @@ mod classification;
 mod forward;
 mod prediction;
 mod schedule;
+mod tokens;
 
 // `accelerated` is set by build.rs when any GPU backend feature is on. The CPU policy module is
 // always present: an accelerated build routes small calls through it.
@@ -61,6 +65,7 @@ use cpu as backend;
 pub use error::{PipelineError, Result};
 pub use prediction::{Prediction, PredictionError, UnifiedPrediction};
 pub use schedule::{Concurrency, Strategy};
+pub use tokens::{Hotspot, TokenScores, TokenShares, Verdict};
 
 use crate::model::ENCODER;
 
@@ -190,6 +195,31 @@ pub fn predict_batch(inputs: &[&str]) -> Result<Vec<UnifiedPrediction>> {
         return Err(PipelineError::EmptyInput);
     }
     Ok(backend::infer_each(inputs))
+}
+
+/// The stretches of `input` that read as AI-written or human-written, as byte ranges of `input`.
+///
+/// `prediction` must be the result of predicting `input`. This tokenizes `input` again to map the
+/// per-token scores back to its text, so it is not free; it is separate from [`predict`] for that
+/// reason.
+///
+/// # Example
+///
+/// ```rust
+/// use is_it_slop::pipeline::{PipelineError, hotspots, predict};
+///
+/// let text = "Some text";
+/// let prediction = predict(text)?;
+/// for spot in hotspots(text, &prediction) {
+///     println!("{:?}: {}", spot.verdict(), &text[spot.range().clone()]);
+/// }
+/// # Ok::<(), PipelineError>(())
+/// ```
+#[must_use]
+pub fn hotspots(input: &str, prediction: &UnifiedPrediction) -> Vec<Hotspot> {
+    prediction
+        .tokens()
+        .hotspots(&ENCODER.encode_with_spans(input))
 }
 
 /// The text of each chunk behind [`predict`]'s chunk predictions for `input`, in order.
@@ -344,7 +374,7 @@ mod tests {
     #[test]
     fn chunk_texts_line_up_with_chunk_predictions() {
         let long =
-            "Each sentence here adds a handful of tokens to the running document. ".repeat(120);
+            "Each sentence here adds a handful of tokens to the running document. ".repeat(300);
         // `""` (two quote characters) is non-blank but cleans to nothing: the model's slot-0
         // rule still yields one chunk prediction, so one (empty) chunk text must match it.
         for text in ["Short text.", "  padded  ", "\"\"", long.as_str()] {

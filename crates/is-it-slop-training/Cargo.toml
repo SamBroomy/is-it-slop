@@ -7,53 +7,23 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 readme.workspace = true
-description = "Burn training pipeline for the is-it-slop classifier."
+description = "Evaluation and calibration checks for the is-it-slop model."
 categories.workspace = true
 keywords.workspace = true
 publish = false
 
-[features]
-default = []
-# Backends are additive and chosen at runtime (`--backend`, default: the best one compiled in) —
-# see src/backend.rs for the priority order. Flex (pure-Rust CPU) is always available.
-metal = ["burn/metal"]
-cuda = ["burn/cuda"]
-rocm = ["burn/rocm"]
-vulkan = ["burn/vulkan"]
-wgpu = ["burn/wgpu"]
-
 [dependencies]
-burn = { workspace = true, features = [
-    "std",
-    "autodiff",
-    "train",
-    "tui",
-    "flex",
-    "safetensors",
-    # System metrics (CPU/GPU load and memory). Burn 0.22.1 does not compile them with systemstat
-    # 0.2.8 (its Linux type is not Sync): Cargo.lock pins systemstat to 0.2.7 as a stopgap. Fixed
-    # upstream in tracel-ai/burn#6539 (listed as unreleased); once a Burn release includes it, run
-    # `cargo update -p systemstat` and delete this note.
-    "metrics",
-    "autotune",
-    "fusion",
-] }
+burn = { workspace = true, features = ["std", "flex"] }
 clap = { workspace = true }
 is-it-slop-model = { workspace = true }
-is-it-slop-preprocessing = { workspace = true, features = [
-    "parallel",
-    "training",
-] }
+is-it-slop-preprocessing = { workspace = true, features = ["parallel"] }
 arrow-array = { workspace = true }
 parquet = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true, features = ["env-filter"] }
-
-[dev-dependencies]
-tempfile = { workspace = true }
+tracing-subscriber = { workspace = true }
 
 [lints]
 workspace = true

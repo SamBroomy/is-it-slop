@@ -48,12 +48,8 @@ cpu = ["is-it-slop/cpu"]
 ndarray = ["is-it-slop/ndarray"]
 accelerate = ["is-it-slop/accelerate"]
 apple-amx = ["is-it-slop/apple-amx"]
-stub-model = ["is-it-slop/stub-model"]
 
 all-testable = ["self-update"]
-
-[package.metadata.docs.rs]
-features = ["stub-model"]
 
 [lints]
 workspace = true

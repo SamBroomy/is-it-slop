@@ -8,7 +8,7 @@ repos:
       - id: check-added-large-files
         stages: [pre-commit]
         args: ["--maxkb=500"]
-        exclude: '^(plots/.*\.png|uv\.lock)$' # Exclude plots and uv.lock
+        exclude: '^(plots/.*\.png|uv\.lock|crates/is-it-slop-model/model/model\.f16\.safetensors)$' # Exclude plots, uv.lock and the embedded model
       - id: check-json
         stages: [pre-commit]
         exclude: '^\.vscode/'

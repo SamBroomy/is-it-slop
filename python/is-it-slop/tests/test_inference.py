@@ -9,6 +9,7 @@ from is_it_slop import (
     CLASSIFICATION_THRESHOLD,
     MODEL_VERSION,
     Classification,
+    Hotspot,
     Prediction,
     is_this_slop,
     is_this_slop_batch,
@@ -369,3 +370,36 @@ class TestApiShape:
 
         assert each is not None
         assert abs(each.ai_probability - single.ai_probability) < 1e-4
+
+
+class TestTokenAnalysis:
+    """Test the per-token shares and hotspots."""
+
+    TEXT = "This is a test text for the token analysis. " * 40
+
+    def test_shares_add_up_to_one(self) -> None:
+        """The three shares partition the tokens."""
+        result = is_this_slop(self.TEXT)
+
+        assert result.token_count > 0
+        total = result.ai_share + result.human_share + result.neutral_share
+        assert abs(total - 1.0) < 1e-5
+        assert all(0.0 <= share <= 1.0 for share in (result.ai_share, result.human_share, result.neutral_share))
+
+    def test_hotspots_only_on_request(self) -> None:
+        """Hotspots cost a second tokenization, so they are opt in."""
+        assert is_this_slop(self.TEXT).hotspots is None
+        assert is_this_slop(self.TEXT, spans=True).hotspots is not None
+
+    def test_hotspots_are_character_offsets_into_the_text(self) -> None:
+        """`text[start:end]` is the stretch, even after multi-byte characters."""
+        text = "Ünïcödé ✓ " * 80
+        spots = is_this_slop(text, spans=True).hotspots
+
+        assert spots is not None
+        previous_end = 0
+        for spot in spots:
+            assert isinstance(spot, Hotspot)
+            assert previous_end <= spot.start < spot.end <= len(text)
+            assert spot.classification in {Classification.AI, Classification.HUMAN}
+            previous_end = spot.end

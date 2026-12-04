@@ -7,6 +7,7 @@ mod cli 'crates/is-it-slop-cli'
 mod curation 'python/curation'
 mod inference 'crates/is-it-slop'
 mod python
+mod pytraining 'python/training'
 mod training 'crates/is-it-slop-training'
 
 # Show available recipes
@@ -61,7 +62,7 @@ pre-release:
 show-versions:
     @echo "=== Package Versions ==="
     @echo "Workspace:" && grep '^version' Cargo.toml | head -1
-    @echo "Model:    " && grep 'const MODEL_VERSION' crates/is-it-slop/build.rs | head -1
+    @echo "Model:    " && grep 'const MODEL_VERSION' crates/is-it-slop-model/build.rs | head -1
 
 # Build workspace docs
 [group('lint')]
@@ -72,7 +73,3 @@ cargo-docs:
 [group('lint')]
 cargo-audit:
     cargo audit --deny unsound --deny yanked
-
-# End-to-end model refresh pipeline
-[group('release')]
-model-pipeline: curation::build training::train python::build cli::build

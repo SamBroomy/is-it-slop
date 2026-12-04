@@ -1,6 +1,6 @@
 //! `ConvLex` must reproduce the `PyTorch` reference's outputs from the same weights.
 //!
-//! The committed fixtures are small random-weight models (see `tests/parity/generate.py`), run on
+//! The committed fixtures are small random-weight models (see `training parity tiny`), run on
 //! padded batches that exercise every masking path. The ignored test does the same with the
 //! trained checkpoint and real holdout documents.
 
@@ -91,20 +91,9 @@ fn assert_matches_pytorch(model: &ConvLex, parity: &[u8], device: &Device, what:
         .collect();
     assert_eq!(mask, want_mask, "{what}: chunk mask");
 
-    let mut worst = doc.max(chunk);
-    if let Some(pos) = pos_logits {
-        let (_, want_pos) = floats(&parity, "pos_logits");
-        worst = worst.max(max_abs_diff(
-            &to_vec(pos.flatten(0, 2)),
-            &want_pos,
-            "pos logits",
-        ));
-    } else {
-        assert!(
-            parity.tensor("pos_logits").is_err(),
-            "{what}: unexpected pos_logits"
-        );
-    }
+    let (_, want_pos) = floats(&parity, "pos_logits");
+    let pos = max_abs_diff(&to_vec(pos_logits.flatten(0, 2)), &want_pos, "pos logits");
+    let worst = doc.max(chunk).max(pos);
     println!("{what}: max |burn - pytorch| = {worst:e} (doc {doc:e})");
     assert!(worst < TOLERANCE, "{what}: max difference {worst}");
     worst
@@ -127,15 +116,9 @@ fn load_small(config: &ConvLexConfig, name: &str) -> (ConvLex, Vec<u8>) {
 }
 
 #[test]
-fn matches_pytorch_without_a_position_head() {
-    let (model, parity) = load_small(&small_config(), "conv_lex_plain");
-    assert_matches_pytorch(&model, &parity, &Device::flex(), "plain");
-}
-
-#[test]
-fn matches_pytorch_with_a_position_head() {
-    let (model, parity) = load_small(&small_config().with_pos_head(true), "conv_lex_pos");
-    assert_matches_pytorch(&model, &parity, &Device::flex(), "with pos head");
+fn matches_pytorch() {
+    let (model, parity) = load_small(&small_config(), "conv_lex");
+    assert_matches_pytorch(&model, &parity, &Device::flex(), "tiny");
 }
 
 /// The same weights stored as f16, as the shipped model is.
@@ -166,9 +149,9 @@ fn as_f16(weights: &[u8]) -> Vec<u8> {
 
 #[test]
 fn half_precision_weights_load_and_stay_close() {
-    let config = small_config().with_pos_head(true);
-    let (full, parity) = load_small(&config, "conv_lex_pos");
-    let weights = fs::read(fixtures().join("conv_lex_pos.weights.safetensors")).unwrap();
+    let config = small_config();
+    let (full, parity) = load_small(&config, "conv_lex");
+    let weights = fs::read(fixtures().join("conv_lex.weights.safetensors")).unwrap();
     let half = config
         .load_pytorch(&as_f16(&weights), &Device::flex())
         .unwrap();
@@ -186,33 +169,8 @@ fn half_precision_weights_load_and_stay_close() {
 }
 
 #[test]
-fn a_state_dict_without_the_position_head_does_not_fit_a_model_with_one() {
-    let weights = fs::read(fixtures().join("conv_lex_plain.weights.safetensors")).unwrap();
-    let error = small_config()
-        .with_pos_head(true)
-        .load_pytorch(&weights, &Device::flex())
-        .unwrap_err();
-    assert!(
-        matches!(error, ConvLexLoadError::Missing(ref paths) if paths.iter().any(|p| p.starts_with("pos_"))),
-        "{error}"
-    );
-}
-
-#[test]
-fn a_state_dict_with_the_position_head_does_not_fit_a_model_without_one() {
-    let weights = fs::read(fixtures().join("conv_lex_pos.weights.safetensors")).unwrap();
-    let error = small_config()
-        .load_pytorch(&weights, &Device::flex())
-        .unwrap_err();
-    assert!(
-        matches!(error, ConvLexLoadError::Unexpected(ref paths) if paths.iter().any(|p| p.starts_with("pos_"))),
-        "{error}"
-    );
-}
-
-#[test]
 fn weights_of_the_wrong_shape_are_refused() {
-    let weights = fs::read(fixtures().join("conv_lex_plain.weights.safetensors")).unwrap();
+    let weights = fs::read(fixtures().join("conv_lex.weights.safetensors")).unwrap();
     let wider = small_config().with_hidden(64);
     let error = wider.load_pytorch(&weights, &Device::flex()).unwrap_err();
     assert!(
@@ -233,35 +191,24 @@ fn bytes_that_are_not_safetensors_keep_their_cause() {
     );
 }
 
-/// Trained checkpoints on 32 real holdout documents. Generate the inputs with
-/// `tests/parity/generate.py real` (add `--span` for a checkpoint with a position head), then:
+/// A trained checkpoint on 32 real holdout documents. Generate the inputs with `training parity
+/// real` (see `python/training`), then:
 ///
 /// ```sh
 /// IS_IT_SLOP_PARITY_DIR=/tmp/conv_lex_parity cargo test -p is-it-slop-model --release -- --ignored
 /// ```
-///
-/// Every fixture found in the directory is checked.
 #[test]
-#[ignore = "needs a trained checkpoint exported by tests/parity/generate.py real"]
+#[ignore = "needs a trained checkpoint exported by `training parity real` (python/training)"]
 fn matches_pytorch_on_real_holdout_documents() {
     let dir =
         PathBuf::from(std::env::var("IS_IT_SLOP_PARITY_DIR").expect("set IS_IT_SLOP_PARITY_DIR"));
     let device = Device::flex();
-    let mut checked = 0;
-    for (name, config) in [
-        ("conv_lex_real", ConvLexConfig::new()),
-        (
-            "conv_lex_real_pos",
-            ConvLexConfig::new().with_trunk_dim(160).with_pos_head(true),
-        ),
-    ] {
-        let Ok(weights) = fs::read(dir.join(format!("{name}.weights.safetensors"))) else {
-            continue;
-        };
-        let parity = fs::read(dir.join(format!("{name}.parity.safetensors"))).unwrap();
-        let model = config.load_pytorch(&weights, &device).unwrap();
-        assert_matches_pytorch(&model, &parity, &device, name);
-        checked += 1;
-    }
-    assert!(checked > 0, "no real fixtures in {}", dir.display());
+    let weights = fs::read(dir.join("conv_lex_real.weights.safetensors")).unwrap();
+    let parity = fs::read(dir.join("conv_lex_real.parity.safetensors")).unwrap();
+    // Run 29's trunk width; `training parity real --trunk-dim` must agree.
+    let model = ConvLexConfig::new()
+        .with_trunk_dim(160)
+        .load_pytorch(&weights, &device)
+        .unwrap();
+    assert_matches_pytorch(&model, &parity, &device, "run 29");
 }

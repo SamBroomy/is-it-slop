@@ -10,11 +10,12 @@ from typing import TYPE_CHECKING
 from ._is_it_slop_preprocessing_rust_bindings import __version__
 from ._is_it_slop_preprocessing_rust_bindings import clean_for_training as _clean_for_training
 from ._is_it_slop_preprocessing_rust_bindings import count_tokens as _count_tokens
+from ._is_it_slop_preprocessing_rust_bindings import tokenize as _tokenize
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-__all__ = ["__version__", "clean_for_training", "count_tokens"]
+__all__ = ["__version__", "clean_for_training", "count_tokens", "tokenize"]
 
 
 def clean_for_training(texts: Iterable[str], *, strip_markdown: bool = True) -> list[str]:
@@ -43,3 +44,16 @@ def count_tokens(texts: Iterable[str]) -> list[int]:
 
     """
     return _count_tokens(texts)
+
+
+def tokenize(texts: Iterable[str]) -> list[list[int]]:
+    """Tokenize `texts` with the `joint-32k` BPE, in parallel.
+
+    Args:
+        texts: Texts to tokenize (any iterable of strings).
+
+    Returns:
+        list[list[int]]: The token ids of each input, in order: the embedding rows the model reads.
+
+    """
+    return _tokenize(texts)

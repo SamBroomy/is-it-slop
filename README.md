@@ -17,19 +17,19 @@
 
 ***Unsure if the article you just read was AI generated slop?***
 
-`is-it-slop` is a small, fast, and accurate text classifier that detects AI-generated text. Using classic ML - TF-IDF and logistic regression on token n-grams.
+`is-it-slop` is a small, fast, and accurate text classifier that detects AI-generated text. A small convolutional network over BPE tokens, run natively in Rust with Burn.
 
 **No transformers, no GPU, no Python runtime required. Just a single ~60 MB Rust binary with embedded model artifacts.**
 
-> Inspired by [Magika](https://github.com/google/magika) for serving a small, fast model via ONNX Runtime in Rust.
+> Inspired by [Magika](https://github.com/google/magika) for serving a small, fast model in Rust.
 
 ## Features
 
 - **Fast**: Rust-based multi-threaded preprocessing and inference, one document per forward pass and documents scored concurrently
-- **Small**: ~11.4 MB of model artifacts, no GPU or transformers needed
+- **Small**: a 5.5 MB model, no GPU or transformers needed
 - **Portable**: Single ~60 MB binary with embedded model and no Python runtime required
-- **Accurate**: 95.6% accuracy on holdout test set (F1 0.958, MCC 0.912)
-- **Chunk-aware**: Handles long documents via overlapping 150-token chunks with weighted aggregation
+- **Accurate**: 0.991 AUC on the test split and 0.947 on a holdout of benchmarks the model never saw (nine sources, many generators)
+- **Long documents and mixed text**: reads every 256-token chunk, and reports the share of tokens that look AI, human or neither, with the spans behind them
 - **Cross-platform**: macOS (ARM64), Linux (x86_64, ARM64), Windows (x86_64, ARM64)
 - **Multiple interfaces**: Command-line tool, Python library, Rust library
 
@@ -84,7 +84,7 @@ Build from source (requires [Rust toolchain](https://www.rust-lang.org/tools/ins
 cargo install is-it-slop --locked --features cli
 ```
 
-> Model artifacts (~11.4 MB) download automatically during build and are embedded in the binary. No runtime downloads, no Python required.
+> The model (~5.5 MB) ships inside the crate and is embedded in the binary. No downloads at build or run time, no Python required.
 
 ### Library Install
 
@@ -165,8 +165,11 @@ $ is-it-slop "Your text" --threshold 0.7
 $ is-it-slop "Your text" --verbose
 $ is-it-slop "Your text" --quiet
 
-# Pretty output only: every 192-token chunk with its (uncalibrated) AI score and text
+# Pretty output only: every 256-token chunk with its (uncalibrated) AI score and text
 $ is-it-slop -f essay.txt --chunks
+
+# Mark the stretches of text that read as AI or human (also adds hotspots to json and jsonl)
+$ is-it-slop -f essay.txt --spans
 
 # Colour: auto (default, honours NO_COLOR), always, never
 $ is-it-slop "Your text" --color never
@@ -233,117 +236,56 @@ cargo install is-it-slop --locked --force --features cli  # Cargo
 
 ## How It Works
 
-**Training (Python):**
-
 ```text
-Texts → Clean → Tokenize (BPE) → Chunk → TF-IDF → Stacked Ensemble → ONNX
+Text → Clean → Tokenize (joint-32k BPE) → 256-token chunks → ConvLex → document probability
+                                                                     └→ per-token scores → shares, spans
 ```
 
-**Inference (Rust):**
+- **Tokenizer.** A byte-level BPE with 32,768 tokens (`joint-32k`), trained on the training split and
+  embedded in `is-it-slop-preprocessing`. Every byte is representable, so there are no unknown
+  tokens, and token ids are the embedding rows directly. The training code (Python) tokenizes with
+  the same Rust code that inference runs.
+- **Chunks.** A document is cut into 256-token chunks and the network reads all of them, with no
+  truncation up to 256 chunks (about 65k tokens). Padding is masked out of every reduction, so a
+  document's result does not depend on what it is batched with.
+- **ConvLex.** Two branches over the same token embeddings: a syntactic branch (three dilated
+  depthwise convolutions, 29 tokens of context) and a lexical branch (a width-2 convolution over
+  token pairs). Each pools its chunks into a document logit and the document logit is their mean.
+  About 2.7M parameters, 5.5 MB in half precision.
+- **Calibration.** `sigmoid(logit / T)` with `T` fitted on the validation split, and a
+  classification threshold fitted on those calibrated probabilities. Confidence is the distance of
+  the calibrated probability from 0.5.
+- **Token scores.** A head scores every token from about 91 tokens of local context. The scores are
+  smoothed over 15 tokens and cut into three shares: AI, human and neutral. The cut offs are fitted
+  so a pure human or pure AI document puts about 5% of its tokens in the wrong share. Runs of
+  tokens in one share become the spans `--spans` shows.
 
-```text
-Text → Clean → Tokenize → Chunk (150 tokens, 15 overlap) → TF-IDF per chunk → ONNX → Aggregate → Result
-```
+### Training
 
-### Why BPE Tokenization?
+The model is trained in PyTorch ([`python/training`](python/training/README.md)) on the splits
+built by [`python/curation`](python/curation/README.md). Training mixes in same-domain CutMix: a
+span of a document is replaced by a span from the other class, and the per-token head learns which
+tokens came from where. `training export` writes the weights, the configs and the calibration to
+`crates/is-it-slop-model/model/`, and the Rust tests check that Burn reproduces PyTorch's outputs.
 
-We use tiktoken's BPE tokenization `o200k_base` to convert text into sequences of 2-4 consecutive tokens. This captures sub-word patterns that character or word n-grams miss, particularly useful for the predictable token sequences that AI models produce.
-
-> The idea here is that LLMs operate on tokens, and token-level n-grams can capture patterns that character or word n-grams might miss, especially for AI-generated text. Humans often have more varied token usage, while AI-generated text may have more predictable token sequences.
-
-### Why Chunking?
-
-Variable-length documents (50-5000 tokens) lose information in fixed-size feature vectors. Splitting into overlapping 150-token chunks ensures consistent feature extraction regardless of document length. Chunk predictions are aggregated via weighted mean.
-
-### Why Separate Artifacts?
-
-- **TF-IDF preprocessing in Rust**: Avoids complex sklearn-to-ONNX conversion and keeps preprocessing during inference fast without Python dependencies.
-- **sklearn → ONNX model**: Portable format, no Python at inference
-- **Two-stage text cleaning**: Universal (always) + dataset artifacts (training only to remove dataset-specific noise)
-
-This also avoids complex sklearn-to-ONNX preprocessing conversion while keeping inference fast.
-
-> We use try and clean specific artifacts from the training datasets (e.g. "HuggingFace", "arXiv", "Film Reviews") to prevent the model from learning dataset-specific patterns that wouldn't generalize. While I have tried my best to ensure that the model is learning generalizable features of AI-generated text, there may still be some residual dataset-specific artifacts that could be cleaned in future iterations. The two-stage cleaning process allows us to remove universal noise while also targeting specific artifacts from the training data.
+The f32 weights and the training data are attached to the GitHub releases (`model-v<version>`).
 
 ## Architecture
 
 ```text
 crates/
-├── is-it-slop-preprocessing/  # Text → TF-IDF pipeline (PyO3 bindings for training)
-│   ├── cleaner.rs            # Two-stage text cleaning
-│   ├── tokenizer.rs          # tiktoken BPE (o200k_base)
-│   ├── chunker.rs            # Token-based chunking
-│   ├── ngrams.rs             # Token n-gram extraction
-│   └── vectorizer/           # TF-IDF vectorizer with rkyv serialization
-└── is-it-slop/               # ONNX inference + CLI + bindings
-    ├── bin/                  # CLI binary entrypoint
-    ├── cli/                  # Command-line argument parsing
-    ├── model/                # Embedded artifacts (build.rs downloads)
-    ├── pipeline/             # Prediction, aggregation, error types
-    ├── python/               # PyO3 bindings (PyPI package)
-    └── lib.rs                # Predictor, Threshold, public re-exports
-
-python/                       # Two PyO3 packages (inference + preprocessing)
-notebooks/                    # Dataset curation + training
+├── is-it-slop-preprocessing/  # cleaner, joint-32k tokenizer, chunking (also PyO3 bindings for training)
+├── is-it-slop-model/          # ConvLex in Burn, plus the trained weights, config and calibration
+├── is-it-slop/                # pipeline, predictions, token shares and spans
+├── is-it-slop-cli/            # the command line
+└── is-it-slop-training/       # evaluation and calibration checks of the exported model
+python/
+├── is-it-slop/                # PyO3 bindings (PyPI package)
+├── preprocessing/             # cleaner and tokenizer for the data pipeline
+├── curation/                  # builds the datasets
+└── training/                  # trains and exports the model
+android/                       # Kotlin library
 ```
-
-## Training
-
-### Dataset
-
-Trained on **25+ diverse datasets** (~687K samples across 118K test, 95K validation):
-
-- **Human sources**: News (newswire, ag_news, imdb), essays (ivy panda, ASAP, PERSUADE), quotes, reviews
-- **AI sources**: GPT-3.5/4, Claude, Llama 3.1/3.2, Gemini 2, SmolLM2, Qwen 2.5
-- **Class balance**: ~48% human, ~52% AI
-
-**Data quality caveat:** Model performance depends on dataset label accuracy. We assume training data labels are correct (human text is genuinely human-written, AI text is genuinely AI-generated), but mislabelled examples may exist.
-
-See [`notebooks/dataset_curation.ipynb`](notebooks/dataset_curation.ipynb) for details.
-
-![Embedding visualization](./plots/embedding_visualization.png)
-
-### Training Pipeline
-
-See [`notebooks/train.ipynb`](notebooks/train.ipynb) for the complete training pipeline.
-
-### Model Architecture
-
-The classifier is a **stacked ensemble** of calibrated linear models trained on token n-gram TF-IDF features:
-
-1. **Base models** (4 classifiers):
-   - SGD Classifier (stochastic gradient descent)
-   - Logistic Regression
-   - Calibrated Linear SVC (with probability calibration)
-   - Multinomial Naive Bayes
-
-2. **Meta-learner**: Logistic Regression combines base model predictions via 5-fold stacking
-
-3. **Feature extraction**: Token n-grams (2-4 tokens) → TF-IDF vectors
-   - Uses tiktoken's `o200k_base` BPE encoding
-   - Captures subword patterns across ~105k features (2-4 grams, min_df=0.07%, 99.9% sparse)
-
-**Why this works:** AI-generated text exhibits predictable token sequence patterns. By combining multiple linear models with different learning characteristics, the ensemble captures these patterns robustly across diverse writing styles.
-
-### Model Artifacts
-
-Exported artifacts (embedded at build time):
-
-- `tfidf_vectorizer.rkyv` - Vectorizer with vocabulary
-- `slop-classifier.onnx` - Stacked ensemble model
-- `classification_threshold.txt` - Document-level threshold
-- `chunk_classification_threshold.txt` - Per-chunk threshold
-- `token_chunker_config.json` - Chunking parameters
-
-Not embedded but also available in `model_artifacts/`:
-
-- `model_metadata.json` - Metadata (training datasets, performance metrics)
-
-### `slop-classifier.onnx`
-
-![Training pipeline visualization](./plots/slop-classifier.onnx.svg)
-
-The diagram shows the full ONNX graph: input → 5 parallel classifiers → probability calibration → meta-learner → final prediction.
 
 ### **Additional visualizations:**
 
@@ -362,8 +304,8 @@ just test
 # Full CI check (fmt + clippy + tests)
 just check
 
-# Training pipeline
-just model-pipeline
+# Evaluate the embedded model on a dataset
+just training::evaluate --data-dir data/5.5.0
 ```
 
 ## License

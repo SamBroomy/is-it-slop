@@ -45,6 +45,13 @@ jobs:
         run: cargo test --workspace --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --features all-testable --locked
       - name: Run docs build
         run: cargo doc --workspace --no-deps --features all-testable --locked
+      - name: Published crates stay under crates.io's 10 MB limit
+        run: |
+          for crate in is-it-slop-model is-it-slop-preprocessing is-it-slop; do
+            bytes=$(cargo package -p "$crate" --list --allow-dirty | xargs -I{} stat -c %s {} | paste -sd+ | bc)
+            echo "$crate: $bytes bytes before compression"
+            test "$bytes" -lt 10000000
+          done
 
   python-test:
     runs-on: ubuntu-latest

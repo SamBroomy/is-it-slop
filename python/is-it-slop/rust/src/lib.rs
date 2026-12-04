@@ -28,8 +28,13 @@
 //! - `classification`: "Human" or "AI"
 //! - `confidence`: calibrated margin in [0.0, 1.0]
 //! - `num_chunks` / `chunk_dispersion`: per-chunk analysis
+//! - `token_count` / `ai_share` / `human_share` / `neutral_share`: per-token analysis
+//! - `hotspots`: stretches of the text that read as AI or human, with `spans=True`
 
-use is_it_slop::{Predictor, Threshold, UnifiedPrediction, pipeline::PipelineError};
+use is_it_slop::{
+    Predictor, Threshold, UnifiedPrediction,
+    pipeline::{self, PipelineError, Verdict},
+};
 use pyo3::{exceptions::PyValueError, prelude::*};
 
 /// Python prediction result containing probabilities and classification.
@@ -39,9 +44,14 @@ use pyo3::{exceptions::PyValueError, prelude::*};
 ///     `ai_probability` (float): Probability that the text is AI-generated (0.0 to 1.0)
 ///     classification (str): Classification label ("Human" or "AI")
 ///     confidence (float): Calibrated margin from the coin-flip point (0.0 to 1.0)
-///     `num_chunks` (int): Number of 192-token chunks the document produced
+///     `num_chunks` (int): Number of 256-token chunks the document produced
 ///     `chunk_dispersion` (float | None): Std dev of chunk AI probabilities; high values
 ///         suggest mixed human/AI content. None for single-chunk documents.
+///     `token_count` (int): Number of tokens the model read
+///     `ai_share` / `human_share` / `neutral_share` (float): Fractions of the tokens that read as
+///         AI-written, human-written or neither; they add up to 1.0
+///     hotspots (list[Hotspot] | None): Stretches of the text that read as AI or human; None
+///         unless requested with `spans=True`
 #[pyclass(from_py_object)]
 #[derive(Debug, Clone)]
 struct PredictionResult {
@@ -57,6 +67,71 @@ struct PredictionResult {
     num_chunks: usize,
     #[pyo3(get)]
     chunk_dispersion: Option<f32>,
+    #[pyo3(get)]
+    token_count: usize,
+    #[pyo3(get)]
+    ai_share: f32,
+    #[pyo3(get)]
+    human_share: f32,
+    #[pyo3(get)]
+    neutral_share: f32,
+    #[pyo3(get)]
+    hotspots: Option<Vec<Hotspot>>,
+}
+
+/// A stretch of the text that reads as AI-written or human-written.
+///
+/// Attributes:
+///     start (int): Start of the stretch, as a character offset into the text
+///     end (int): End of the stretch (exclusive), as a character offset
+///     verdict (str): "AI" or "Human"
+///     tokens (int): Number of tokens in the stretch
+///     `ai_probability` (float): Mean smoothed AI probability over the stretch
+#[pyclass(from_py_object)]
+#[derive(Debug, Clone)]
+struct Hotspot {
+    #[pyo3(get)]
+    start: usize,
+    #[pyo3(get)]
+    end: usize,
+    #[pyo3(get)]
+    verdict: String,
+    #[pyo3(get)]
+    tokens: usize,
+    #[pyo3(get)]
+    ai_probability: f32,
+}
+
+#[pymethods]
+impl Hotspot {
+    fn __repr__(&self) -> String {
+        format!(
+            "Hotspot({}..{}, {}, ai={:.3})",
+            self.start, self.end, self.verdict, self.ai_probability
+        )
+    }
+}
+
+impl Hotspot {
+    /// The hotspots of `prediction` for `text`, with byte ranges turned into character offsets
+    /// (Python indexes strings by character).
+    fn all(text: &str, prediction: &UnifiedPrediction) -> Vec<Self> {
+        let chars = |byte: usize| text[..byte].chars().count();
+        pipeline::hotspots(text, prediction)
+            .iter()
+            .map(|spot| Self {
+                start: chars(spot.range().start),
+                end: chars(spot.range().end),
+                verdict: match spot.verdict() {
+                    Verdict::Ai => "AI",
+                    _ => "Human",
+                }
+                .to_owned(),
+                tokens: spot.tokens(),
+                ai_probability: spot.probability(),
+            })
+            .collect()
+    }
 }
 
 #[pymethods]
@@ -78,7 +153,12 @@ impl PredictionResult {
 }
 
 impl PredictionResult {
-    fn new(prediction: &UnifiedPrediction, threshold: Threshold) -> Self {
+    fn new(
+        prediction: &UnifiedPrediction,
+        threshold: Threshold,
+        hotspots: Option<Vec<Hotspot>>,
+    ) -> Self {
+        let shares = prediction.shares();
         Self {
             human_probability: prediction.human_probability(),
             ai_probability: prediction.ai_probability(),
@@ -86,6 +166,11 @@ impl PredictionResult {
             confidence: prediction.confidence(),
             num_chunks: prediction.num_chunks(),
             chunk_dispersion: prediction.chunk_dispersion(),
+            token_count: prediction.token_count(),
+            ai_share: shares.ai(),
+            human_share: shares.human(),
+            neutral_share: shares.neutral(),
+            hotspots,
         }
     }
 }
@@ -116,12 +201,26 @@ fn collect_texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
 }
 
 #[pyfunction]
-#[pyo3(signature = (text, *, threshold=None))]
-fn is_this_slop(py: Python<'_>, text: &str, threshold: Option<f32>) -> PyResult<PredictionResult> {
+#[pyo3(signature = (text, *, threshold=None, spans=false))]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a keyword-only Python flag; the Python wrapper names it at every call"
+)]
+fn is_this_slop(
+    py: Python<'_>,
+    text: &str,
+    threshold: Option<f32>,
+    spans: bool,
+) -> PyResult<PredictionResult> {
     let predictor = predictor(threshold)?;
     py.detach(|| {
         let prediction = predictor.predict(text).map_err(|e| pipeline_error(&e))?;
-        Ok(PredictionResult::new(&prediction, predictor.threshold()))
+        let hotspots = spans.then(|| Hotspot::all(text, &prediction));
+        Ok(PredictionResult::new(
+            &prediction,
+            predictor.threshold(),
+            hotspots,
+        ))
     })
 }
 
@@ -146,7 +245,7 @@ fn is_this_slop_batch(
             .map_err(|e| pipeline_error(&e))?;
         Ok(predictions
             .iter()
-            .map(|p| PredictionResult::new(p, predictor.threshold()))
+            .map(|p| PredictionResult::new(p, predictor.threshold(), None))
             .collect())
     })
 }
@@ -169,7 +268,7 @@ fn is_this_slop_each(
             .predict_each(&texts)
             .into_iter()
             .map(|result| match result {
-                Ok(p) => Ok(Some(PredictionResult::new(&p, predictor.threshold()))),
+                Ok(p) => Ok(Some(PredictionResult::new(&p, predictor.threshold(), None))),
                 Err(PipelineError::EmptyInput) => Ok(None),
                 Err(other) => Err(pipeline_error(&other)),
             })
@@ -238,6 +337,7 @@ fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("MODEL_VERSION", is_it_slop::MODEL_VERSION)?;
 
     m.add_class::<PredictionResult>()?;
+    m.add_class::<Hotspot>()?;
     m.add_function(wrap_pyfunction!(is_this_slop, m)?)?;
     m.add_function(wrap_pyfunction!(is_this_slop_batch, m)?)?;
     m.add_function(wrap_pyfunction!(is_this_slop_each, m)?)?;

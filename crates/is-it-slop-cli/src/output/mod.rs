@@ -14,7 +14,7 @@ mod tsv;
 use std::io::{self, Write};
 
 use clap::ValueEnum;
-use is_it_slop::{Classification, Threshold, UnifiedPrediction};
+use is_it_slop::{Classification, Threshold, UnifiedPrediction, pipeline::Hotspot};
 
 use super::input::DocumentId;
 
@@ -28,6 +28,18 @@ pub struct Scored {
     /// The text behind each chunk prediction, when the sink asked for it
     /// ([`Sink::wants_chunk_texts`]).
     pub chunk_texts: Option<Vec<String>>,
+    /// The input text and the stretches of it that read as AI or human, when the sink asked for
+    /// them ([`Sink::wants_hotspots`]).
+    pub marked: Option<Marked>,
+}
+
+/// A document's text with the stretches the model flagged.
+#[derive(Debug)]
+pub struct Marked {
+    /// The input text.
+    pub text: String,
+    /// Byte ranges of `text` that read as AI or human, in order and not overlapping.
+    pub hotspots: Vec<Hotspot>,
 }
 
 impl Scored {
@@ -39,7 +51,15 @@ impl Scored {
             prediction,
             class,
             chunk_texts: None,
+            marked: None,
         }
+    }
+
+    /// Attach the input text with its hotspots.
+    #[must_use]
+    pub fn with_hotspots(mut self, text: String, hotspots: Vec<Hotspot>) -> Self {
+        self.marked = Some(Marked { text, hotspots });
+        self
     }
 
     /// Attach the chunk texts, index for index with `prediction.chunk_predictions()`.
@@ -108,10 +128,20 @@ pub trait Sink {
     fn wants_chunk_texts(&self) -> bool {
         false
     }
+
+    /// Whether emitted items should carry [`Scored::marked`]; finding the hotspots tokenizes the
+    /// text a second time, so they are only produced on request.
+    fn wants_hotspots(&self) -> bool {
+        false
+    }
 }
 
 /// Per-run settings a sink may need.
 #[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent display switches, one per command line flag"
+)]
 pub struct SinkOptions {
     /// Whether the run can produce more than one document, so results need their id.
     pub labelled: bool,
@@ -121,6 +151,8 @@ pub struct SinkOptions {
     pub detail: Detail,
     /// Whether the pretty format lists every chunk with its score and text.
     pub chunks: bool,
+    /// Whether results carry the stretches of text that read as AI or human.
+    pub spans: bool,
 }
 
 /// How much the pretty format shows per document.
@@ -162,8 +194,8 @@ impl OutputFormat {
             Self::Label => Box::new(label::Label::new(options)),
             Self::Score => Box::new(score::Score::new(options)),
             Self::Tsv => Box::new(tsv::Tsv),
-            Self::Json => Box::new(json::Json::default()),
-            Self::Jsonl => Box::new(jsonl::Jsonl),
+            Self::Json => Box::new(json::Json::new(options)),
+            Self::Jsonl => Box::new(jsonl::Jsonl::new(options)),
         }
     }
 }
@@ -259,7 +291,8 @@ impl RunSummary {
 /// The JSON object for one scored document.
 fn ok_row(id: &DocumentId, scored: &Scored) -> serde_json::Value {
     let prediction = &scored.prediction;
-    serde_json::json!({
+    let shares = prediction.shares();
+    let mut row = serde_json::json!({
         "status": "ok",
         "id": id.to_json(),
         "classification": scored.class,
@@ -275,7 +308,31 @@ fn ok_row(id: &DocumentId, scored: &Scored) -> serde_json::Value {
                 (p.human_probability(), p.ai_probability())
             }).collect::<Vec<_>>(),
         },
-    })
+        "tokens": {
+            "count": prediction.token_count(),
+            "shares": {
+                "ai": shares.ai(),
+                "human": shares.human(),
+                "neutral": shares.neutral(),
+            },
+        },
+    });
+    if let Some(marked) = &scored.marked {
+        row["tokens"]["hotspots"] = marked
+            .hotspots
+            .iter()
+            .map(|spot| {
+                serde_json::json!({
+                    "verdict": spot.verdict().to_string(),
+                    "start": spot.range().start,
+                    "end": spot.range().end,
+                    "tokens": spot.tokens(),
+                    "ai_probability": spot.probability(),
+                })
+            })
+            .collect();
+    }
+    row
 }
 
 /// The JSON object for one failed document.
@@ -317,11 +374,16 @@ fn prefix(labelled: bool, id: &DocumentId) -> String {
 pub(super) mod tests {
     use std::path::PathBuf;
 
+    use is_it_slop::pipeline::TokenScores;
+
     use super::*;
     use crate::input::Source;
 
     pub(crate) fn scored(ai: f32, chunks: &[f32]) -> Scored {
-        Scored::new(UnifiedPrediction::new(ai, chunks), Threshold::new(0.5))
+        Scored::new(
+            UnifiedPrediction::new(ai, chunks, TokenScores::from_logits(&[])),
+            Threshold::new(0.5),
+        )
     }
 
     pub(crate) fn file_id(index: usize) -> DocumentId {

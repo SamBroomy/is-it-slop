@@ -1,9 +1,9 @@
 //! One forward pass over a group of encoded documents.
 
 use burn::tensor::{Device, Int, Tensor, activation::sigmoid};
-use is_it_slop_model::HierarchicalSlopClassifier;
+use is_it_slop_model::ConvLex;
 
-use super::UnifiedPrediction;
+use super::{TokenScores, UnifiedPrediction};
 use crate::model::{CALIBRATION_TEMPERATURE, ENCODER, MODEL, device};
 
 /// A function that scores one group of documents; see [`run`] for the contract.
@@ -24,11 +24,7 @@ pub(crate) fn run_on_cpu(docs: &[&[u16]]) -> Vec<UnifiedPrediction> {
     run_with(&crate::model::CPU_MODEL, &crate::model::cpu_device(), docs)
 }
 
-fn run_with(
-    model: &HierarchicalSlopClassifier,
-    device: &Device,
-    docs: &[&[u16]],
-) -> Vec<UnifiedPrediction> {
+fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<UnifiedPrediction> {
     let chunk_size = ENCODER.chunk_size();
     let pad = ENCODER.pad_id();
     let batch = docs.len();
@@ -63,6 +59,11 @@ fn run_with(
         .into_data()
         .try_to_vec()
         .expect("chunk probabilities");
+    let token_logits: Vec<f32> = output
+        .pos_logits
+        .into_data()
+        .try_to_vec()
+        .expect("token logits");
 
     // Each document's real chunks are a contiguous prefix of length `doc.len() / chunk_size`
     // (always at least 1 because empty-after-cleaning inputs get slot 0). Verify against the
@@ -96,7 +97,14 @@ fn run_with(
         .map(|(row, (&doc_prob, doc))| {
             let real_chunks = (doc.len() / chunk_size).max(1);
             let start = row * max_chunks;
-            UnifiedPrediction::new(doc_prob, &chunk_probs[start..start + real_chunks])
+            // Padding only fills the end of the last chunk, so the real tokens are a prefix.
+            let real_tokens = doc.iter().filter(|&&id| id != pad).count();
+            let first_token = row * max_chunks * chunk_size;
+            UnifiedPrediction::new(
+                doc_prob,
+                &chunk_probs[start..start + real_chunks],
+                TokenScores::from_logits(&token_logits[first_token..first_token + real_tokens]),
+            )
         })
         .collect()
 }

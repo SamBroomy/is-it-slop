@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "The hierarchical slop classifier network, shared by training and inference."
+description = "The ConvLex slop classifier network and its trained weights."
 repository.workspace = true
 readme = "README.md"
 keywords.workspace = true
@@ -13,7 +13,12 @@ rust-version.workspace = true
 
 [dependencies]
 burn = { workspace = true, features = ["std", "safetensors"] }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
+
+[build-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [features]
 all-testable = []

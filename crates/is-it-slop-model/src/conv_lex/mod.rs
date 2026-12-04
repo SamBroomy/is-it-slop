@@ -12,9 +12,9 @@
 //! Each branch pools its chunk vectors into a document logit; the document logit is their mean.
 //! The chunk axis is dynamic, and padding is masked out of every reduction.
 //!
-//! A model built with [`ConvLexConfig::pos_head`] also scores every token, for locating the spans
-//! that drive a verdict. The head sees each token's syntactic features, their 31- and 63-token
-//! local means, and the lexical features' 31-token mean and max (about 91 tokens of context).
+//! A per-token head also scores every token, for locating the spans that drive a verdict. It sees
+//! each token's syntactic features, their 31- and 63-token local means, and the lexical features'
+//! 31-token mean and max (about 91 tokens of context).
 //!
 //! The network is inference-only: there is no dropout, and training happens in `PyTorch`. Weights
 //! come from a `PyTorch` state dict via [`ConvLexConfig::load_pytorch`].
@@ -53,10 +53,6 @@ pub struct ConvLexConfig {
     /// Width of a chunk vector.
     #[config(default = 256)]
     pub hidden: usize,
-    /// Whether the model also scores every token, from the branches' features pooled over local
-    /// windows.
-    #[config(default = false)]
-    pub pos_head: bool,
 }
 
 impl ConvLexConfig {
@@ -103,15 +99,9 @@ impl ConvLexConfig {
             lex_chunk_norm: LayerNormConfig::new(2 * trunk).init(device),
             lex_doc_norm: LayerNormConfig::new(4 * trunk).init(device),
             lex_head: LinearConfig::new(4 * trunk, 1).init(device),
-            pos_norm: self
-                .pos_head
-                .then(|| LayerNormConfig::new(5 * trunk).init(device)),
-            pos_fc: self
-                .pos_head
-                .then(|| LinearConfig::new(5 * trunk, trunk).init(device)),
-            pos_head: self
-                .pos_head
-                .then(|| LinearConfig::new(trunk, 1).init(device)),
+            pos_norm: LayerNormConfig::new(5 * trunk).init(device),
+            pos_fc: LinearConfig::new(5 * trunk, trunk).init(device),
+            pos_head: LinearConfig::new(trunk, 1).init(device),
             gelu: Gelu::new(),
             pad_id: self.pad_id(),
         }
@@ -136,9 +126,9 @@ pub struct ConvLex {
     lex_chunk_norm: LayerNorm,
     lex_doc_norm: LayerNorm,
     lex_head: Linear,
-    pos_norm: Option<LayerNorm>,
-    pos_fc: Option<Linear>,
-    pos_head: Option<Linear>,
+    pos_norm: LayerNorm,
+    pos_fc: Linear,
+    pos_head: Linear,
     gelu: Gelu,
     pad_id: usize,
 }
@@ -152,9 +142,8 @@ pub struct ConvLexOutput {
     pub chunk_logits: Tensor<2>,
     /// Which chunk slots are real (slot 0 always counts), `[batch, chunks]`.
     pub chunk_mask: Tensor<2, Bool>,
-    /// Per-token logits, `[batch, chunks, chunk_size]`, zero on padding. `None` unless the model
-    /// was built with [`ConvLexConfig::pos_head`].
-    pub pos_logits: Option<Tensor<3>>,
+    /// Per-token logits, `[batch, chunks, chunk_size]`, zero on padding.
+    pub pos_logits: Tensor<3>,
 }
 
 /// One chunk's pooled vectors from each branch, plus its token-level features.
@@ -165,8 +154,8 @@ struct ChunkEncoding {
     lex: Tensor<2>,
     /// Whether each chunk holds any real token, `[n, 1]`.
     chunk_real: Tensor<2>,
-    /// Per-token logits, `[n, len]`, when the model scores tokens.
-    pos: Option<Tensor<2>>,
+    /// Per-token logits, `[n, len]`.
+    pos: Tensor<2>,
 }
 
 impl ConvLex {
@@ -228,7 +217,7 @@ impl ConvLex {
             doc_logits: (syn_logit + lex_logit) * 0.5,
             chunk_logits,
             chunk_mask,
-            pos_logits: encoded.pos.map(|pos| pos.reshape([b, c, len])),
+            pos_logits: encoded.pos.reshape([b, c, len]),
         }
     }
 
@@ -253,24 +242,21 @@ impl ConvLex {
         }
         let syn = self.chunk_pool.forward(h.clone(), &real, &chunk_real);
 
-        let pos = match (&self.pos_norm, &self.pos_fc, &self.pos_head) {
-            (Some(norm), Some(fc), Some(head)) => {
-                let lex_tok = align_pairs_to_tokens(lex_tokens, pair_f, &real_f);
-                let features = Tensor::cat(
-                    vec![
-                        h.clone(),
-                        masked_window_mean(h.clone(), &real_f, POOL_SHORT),
-                        masked_window_mean(h, &real_f, POOL_LONG),
-                        masked_window_mean(lex_tok.clone(), &real_f, POOL_SHORT),
-                        masked_window_max(lex_tok, &real, &real_f, POOL_SHORT),
-                    ],
-                    2,
-                );
-                let features = self.gelu.forward(fc.forward(norm.forward(features)));
-                Some(head.forward(features).reshape([n, len]) * real.float())
-            }
-            _ => None,
-        };
+        let lex_tok = align_pairs_to_tokens(lex_tokens, pair_f, &real_f);
+        let features = Tensor::cat(
+            vec![
+                h.clone(),
+                masked_window_mean(h.clone(), &real_f, POOL_SHORT),
+                masked_window_mean(h, &real_f, POOL_LONG),
+                masked_window_mean(lex_tok.clone(), &real_f, POOL_SHORT),
+                masked_window_max(lex_tok, &real, &real_f, POOL_SHORT),
+            ],
+            2,
+        );
+        let features = self
+            .gelu
+            .forward(self.pos_fc.forward(self.pos_norm.forward(features)));
+        let pos = self.pos_head.forward(features).reshape([n, len]) * real.float();
         ChunkEncoding {
             syn,
             lex,
@@ -367,34 +353,27 @@ mod tests {
 
     #[test]
     fn parameter_count_matches_pytorch() {
-        // `summary.json` of the conv_lex run reports 2,443,973 parameters.
-        let model = ConvLexConfig::new().init(&flex());
-        assert_eq!(model.num_params(), 2_443_973);
-        // The per-token head adds a layer norm over 5 * 128 channels, a 640 -> 128 layer and a
-        // 128 -> 1 layer.
-        let with_pos = ConvLexConfig::new().with_pos_head(true).init(&flex());
-        assert_eq!(
-            with_pos.num_params(),
-            2_443_973 + 2 * 640 + 640 * 128 + 128 + 128 + 1
-        );
+        // The `summary.json` of run 29 (trunk width 160) reports 2,726,246 parameters.
+        let model = ConvLexConfig::new().with_trunk_dim(160).init(&flex());
+        assert_eq!(model.num_params(), 2_726_246);
     }
 
     #[test]
     fn shapes_masks_and_finiteness() {
-        let cfg = small().with_pos_head(true);
+        let cfg = small();
         let model = cfg.init(&flex());
         // Doc 0: 1.5 chunks of real tokens. Doc 1: nothing real (the slot-0 clamp case).
         let out = model.forward(ids(&cfg, &[12, 0], 3, 8));
         assert_eq!(out.doc_logits.dims(), [2]);
         assert_eq!(out.chunk_logits.dims(), [2, 3]);
-        assert_eq!(out.pos_logits.as_ref().unwrap().dims(), [2, 3, 8]);
+        assert_eq!(out.pos_logits.dims(), [2, 3, 8]);
 
         let mask: Vec<bool> = out.chunk_mask.into_data().try_to_vec().unwrap();
         assert_eq!(mask, vec![true, true, false, true, false, false]);
 
         let doc: Vec<f32> = out.doc_logits.into_data().try_to_vec().unwrap();
         let chunks: Vec<f32> = out.chunk_logits.into_data().try_to_vec().unwrap();
-        let pos: Vec<f32> = out.pos_logits.unwrap().into_data().try_to_vec().unwrap();
+        let pos: Vec<f32> = out.pos_logits.into_data().try_to_vec().unwrap();
         for values in [&doc, &chunks, &pos] {
             assert!(values.iter().all(|v| v.is_finite()), "{values:?}");
         }
@@ -405,7 +384,7 @@ mod tests {
 
     #[test]
     fn a_document_does_not_depend_on_its_batch_neighbours_or_trailing_padding() {
-        let cfg = small().with_pos_head(true);
+        let cfg = small();
         let model = cfg.init(&flex());
         let logit = |real: &[usize], chunks: usize| -> f32 {
             let out = model.forward(ids(&cfg, real, chunks, 8));
@@ -419,7 +398,7 @@ mod tests {
 
     #[test]
     fn unusual_layouts_stay_finite() {
-        let cfg = small().with_pos_head(true);
+        let cfg = small();
         let model = cfg.init(&flex());
         let pad = i64_dim(cfg.pad_id());
         // (token ids, chunks, chunk size) for one document each.
@@ -444,17 +423,10 @@ mod tests {
             let out = model.forward(ids);
             let doc: Vec<f32> = out.doc_logits.into_data().try_to_vec().unwrap();
             let chunk: Vec<f32> = out.chunk_logits.into_data().try_to_vec().unwrap();
-            let pos: Vec<f32> = out.pos_logits.unwrap().into_data().try_to_vec().unwrap();
+            let pos: Vec<f32> = out.pos_logits.into_data().try_to_vec().unwrap();
             for values in [&doc, &chunk, &pos] {
                 assert!(values.iter().all(|v| v.is_finite()), "{what}: {values:?}");
             }
         }
-    }
-
-    #[test]
-    fn without_a_pos_head_there_are_no_pos_logits() {
-        let cfg = small();
-        let out = cfg.init(&flex()).forward(ids(&cfg, &[5], 1, 8));
-        assert!(out.pos_logits.is_none());
     }
 }

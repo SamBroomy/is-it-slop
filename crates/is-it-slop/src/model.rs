@@ -1,34 +1,17 @@
-//! Model artifact loading and global state management.
+//! The embedded model and its global state.
 //!
-//! This module embeds the trained model bundle at compile time using `include_bytes!` macros
-//! and loads it lazily on first access via [`LazyLock`].
-//!
-//! # Model Artifacts
-//!
-//! - **Weights** (`model.f16.safetensors`): the hierarchical classifier, half precision
-//! - **Encoder config** (`encoder_config.json`): chunking and vocabulary parameters; the
-//!   `joint-32k` tokenizer itself ships inside `is-it-slop-preprocessing`
-//! - **Model config** (`model_config.json`): network shape
-//! - **Decision contract**: [`CLASSIFICATION_THRESHOLD`] and [`CALIBRATION_TEMPERATURE`], baked
-//!   into `threshold.rs` by the build script
-//!
-//! All artifacts are downloaded from GitHub releases during build if not present locally.
-//!
-//! # Internal Statics
-//!
-//! The classifier weights and [`DocumentEncoder`] are kept in crate-private [`LazyLock`] statics
-//! initialized on first inference call so callers do not need to manage model lifetimes.
+//! The trained model ships inside `is-it-slop-model` (see [`is_it_slop_model::pretrained`]) and
+//! is built on first use behind a [`LazyLock`], so callers do not need to manage model lifetimes.
 
 use std::sync::LazyLock;
 
-use burn::{
-    store::{HalfPrecisionAdapter, ModuleSnapshot, SafetensorsStore},
-    tensor::Device,
+use burn::tensor::Device;
+pub use is_it_slop_model::pretrained::{
+    AI_SHARE_THRESHOLD, CALIBRATION_TEMPERATURE, CLASSIFICATION_THRESHOLD, HUMAN_SHARE_THRESHOLD,
+    MODEL_VERSION, POSITION_TEMPERATURE, SMOOTHING_WINDOW,
 };
-use is_it_slop_model::{HierarchicalModelConfig, HierarchicalSlopClassifier};
+use is_it_slop_model::{ConvLex, pretrained};
 use is_it_slop_preprocessing::encoder::DocumentEncoder;
-
-include!(concat!(env!("OUT_DIR"), "/threshold.rs"));
 
 /// The CPU backend's name, for logs and benchmark labels.
 pub const CPU_BACKEND: &str = if cfg!(feature = "cpu") {
@@ -117,65 +100,22 @@ pub(crate) fn cpu_device() -> Device {
     return Device::flex();
 }
 
-/// Current model version
-///
-/// This is set during build time based on the model artifacts used.
-/// The model version is used to ensure that the underlying model and encoder are compatible.
-pub const MODEL_VERSION: &str = env!("MODEL_VERSION");
-
-/// Raw model weights embedded at compile time (half-precision safetensors).
-static WEIGHTS_BYTES: &[u8] = include_bytes!(concat!(
-    env!("MODEL_ARTIFACTS_DIR"),
-    "/",
-    env!("MODEL_WEIGHTS_FILENAME")
-));
-
-/// The bundle's encoder configuration JSON.
-static ENCODER_CONFIG: &str = include_str!(concat!(
-    env!("MODEL_ARTIFACTS_DIR"),
-    "/",
-    env!("ENCODER_CONFIG_FILENAME")
-));
-
-/// The bundle's model configuration JSON.
-static MODEL_CONFIG: &str = include_str!(concat!(
-    env!("MODEL_ARTIFACTS_DIR"),
-    "/",
-    env!("MODEL_CONFIG_FILENAME")
-));
-
-/// The classifier, initialized from the embedded config and weights on first access.
+/// The network, initialized from the embedded config and weights on first access.
 ///
 /// Burn modules are immutable at inference time, so no lock is needed; the forward pass
 /// takes `&self` and is safe to share across threads.
-pub(crate) static MODEL: LazyLock<HierarchicalSlopClassifier> = LazyLock::new(|| load(&device()));
+pub(crate) static MODEL: LazyLock<ConvLex> = LazyLock::new(|| pretrained::load(&device()));
 
-/// The same classifier on the [`cpu_device`], for the calls too small to be worth a GPU pass.
+/// The same network on the [`cpu_device`], for the calls too small to be worth a GPU pass.
 /// Loaded on first such call, so a build that only ever batches never pays for it.
 #[cfg(accelerated)]
-pub(crate) static CPU_MODEL: LazyLock<HierarchicalSlopClassifier> =
-    LazyLock::new(|| load(&cpu_device()));
+pub(crate) static CPU_MODEL: LazyLock<ConvLex> = LazyLock::new(|| pretrained::load(&cpu_device()));
 
-/// The embedded config and weights on `device`.
-fn load(device: &Device) -> HierarchicalSlopClassifier {
-    let config: HierarchicalModelConfig =
-        serde_json::from_str(MODEL_CONFIG).expect("embedded model_config.json parses");
-    config
-        .validate()
-        .expect("embedded model_config.json satisfies the model contract");
-    let mut model = config.init(device);
-    let mut store = SafetensorsStore::from_bytes(Some(WEIGHTS_BYTES.to_vec()))
-        .with_from_adapter(HalfPrecisionAdapter::new());
-    model
-        .load_from(&mut store)
-        .expect("embedded weights load into the configured model");
-    model
-}
-
-/// The document encoder, reconstructing the exact encoding the bundle was trained with
+/// The document encoder, reconstructing the exact encoding the model was trained with
 /// (inference cleaning on for raw user input).
 pub(crate) static ENCODER: LazyLock<DocumentEncoder> = LazyLock::new(|| {
-    DocumentEncoder::from_bundle(ENCODER_CONFIG).expect("embedded encoder config is compatible")
+    DocumentEncoder::from_bundle(pretrained::ENCODER_CONFIG)
+        .expect("embedded encoder config is compatible")
 });
 
 #[cfg(test)]
@@ -203,18 +143,6 @@ mod tests {
     }
 
     #[test]
-    fn test_artifacts_non_empty() {
-        assert!(
-            WEIGHTS_BYTES.len() > 1000,
-            "Weights should be at least 1KB (sanity check)"
-        );
-        assert!(
-            !ENCODER_CONFIG.is_empty(),
-            "Encoder config should be non-empty"
-        );
-    }
-
-    #[test]
     fn test_model_lazy_initialization() {
         use burn::module::Module;
         // Loading is fallible only on a corrupt bundle; both accesses hit the same instance.
@@ -225,7 +153,7 @@ mod tests {
 
     #[test]
     fn test_encoder_matches_bundle() {
-        let config: serde_json::Value = serde_json::from_str(ENCODER_CONFIG).unwrap();
+        let config: serde_json::Value = serde_json::from_str(pretrained::ENCODER_CONFIG).unwrap();
         let chunk_size =
             usize::try_from(config["chunk_size"].as_u64().unwrap()).expect("chunk_size fits usize");
         assert_eq!(ENCODER.chunk_size(), chunk_size);
@@ -233,21 +161,5 @@ mod tests {
             ENCODER.bundle_config().vocab_size,
             usize::try_from(config["vocab_size"].as_u64().unwrap()).expect("vocab_size fits usize")
         );
-    }
-
-    #[test]
-    fn test_decision_contract_valid() {
-        const {
-            assert!(
-                CLASSIFICATION_THRESHOLD >= 0.0 && CLASSIFICATION_THRESHOLD <= 1.0,
-                "Classification threshold should be in [0, 1]"
-            );
-        }
-        const {
-            assert!(
-                CALIBRATION_TEMPERATURE > 0.0,
-                "Calibration temperature must be positive"
-            );
-        }
     }
 }

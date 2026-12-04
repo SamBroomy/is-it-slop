@@ -1,7 +1,7 @@
 //! Prediction types.
 //!
 //! - [`Prediction`]: single prediction with P(Human) and P(AI) probabilities
-//! - [`UnifiedPrediction`]: document-level prediction plus per-chunk analysis
+//! - [`UnifiedPrediction`]: document-level prediction plus per-chunk and per-token analysis
 //!
 //! # The decision contract
 //!
@@ -13,10 +13,14 @@
 //! Per-chunk probabilities (`sigmoid(chunk_logit)`, uncalibrated) are exposed for inspection:
 //! which parts of a document look AI-written, and how much the chunks disagree
 //! ([`UnifiedPrediction::chunk_dispersion`], the mixed-content indicator).
+//!
+//! The network also scores every token. [`UnifiedPrediction::shares`] says what fraction of the
+//! document reads as AI, human or neither, and [`UnifiedPrediction::tokens`] holds the smoothed
+//! probabilities behind it (see [`TokenScores`]).
 
 use core::fmt;
 
-use super::Classification;
+use super::{Classification, TokenScores, TokenShares};
 use crate::Threshold;
 
 /// Single prediction result containing probabilities for both classes.
@@ -148,33 +152,42 @@ impl TryFrom<[f32; 2]> for Prediction {
     }
 }
 
-/// Document-level prediction with per-chunk analysis.
+/// Document-level prediction with per-chunk and per-token analysis.
 ///
 /// The document probability comes straight from the network's document head (calibrated by the
 /// shipped temperature); the chunk probabilities are the auxiliary chunk head's view of each
-/// 192-token chunk, useful for locating AI-looking passages and measuring mixed content.
+/// 256-token chunk, and the token scores the per-token head's view of every token. Both are for
+/// locating AI-looking passages and measuring mixed content.
 #[derive(Debug, Clone)]
 pub struct UnifiedPrediction {
     /// Calibrated prediction for the full document.
     prediction: Prediction,
     /// Per-chunk predictions (real chunks only, uncalibrated).
     chunk_predictions: Vec<Prediction>,
+    /// Per-token scores for the tokens the model read.
+    tokens: TokenScores,
 }
 
 impl UnifiedPrediction {
-    /// Build from the calibrated document probability and the real chunks' AI probabilities.
+    /// Build from the calibrated document probability, the real chunks' AI probabilities and the
+    /// document's token scores.
     ///
     /// # Panics
     ///
     /// Panics if any probability is outside `[0.0, 1.0]` or `NaN`.
     #[must_use]
-    pub fn new(doc_ai_probability: f32, chunk_ai_probabilities: &[f32]) -> Self {
+    pub fn new(
+        doc_ai_probability: f32,
+        chunk_ai_probabilities: &[f32],
+        tokens: TokenScores,
+    ) -> Self {
         Self {
             prediction: Prediction::from_ai_probability(doc_ai_probability),
             chunk_predictions: chunk_ai_probabilities
                 .iter()
                 .map(|&p| Prediction::from_ai_probability(p))
                 .collect(),
+            tokens,
         }
     }
 
@@ -208,8 +221,31 @@ impl UnifiedPrediction {
         self.chunk_predictions.len()
     }
 
+    /// The per-token scores: smoothed AI probabilities, shares and hotspots.
+    #[must_use]
+    pub const fn tokens(&self) -> &TokenScores {
+        &self.tokens
+    }
+
+    /// The fraction of tokens that read as AI-written, human-written or neither.
+    #[must_use]
+    pub fn shares(&self) -> TokenShares {
+        self.tokens.shares()
+    }
+
+    /// Number of tokens the model read, which is capped for very long documents.
+    #[must_use]
+    pub const fn token_count(&self) -> usize {
+        self.tokens.len()
+    }
+
     /// The calibrated margin: distance of the calibrated probability from 0.5, scaled to
     /// 0.0-1.0. Near 0 means the model is guessing; near 1 means it is certain either way.
+    ///
+    /// Length is already in it: one temperature calibrates the model equally well at every
+    /// length, because a short document's logit is smaller. Short documents are less certain
+    /// because their probability is less extreme, not because of a separate correction. See
+    /// [`Self::token_count`] to show the length next to it.
     #[must_use]
     pub fn confidence(&self) -> f32 {
         (self.prediction.ai_probability() - 0.5).abs() * 2.0
@@ -257,6 +293,10 @@ impl UnifiedPrediction {
 mod tests {
     use super::*;
 
+    fn unified(doc: f32, chunks: &[f32]) -> UnifiedPrediction {
+        UnifiedPrediction::new(doc, chunks, TokenScores::from_logits(&[]))
+    }
+
     #[test]
     fn test_prediction_classification() {
         let threshold = Threshold::new(0.5);
@@ -283,39 +323,39 @@ mod tests {
 
     #[test]
     fn test_confidence_is_calibrated_margin() {
-        let sure_ai = UnifiedPrediction::new(0.95, &[0.9]);
+        let sure_ai = unified(0.95, &[0.9]);
         assert!((sure_ai.confidence() - 0.9).abs() < 1e-6);
 
-        let sure_human = UnifiedPrediction::new(0.05, &[0.1]);
+        let sure_human = unified(0.05, &[0.1]);
         assert!((sure_human.confidence() - 0.9).abs() < 1e-6);
 
-        let coin_flip = UnifiedPrediction::new(0.5, &[0.5]);
+        let coin_flip = unified(0.5, &[0.5]);
         assert!(coin_flip.confidence() < 1e-6);
     }
 
     #[test]
     fn test_chunk_dispersion_single_chunk_none() {
-        let single = UnifiedPrediction::new(0.8, &[0.8]);
+        let single = unified(0.8, &[0.8]);
         assert!(single.chunk_dispersion().is_none());
         assert_eq!(single.num_chunks(), 1);
     }
 
     #[test]
     fn test_chunk_dispersion_uniform_chunks_zero() {
-        let uniform = UnifiedPrediction::new(0.8, &[0.7, 0.7, 0.7]);
+        let uniform = unified(0.8, &[0.7, 0.7, 0.7]);
         assert!(uniform.chunk_dispersion().unwrap() < 1e-6);
     }
 
     #[test]
     fn test_chunk_dispersion_mixed_content_high() {
-        let mixed = UnifiedPrediction::new(0.6, &[0.05, 0.95, 0.1, 0.9]);
+        let mixed = unified(0.6, &[0.05, 0.95, 0.1, 0.9]);
         let dispersion = mixed.chunk_dispersion().unwrap();
         assert!(
             dispersion > 0.4,
             "chunks split between classes should disperse widely, got {dispersion}"
         );
 
-        let consistent = UnifiedPrediction::new(0.9, &[0.85, 0.9, 0.95, 0.88]);
+        let consistent = unified(0.9, &[0.85, 0.9, 0.95, 0.88]);
         assert!(consistent.chunk_dispersion().unwrap() < 0.05);
     }
 

@@ -100,7 +100,7 @@ is-it-slop "Text" --verbose
 # Quiet: bar only, no metrics
 is-it-slop "Text" --quiet
 
-# Chunks: every 192-token chunk with its own score and text
+# Chunks: every 256-token chunk with its own score and text
 is-it-slop -f essay.txt --chunks
 
 # Read from stdin
@@ -177,8 +177,11 @@ Predict multiple texts with one entry per input in order. Blank texts yield `Non
 - `human_probability` (float): Probability of human-written text (`0.0` to `1.0`)
 - `ai_probability` (float): Probability of AI-generated text (`0.0` to `1.0`)
 - `confidence` (float): Calibrated margin from 0.5 (`0.0` to `1.0`)
-- `num_chunks` (int): Number of 192-token chunks processed (1 for short texts, more for long)
+- `num_chunks` (int): Number of 256-token chunks processed (1 for short texts, more for long)
 - `chunk_dispersion` (float | None): Std dev of per-chunk AI probabilities; high values suggest mixed human/AI content. `None` for single-chunk texts
+- `token_count` (int): Number of tokens the model read
+- `ai_share`, `human_share`, `neutral_share` (float): Fractions of the tokens that read as AI-written, human-written or neither; they add up to `1.0`
+- `hotspots` (tuple[`Hotspot`, ...] | None): With `is_this_slop(text, spans=True)`, the stretches of the text that read as AI or human. `text[h.start:h.end]` is the stretch, `h.classification` says which side, and `h.ai_probability` is its mean score
 
 **Note:** `human_probability + ai_probability == 1.0`
 
@@ -215,9 +218,9 @@ print(f"Model version: {MODEL_VERSION}")
 ## How It Works
 
 1. **Text Cleaning**: Normalizes HTML entities, encoding artifacts, and whitespace
-2. **Tokenization**: Uses tiktoken (o200k_base) BPE encoding
-3. **Encoding**: Maps tokens through the model's vocabulary and tiles them into 192-token chunks — no truncation, however long the document
-4. **Inference**: One forward pass of the hierarchical classifier (Burn, CPU); the network's document head aggregates the chunks itself
+2. **Tokenization**: A 32k-token byte-level BPE (`joint-32k`)
+3. **Encoding**: Tiles the token ids into 256-token chunks — no truncation, however long the document
+4. **Inference**: One forward pass of the ConvLex network (Burn, CPU); its document head aggregates the chunks itself, and a per-token head gives the AI, human and neutral shares
 5. **Calibration**: The document logit is temperature-scaled, so the reported probability — and the `confidence` derived from it — is meaningful
 
 The same Rust encoding runs at training and inference time, so the two can never drift.

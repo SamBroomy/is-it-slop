@@ -1,0 +1,42 @@
+"""Offline checks of the pieces the Rust crate depends on."""
+
+import numpy as np
+import pytest
+
+torch = pytest.importorskip("torch")  # an optional extra, see the package README
+
+from training.calibrate import threshold_at_best_f1  # ruff: ignore[module-import-not-at-top-of-file]
+from training.evaluate import fit_temperature, smooth_1d  # ruff: ignore[module-import-not-at-top-of-file]
+from training.model import ConvLex, ModelConfig  # ruff: ignore[module-import-not-at-top-of-file]
+
+
+def test_threshold_is_the_first_best_f1() -> None:
+    labels = np.array([0, 0, 1, 1, 1], dtype=np.float32)
+    probs = np.array([0.1, 0.4, 0.35, 0.8, 0.9], dtype=np.float32)
+    assert threshold_at_best_f1(labels, probs) == pytest.approx(0.35)
+
+
+def test_temperature_recovers_a_known_scale() -> None:
+    rng = np.random.default_rng(0)
+    logits = rng.normal(0, 3, 50_000)
+    labels = (rng.random(50_000) < 1 / (1 + np.exp(-logits / 2))).astype(np.float64)
+    assert fit_temperature(labels, logits) == pytest.approx(2.0, abs=0.1)
+
+
+def test_smoothing_matches_the_rust_pipeline() -> None:
+    """The cases of `smoothing_averages_with_edge_padding` in `pipeline/tokens.rs`."""
+    np.testing.assert_allclose(smooth_1d(np.array([0, 0, 3, 0, 0.0]), 3), [0, 1, 1, 1, 0])
+    np.testing.assert_allclose(smooth_1d(np.array([1, 0, 0.0]), 3), [2 / 3, 1 / 3, 0])
+    np.testing.assert_allclose(smooth_1d(np.array([0.1, 0.9]), 15), [0.1, 0.9])
+
+
+def test_the_default_network_has_the_published_size() -> None:
+    model = ConvLex(ModelConfig())
+    assert sum(p.numel() for p in model.parameters()) == 2_726_246
+    ids = torch.randint(0, 100, (2, 2, 256))
+    ids[1, 1:] = ModelConfig().pad_id
+    doc, chunk, _, pos, mask = model.eval()(ids)
+    assert doc.shape == (2,)
+    assert chunk.shape == (2, 2)
+    assert pos.shape == (2, 2, 256)
+    assert mask.tolist() == [[True, True], [True, False]]

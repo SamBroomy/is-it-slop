@@ -99,15 +99,23 @@ enum class Classification { Human, Ai }
  * @property aiProbability Calibrated probability the text is AI-generated, in `0.0..1.0`.
  * @property confidence Margin from the 50% coin-flip point, in `0.0..1.0`: 0 means the model is
  *   guessing, 1 means it is certain either way.
- * @property numChunks Number of 192-token chunks the text produced (1 for short texts).
+ * @property numChunks Number of 256-token chunks the text produced (1 for short texts).
  * @property chunkDispersion Standard deviation of per-chunk AI probabilities; high values suggest
  *   mixed human and AI content. `null` for single-chunk texts.
+ * @property tokenCount Number of tokens the model read.
+ * @property aiShare Fraction of tokens that read as AI-written, in `0.0..1.0`.
+ * @property humanShare Fraction of tokens that read as human-written.
+ * @property neutralShare Fraction of tokens that read as neither; the three shares add up to 1.
  */
 data class Prediction(
     val aiProbability: Float,
     val confidence: Float,
     val numChunks: Int,
     val chunkDispersion: Float?,
+    val tokenCount: Int,
+    val aiShare: Float,
+    val humanShare: Float,
+    val neutralShare: Float,
 ) {
     /** Probability the text is human-written. */
     val humanProbability: Float get() = 1f - aiProbability
@@ -129,7 +137,7 @@ data class Prediction(
 
     internal companion object {
         /** Values per text in the native result; keep in sync with `STRIDE` in the Rust crate. */
-        const val STRIDE = 4
+        const val STRIDE = 8
 
         /** Decode the flat native result. A row of `NaN`s is a blank text. */
         fun fromRows(rows: FloatArray): List<Prediction?> {
@@ -144,6 +152,10 @@ data class Prediction(
                         confidence = rows[o + 1],
                         numChunks = rows[o + 2].toInt(),
                         chunkDispersion = rows[o + 3].takeUnless { it.isNaN() },
+                        tokenCount = rows[o + 4].toInt(),
+                        aiShare = rows[o + 5],
+                        humanShare = rows[o + 6],
+                        neutralShare = rows[o + 7],
                     )
                 }
             }

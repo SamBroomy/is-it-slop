@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Final
 
 from ._is_it_slop_rust_bindings import CLASSIFICATION_THRESHOLD as _CLASSIFICATION_THRESHOLD
 from ._is_it_slop_rust_bindings import MODEL_VERSION as _MODEL_VERSION
+from ._is_it_slop_rust_bindings import Hotspot as _Hotspot
 from ._is_it_slop_rust_bindings import PredictionResult as _PredictionResult
 from ._is_it_slop_rust_bindings import __version__
 from ._is_it_slop_rust_bindings import is_this_slop as _is_this_slop
@@ -38,6 +39,7 @@ __all__ = [
     "CLASSIFICATION_THRESHOLD",
     "MODEL_VERSION",
     "Classification",
+    "Hotspot",
     "Prediction",
     "__version__",
     "is_this_slop",
@@ -67,6 +69,26 @@ class Classification(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class Hotspot:
+    """A stretch of the text that reads as AI-written or human-written.
+
+    Attributes:
+        start: Start of the stretch, as a character offset into the text.
+        end: End of the stretch (exclusive), as a character offset, so `text[start:end]` is the stretch.
+        classification: Whether the stretch reads as AI or human.
+        tokens: Number of tokens in the stretch.
+        ai_probability: Mean smoothed AI probability over the stretch.
+
+    """
+
+    start: int
+    end: int
+    classification: Classification
+    tokens: int
+    ai_probability: float
+
+
+@dataclass(frozen=True, slots=True)
 class Prediction:
     """Immutable result of a prediction.
 
@@ -76,10 +98,16 @@ class Prediction:
         classification: Human or AI, from `ai_probability >= threshold`.
         confidence: Calibrated margin from the 50% coin-flip point (0.0 to 1.0):
             0.0 means the model is guessing, 1.0 means it is certain either way.
-        num_chunks: Number of 192-token chunks the document produced (1 for short texts).
+        num_chunks: Number of 256-token chunks the document produced (1 for short texts).
         chunk_dispersion: Standard deviation of per-chunk AI probabilities. High values
             mean chunks disagree, a possible sign of mixed human/AI content. None for
             single-chunk texts.
+        token_count: Number of tokens the model read.
+        ai_share: Fraction of tokens that read as AI-written.
+        human_share: Fraction of tokens that read as human-written.
+        neutral_share: Fraction of tokens that read as neither. The three shares add up to 1.0.
+        hotspots: The stretches of the text that read as AI or human, in order. None unless
+            requested with `spans=True`.
 
     Examples:
         >>> result = is_this_slop("Some text")
@@ -96,6 +124,11 @@ class Prediction:
     confidence: float
     num_chunks: int
     chunk_dispersion: float | None
+    token_count: int
+    ai_share: float
+    human_share: float
+    neutral_share: float
+    hotspots: tuple[Hotspot, ...] | None = None
 
     def __str__(self) -> str:
         """Return a short summary.
@@ -107,6 +140,16 @@ class Prediction:
         return f"{self.classification} (AI: {self.ai_probability * 100:.1f}%)"
 
 
+def _to_hotspot(inner: _Hotspot) -> Hotspot:
+    return Hotspot(
+        start=inner.start,
+        end=inner.end,
+        classification=Classification(inner.verdict),
+        tokens=inner.tokens,
+        ai_probability=inner.ai_probability,
+    )
+
+
 def _to_prediction(inner: _PredictionResult) -> Prediction:
     return Prediction(
         human_probability=inner.human_probability,
@@ -115,10 +158,15 @@ def _to_prediction(inner: _PredictionResult) -> Prediction:
         confidence=inner.confidence,
         num_chunks=inner.num_chunks,
         chunk_dispersion=inner.chunk_dispersion,
+        token_count=inner.token_count,
+        ai_share=inner.ai_share,
+        human_share=inner.human_share,
+        neutral_share=inner.neutral_share,
+        hotspots=None if inner.hotspots is None else tuple(_to_hotspot(h) for h in inner.hotspots),
     )
 
 
-def is_this_slop(text: str, *, threshold: float | None = None) -> Prediction:
+def is_this_slop(text: str, *, threshold: float | None = None, spans: bool = False) -> Prediction:
     """Predict whether text is AI-generated (slop) or human-written.
 
     Args:
@@ -127,9 +175,11 @@ def is_this_slop(text: str, *, threshold: float | None = None) -> Prediction:
             `CLASSIFICATION_THRESHOLD`, was chosen by training to maximise overall F1. A custom
             value is an escape hatch for a deliberate precision/recall trade-off.
             If P(AI) >= threshold the text is classified as AI.
+        spans: Also locate the stretches of the text that read as AI or human, in
+            `Prediction.hotspots`. This tokenizes the text a second time.
 
     Returns:
-        Prediction: Probabilities, classification and confidence details.
+        Prediction: Probabilities, classification, confidence and token shares.
 
     Raises:
         ValueError: If text is empty or whitespace-only, or threshold is not in [0, 1].
@@ -145,7 +195,7 @@ def is_this_slop(text: str, *, threshold: float | None = None) -> Prediction:
     if not text or not text.strip():
         msg = "Input text must be non-empty"
         raise ValueError(msg)
-    return _to_prediction(_is_this_slop(text, threshold=threshold))
+    return _to_prediction(_is_this_slop(text, threshold=threshold, spans=spans))
 
 
 def is_this_slop_batch(texts: Iterable[str], *, threshold: float | None = None) -> list[Prediction]:

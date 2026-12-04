@@ -2,15 +2,22 @@
 
 use std::io::{self, Write};
 
-use super::{RunSummary, Scored, Sink, error_row, ok_row};
+use super::{RunSummary, Scored, Sink, SinkOptions, error_row, ok_row};
 use crate::input::DocumentId;
 
-#[derive(Default)]
 pub(crate) struct Json {
     written: usize,
+    spans: bool,
 }
 
 impl Json {
+    pub(crate) const fn new(options: SinkOptions) -> Self {
+        Self {
+            written: 0,
+            spans: options.spans,
+        }
+    }
+
     fn write_row(&mut self, out: &mut dyn Write, row: &serde_json::Value) -> io::Result<()> {
         if self.written > 0 {
             write!(out, ",")?;
@@ -22,6 +29,10 @@ impl Json {
 }
 
 impl Sink for Json {
+    fn wants_hotspots(&self) -> bool {
+        self.spans
+    }
+
     fn begin(&mut self, out: &mut dyn Write) -> io::Result<()> {
         write!(out, "[")
     }
@@ -47,11 +58,22 @@ impl Sink for Json {
 #[cfg(test)]
 mod tests {
     use super::{super::tests::*, *};
+    use crate::output::Detail;
+
+    fn plain() -> SinkOptions {
+        SinkOptions {
+            labelled: false,
+            color: false,
+            detail: Detail::Normal,
+            chunks: false,
+            spans: false,
+        }
+    }
 
     #[test]
     fn array_of_rows_including_errors() {
         let text = render(
-            &mut Json::default(),
+            &mut Json::new(plain()),
             &[
                 (file_id(1), Ok(scored(0.9, &[0.9]))),
                 (file_id(2), Err(failed())),
@@ -75,6 +97,6 @@ mod tests {
 
     #[test]
     fn empty_run_is_an_empty_array() {
-        assert_eq!(render(&mut Json::default(), &[]), "[]\n");
+        assert_eq!(render(&mut Json::new(plain()), &[]), "[]\n");
     }
 }

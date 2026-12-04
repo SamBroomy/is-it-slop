@@ -8,8 +8,10 @@ code the Rust training crate and the model expect. Not part of the supported pub
 ['Some raw text']
 >>> count_tokens(["Some raw text"])
 [3]
+>>> len(tokenize(["Some raw text"])[0])
+3
 """
 
-from ._internal import __version__, clean_for_training, count_tokens
+from ._internal import __version__, clean_for_training, count_tokens, tokenize
 
-__all__ = ["__version__", "clean_for_training", "count_tokens"]
+__all__ = ["__version__", "clean_for_training", "count_tokens", "tokenize"]

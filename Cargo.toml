@@ -79,12 +79,9 @@ criterion = { version = "0.8", default-features = false, features = [
     "cargo_bench_support",
     "rayon",
 ] }
-directories = "6"
 dirs = "7.0"
 flate2 = "1.1.5"
-tar = "0.4.45"
 tempfile = "3.23.0"
-ureq = "3.1.4"
 which = "8.0"
 
 [profile.profiling]

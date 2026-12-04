@@ -86,8 +86,7 @@ impl ConvLexConfig {
     /// Keys are the `PyTorch` module paths (`blocks.0.dw.weight`), which this network mirrors.
     /// Linear weights are transposed (`PyTorch` stores `[out, in]`) and layer norm
     /// `weight`/`bias` become `gamma`/`beta`. Every tensor must be used and every parameter
-    /// filled; a state dict with a `pos_head` needs a config with [`Self::pos_head`] set, and
-    /// vice versa.
+    /// filled.
     ///
     /// # Errors
     ///

@@ -1,0 +1,37 @@
+[project]
+name = "training"
+version = "0.1.0"
+description = "Trains the ConvLex AI-text detector and exports it for the Rust crate."
+authors = [
+    { name = "SamBroomy", email = "36888606+SamBroomy@users.noreply.github.com" },
+]
+requires-python = ">=3.12"
+readme = "README.md"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=2.0",
+    "polars==2.2.0",          # the same pin as curation, so both read the splits identically
+    "safetensors>=0.5",
+    "scikit-learn>=1.5",
+    "tensorboard>=2.18",
+    "tokenizers>=0.22",
+    "huggingface-hub>=2.4.0",
+]
+
+[project.optional-dependencies]
+# Not in the default set, so `uv sync --all-packages` (CI) does not pull in a CUDA build of torch.
+# Install it for the machine you train on: `uv sync --package training --extra torch`.
+torch = ["torch>=2.6"]
+
+[project.scripts]
+training = "training.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=9.2.0"]
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

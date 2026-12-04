@@ -1,5 +1,6 @@
 //! Golden outputs of the inference pipeline: the shipped model's document and chunk
-//! probabilities for a fixed set of real documents, recorded in `fixtures/inference_golden.json`.
+//! probabilities and token shares for a fixed set of real documents, recorded in
+//! `fixtures/inference_golden.json`.
 //!
 //! Any change to encoding, batching or padding must reproduce these to within `TOLERANCE`.
 //! Regenerate deliberately, and only when the model artifacts change:
@@ -34,6 +35,10 @@ struct Case {
     text: String,
     doc_ai_probability: f32,
     chunk_ai_probabilities: Vec<f32>,
+    token_count: usize,
+    ai_share: f32,
+    human_share: f32,
+    neutral_share: f32,
 }
 
 #[derive(serde::Deserialize)]
@@ -119,13 +124,13 @@ fn select_texts(predictor: &Predictor) -> Vec<(String, String)> {
     let joined = format!("{}\n\n{}\n\n{}", by_len[0], by_len[1], by_len[2]);
     cases.push((format!("chunks_{}_joined", chunks_of(&joined)), joined));
 
-    // A token count just past a chunk boundary: the tail is below min_fill (10% of 192) and
+    // A token count just past a chunk boundary: the tail is below min_fill (10% of 256) and
     // dropped, so the last real chunk ends before the text does. Liveliest such document.
-    let chunk_size = 192;
+    let chunk_size = 256;
     let runt = (0..corpus.len())
         .filter(|&i| {
             let n = tokenize(&[corpus[i].as_str()])[0].len();
-            n > chunk_size && (1..19).contains(&(n % chunk_size))
+            n > chunk_size && (1..26).contains(&(n % chunk_size))
         })
         .max_by_key(|&i| docs[i].1)
         .expect("a corpus document with a runt tail");
@@ -143,8 +148,13 @@ fn record(predictor: &Predictor) -> Golden {
         .into_iter()
         .map(|(name, text)| {
             let prediction = predictor.predict(&text).expect("predict");
+            let shares = prediction.shares();
             Case {
                 name,
+                token_count: prediction.token_count(),
+                ai_share: shares.ai(),
+                human_share: shares.human(),
+                neutral_share: shares.neutral(),
                 doc_ai_probability: prediction.ai_probability(),
                 chunk_ai_probabilities: prediction
                     .chunk_predictions()
@@ -184,6 +194,27 @@ fn assert_matches(case: &Case, got: &UnifiedPrediction, how: &str) {
             case.name
         );
     }
+    assert_eq!(
+        got.token_count(),
+        case.token_count,
+        "{} via {how}: token count",
+        case.name
+    );
+    // A share is a count over the tokens, so it moves in steps of 1 / token_count: a token that
+    // crosses a threshold by rounding noise is allowed, a different split is not.
+    let step = 1.0 / f32::from(u16::try_from(case.token_count.max(1)).unwrap_or(u16::MAX));
+    let shares = got.shares();
+    for (name, got, want) in [
+        ("ai", shares.ai(), case.ai_share),
+        ("human", shares.human(), case.human_share),
+        ("neutral", shares.neutral(), case.neutral_share),
+    ] {
+        assert!(
+            (got - want).abs() <= 2.0 * step + TOLERANCE,
+            "{} via {how}: {name} share {got} vs golden {want}",
+            case.name
+        );
+    }
 }
 
 #[test]
@@ -199,7 +230,7 @@ fn shipped_model_reproduces_the_golden_outputs() {
             "regenerate the golden on the Flex backend only"
         );
         let golden = record(&predictor);
-        std::fs::write(&path, serde_json::to_string_pretty(&golden).unwrap()).unwrap();
+        std::fs::write(&path, serde_json::to_string_pretty(&golden).unwrap() + "\n").unwrap();
         eprintln!("wrote {} cases to {}", golden.cases.len(), path.display());
         return;
     }

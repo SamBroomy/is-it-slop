@@ -7,7 +7,8 @@ import kotlin.test.assertNull
 
 /** Pure JVM tests: no native library is loaded because every threshold here is explicit. */
 class PredictionTest {
-    private fun prediction(ai: Float) = Prediction(ai, confidence = 0f, numChunks = 1, chunkDispersion = null)
+    private fun prediction(ai: Float) =
+        Prediction(ai, confidence = 0f, numChunks = 1, chunkDispersion = null, tokenCount = 0, aiShare = 0f, humanShare = 0f, neutralShare = 1f)
 
     @Test
     fun classifyIsInclusiveAtTheThreshold() {
@@ -24,14 +25,18 @@ class PredictionTest {
     @Test
     fun nanRowsDecodeToNullAndRowsToPredictions() {
         val nan = Float.NaN
-        val rows = floatArrayOf(0.9f, 0.8f, 2f, 0.1f, nan, nan, nan, nan, 0.2f, 0.6f, 1f, nan)
+        val rows = floatArrayOf(
+            0.9f, 0.8f, 2f, 0.1f, 300f, 0.5f, 0.3f, 0.2f,
+            nan, nan, nan, nan, nan, nan, nan, nan,
+            0.2f, 0.6f, 1f, nan, 40f, 0f, 0.75f, 0.25f,
+        )
 
         val decoded = Prediction.fromRows(rows)
 
         assertEquals(3, decoded.size)
-        assertEquals(Prediction(0.9f, 0.8f, 2, 0.1f), decoded[0])
+        assertEquals(Prediction(0.9f, 0.8f, 2, 0.1f, 300, 0.5f, 0.3f, 0.2f), decoded[0])
         assertNull(decoded[1])
-        assertEquals(Prediction(0.2f, 0.6f, 1, null), decoded[2])
+        assertEquals(Prediction(0.2f, 0.6f, 1, null, 40, 0f, 0.75f, 0.25f), decoded[2])
     }
 
     @Test

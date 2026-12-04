@@ -1,11 +1,12 @@
-//! The human-readable sink: a probability bar, the calibrated confidence, and warnings.
+//! The human-readable sink: a probability bar, the calibrated confidence, the token shares and
+//! warnings.
 
 use std::io::{self, Write};
 
-use is_it_slop::{Classification, Prediction};
+use is_it_slop::{Classification, Prediction, pipeline::Verdict};
 use owo_colors::{OwoColorize, Style};
 
-use super::{Detail, RunSummary, Scored, Sink, SinkOptions, report_error};
+use super::{Detail, Marked, RunSummary, Scored, Sink, SinkOptions, report_error};
 use crate::input::DocumentId;
 
 const STYLE_HEADER: Style = Style::new().bold();
@@ -22,11 +23,16 @@ const BAR_WIDTH: usize = 20;
 /// Characters of each chunk's text shown in the chunk list.
 const CHUNK_PREVIEW_CHARS: usize = 60;
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent display switches, one per command line flag"
+)]
 pub(crate) struct Pretty {
     labelled: bool,
     color: bool,
     detail: Detail,
     chunks: bool,
+    spans: bool,
 }
 
 impl Pretty {
@@ -36,6 +42,7 @@ impl Pretty {
             color: options.color,
             detail: options.detail,
             chunks: options.chunks,
+            spans: options.spans,
         }
     }
 
@@ -119,6 +126,28 @@ impl Pretty {
             self.truecolor(&format!("{:>5.1}%", margin * 100.0), confidence_rgb(margin));
         writeln!(out, "  {confidence_label} {confidence}")?;
 
+        if prediction.token_count() > 0 {
+            let shares = prediction.shares();
+            let label = self.paint(&format!("{:<12}", "Token shares"), STYLE_HEADER);
+            writeln!(
+                out,
+                "  {label} {} {} {}",
+                self.paint(&format!("AI {:.1}%", shares.ai() * 100.0), STYLE_AI_BAR),
+                self.paint(
+                    &format!("human {:.1}%", shares.human() * 100.0),
+                    STYLE_HUMAN_BAR
+                ),
+                self.paint(
+                    &format!("neutral {:.1}%", shares.neutral() * 100.0),
+                    STYLE_DIM
+                ),
+            )?;
+            if self.detail == Detail::Verbose {
+                let label = self.paint(&format!("{:<12}", "Tokens"), STYLE_HEADER);
+                writeln!(out, "  {label} {}", prediction.token_count())?;
+            }
+        }
+
         if dispersion.is_some_and(|d| d > 0.25) {
             writeln!(out)?;
             writeln!(
@@ -138,11 +167,64 @@ impl Pretty {
             )?;
         }
 
-        // Last: the list can be long, and the summary above should not scroll away.
+        // Last: the text and the list can be long, and the summary above should not scroll away.
+        if let Some(marked) = &scored.marked {
+            self.write_marked(out, marked)?;
+        }
         if let Some(chunk_texts) = &scored.chunk_texts {
             self.write_chunks(out, prediction.chunk_predictions(), chunk_texts)?;
         }
         Ok(())
+    }
+
+    /// The input text with the stretches that read as AI or human marked: coloured, or in
+    /// `[[ai: ...]]` brackets without colour.
+    fn write_marked(&self, out: &mut dyn Write, marked: &Marked) -> io::Result<()> {
+        writeln!(out)?;
+        let legend = if self.color {
+            String::new()
+        } else {
+            " ([[ai: ...]] and [[human: ...]])".to_owned()
+        };
+        writeln!(
+            out,
+            "{}{}",
+            self.paint("Text", STYLE_HEADER),
+            self.paint(&legend, STYLE_DIM)
+        )?;
+        if self.color {
+            writeln!(
+                out,
+                "{} {}",
+                self.paint("AI", STYLE_AI_BAR),
+                self.paint("human", STYLE_HUMAN_BAR)
+            )?;
+        }
+        let mut rendered = String::with_capacity(marked.text.len());
+        let mut at = 0;
+        for spot in &marked.hotspots {
+            // Two tokens that split one character share its range, so neighbours can touch.
+            let start = spot.range().start.max(at);
+            let end = spot.range().end.max(start);
+            rendered.push_str(&marked.text[at..start]);
+            rendered.push_str(&self.mark(spot.verdict(), &marked.text[start..end]));
+            at = end;
+        }
+        rendered.push_str(&marked.text[at..]);
+        writeln!(out, "{}", rendered.trim_end())
+    }
+
+    fn mark(&self, verdict: Verdict, text: &str) -> String {
+        let (style, name) = match verdict {
+            Verdict::Ai => (STYLE_AI_BAR, "ai"),
+            Verdict::Human => (STYLE_HUMAN_BAR, "human"),
+            _ => return text.to_owned(),
+        };
+        if self.color {
+            self.paint(text, style)
+        } else {
+            format!("[[{name}: {text}]]")
+        }
     }
 
     /// One line per chunk: its AI score as a bar and the start of its text. Chunk scores come
@@ -209,6 +291,10 @@ fn preview(text: &str) -> String {
 impl Sink for Pretty {
     fn wants_chunk_texts(&self) -> bool {
         self.chunks
+    }
+
+    fn wants_hotspots(&self) -> bool {
+        self.spans
     }
 
     fn emit(&mut self, out: &mut dyn Write, id: &DocumentId, scored: &Scored) -> io::Result<()> {
@@ -301,6 +387,11 @@ fn render_bar(value: f32) -> String {
 
 #[cfg(test)]
 mod tests {
+    use is_it_slop::{
+        Threshold, UnifiedPrediction,
+        pipeline::{self, TokenScores},
+    };
+
     use super::{super::tests::*, *};
     use crate::input::Source;
 
@@ -314,6 +405,7 @@ mod tests {
             color: false,
             detail: Detail::Normal,
             chunks: false,
+            spans: false,
         }
     }
 
@@ -355,6 +447,52 @@ mod tests {
             &[(DocumentId::Whole(Source::Argument), Ok(scored(0.9, &[0.9])))],
         );
         assert!(!text.contains("Chunks ("), "{text}");
+    }
+
+    /// A prediction whose per-token scores are all `logit` (strongly AI for 40, human for -40).
+    fn with_token_logit(logit: f32, tokens: usize) -> UnifiedPrediction {
+        UnifiedPrediction::new(0.9, &[0.9], TokenScores::from_logits(&vec![logit; tokens]))
+    }
+
+    #[test]
+    fn token_shares_are_listed_when_there_are_tokens() {
+        let item = Scored::new(with_token_logit(40.0, 30), Threshold::new(0.5));
+        let text = render(
+            &mut Pretty::new(options(false)),
+            &[(DocumentId::Whole(Source::Argument), Ok(item))],
+        );
+        assert!(
+            text.contains("Token shares AI 100.0% human 0.0% neutral 0.0%"),
+            "{text}"
+        );
+        // A document with no tokens has no shares to show.
+        let none = render(
+            &mut Pretty::new(options(false)),
+            &[(DocumentId::Whole(Source::Argument), Ok(scored(0.9, &[0.9])))],
+        );
+        assert!(!none.contains("Token shares"), "{none}");
+    }
+
+    #[test]
+    fn spans_mark_the_text_that_reads_as_ai() {
+        let words = "one two three four five six seven eight nine ten eleven twelve thirteen \
+                     fourteen fifteen sixteen seventeen eighteen nineteen twenty";
+        let prediction = with_token_logit(40.0, 200);
+        let hotspots = pipeline::hotspots(words, &prediction);
+        assert_eq!(hotspots.len(), 1, "{hotspots:?}");
+        let item =
+            Scored::new(prediction, Threshold::new(0.5)).with_hotspots(words.to_owned(), hotspots);
+
+        let sink = &mut Pretty::new(SinkOptions {
+            spans: true,
+            ..options(false)
+        });
+        assert!(sink.wants_hotspots());
+        let text = render(sink, &[(DocumentId::Whole(Source::Argument), Ok(item))]);
+        assert!(
+            text.contains(&format!("[[ai: {words}]]")),
+            "the whole text is one AI span: {text}"
+        );
     }
 
     #[test]

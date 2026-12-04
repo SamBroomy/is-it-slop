@@ -47,6 +47,19 @@ split-on-trailing-comma = false
 "python/curation/src/curation/cli.py" = [
     "print", # the command line reports its result on stdout
 ]
+"python/training/src/**" = [
+    "docstring-missing-returns",     # one-line summaries plus type hints say enough here
+    "docstring-missing-exception",
+    "print",                         # the commands report progress on stdout
+    "magic-value-comparison",        # thresholds and bounds of the evaluation are named where they matter
+    "too-many-locals",               # training and evaluation loops hold many tensors
+    "too-many-statements",
+    "too-many-arguments",
+    "too-many-positional-arguments",
+    "too-many-branches",
+    "too-many-nested-blocks",
+    "complex-structure",
+]
 "scripts/**" = ["docstring-missing-returns", "print"]
 # Standalone fixture generator for the Rust parity tests (PEP 723 script, not part of the workspace).
 "crates/**/tests/parity/*.py" = [

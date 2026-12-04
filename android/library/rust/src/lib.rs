@@ -5,8 +5,9 @@
 //! on the Kotlin side. Every entry point catches panics and turns them into a Java exception,
 //! because unwinding across the JNI boundary would abort the app.
 //!
-//! Row layout per text: `[ai_probability, confidence, num_chunks, chunk_dispersion]`.
-//! `chunk_dispersion` is `NaN` for single-chunk texts. A blank text yields a row of all `NaN`.
+//! Row layout per text: `[ai_probability, confidence, num_chunks, chunk_dispersion, token_count,
+//! ai_share, human_share, neutral_share]`. `chunk_dispersion` is `NaN` for single-chunk texts. A
+//! blank text yields a row of all `NaN`.
 
 #![expect(
     clippy::missing_const_for_fn,
@@ -26,7 +27,7 @@ use jni::{
 };
 
 /// Floats per text in the array returned by `predictEach`.
-pub const STRIDE: usize = 4;
+pub const STRIDE: usize = 8;
 
 /// Predict every text (concurrently, one result per text) into the flat row layout above.
 ///
@@ -40,12 +41,20 @@ pub fn predict_rows<T: AsRef<str>>(texts: &[T]) -> Result<Vec<f32>, PipelineErro
     let mut rows = Vec::with_capacity(texts.len() * STRIDE);
     for result in Predictor::new().predict_each(texts) {
         match result {
-            Ok(p) => rows.extend_from_slice(&[
-                p.ai_probability(),
-                p.confidence(),
-                f32::from(u16::try_from(p.num_chunks()).expect("chunk count fits u16")),
-                p.chunk_dispersion().unwrap_or(f32::NAN),
-            ]),
+            Ok(p) => {
+                let shares = p.shares();
+                rows.extend_from_slice(&[
+                    p.ai_probability(),
+                    p.confidence(),
+                    f32::from(u16::try_from(p.num_chunks()).expect("chunk count fits u16")),
+                    p.chunk_dispersion().unwrap_or(f32::NAN),
+                    // Clamped to 65,535: the encoder's cap is one token more.
+                    f32::from(u16::try_from(p.token_count()).unwrap_or(u16::MAX)),
+                    shares.ai(),
+                    shares.human(),
+                    shares.neutral(),
+                ]);
+            }
             Err(PipelineError::EmptyInput) => rows.extend_from_slice(&[f32::NAN; STRIDE]),
             Err(other) => return Err(other),
         }

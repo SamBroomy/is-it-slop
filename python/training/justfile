@@ -1,0 +1,27 @@
+# Model training. From the repo root: `just pytraining::train ...`.
+# Needs the torch extra: `uv sync --package training --extra torch`.
+
+package := "training"
+
+default:
+    @just --list
+
+# Tokenize the curated splits in data_dir into the caches training reads
+[no-cd]
+prepare data_dir cache_dir:
+    uv run --package {{ package }} training prepare --data-dir {{ data_dir }} --cache-dir {{ cache_dir }}
+
+# Train a model; see `training train --help`
+[no-cd]
+train *args:
+    uv run --package {{ package }} --extra torch training train {{ args }}
+
+# Calibrate a checkpoint and write the files the crate embeds
+[no-cd]
+export checkpoint cache_dir *args:
+    uv run --package {{ package }} --extra torch training export --checkpoint {{ checkpoint }} --cache-dir {{ cache_dir }} {{ args }}
+
+# Offline tests
+[no-cd]
+test:
+    uv run --package {{ package }} pytest python/training/tests -q

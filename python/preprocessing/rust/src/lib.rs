@@ -1,10 +1,11 @@
 //! Python bindings: the training-time cleaner and the tokenizer, for the data pipeline.
 //!
 //! ```python
-//! from is_it_slop_preprocessing import clean_for_training, count_tokens
+//! from is_it_slop_preprocessing import clean_for_training, count_tokens, tokenize
 //!
 //! clean_for_training(["  Some   raw text "])
 //! count_tokens(["Some raw text"])  # joint-32k tokens
+//! tokenize(["Some raw text"])  # their ids
 //! ```
 //!
 //! Both take any iterable of strings (a list, a polars `Series`, a generator) and return a list.
@@ -56,11 +57,24 @@ fn count_tokens(py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<Vec<usi
     }))
 }
 
+/// The `joint-32k` token ids of each text, exactly what the model embeds.
+#[pyfunction]
+fn tokenize(py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<u16>>> {
+    let texts = texts(iterable)?;
+    Ok(py.detach(|| {
+        is_it_slop_preprocessing::pre_processor::tokenize(&texts)
+            .into_iter()
+            .map(|tokens| tokens.into_iter().map(u16::from).collect())
+            .collect()
+    }))
+}
+
 #[pymodule]
 #[pyo3(name = "_is_it_slop_preprocessing_rust_bindings")]
 fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add_function(wrap_pyfunction!(clean_for_training, m)?)?;
     m.add_function(wrap_pyfunction!(count_tokens, m)?)?;
+    m.add_function(wrap_pyfunction!(tokenize, m)?)?;
     Ok(())
 }

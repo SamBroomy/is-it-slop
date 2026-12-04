@@ -50,6 +50,7 @@ mod tests {
             color: false,
             detail: Detail::Normal,
             chunks: false,
+            spans: false,
         };
         let text = render(
             &mut Score::new(options),

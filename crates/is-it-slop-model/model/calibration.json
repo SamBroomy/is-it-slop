@@ -1,0 +1,8 @@
+{
+  "temperature": 0.8287095324899536,
+  "classification_threshold": 0.4735105037689209,
+  "temperature_pos": 0.728069054479138,
+  "ai_threshold": 0.93,
+  "human_threshold": 0.0367,
+  "smoothing_window": 15
+}

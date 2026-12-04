@@ -10,9 +10,7 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 rust-version.workspace = true
-# Model artifacts are downloaded at build time if not present.
-# See build.rs for download logic.
-exclude = ["model_artifacts/**", "benches/**", "tests/fixtures/**"]
+exclude = ["benches/**", "tests/fixtures/**"]
 
 [dependencies]
 is-it-slop-model = { workspace = true }
@@ -28,7 +26,6 @@ thiserror = { workspace = true }
 criterion = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tempfile = { workspace = true }
 
 [[bench]]
 name = "inference"
@@ -64,23 +61,10 @@ ndarray = ["burn/ndarray"]
 # link on any other OS; `apple-amx` is a no-op off aarch64. Both were run locally on Apple silicon.
 accelerate = ["ndarray", "burn/accelerate"]
 apple-amx = ["burn/apple-amx"]
-# Build with empty model artifacts (for docs, won't work at runtime)
-stub-model = []
-
 # The feature set CI builds, tests and docs with. `--all-features` is never a valid build of this
 # crate: the backends are mutually exclusive platform choices, and `vulkan` needs the Vulkan SDK on
 # macOS.
 all-testable = ["flex-simd", "parallel", "serde"]
-
-[package.metadata.docs.rs]
-features = ["stub-model"]
-
-[build-dependencies]
-directories = { workspace = true }
-flate2 = { workspace = true }
-tar = { workspace = true }
-tempfile = { workspace = true }
-ureq = { workspace = true }
 
 [lints]
 workspace = true
