@@ -7,6 +7,15 @@ license.workspace = true
 description = "Preprocessing for is-it-slop: text cleaning, BPE tokenization, and chunking."
 repository.workspace = true
 readme = "README.md"
+# Explicit, because the build fails without these files: assets/ holds the embedded tokenizer dictionary that build.rs compiles.
+include = [
+    "src/**",
+    "build.rs",
+    "tests/**",
+    "README.md",
+    "assets/**",
+    "CHANGELOG.md",
+]
 keywords.workspace = true
 categories.workspace = true
 rust-version.workspace = true
