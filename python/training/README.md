@@ -22,13 +22,17 @@ just pytraining::train --name run --cache-dir /path/to/cache --runs-dir /path/to
 just pytraining::export /path/to/runs/run/best_val.pt /path/to/cache
 ```
 
-`train` defaults are the recipe of the shipped model (run 29): a 160-wide trunk, 10 epochs, an EMA
-of the weights from epoch 4, and distillation from a teacher's logits if `--teacher-logits` is
-given. The teacher (an MLP on character features) is not part of this package, so a retrain
-without it will not match the shipped weights exactly.
+`train` defaults follow the shipped model (run 36): a 192-wide trunk, 10 epochs, an EMA of the
+weights from epoch 4, position loss weight 0.5, and distillation from a teacher's logits if
+`--teacher-logits` is given. Run 36 also trained on the `diff_hybrid_v3` splice data, with short
+CutMix insertions (`p_short_cross` 0.08) and a Gen-2 `ConvAttnLex` teacher. Those three are not part
+of this package yet (their scripts are `prepare_diff_hybrid_v3.py`, the `--p-short-cross` option of
+`train_span_exp.py` and `build_gen2_teacher.py` in the experiments repo), so a retrain here will not
+match the shipped weights.
 
 `export` writes `model.f16.safetensors`, `model_config.json`, `encoder_config.json` and
-`calibration.json` (see `calibrate.py` for what each number is and how it is fitted). It also
+`calibration.json` (see `calibrate.py` for what each number is and how it is fitted, always on the
+validation split). It also
 checks that storing f16 does not move the validation AUC. Bump `MODEL_VERSION` in
 `crates/is-it-slop-model/build.rs` when the weights change, and keep the f32 `model.safetensors`
 (`--reference-dir`) for the GitHub release.

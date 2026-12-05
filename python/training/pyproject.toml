@@ -13,6 +13,7 @@ dependencies = [
     "polars==2.2.0",          # the same pin as curation, so both read the splits identically
     "safetensors>=0.5",
     "scikit-learn>=1.5",
+    "scipy>=1.13",
     "tensorboard>=2.18",
     "tokenizers>=0.22",
     "huggingface-hub>=2.4.0",

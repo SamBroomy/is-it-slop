@@ -1,14 +1,23 @@
 """Everything the Rust crate needs besides the weights: the decision contract of a trained model.
 
-- `temperature` turns a document logit into a probability: `sigmoid(logit / temperature)`, fitted on
-  the validation split by negative log-likelihood.
+Every number is fitted on the validation split and nothing else; the holdout stays a check on the
+result. `Calibration` holds:
+
+- `temperature` and `length_temperature_coeff` turn a document logit into a probability:
+  `sigmoid(logit / (temperature + length_temperature_coeff / sqrt(max(tokens, 8))))`. Short
+  documents are noisier, so they get a higher temperature. The pair is fitted by negative
+  log-likelihood and then scaled up if needed so that `temperature >= 1`: a distilled student that
+  looks under-confident on in-distribution data is over-confident out of distribution, so the
+  calibration never sharpens a long document.
 - `classification_threshold` is the calibrated probability that maximises F1 on the same split.
-- `temperature_pos` does the same for the per-token logits, fitted on each document's mean token
-  logit against its label.
+- `temperature_chunk` does the same for the chunk logits, clamped to `>= 1`.
+- `temperature_pos` does the same for the per-token logits, fitted on the 15-token smoothed
+  logits of the synthetic splice suite against the per-token source labels.
 - `ai_threshold` and `human_threshold` cut the smoothed per-token probabilities into the AI, human
   and neutral shares. They are the 95th percentile of pure-human tokens and the 5th percentile of
-  pure-AI tokens on the synthetic hybrid suite, so a pure document gets at most about 5% of its
-  tokens in the wrong share.
+  pure-AI tokens on the same suite, so a pure document gets at most about 5% of its tokens in the
+  wrong share.
+- `short_text_warning_tokens` is the length under which the calibration is markedly worse.
 """
 
 from __future__ import annotations
@@ -18,16 +27,31 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
+import torch
+from scipy.optimize import minimize
 from sklearn.metrics import precision_recall_curve
 
-from .evaluate import SMOOTH_WINDOW, eval_docs_span, eval_hybrid_suite, fit_temperature, sigmoid
+from .evaluate import SMOOTH_WINDOW, eval_docs_span, eval_hybrid_suite, fit_temperature, sigmoid, smooth_1d
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import torch
-
     from .model import ConvLex
+
+MIN_LENGTH_TOKENS = 8
+"""Documents shorter than this are treated as this long when picking their temperature."""
+
+SHORT_TEXT_WARNING_TOKENS = 64
+"""Below this many tokens the holdout calibration error is several times higher."""
+
+MAX_CHUNK_FIT_CHUNKS = 8
+"""Chunks per document read when fitting `temperature_chunk`; more would not fit 256 documents on a GPU."""
+
+CHUNK_SAMPLE_DOCS = 30_000
+"""Validation documents whose chunks fit `temperature_chunk`."""
+
+TOKEN_SAMPLE = 200_000
+"""Smoothed token logits the per-token temperature is fitted on."""
 
 
 @dataclass(frozen=True)
@@ -35,15 +59,23 @@ class Calibration:
     """The shipped `calibration.json`."""
 
     temperature: float
+    length_temperature_coeff: float
     classification_threshold: float
+    temperature_chunk: float
     temperature_pos: float
     ai_threshold: float
     human_threshold: float
     smoothing_window: int = SMOOTH_WINDOW
+    short_text_warning_tokens: int = SHORT_TEXT_WARNING_TOKENS
 
     def write(self, path: Path) -> None:
         """Write the calibration as JSON."""
         path.write_text(json.dumps(asdict(self), indent=2) + "\n", encoding="utf-8")
+
+
+def document_temperature(temperature: float, coeff: float, lengths: np.ndarray) -> np.ndarray:
+    """Return the temperature of documents of `lengths` tokens; the same formula as the Rust crate."""
+    return temperature + coeff / np.sqrt(np.maximum(lengths.astype(np.float64), MIN_LENGTH_TOKENS))
 
 
 def threshold_at_best_f1(labels: np.ndarray, probs: np.ndarray) -> float:
@@ -55,6 +87,88 @@ def threshold_at_best_f1(labels: np.ndarray, probs: np.ndarray) -> float:
     return float(thresholds[int(np.argmax(f1))])
 
 
+def fit_length_temperature(labels: np.ndarray, logits: np.ndarray, lengths: np.ndarray) -> tuple[float, float]:
+    """Return `(temperature, coeff)` of `T(L) = temperature + coeff / sqrt(max(L, 8))`, never sharpening.
+
+    Fits both by NLL, then scales them by `max(1, 1 / temperature)` so the long-document
+    temperature is at least 1 while the fitted ratio between short and long documents is kept.
+    """
+    inv_sqrt_len = 1.0 / np.sqrt(np.maximum(lengths.astype(np.float64), MIN_LENGTH_TOKENS))
+    z = logits.astype(np.float64)
+    y = labels.astype(np.float64)
+
+    def softplus(x: float) -> float:
+        return float(np.log1p(np.exp(x)))
+
+    def nll(params: np.ndarray) -> float:
+        temp = np.maximum(softplus(params[0]) + softplus(params[1]) * inv_sqrt_len, 0.05)
+        scaled = z / temp
+        return float(np.mean(np.maximum(scaled, 0.0) - scaled * y + np.log1p(np.exp(-np.abs(scaled)))))
+
+    fit = minimize(nll, x0=[0.0, -2.0], method="Nelder-Mead")
+    temperature, coeff = softplus(fit.x[0]), softplus(fit.x[1])
+    scale = max(1.0, 1.0 / temperature)
+    return temperature * scale, coeff * scale
+
+
+def chunk_logits_and_labels(
+    model: ConvLex,
+    validation: tuple[np.ndarray, np.ndarray, np.ndarray],
+    device: torch.device,
+    max_docs: int = CHUNK_SAMPLE_DOCS,
+    batch_size: int = 256,
+    min_fill: float = 0.10,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the logit of every real chunk of a sample of validation documents and its document's label."""
+    ids, offsets, labels = validation
+    chunk_size, pad_id = model.chunk_size, model.pad_id
+    rng = np.random.default_rng(77)
+    pick = np.sort(rng.choice(len(labels), size=min(max_docs, len(labels)), replace=False))
+    out_logits, out_labels = [], []
+    model.eval()
+    with torch.no_grad():
+        for start in range(0, len(pick), batch_size):
+            batch = pick[start : start + batch_size]
+            lengths = offsets[batch + 1] - offsets[batch]
+            n_chunks = np.clip(
+                np.maximum(lengths // chunk_size + ((lengths % chunk_size) >= min_fill * chunk_size), 1),
+                1,
+                MAX_CHUNK_FIT_CHUNKS,
+            )
+            grid = np.full((len(batch), int(n_chunks.max()) * chunk_size), pad_id, dtype=np.int32)
+            for row, doc in enumerate(batch):
+                first = int(offsets[doc])
+                take = min(int(lengths[row]), int(n_chunks[row]) * chunk_size)
+                grid[row, :take] = ids[first : first + take]
+            t_ids = torch.from_numpy(grid.reshape(len(batch), -1, chunk_size)).to(device).long()
+            with torch.autocast(device.type, dtype=torch.bfloat16):
+                _, chunk_logits, _, _, chunk_mask = model(t_ids)
+            chunk_logits, chunk_mask = chunk_logits.float().cpu().numpy(), chunk_mask.cpu().numpy()
+            for row, doc in enumerate(batch):
+                real = chunk_logits[row, chunk_mask[row]]
+                out_logits.append(real)
+                out_labels.append(np.full(len(real), float(labels[doc]), dtype=np.float32))
+    return np.concatenate(out_logits), np.concatenate(out_labels)
+
+
+def fit_token_temperature(
+    model: ConvLex, hybrid_suite: tuple[np.ndarray, np.ndarray, list[np.ndarray], np.ndarray], device: torch.device
+) -> float:
+    """Return the temperature of the per-token logits, fitted on their smoothed values over the splice suite."""
+    suite_ids, suite_offsets, token_labels, _ = hybrid_suite
+    _, _, _, token_logits = eval_docs_span(
+        model, suite_ids, suite_offsets, model.chunk_size, model.pad_id, device, return_pos=True
+    )
+    smoothed, labels = [], []
+    for logits, per_token in zip(token_logits, token_labels, strict=True):
+        if logits is not None and len(logits) > 0:
+            smoothed.append(smooth_1d(logits))
+            labels.append(per_token[: len(logits)])
+    smoothed, labels = np.concatenate(smoothed), np.concatenate(labels)
+    step = max(1, len(smoothed) // TOKEN_SAMPLE)
+    return fit_temperature(labels[::step], smoothed[::step])
+
+
 def fit_calibration(
     model: ConvLex,
     validation: tuple[np.ndarray, np.ndarray, np.ndarray],
@@ -64,23 +178,29 @@ def fit_calibration(
     """Fit the decision contract of `model`.
 
     `validation` is the validation split's ids, offsets and labels; `hybrid_suite` is the output of
-    `data.build_synthetic_hybrid_eval`.
+    `data.build_synthetic_hybrid_eval` on the validation split, never the holdout.
     """
     ids, offsets, labels = validation
     chunk_size, pad_id = model.chunk_size, model.pad_id
-    logits, pos_mean, _, _ = eval_docs_span(model, ids, offsets, chunk_size, pad_id, device)
+    logits, _, _, _ = eval_docs_span(model, ids, offsets, chunk_size, pad_id, device)
 
-    temperature = fit_temperature(labels, logits)
-    temperature_pos = fit_temperature(labels, pos_mean)
-    threshold = threshold_at_best_f1(labels, sigmoid(logits / temperature))
+    lengths = offsets[1:] - offsets[:-1]
+    temperature, coeff = fit_length_temperature(labels, logits, lengths)
+    threshold = threshold_at_best_f1(labels, sigmoid(logits / document_temperature(temperature, coeff, lengths)))
 
+    chunk_logits, chunk_labels = chunk_logits_and_labels(model, validation, device)
+    temperature_chunk = max(1.0, fit_temperature(chunk_labels, chunk_logits))
+
+    temperature_pos = fit_token_temperature(model, hybrid_suite, device)
     suite_ids, suite_offsets, suite_labels, suite_kinds = hybrid_suite
     shares = eval_hybrid_suite(
         model, suite_ids, suite_offsets, suite_labels, suite_kinds, chunk_size, pad_id, device, temp_pos=temperature_pos
     )
     return Calibration(
         temperature=temperature,
+        length_temperature_coeff=coeff,
         classification_threshold=threshold,
+        temperature_chunk=temperature_chunk,
         temperature_pos=temperature_pos,
         ai_threshold=shares["cal_hi_thr_5fp"],
         human_threshold=shares["cal_lo_thr_5fp"],

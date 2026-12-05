@@ -101,7 +101,7 @@ Also untested at Magika defaults: `dropout`/`spatial_dropout` (0.1), `hidden` (2
 These change the artifact, so deciding them after release means a breaking change.
 
 - [ ] **Are chunk-level outputs part of the contract?** The model's forward returns chunk logits,
-      the library exposes them as uncalibrated per-chunk probabilities, and the CLI's `--chunks`
+      the library exposes them as temperature-scaled per-chunk probabilities, and the CLI's `--chunks`
       view shows them. Undecided: whether that is a stable, documented output (which pins the chunk
       head and its calibration story) or an inspection aid that may change.
 - [ ] **Is `encoder_config.json` sufficient for Rust to reconstruct encoding exactly?** It currently
@@ -255,7 +255,7 @@ Open items, in order:
       on Burn's Flex CPU backend — ort, TF-IDF, sprs, and `AggregationMethod` are gone; the
       network shares one definition via the `is-it-slop-model` crate and one text→grid path via
       `is-it-slop-preprocessing::encoder`. Long documents are no longer truncated at inference
-      (dynamic chunk axis, capped at 256 chunks ≈ 49k tokens, each document padded only to its own
+      (dynamic chunk axis, capped at 256 chunks ≈ 65k tokens, each document padded only to its own
       last chunk — see "Inference performance") — a deliberate behavior change to
       quantify on the full run's long-doc band, since T and the threshold were fit at the 8-chunk
       eval encoding. Still optional: shrinking the vocabulary LUT from i32 to u16

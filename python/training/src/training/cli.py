@@ -18,6 +18,10 @@ from .prepare import prepare
 from .tokenizer import rebuild
 from .train import train
 
+CALIBRATION_SUITE_SEED = 999
+"""Seed of the validation splice suite the token thresholds are fitted on. Each threshold is a 5% tail of
+a few hundred pure documents, so another seed moves them noticeably; keep it to reproduce a shipped file."""
+
 
 def _load_split(cache: Path, split: str) -> tuple[np.ndarray, np.ndarray]:
     return np.load(cache / f"{split}.joint32k.ids.npy", mmap_mode="r"), np.load(cache / f"{split}.joint32k.offsets.npy")
@@ -34,10 +38,14 @@ def run_export(args: argparse.Namespace) -> None:
     cache = args.cache_dir
     val_ids, val_offsets = _load_split(cache, "validation")
     val_labels = np.load(cache / "validation.labels.npy")
-    ho_ids, ho_offsets = _load_split(cache, "holdout")
-    ho_meta = pl.read_parquet(cache / "holdout.meta.parquet")
+    val_meta = pl.read_parquet(cache / "validation.meta.parquet")
     suite = build_synthetic_hybrid_eval(
-        ho_ids, ho_offsets, ho_meta, boundary_lut(config.n_embeddings), chunk_size=config.chunk_size
+        val_ids,
+        val_offsets,
+        val_meta,
+        boundary_lut(config.n_embeddings),
+        chunk_size=config.chunk_size,
+        seed=CALIBRATION_SUITE_SEED,
     )
 
     calibration = fit_calibration(model, (val_ids, val_offsets, val_labels), suite, device)
@@ -88,10 +96,10 @@ def main() -> None:
     fit.add_argument("--chunk-size", type=int, default=256)
     fit.add_argument("--max-chunks", type=int, default=8)
     fit.add_argument("--embed-dim", type=int, default=64)
-    fit.add_argument("--trunk-dim", type=int, default=160)
+    fit.add_argument("--trunk-dim", type=int, default=192)
     fit.add_argument("--p-cross", type=float, default=0.25)
     fit.add_argument("--p-same", type=float, default=0.10)
-    fit.add_argument("--pos-loss-weight", type=float, default=0.25)
+    fit.add_argument("--pos-loss-weight", type=float, default=0.5)
     fit.add_argument("--frac-loss-weight", type=float, default=0.2)
     fit.add_argument("--chunk-loss-weight", type=float, default=0.3)
     fit.add_argument("--epochs", type=int, default=10)
@@ -103,7 +111,7 @@ def main() -> None:
     fit.add_argument("--spatial-dropout", type=float, default=0.15)
     fit.add_argument("--seed", type=int, default=1337)
     fit.add_argument("--val-every-limit", type=int, default=50_000)
-    fit.add_argument("--distill-alpha", type=float, default=0.4)
+    fit.add_argument("--distill-alpha", type=float, default=0.35)
     fit.add_argument("--distill-temp", type=float, default=2.5)
     fit.add_argument("--ema-decay", type=float, default=0.999, help="weight EMA, averaged from epoch 4; 0 disables")
     fit.add_argument("--compile", action="store_true")
@@ -111,7 +119,7 @@ def main() -> None:
 
     exp = sub.add_parser("export", help=run_export.__doc__)
     exp.add_argument("--checkpoint", type=Path, required=True)
-    exp.add_argument("--cache-dir", type=Path, required=True, help="the tokenized splits: validation.* and holdout.*")
+    exp.add_argument("--cache-dir", type=Path, required=True, help="the tokenized splits: validation.*")
     exp.add_argument("--out", type=Path, default=REPO / "crates/is-it-slop-model/model")
     exp.add_argument("--reference-dir", type=Path, help="also write the f32 weights here")
     exp.add_argument("--trunk-dim", type=int, default=ModelConfig.trunk_dim)

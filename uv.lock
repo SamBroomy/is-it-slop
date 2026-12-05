@@ -1678,6 +1678,7 @@ dependencies = [
     { name = "polars" },
     { name = "safetensors" },
     { name = "scikit-learn" },
+    { name = "scipy" },
     { name = "tensorboard" },
     { name = "tokenizers" },
 ]
@@ -1699,6 +1700,7 @@ requires-dist = [
     { name = "polars", specifier = "==2.2.0" },
     { name = "safetensors", specifier = ">=0.5" },
     { name = "scikit-learn", specifier = ">=1.5" },
+    { name = "scipy", specifier = ">=1.13" },
     { name = "tensorboard", specifier = ">=2.18" },
     { name = "tokenizers", specifier = ">=0.22" },
     { name = "torch", marker = "extra == 'torch'", specifier = ">=2.6" },
