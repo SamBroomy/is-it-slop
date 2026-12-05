@@ -93,7 +93,7 @@ Also untested at Magika defaults: `dropout`/`spatial_dropout` (0.1), `hidden` (2
       training and inference. Production gets this right by calling the same cleaner from both
       sides. This is live skew, not future skew.
 - [x] **Calibration.** Done: the training run fits a temperature on validation and ships it as
-      `calibration_temperature.txt`; inference computes `sigmoid(logit / T)` and the threshold is
+      `calibration.json` (a long-document temperature plus a short-text term, `T = t + c / sqrt(tokens)`); inference computes `sigmoid(logit / T)` and the threshold is
       fit in that calibrated space (see "Artifact contract" below).
 
 ## Phase 3 — contract decisions to make before 1.0.0
@@ -243,8 +243,8 @@ Open items, in order:
       uploaded** (zero-copy embedding option, checkpoint format once the Burn version allows —
       until then checkpoints stay MessagePack because the `Learner` checkpointer takes a
       `Recorder`, which burn-store does not implement). The decision contract is _calibrated_:
-      inference computes `sigmoid(logit / T)` with `calibration_temperature.txt` and classifies
-      at `classification_threshold.txt`, both fit on validation in calibrated probability space.
+      inference computes `sigmoid(logit / T)` with the length-aware `T` of `calibration.json` and classifies
+      at its `classification_threshold`, both fit on validation in calibrated probability space.
       Uncertainty contract: calibrated distance-from-0.5 is the confidence number (strongest
       error-ranker); chunk-probability dispersion is the secondary "mixed content" indicator,
       paired with per-chunk highlighting; the doc-vs-chunk-agreement signal was measured weakest

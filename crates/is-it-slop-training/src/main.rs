@@ -80,10 +80,8 @@ struct Calibration {
 }
 
 impl Calibration {
-    /// Same formula as `pretrained::document_temperature`, for a bundle that is not embedded.
     fn temperature_for(&self, tokens: usize) -> f32 {
-        let tokens = u16::try_from(tokens.max(8)).unwrap_or(u16::MAX);
-        self.temperature + self.length_temperature_coeff / f32::from(tokens).sqrt()
+        pretrained::length_temperature(self.temperature, self.length_temperature_coeff, tokens)
     }
 }
 

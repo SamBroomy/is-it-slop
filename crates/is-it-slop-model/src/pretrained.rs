@@ -28,8 +28,19 @@ const MIN_CALIBRATION_TOKENS: usize = 8;
 /// `CALIBRATION_TEMPERATURE + LENGTH_TEMPERATURE_COEFF / sqrt(tokens)`.
 #[must_use]
 pub fn document_temperature(token_count: usize) -> f32 {
+    length_temperature(
+        CALIBRATION_TEMPERATURE,
+        LENGTH_TEMPERATURE_COEFF,
+        token_count,
+    )
+}
+
+/// [`document_temperature`] for the numbers of another `calibration.json`, such as a candidate
+/// bundle being evaluated.
+#[must_use]
+pub fn length_temperature(temperature: f32, coeff: f32, token_count: usize) -> f32 {
     let tokens = u16::try_from(token_count.max(MIN_CALIBRATION_TOKENS)).unwrap_or(u16::MAX);
-    CALIBRATION_TEMPERATURE + LENGTH_TEMPERATURE_COEFF / f32::from(tokens).sqrt()
+    temperature + coeff / f32::from(tokens).sqrt()
 }
 
 /// The embedded weights (half-precision safetensors).

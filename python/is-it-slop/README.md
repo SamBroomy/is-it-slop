@@ -223,7 +223,7 @@ print(f"Model version: {MODEL_VERSION}")
 2. **Tokenization**: A 32k-token byte-level BPE (`joint-32k`)
 3. **Encoding**: Tiles the token ids into 256-token chunks — no truncation, however long the document
 4. **Inference**: One forward pass of the ConvLex network (Burn, CPU); its document head aggregates the chunks itself, and a per-token head gives the AI, human and neutral shares
-5. **Calibration**: The document logit is temperature-scaled, so the reported probability — and the `confidence` derived from it — is meaningful
+5. **Calibration**: The document logit is temperature-scaled, with a higher temperature for short texts, so the reported probability — and the `confidence` derived from it — is meaningful
 
 The same Rust encoding runs at training and inference time, so the two can never drift.
 
