@@ -5,14 +5,17 @@
 //!
 //! # The decision contract
 //!
-//! The document probability is `sigmoid(doc_logit / T)` with the temperature `T` fitted on the
-//! validation split; the classification threshold was fitted on those calibrated probabilities.
+//! The document probability is `sigmoid(doc_logit / T)` with a temperature `T` that depends on
+//! the document's length (see [`document_temperature`](crate::model::document_temperature)),
+//! fitted on the validation split; the classification threshold was fitted on those calibrated
+//! probabilities.
 //! The network's document head *is* the chunk aggregation — it was trained end to end to combine
 //! chunk representations, so nothing outside the model recombines chunk scores.
 //!
-//! Per-chunk probabilities (`sigmoid(chunk_logit)`, uncalibrated) are exposed for inspection:
-//! which parts of a document look AI-written, and how much the chunks disagree
-//! ([`UnifiedPrediction::chunk_dispersion`], the mixed-content indicator).
+//! Per-chunk probabilities (`sigmoid(chunk_logit / T_chunk)`) are exposed for inspection: which
+//! parts of a document look AI-written, and how much the chunks disagree
+//! ([`UnifiedPrediction::chunk_dispersion`]). [`UnifiedPrediction::is_mixed_content`] combines
+//! that with the token shares, which also cover documents of a single chunk.
 //!
 //! The network also scores every token. [`UnifiedPrediction::shares`] says what fraction of the
 //! document reads as AI, human or neither, and [`UnifiedPrediction::tokens`] holds the smoothed
@@ -21,7 +24,17 @@
 use core::fmt;
 
 use super::{Classification, TokenScores, TokenShares};
-use crate::Threshold;
+use crate::{Threshold, model::SHORT_TEXT_WARNING_TOKENS};
+
+/// Chunk dispersion above which a document reads as mixed human/AI.
+const MIXED_CHUNK_DISPERSION: f32 = 0.25;
+
+/// Documents at least this long, with at least [`MIXED_MIN_SHARE`] of tokens in both the AI and
+/// the human share, read as mixed. Shorter ones have too few tokens for the shares to be stable.
+const MIXED_MIN_TOKENS: usize = 48;
+
+/// See [`MIXED_MIN_TOKENS`].
+const MIXED_MIN_SHARE: f32 = 0.20;
 
 /// Single prediction result containing probabilities for both classes.
 ///
@@ -162,7 +175,7 @@ impl TryFrom<[f32; 2]> for Prediction {
 pub struct UnifiedPrediction {
     /// Calibrated prediction for the full document.
     prediction: Prediction,
-    /// Per-chunk predictions (real chunks only, uncalibrated).
+    /// Per-chunk predictions (real chunks only).
     chunk_predictions: Vec<Prediction>,
     /// Per-token scores for the tokens the model read.
     tokens: TokenScores,
@@ -197,7 +210,7 @@ impl UnifiedPrediction {
         self.prediction
     }
 
-    /// Per-chunk predictions (real chunks only, uncalibrated).
+    /// Per-chunk predictions (real chunks only).
     #[must_use]
     pub fn chunk_predictions(&self) -> &[Prediction] {
         &self.chunk_predictions
@@ -242,10 +255,9 @@ impl UnifiedPrediction {
     /// The calibrated margin: distance of the calibrated probability from 0.5, scaled to
     /// 0.0-1.0. Near 0 means the model is guessing; near 1 means it is certain either way.
     ///
-    /// Length is already in it: one temperature calibrates the model equally well at every
-    /// length, because a short document's logit is smaller. Short documents are less certain
-    /// because their probability is less extreme, not because of a separate correction. See
-    /// [`Self::token_count`] to show the length next to it.
+    /// Length is already in it: the temperature grows for short documents, which pulls their
+    /// probability towards 0.5. Even so, documents under [`SHORT_TEXT_WARNING_TOKENS`] tokens
+    /// calibrate much worse than longer ones; see [`Self::is_short_text`].
     #[must_use]
     pub fn confidence(&self) -> f32 {
         (self.prediction.ai_probability() - 0.5).abs() * 2.0
@@ -280,6 +292,25 @@ impl UnifiedPrediction {
             .sum::<f32>()
             / count;
         Some(variance.sqrt())
+    }
+
+    /// Whether the document is short enough that its probability is markedly less reliable.
+    #[must_use]
+    pub const fn is_short_text(&self) -> bool {
+        self.token_count() < SHORT_TEXT_WARNING_TOKENS
+    }
+
+    /// Whether the document reads as a mix of human and AI writing.
+    ///
+    /// True when the chunks disagree ([`Self::chunk_dispersion`]), or, for documents too short for
+    /// that, when both the AI and the human share of tokens are substantial.
+    #[must_use]
+    pub fn is_mixed_content(&self) -> bool {
+        let shares = self.shares();
+        self.chunk_dispersion()
+            .is_some_and(|dispersion| dispersion > MIXED_CHUNK_DISPERSION)
+            || (self.token_count() >= MIXED_MIN_TOKENS
+                && shares.ai().min(shares.human()) >= MIXED_MIN_SHARE)
     }
 
     /// Get the binary classification using the given threshold.
@@ -331,6 +362,32 @@ mod tests {
 
         let coin_flip = unified(0.5, &[0.5]);
         assert!(coin_flip.confidence() < 1e-6);
+    }
+
+    fn with_tokens(logits: &[f32]) -> UnifiedPrediction {
+        UnifiedPrediction::new(0.5, &[0.5], TokenScores::from_logits(logits))
+    }
+
+    #[test]
+    fn test_short_text_flag() {
+        assert!(with_tokens(&[0.0; SHORT_TEXT_WARNING_TOKENS - 1]).is_short_text());
+        assert!(!with_tokens(&[0.0; SHORT_TEXT_WARNING_TOKENS]).is_short_text());
+    }
+
+    #[test]
+    fn test_mixed_content_from_token_shares() {
+        let half_and_half: Vec<f32> = [[8.0; 60], [-8.0; 60]].concat();
+        assert!(with_tokens(&half_and_half).is_mixed_content());
+        assert!(!with_tokens(&[8.0; 120]).is_mixed_content());
+        // Too short for the shares to count.
+        let short: Vec<f32> = [[8.0; 20], [-8.0; 20]].concat();
+        assert!(!with_tokens(&short).is_mixed_content());
+    }
+
+    #[test]
+    fn test_mixed_content_from_chunk_dispersion() {
+        let mixed = UnifiedPrediction::new(0.6, &[0.05, 0.95], TokenScores::from_logits(&[]));
+        assert!(mixed.is_mixed_content());
     }
 
     #[test]

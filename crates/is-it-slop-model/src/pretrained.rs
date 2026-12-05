@@ -18,6 +18,20 @@ include!(concat!(env!("OUT_DIR"), "/calibration.rs"));
 /// version.
 pub const MODEL_VERSION: &str = env!("MODEL_VERSION");
 
+/// Documents shorter than this are scored as if they had this many tokens, the shortest the
+/// length fit saw.
+const MIN_CALIBRATION_TOKENS: usize = 8;
+
+/// Temperature the document logit is divided by for a document of `token_count` tokens.
+///
+/// Short documents have noisier logits, so they get a higher temperature:
+/// `CALIBRATION_TEMPERATURE + LENGTH_TEMPERATURE_COEFF / sqrt(tokens)`.
+#[must_use]
+pub fn document_temperature(token_count: usize) -> f32 {
+    let tokens = u16::try_from(token_count.max(MIN_CALIBRATION_TOKENS)).unwrap_or(u16::MAX);
+    CALIBRATION_TEMPERATURE + LENGTH_TEMPERATURE_COEFF / f32::from(tokens).sqrt()
+}
+
 /// The embedded weights (half-precision safetensors).
 const WEIGHTS: &[u8] = include_bytes!("../model/model.f16.safetensors");
 
@@ -50,8 +64,8 @@ mod tests {
     #[test]
     fn embedded_model_loads_with_the_expected_size() {
         let model = load(&Device::flex());
-        // Run 29: trunk width 160.
-        assert_eq!(model.num_params(), 2_726_246);
+        // Run 36: trunk width 192.
+        assert_eq!(model.num_params(), 2_961_926);
         assert!(
             WEIGHTS.len() < 6_000_000,
             "the weights must stay under 6 MB"
@@ -62,9 +76,17 @@ mod tests {
     fn decision_contract_is_sane() {
         const {
             assert!(CLASSIFICATION_THRESHOLD > 0.0 && CLASSIFICATION_THRESHOLD < 1.0);
-            assert!(CALIBRATION_TEMPERATURE > 0.0 && POSITION_TEMPERATURE > 0.0);
+            assert!(CALIBRATION_TEMPERATURE >= 1.0 && POSITION_TEMPERATURE > 0.0);
+            assert!(LENGTH_TEMPERATURE_COEFF >= 0.0 && CHUNK_TEMPERATURE >= 1.0);
             assert!(HUMAN_SHARE_THRESHOLD < AI_SHARE_THRESHOLD);
             assert!(SMOOTHING_WINDOW % 2 == 1);
         }
+    }
+
+    #[test]
+    fn short_documents_get_a_higher_temperature() {
+        assert!(document_temperature(16) > document_temperature(512));
+        assert!(document_temperature(512) > CALIBRATION_TEMPERATURE);
+        assert!((document_temperature(0) - document_temperature(8)).abs() < f32::EPSILON);
     }
 }

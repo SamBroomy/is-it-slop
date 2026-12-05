@@ -4,7 +4,7 @@ use burn::tensor::{Device, Int, Tensor, activation::sigmoid};
 use is_it_slop_model::ConvLex;
 
 use super::{TokenScores, UnifiedPrediction};
-use crate::model::{CALIBRATION_TEMPERATURE, ENCODER, MODEL, device};
+use crate::model::{CHUNK_TEMPERATURE, ENCODER, MODEL, device, document_temperature};
 
 /// A function that scores one group of documents; see [`run`] for the contract.
 pub(crate) type Forward = fn(&[&[u16]]) -> Vec<UnifiedPrediction>;
@@ -51,11 +51,12 @@ fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<UnifiedPre
 
     let output = model.forward(ids);
 
-    let doc_probs: Vec<f32> = sigmoid(output.doc_logits / f64::from(CALIBRATION_TEMPERATURE))
+    let doc_logits: Vec<f32> = output
+        .doc_logits
         .into_data()
         .try_to_vec()
-        .expect("document probabilities");
-    let chunk_probs: Vec<f32> = sigmoid(output.chunk_logits)
+        .expect("document logits");
+    let chunk_probs: Vec<f32> = sigmoid(output.chunk_logits / f64::from(CHUNK_TEMPERATURE))
         .into_data()
         .try_to_vec()
         .expect("chunk probabilities");
@@ -90,15 +91,16 @@ fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<UnifiedPre
         }
     }
 
-    doc_probs
+    doc_logits
         .iter()
         .zip(docs)
         .enumerate()
-        .map(|(row, (&doc_prob, doc))| {
+        .map(|(row, (&doc_logit, doc))| {
             let real_chunks = (doc.len() / chunk_size).max(1);
             let start = row * max_chunks;
             // Padding only fills the end of the last chunk, so the real tokens are a prefix.
             let real_tokens = doc.iter().filter(|&&id| id != pad).count();
+            let doc_prob = 1.0 / (1.0 + (-doc_logit / document_temperature(real_tokens)).exp());
             let first_token = row * max_chunks * chunk_size;
             UnifiedPrediction::new(
                 doc_prob,

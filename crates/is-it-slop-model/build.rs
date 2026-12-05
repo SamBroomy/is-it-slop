@@ -9,18 +9,21 @@ use serde::Deserialize;
 
 /// The version of the embedded model. Bump it whenever `model/model.f16.safetensors` changes: the
 /// crate version moves on its own schedule, and this is what a caller can use to tell models apart.
-const MODEL_VERSION: &str = "5.5.0";
+const MODEL_VERSION: &str = "5.6.0";
 
 /// `model/calibration.json`, written by `training export`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Calibration {
     temperature: f32,
+    length_temperature_coeff: f32,
     classification_threshold: f32,
+    temperature_chunk: f32,
     temperature_pos: f32,
     ai_threshold: f32,
     human_threshold: f32,
     smoothing_window: usize,
+    short_text_warning_tokens: usize,
 }
 
 fn main() {
@@ -41,11 +44,19 @@ fn main() {
 /// If P(AI) >= threshold, the text is classified as AI-generated.
 pub const CLASSIFICATION_THRESHOLD: f32 = {threshold:?};
 
-/// Temperature the document logit is divided by before the sigmoid.
+/// Long-document temperature the document logit is divided by before the sigmoid.
 ///
-/// Fitted on the validation split; the classification threshold above was fitted on the
-/// calibrated probabilities, so both must be applied together.
+/// Use [`document_temperature`] rather than this directly: the temperature grows for short
+/// documents. Fitted on the validation split; the classification threshold above was fitted on
+/// the calibrated probabilities, so both must be applied together.
 pub const CALIBRATION_TEMPERATURE: f32 = {temperature:?};
+
+/// How much a short document's temperature exceeds [`CALIBRATION_TEMPERATURE`]: the temperature
+/// is `CALIBRATION_TEMPERATURE + LENGTH_TEMPERATURE_COEFF / sqrt(tokens)`.
+pub const LENGTH_TEMPERATURE_COEFF: f32 = {coeff:?};
+
+/// Temperature the chunk logits are divided by before the sigmoid.
+pub const CHUNK_TEMPERATURE: f32 = {temperature_chunk:?};
 
 /// Temperature the per-token logits are divided by before the sigmoid.
 pub const POSITION_TEMPERATURE: f32 = {temperature_pos:?};
@@ -57,9 +68,15 @@ pub const AI_SHARE_THRESHOLD: f32 = {ai:?};
 pub const HUMAN_SHARE_THRESHOLD: f32 = {human:?};
 
 /// Tokens each per-token probability is averaged over before it is cut into shares.
-pub const SMOOTHING_WINDOW: usize = {window};\n",
+pub const SMOOTHING_WINDOW: usize = {window};
+
+/// Documents shorter than this many tokens calibrate markedly worse; callers should warn.
+pub const SHORT_TEXT_WARNING_TOKENS: usize = {short};\n",
         threshold = c.classification_threshold,
         temperature = c.temperature,
+        coeff = c.length_temperature_coeff,
+        temperature_chunk = c.temperature_chunk,
+        short = c.short_text_warning_tokens,
         temperature_pos = c.temperature_pos,
         ai = c.ai_threshold,
         human = c.human_threshold,

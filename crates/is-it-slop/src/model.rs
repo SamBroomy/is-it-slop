@@ -7,8 +7,9 @@ use std::sync::LazyLock;
 
 use burn::tensor::Device;
 pub use is_it_slop_model::pretrained::{
-    AI_SHARE_THRESHOLD, CALIBRATION_TEMPERATURE, CLASSIFICATION_THRESHOLD, HUMAN_SHARE_THRESHOLD,
-    MODEL_VERSION, POSITION_TEMPERATURE, SMOOTHING_WINDOW,
+    AI_SHARE_THRESHOLD, CHUNK_TEMPERATURE, CLASSIFICATION_THRESHOLD, HUMAN_SHARE_THRESHOLD,
+    MODEL_VERSION, POSITION_TEMPERATURE, SHORT_TEXT_WARNING_TOKENS, SMOOTHING_WINDOW,
+    document_temperature,
 };
 use is_it_slop_model::{ConvLex, pretrained};
 use is_it_slop_preprocessing::encoder::DocumentEncoder;

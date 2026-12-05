@@ -159,20 +159,20 @@ impl TokenScores {
     /// [`DocumentEncoder::encode_with_spans`](is_it_slop_preprocessing::encoder::DocumentEncoder::encode_with_spans)).
     ///
     /// Runs shorter than [`SMOOTHING_WINDOW`] tokens are dropped: smoothing cannot resolve
-    /// anything finer. Neutral tokens break a run and belong to no span.
+    /// anything finer. Neutral tokens break a run and belong to no span, except a gap of at most
+    /// [`MAX_BRIDGED_GAP`] of them between two runs with the same verdict, which is part of one
+    /// span.
     #[must_use]
     pub fn hotspots(&self, tokens: &[TokenSpan]) -> Vec<Hotspot> {
         let tokens = &tokens[..tokens.len().min(self.len())];
         let probabilities = &self.probabilities[..tokens.len()];
         let mut spots = Vec::new();
-        let mut start = 0;
-        while start < tokens.len() {
-            let verdict = Verdict::of(probabilities[start]);
-            let end = start
-                + probabilities[start..]
-                    .iter()
-                    .take_while(|&&p| Verdict::of(p) == verdict)
-                    .count();
+        for Run {
+            verdict,
+            start,
+            end,
+        } in verdict_runs(probabilities)
+        {
             if verdict != Verdict::Neutral && end - start >= SMOOTHING_WINDOW {
                 let run = &tokens[start..end];
                 // Two tokens that split one character share its range; keep the spans apart.
@@ -189,10 +189,52 @@ impl TokenScores {
                         / to_f32(end - start),
                 });
             }
-            start = end;
         }
         spots
     }
+}
+
+/// Neutral tokens between two runs of the same verdict that [`TokenScores::hotspots`] reads
+/// through, so one stray token does not split a passage.
+const MAX_BRIDGED_GAP: usize = 4;
+
+/// A stretch of tokens, `start..end`, that all read as `verdict`.
+struct Run {
+    verdict: Verdict,
+    start: usize,
+    end: usize,
+}
+
+/// The document as runs of one verdict, with short neutral gaps inside a verdict absorbed.
+fn verdict_runs(probabilities: &[f32]) -> Vec<Run> {
+    let mut runs: Vec<Run> = Vec::new();
+    let mut start = 0;
+    while start < probabilities.len() {
+        let verdict = Verdict::of(probabilities[start]);
+        let end = start
+            + probabilities[start..]
+                .iter()
+                .take_while(|&&p| Verdict::of(p) == verdict)
+                .count();
+        // A short neutral gap sits between `before` and this run; fold all three into one.
+        if let [.., before, gap] = runs.as_mut_slice()
+            && verdict != Verdict::Neutral
+            && verdict == before.verdict
+            && gap.verdict == Verdict::Neutral
+            && gap.end - gap.start <= MAX_BRIDGED_GAP
+        {
+            before.end = end;
+            runs.pop();
+        } else {
+            runs.push(Run {
+                verdict,
+                start,
+                end,
+            });
+        }
+        start = end;
+    }
+    runs
 }
 
 /// A stretch of the input that reads as AI-written or human-written.
@@ -372,6 +414,41 @@ mod tests {
         assert_eq!(spots[1].verdict(), Verdict::Human);
         assert_eq!(spots[1].range().start, (w + 5) * 2);
         assert_eq!(spots[1].range().end, (2 * w + 5) * 2);
+    }
+
+    #[test]
+    fn hotspots_read_through_short_neutral_gaps_inside_a_verdict() {
+        let w = SMOOTHING_WINDOW;
+        let mut p = vec![0.99; w];
+        p.extend(vec![0.5; MAX_BRIDGED_GAP]);
+        p.extend(vec![0.99; w]);
+        let joined = scores(p);
+        let spots = joined.hotspots(&spans(joined.len()));
+        assert_eq!(spots.len(), 1, "{spots:?}");
+        assert_eq!(spots[0].tokens(), 2 * w + MAX_BRIDGED_GAP);
+
+        // Each side is shorter than the window, but together they make one kept span.
+        let mut p = vec![0.01; w - 3];
+        p.push(0.5);
+        p.extend(vec![0.01; w - 3]);
+        let split = scores(p);
+        assert_eq!(split.hotspots(&spans(split.len())).len(), 1);
+    }
+
+    #[test]
+    fn hotspots_do_not_bridge_long_gaps_or_different_verdicts() {
+        let w = SMOOTHING_WINDOW;
+        let mut long_gap = vec![0.99; w];
+        long_gap.extend(vec![0.5; MAX_BRIDGED_GAP + 1]);
+        long_gap.extend(vec![0.99; w]);
+        let long_gap = scores(long_gap);
+        assert_eq!(long_gap.hotspots(&spans(long_gap.len())).len(), 2);
+
+        let mut flip = vec![0.99; w];
+        flip.extend(vec![0.5; 3]);
+        flip.extend(vec![0.01; w]);
+        let flip = scores(flip);
+        assert_eq!(flip.hotspots(&spans(flip.len())).len(), 2);
     }
 
     #[test]

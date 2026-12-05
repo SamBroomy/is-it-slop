@@ -78,10 +78,10 @@ pub const fn default_strategy() -> Strategy {
     backend::STRATEGY
 }
 
-/// Cap on chunks per document (~49k tokens at the shipped encoding).
+/// Cap on chunks per document (~65k tokens at the shipped encoding).
 ///
 /// The chunk axis is dynamic but memory grows with document length, so extremely long inputs
-/// are judged on their first ~49k tokens.
+/// are judged on their first ~65k tokens.
 pub const MAX_CHUNKS_PER_DOCUMENT: usize = 256;
 
 /// Predict classification for a single text.
