@@ -26,7 +26,7 @@
 ## Features
 
 - **Fast**: Rust-based multi-threaded preprocessing and inference, one document per forward pass and documents scored concurrently
-- **Small**: a 5.5 MB model, no GPU or transformers needed
+- **Small**: a 5.9 MB model, no GPU or transformers needed
 - **Portable**: Single ~60 MB binary with embedded model and no Python runtime required
 - **Accurate**: 0.991 AUC on the test split and 0.947 on a holdout of benchmarks the model never saw (nine sources, many generators)
 - **Long documents and mixed text**: reads every 256-token chunk, and reports the share of tokens that look AI, human or neither, with the spans behind them
@@ -84,7 +84,7 @@ Build from source (requires [Rust toolchain](https://www.rust-lang.org/tools/ins
 cargo install is-it-slop --locked --features cli
 ```
 
-> The model (~5.5 MB) ships inside the crate and is embedded in the binary. No downloads at build or run time, no Python required.
+> The model (~5.9 MB) ships inside the crate and is embedded in the binary. No downloads at build or run time, no Python required.
 
 ### Library Install
 
@@ -113,7 +113,7 @@ $ is-it-slop "Your text here"
   Confidence    95.8%
 ```
 
-The probability is calibrated, so the confidence is its distance from the 50% coin-flip point.
+The probability is calibrated, so the confidence is its distance from the 50% coin-flip point. Texts under 64 tokens calibrate much worse, and the output warns when the input is that short.
 
 Output formats, selected with `-o`:
 
@@ -165,7 +165,7 @@ $ is-it-slop "Your text" --threshold 0.7
 $ is-it-slop "Your text" --verbose
 $ is-it-slop "Your text" --quiet
 
-# Pretty output only: every 256-token chunk with its (uncalibrated) AI score and text
+# Pretty output only: every 256-token chunk with its AI score and text
 $ is-it-slop -f essay.txt --chunks
 
 # Mark the stretches of text that read as AI or human (also adds hotspots to json and jsonl)
@@ -251,7 +251,7 @@ Text → Clean → Tokenize (joint-32k BPE) → 256-token chunks → ConvLex →
 - **ConvLex.** Two branches over the same token embeddings: a syntactic branch (three dilated
   depthwise convolutions, 29 tokens of context) and a lexical branch (a width-2 convolution over
   token pairs). Each pools its chunks into a document logit and the document logit is their mean.
-  About 2.7M parameters, 5.5 MB in half precision.
+  About 3.0M parameters, 5.9 MB in half precision.
 - **Calibration.** `sigmoid(logit / T)` with `T` fitted on the validation split, and a
   classification threshold fitted on those calibrated probabilities. Confidence is the distance of
   the calibrated probability from 0.5.

@@ -103,6 +103,8 @@ class Prediction:
             mean chunks disagree, a possible sign of mixed human/AI content. None for
             single-chunk texts.
         token_count: Number of tokens the model read.
+        is_short_text: The text is short enough that `ai_probability` is less reliable.
+        is_mixed_content: The chunks or the token shares suggest a mix of human and AI writing.
         ai_share: Fraction of tokens that read as AI-written.
         human_share: Fraction of tokens that read as human-written.
         neutral_share: Fraction of tokens that read as neither. The three shares add up to 1.0.
@@ -125,6 +127,8 @@ class Prediction:
     num_chunks: int
     chunk_dispersion: float | None
     token_count: int
+    is_short_text: bool
+    is_mixed_content: bool
     ai_share: float
     human_share: float
     neutral_share: float
@@ -159,6 +163,8 @@ def _to_prediction(inner: _PredictionResult) -> Prediction:
         num_chunks=inner.num_chunks,
         chunk_dispersion=inner.chunk_dispersion,
         token_count=inner.token_count,
+        is_short_text=inner.is_short_text,
+        is_mixed_content=inner.is_mixed_content,
         ai_share=inner.ai_share,
         human_share=inner.human_share,
         neutral_share=inner.neutral_share,
@@ -198,7 +204,9 @@ def is_this_slop(text: str, *, threshold: float | None = None, spans: bool = Fal
     return _to_prediction(_is_this_slop(text, threshold=threshold, spans=spans))
 
 
-def is_this_slop_batch(texts: Iterable[str], *, threshold: float | None = None) -> list[Prediction]:
+def is_this_slop_batch(
+    texts: Iterable[str], *, threshold: float | None = None, spans: bool = False
+) -> list[Prediction]:
     """Predict many texts at once; all or nothing.
 
     Faster than calling `is_this_slop` in a loop. If any text is blank the whole
@@ -207,6 +215,7 @@ def is_this_slop_batch(texts: Iterable[str], *, threshold: float | None = None) 
     Args:
         texts: Input texts to classify. Must contain at least one text.
         threshold: Classification threshold in [0.0, 1.0], applied to every text.
+        spans: Also locate the stretches of each text that read as AI or human.
 
     Returns:
         list[Prediction]: One prediction per input text, in input order.
@@ -220,10 +229,12 @@ def is_this_slop_batch(texts: Iterable[str], *, threshold: float | None = None) 
         ...     print(f"{text}: {result.classification}")
 
     """  # ruff: ignore[docstring-extraneous-exception]
-    return [_to_prediction(r) for r in _is_this_slop_batch(texts, threshold=threshold)]
+    return [_to_prediction(r) for r in _is_this_slop_batch(texts, threshold=threshold, spans=spans)]
 
 
-def is_this_slop_each(texts: Iterable[str], *, threshold: float | None = None) -> list[Prediction | None]:
+def is_this_slop_each(
+    texts: Iterable[str], *, threshold: float | None = None, spans: bool = False
+) -> list[Prediction | None]:
     """Predict many texts at once, with a result per text.
 
     Like `is_this_slop_batch`, but a blank text yields `None` at its position
@@ -232,6 +243,7 @@ def is_this_slop_each(texts: Iterable[str], *, threshold: float | None = None) -
     Args:
         texts: Input texts to classify (may be empty, giving an empty list).
         threshold: Classification threshold in [0.0, 1.0], applied to every text.
+        spans: Also locate the stretches of each text that read as AI or human.
 
     Returns:
         list[Prediction | None]: One entry per input text, in input order.
@@ -242,4 +254,6 @@ def is_this_slop_each(texts: Iterable[str], *, threshold: float | None = None) -
         True
 
     """
-    return [None if r is None else _to_prediction(r) for r in _is_this_slop_each(texts, threshold=threshold)]
+    return [
+        None if r is None else _to_prediction(r) for r in _is_this_slop_each(texts, threshold=threshold, spans=spans)
+    ]

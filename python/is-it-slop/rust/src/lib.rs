@@ -28,6 +28,7 @@
 //! - `classification`: "Human" or "AI"
 //! - `confidence`: calibrated margin in [0.0, 1.0]
 //! - `num_chunks` / `chunk_dispersion`: per-chunk analysis
+//! - `is_short_text` / `is_mixed_content`: reliability and mixed-content flags
 //! - `token_count` / `ai_share` / `human_share` / `neutral_share`: per-token analysis
 //! - `hotspots`: stretches of the text that read as AI or human, with `spans=True`
 
@@ -48,6 +49,9 @@ use pyo3::{exceptions::PyValueError, prelude::*};
 ///     `chunk_dispersion` (float | None): Std dev of chunk AI probabilities; high values
 ///         suggest mixed human/AI content. None for single-chunk documents.
 ///     `token_count` (int): Number of tokens the model read
+///     `is_short_text` (bool): The text is short enough that its probability is less reliable
+///     `is_mixed_content` (bool): The chunks or the token shares suggest a mix of human and AI
+///         writing
 ///     `ai_share` / `human_share` / `neutral_share` (float): Fractions of the tokens that read as
 ///         AI-written, human-written or neither; they add up to 1.0
 ///     hotspots (list[Hotspot] | None): Stretches of the text that read as AI or human; None
@@ -69,6 +73,10 @@ struct PredictionResult {
     chunk_dispersion: Option<f32>,
     #[pyo3(get)]
     token_count: usize,
+    #[pyo3(get)]
+    is_short_text: bool,
+    #[pyo3(get)]
+    is_mixed_content: bool,
     #[pyo3(get)]
     ai_share: f32,
     #[pyo3(get)]
@@ -116,12 +124,19 @@ impl Hotspot {
     /// The hotspots of `prediction` for `text`, with byte ranges turned into character offsets
     /// (Python indexes strings by character).
     fn all(text: &str, prediction: &UnifiedPrediction) -> Vec<Self> {
-        let chars = |byte: usize| text[..byte].chars().count();
+        // Hotspots are ordered and disjoint, so one forward pass over the text counts every
+        // character offset.
+        let (mut byte, mut chars) = (0, 0);
+        let mut chars_at = |to: usize| {
+            chars += text[byte..to].chars().count();
+            byte = to;
+            chars
+        };
         pipeline::hotspots(text, prediction)
             .iter()
             .map(|spot| Self {
-                start: chars(spot.range().start),
-                end: chars(spot.range().end),
+                start: chars_at(spot.range().start),
+                end: chars_at(spot.range().end),
                 verdict: match spot.verdict() {
                     Verdict::Ai => "AI",
                     _ => "Human",
@@ -167,6 +182,8 @@ impl PredictionResult {
             num_chunks: prediction.num_chunks(),
             chunk_dispersion: prediction.chunk_dispersion(),
             token_count: prediction.token_count(),
+            is_short_text: prediction.is_short_text(),
+            is_mixed_content: prediction.is_mixed_content(),
             ai_share: shares.ai(),
             human_share: shares.human(),
             neutral_share: shares.neutral(),
@@ -226,11 +243,16 @@ fn is_this_slop(
 
 /// All or nothing: any blank text raises `ValueError` for the whole batch.
 #[pyfunction]
-#[pyo3(signature = (texts, *, threshold=None))]
+#[pyo3(signature = (texts, *, threshold=None, spans=false))]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a keyword-only Python flag; the Python wrapper names it at every call"
+)]
 fn is_this_slop_batch(
     py: Python<'_>,
     texts: &Bound<'_, PyAny>,
     threshold: Option<f32>,
+    spans: bool,
 ) -> PyResult<Vec<PredictionResult>> {
     let predictor = predictor(threshold)?;
     let texts = collect_texts(texts)?;
@@ -245,18 +267,27 @@ fn is_this_slop_batch(
             .map_err(|e| pipeline_error(&e))?;
         Ok(predictions
             .iter()
-            .map(|p| PredictionResult::new(p, predictor.threshold(), None))
+            .zip(&texts)
+            .map(|(p, text)| {
+                let hotspots = spans.then(|| Hotspot::all(text, p));
+                PredictionResult::new(p, predictor.threshold(), hotspots)
+            })
             .collect())
     })
 }
 
 /// One entry per input text, in order; blank texts yield `None` instead of failing the batch.
 #[pyfunction]
-#[pyo3(signature = (texts, *, threshold=None))]
+#[pyo3(signature = (texts, *, threshold=None, spans=false))]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a keyword-only Python flag; the Python wrapper names it at every call"
+)]
 fn is_this_slop_each(
     py: Python<'_>,
     texts: &Bound<'_, PyAny>,
     threshold: Option<f32>,
+    spans: bool,
 ) -> PyResult<Vec<Option<PredictionResult>>> {
     let predictor = predictor(threshold)?;
     let texts = collect_texts(texts)?;
@@ -267,8 +298,16 @@ fn is_this_slop_each(
         predictor
             .predict_each(&texts)
             .into_iter()
-            .map(|result| match result {
-                Ok(p) => Ok(Some(PredictionResult::new(&p, predictor.threshold(), None))),
+            .zip(&texts)
+            .map(|(result, text)| match result {
+                Ok(p) => {
+                    let hotspots = spans.then(|| Hotspot::all(text, &p));
+                    Ok(Some(PredictionResult::new(
+                        &p,
+                        predictor.threshold(),
+                        hotspots,
+                    )))
+                }
                 Err(PipelineError::EmptyInput) => Ok(None),
                 Err(other) => Err(pipeline_error(&other)),
             })

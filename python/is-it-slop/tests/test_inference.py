@@ -403,3 +403,22 @@ class TestTokenAnalysis:
             assert previous_end <= spot.start < spot.end <= len(text)
             assert spot.classification in {Classification.AI, Classification.HUMAN}
             previous_end = spot.end
+
+    def test_batch_and_each_hotspots_match_single(self) -> None:
+        """`spans=True` on the batch functions gives the same hotspots as the single call."""
+        texts = [self.TEXT, "Ünïcödé ✓ " * 80]
+        expected = [is_this_slop(t, spans=True).hotspots for t in texts]
+
+        assert [r.hotspots for r in is_this_slop_batch(texts, spans=True)] == expected
+        assert [r.hotspots for r in is_this_slop_each([*texts, ""], spans=True) if r] == expected
+        assert all(r.hotspots is None for r in is_this_slop_batch(texts))
+
+
+class TestWarnings:
+    """Test the short-text and mixed-content flags."""
+
+    def test_short_text_flag_follows_length(self) -> None:
+        """A one-liner is short; a long document is not."""
+        assert is_this_slop("Hello there.").is_short_text
+        assert not is_this_slop("This is a test text for the token analysis. " * 40).is_short_text
+        assert isinstance(is_this_slop("Hello there.").is_mixed_content, bool)

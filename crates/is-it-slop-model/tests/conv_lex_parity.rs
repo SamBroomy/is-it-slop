@@ -205,10 +205,10 @@ fn matches_pytorch_on_real_holdout_documents() {
     let device = Device::flex();
     let weights = fs::read(dir.join("conv_lex_real.weights.safetensors")).unwrap();
     let parity = fs::read(dir.join("conv_lex_real.parity.safetensors")).unwrap();
-    // Run 29's trunk width; `training parity real --trunk-dim` must agree.
+    // Run 36's trunk width; `training parity real --trunk-dim` must agree.
     let model = ConvLexConfig::new()
-        .with_trunk_dim(160)
+        .with_trunk_dim(192)
         .load_pytorch(&weights, &device)
         .unwrap();
-    assert_matches_pytorch(&model, &parity, &device, "run 29");
+    assert_matches_pytorch(&model, &parity, &device, "run 36");
 }

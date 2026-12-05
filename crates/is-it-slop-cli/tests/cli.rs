@@ -319,10 +319,7 @@ fn empty_lines_input_yields_an_empty_json_array() {
 fn chunks_lists_each_chunk_with_its_text() {
     let output = run(&["--chunks", "A short single-chunk document."], "");
     let lines = stdout_lines(&output);
-    assert!(
-        lines.iter().any(|l| l.starts_with("Chunks (uncalibrated")),
-        "{lines:?}"
-    );
+    assert!(lines.iter().any(|l| l == "Chunks"), "{lines:?}");
     let row = lines
         .iter()
         .find(|l| l.starts_with("  1  ["))

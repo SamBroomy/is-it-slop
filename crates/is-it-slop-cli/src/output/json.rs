@@ -85,6 +85,8 @@ mod tests {
         assert_eq!(rows[0]["id"], "texts.txt:1");
         assert_eq!(rows[0]["classification"], "AI");
         assert!(rows[0]["confidence"].is_f64());
+        assert!(rows[0]["short_text"].is_boolean());
+        assert!(rows[0]["mixed_content"].is_boolean());
         assert_eq!(rows[0]["chunks"]["count"], 1);
         assert!(rows[0]["chunks"]["dispersion"].is_null());
         assert_eq!(

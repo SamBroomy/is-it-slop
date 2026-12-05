@@ -11,9 +11,9 @@
 //! ```
 //!
 //! For each split it prints the AUC, the metrics at the bundle's own classification threshold,
-//! and the temperature and threshold a refit on that split would pick, which is how a stale
-//! calibration shows up. The cross-check of Burn against `PyTorch` logits is the ignored test in
-//! `crates/is-it-slop-model/tests/conv_lex_parity.rs`.
+//! and the single global temperature and threshold a refit on that split would pick, which is how
+//! a stale calibration shows up. The cross-check of Burn against `PyTorch` logits is the ignored
+//! test in `crates/is-it-slop-model/tests/conv_lex_parity.rs`.
 
 use std::{
     fmt::Write as _,
@@ -68,14 +68,23 @@ struct EvaluateArgs {
 struct Bundle {
     model: ConvLex,
     encoder: DocumentEncoder,
-    temperature: f64,
-    threshold: f32,
+    calibration: Calibration,
 }
 
+/// The document-level part of `calibration.json`.
 #[derive(serde::Deserialize)]
 struct Calibration {
-    temperature: f64,
+    temperature: f32,
+    length_temperature_coeff: f32,
     classification_threshold: f32,
+}
+
+impl Calibration {
+    /// Same formula as `pretrained::document_temperature`, for a bundle that is not embedded.
+    fn temperature_for(&self, tokens: usize) -> f32 {
+        let tokens = u16::try_from(tokens.max(8)).unwrap_or(u16::MAX);
+        self.temperature + self.length_temperature_coeff / f32::from(tokens).sqrt()
+    }
 }
 
 impl Bundle {
@@ -84,8 +93,11 @@ impl Bundle {
         Ok(Self {
             model: pretrained::load(device),
             encoder: curated_encoder(pretrained::ENCODER_CONFIG)?,
-            temperature: f64::from(pretrained::CALIBRATION_TEMPERATURE),
-            threshold: pretrained::CLASSIFICATION_THRESHOLD,
+            calibration: Calibration {
+                temperature: pretrained::CALIBRATION_TEMPERATURE,
+                length_temperature_coeff: pretrained::LENGTH_TEMPERATURE_COEFF,
+                classification_threshold: pretrained::CLASSIFICATION_THRESHOLD,
+            },
         })
     }
 
@@ -107,8 +119,7 @@ impl Bundle {
         Ok(Self {
             model: config.load_pytorch(&weights, device)?,
             encoder: curated_encoder(&read("encoder_config.json")?)?,
-            temperature: calibration.temperature,
-            threshold: calibration.classification_threshold,
+            calibration,
         })
     }
 }
@@ -135,14 +146,20 @@ fn load(data_dir: &Path, limit: Option<usize>, name: &str) -> Result<SplitData> 
     Ok(split)
 }
 
-/// The raw document logits of `split`, one per row.
-fn logits(bundle: &Bundle, split: &SplitData, device: &Device) -> Vec<f32> {
+/// The raw document logits of `split` and the token count of each document, one per row.
+fn logits(bundle: &Bundle, split: &SplitData, device: &Device) -> (Vec<f32>, Vec<usize>) {
     use burn::tensor::{Int, Tensor};
 
     let (chunks, size) = (bundle.encoder.max_chunks(), bundle.encoder.chunk_size());
     let encoded = bundle.encoder.encode_batch(&split.texts, &split.labels);
+    let pad = bundle.encoder.pad_id();
     let mut out = Vec::with_capacity(encoded.len());
+    let mut tokens = Vec::with_capacity(encoded.len());
     for docs in encoded.chunks(BATCH) {
+        tokens.extend(
+            docs.iter()
+                .map(|doc| doc.ids.iter().filter(|&&id| id != pad).count()),
+        );
         let ids: Vec<i64> = docs
             .iter()
             .flat_map(|doc| doc.ids.iter().map(|&id| i64::from(id)))
@@ -160,18 +177,15 @@ fn logits(bundle: &Bundle, split: &SplitData, device: &Device) -> Vec<f32> {
                 .expect("logits are readable as f32"),
         );
     }
-    out
+    (out, tokens)
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the temperature is a small positive scalar"
-)]
-fn calibrated(logits: &[f32], temperature: f64) -> Vec<f32> {
-    let t = temperature as f32;
+/// `sigmoid(logit / temperature)` for each logit, with the temperature chosen per row.
+fn calibrated(logits: &[f32], temperature: impl Fn(usize) -> f32) -> Vec<f32> {
     logits
         .iter()
-        .map(|z| 1.0 / (1.0 + (-z / t).exp()))
+        .enumerate()
+        .map(|(row, z)| 1.0 / (1.0 + (-z / temperature(row)).exp()))
         .collect()
 }
 
@@ -181,21 +195,29 @@ fn evaluate(args: &EvaluateArgs) -> Result<()> {
         Some(dir) => Bundle::from_dir(dir, &device)?,
         None => Bundle::shipped(&device)?,
     };
+    let calibration = &bundle.calibration;
     println!(
-        "temperature {:.4}, threshold {:.4}",
-        bundle.temperature, bundle.threshold
+        "temperature {:.4} + {:.4}/sqrt(tokens), threshold {:.4}",
+        calibration.temperature,
+        calibration.length_temperature_coeff,
+        calibration.classification_threshold
     );
     if let Some(dir) = &args.scores_dir {
         std::fs::create_dir_all(dir)?;
     }
     for name in &args.splits {
         let split = load(&args.data_dir, args.limit, name)?;
-        let logits = logits(&bundle, &split, &device);
-        let probs = calibrated(&logits, bundle.temperature);
+        let (logits, tokens) = logits(&bundle, &split, &device);
+        let probs = calibrated(&logits, |row| calibration.temperature_for(tokens[row]));
 
-        let metrics = score(&split.labels, &probs, bundle.threshold);
-        let refit_t = fit_temperature(&split.labels, &logits);
-        let refit_threshold = threshold_at_best_f1(&split.labels, &calibrated(&logits, refit_t));
+        let metrics = score(&split.labels, &probs, calibration.classification_threshold);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the temperature is a small positive scalar"
+        )]
+        let refit_t = fit_temperature(&split.labels, &logits) as f32;
+        let refit_threshold =
+            threshold_at_best_f1(&split.labels, &calibrated(&logits, |_| refit_t));
         println!(
             "{name}: {} rows, AUC {:.4}\n  at the bundle's threshold: {}\n  refit on this split: temperature {refit_t:.4}, best-F1 threshold {refit_threshold:.4}",
             split.len(),

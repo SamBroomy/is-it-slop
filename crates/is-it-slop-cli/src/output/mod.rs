@@ -301,6 +301,8 @@ fn ok_row(id: &DocumentId, scored: &Scored) -> serde_json::Value {
             "ai": prediction.ai_probability(),
         },
         "confidence": prediction.confidence(),
+        "short_text": prediction.is_short_text(),
+        "mixed_content": prediction.is_mixed_content(),
         "chunks": {
             "count": prediction.num_chunks(),
             "dispersion": prediction.chunk_dispersion(),

@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 
-use is_it_slop::{Classification, Prediction, pipeline::Verdict};
+use is_it_slop::{Classification, Prediction, model::SHORT_TEXT_WARNING_TOKENS, pipeline::Verdict};
 use owo_colors::{OwoColorize, Style};
 
 use super::{Detail, Marked, RunSummary, Scored, Sink, SinkOptions, report_error};
@@ -67,7 +67,6 @@ impl Pretty {
         let human_prob = prediction.human_probability();
         let ai_prob = prediction.ai_probability();
         let margin = prediction.confidence();
-        let dispersion = prediction.chunk_dispersion();
 
         let (bar_value, bar_style) = match scored.class {
             Classification::Human => (human_prob, STYLE_HUMAN_BAR),
@@ -148,15 +147,25 @@ impl Pretty {
             }
         }
 
-        if dispersion.is_some_and(|d| d > 0.25) {
+        if prediction.is_short_text() {
             writeln!(out)?;
             writeln!(
                 out,
                 "{}",
                 self.paint(
-                    "Chunks disagree — possible mixed human/AI content",
+                    &format!(
+                        "Short input (under {SHORT_TEXT_WARNING_TOKENS} tokens) — lower reliability"
+                    ),
                     STYLE_WARN
                 )
+            )?;
+        }
+        if prediction.is_mixed_content() {
+            writeln!(out)?;
+            writeln!(
+                out,
+                "{}",
+                self.paint("Possible mixed human/AI content", STYLE_WARN)
             )?;
         } else if margin < 0.3 {
             writeln!(out)?;
@@ -227,9 +236,9 @@ impl Pretty {
         }
     }
 
-    /// One line per chunk: its AI score as a bar and the start of its text. Chunk scores come
-    /// from the auxiliary chunk head and are not calibrated, so the bar is always AI-oriented
-    /// and coloured by which side of 0.5 it falls, not by the run's threshold.
+    /// One line per chunk: its AI score as a bar and the start of its text. The bar is always
+    /// AI-oriented and coloured by which side of 0.5 the chunk score falls, not by the run's
+    /// threshold.
     fn write_chunks(
         &self,
         out: &mut dyn Write,
@@ -237,12 +246,7 @@ impl Pretty {
         texts: &[String],
     ) -> io::Result<()> {
         writeln!(out)?;
-        writeln!(
-            out,
-            "{} {}",
-            self.paint("Chunks", STYLE_HEADER),
-            self.paint("(uncalibrated chunk scores)", STYLE_DIM)
-        )?;
+        writeln!(out, "{}", self.paint("Chunks", STYLE_HEADER))?;
         let index_width = predictions.len().to_string().len();
         for (i, (prediction, text)) in predictions.iter().zip(texts).enumerate() {
             let ai = prediction.ai_probability();
@@ -421,10 +425,7 @@ mod tests {
             "x".repeat(200),
         ]);
         let text = render(sink, &[(DocumentId::Whole(Source::Argument), Ok(item))]);
-        assert!(
-            text.contains("Chunks (uncalibrated chunk scores)"),
-            "{text}"
-        );
+        assert!(text.lines().any(|l| l == "Chunks"), "{text}");
         assert!(
             text.contains("  1  [███████████████████░]   95.0% AI  First chunk of the document."),
             "{text}"
@@ -556,7 +557,11 @@ mod tests {
         );
         assert!(verbose.contains("Chunk Analysis"), "{verbose}");
         assert!(verbose.contains("Chunks       2"), "{verbose}");
-        assert!(verbose.contains("Chunks disagree"), "{verbose}");
+        assert!(
+            verbose.contains("Possible mixed human/AI content"),
+            "{verbose}"
+        );
+        assert!(verbose.contains("Short input"), "{verbose}");
     }
 
     #[test]
