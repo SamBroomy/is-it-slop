@@ -130,3 +130,40 @@ pub(crate) fn run(texts: &[&str], strategy: Strategy, forward: Forward) -> Vec<S
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ENCODER;
+
+    /// A forward pass that scores everything zero, shaped like the real one.
+    fn zeros(docs: &[&[u16]]) -> Vec<RawScores> {
+        let pad = ENCODER.pad_id();
+        docs.iter()
+            .map(|doc| RawScores {
+                doc_logit: 0.0,
+                chunk_logits: vec![0.0; (doc.len() / ENCODER.chunk_size()).max(1)],
+                token_logits: vec![0.0; doc.iter().filter(|&&id| id != pad).count()],
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_document_past_the_chunk_cap_is_cut_and_flagged_on_every_path() {
+        let long = "word ".repeat(80_000);
+        for strategy in [
+            Strategy::SEQUENTIAL,
+            Strategy::new(4, Concurrency::Sequential),
+        ] {
+            let scored = run(&["short text", long.as_str()], strategy, zeros);
+            let (short, long) = (&scored[0], &scored[1]);
+            assert!(!short.truncated);
+            assert!(long.truncated, "{strategy:?}");
+            assert_eq!(long.encoded.chunks.len(), MAX_CHUNKS_PER_DOCUMENT);
+            let tokens = MAX_CHUNKS_PER_DOCUMENT * ENCODER.chunk_size();
+            assert_eq!(long.encoded.ids.len(), tokens);
+            assert_eq!(long.encoded.spans.len(), tokens, "{strategy:?}");
+            assert_eq!(long.raw.token_logits.len(), tokens);
+        }
+    }
+}

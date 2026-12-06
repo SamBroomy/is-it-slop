@@ -387,4 +387,32 @@ mod tests {
         assert_eq!(analysis.num_chunks(), 1);
         assert_eq!(analysis.chunks().len(), 1);
     }
+
+    #[test]
+    fn ranges_stay_on_character_boundaries_for_multi_byte_text() {
+        let texts = [
+            "日本語のテキストです。".repeat(300),
+            "Emoji 🚀🙂 and accents é à ü ñ, mixed with ASCII. ".repeat(200),
+            "Line one\r\nLine two\r\n".repeat(300),
+        ];
+        for text in &texts {
+            let analysis = analyze(text).unwrap();
+            let mut end = 0;
+            for chunk in analysis.chunks() {
+                let range = chunk.range().clone();
+                assert!(text.is_char_boundary(range.start) && text.is_char_boundary(range.end));
+                assert!(range.start >= end, "chunks overlap");
+                assert_eq!(chunk.text(), &text[range.clone()]);
+                end = range.end;
+            }
+            let mut end = 0;
+            for spot in analysis.hotspots() {
+                let range = spot.range().clone();
+                assert!(text.is_char_boundary(range.start) && text.is_char_boundary(range.end));
+                assert!(range.start >= end, "hotspots overlap");
+                assert_eq!(spot.text(), &text[range.clone()]);
+                end = range.end;
+            }
+        }
+    }
 }

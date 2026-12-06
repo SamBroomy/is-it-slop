@@ -69,7 +69,7 @@ impl<'t> Chunk<'t> {
         self.text
     }
 
-    /// Byte range of the input, on character boundaries.
+    /// Byte range of the input, on character boundaries (bytes, not characters).
     #[must_use]
     pub const fn range(&self) -> &Range<usize> {
         &self.range
@@ -107,7 +107,7 @@ impl<'t> Chunk<'t> {
 /// }
 /// # Ok::<(), is_it_slop::Error>(())
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Analysis<'t> {
     text: &'t str,
     threshold: Threshold,
@@ -117,6 +117,19 @@ pub struct Analysis<'t> {
     spans: Vec<TokenSpan>,
     chunk_tokens: Vec<Range<usize>>,
     truncated: bool,
+}
+
+impl core::fmt::Debug for Analysis<'_> {
+    // Not derived: the spans and token scores run to one entry per token.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Analysis")
+            .field("ai_probability", &self.ai_probability)
+            .field("threshold", &self.threshold)
+            .field("tokens", &self.tokens.len())
+            .field("chunks", &self.chunk_probabilities.len())
+            .field("truncated", &self.truncated)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'t> Analysis<'t> {
