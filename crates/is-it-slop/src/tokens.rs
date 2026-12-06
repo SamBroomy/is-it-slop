@@ -94,14 +94,14 @@ impl Verdict {
 
 /// Smoothed, calibrated AI probabilities, one per token of the document the model read.
 #[derive(Debug, Clone, PartialEq)]
-pub struct TokenScores {
+pub(crate) struct TokenScores {
     probabilities: Vec<f32>,
 }
 
 impl TokenScores {
     /// Scores from the network's per-token logits for the document's real tokens, in order.
     #[must_use]
-    pub fn from_logits(logits: &[f32]) -> Self {
+    pub(crate) fn from_logits(logits: &[f32]) -> Self {
         let probabilities: Vec<f32> = logits
             .iter()
             .map(|&logit| sigmoid(logit / POSITION_TEMPERATURE))
@@ -113,25 +113,25 @@ impl TokenScores {
 
     /// The smoothed AI probability of each token.
     #[must_use]
-    pub fn probabilities(&self) -> &[f32] {
+    pub(crate) fn probabilities(&self) -> &[f32] {
         &self.probabilities
     }
 
     /// Number of tokens.
     #[must_use]
-    pub const fn len(&self) -> usize {
+    pub(crate) const fn len(&self) -> usize {
         self.probabilities.len()
     }
 
     /// Whether the document had no tokens.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
+    pub(crate) const fn is_empty(&self) -> bool {
         self.probabilities.is_empty()
     }
 
     /// The AI, human and neutral shares of the tokens.
     #[must_use]
-    pub fn shares(&self) -> TokenShares {
+    pub(crate) fn shares(&self) -> TokenShares {
         if self.is_empty() {
             return TokenShares {
                 ai: 0.0,
@@ -158,12 +158,14 @@ impl TokenScores {
     /// input. `tokens` are the document's [`TokenSpan`]s (see
     /// [`DocumentEncoder::encode_with_spans`](is_it_slop_preprocessing::encoder::DocumentEncoder::encode_with_spans)).
     ///
+    /// `text` is the raw input the `tokens` were encoded from.
+    ///
     /// Runs shorter than [`SMOOTHING_WINDOW`] tokens are dropped: smoothing cannot resolve
     /// anything finer. Neutral tokens break a run and belong to no span, except a gap of at most
     /// [`MAX_BRIDGED_GAP`] of them between two runs with the same verdict, which is part of one
     /// span.
     #[must_use]
-    pub fn hotspots(&self, tokens: &[TokenSpan]) -> Vec<Hotspot> {
+    pub(crate) fn hotspots<'t>(&self, text: &'t str, tokens: &[TokenSpan]) -> Vec<Hotspot<'t>> {
         let tokens = &tokens[..tokens.len().min(self.len())];
         let probabilities = &self.probabilities[..tokens.len()];
         let mut spots = Vec::new();
@@ -179,10 +181,11 @@ impl TokenScores {
                 let from = run[0]
                     .span
                     .start
-                    .max(spots.last().map_or(0, |s: &Hotspot| s.range.end));
+                    .max(spots.last().map_or(0, |s: &Hotspot<'_>| s.range.end));
                 let to = run[run.len() - 1].span.end.max(from);
                 spots.push(Hotspot {
                     verdict,
+                    text: &text[from..to],
                     range: from..to,
                     tokens: end - start,
                     probability: probabilities[start..end].iter().sum::<f32>()
@@ -239,18 +242,25 @@ fn verdict_runs(probabilities: &[f32]) -> Vec<Run> {
 
 /// A stretch of the input that reads as AI-written or human-written.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Hotspot {
+pub struct Hotspot<'t> {
     verdict: Verdict,
+    text: &'t str,
     range: Range<usize>,
     tokens: usize,
     probability: f32,
 }
 
-impl Hotspot {
+impl<'t> Hotspot<'t> {
     /// Whether the stretch reads AI or human (never neutral).
     #[must_use]
     pub const fn verdict(&self) -> Verdict {
         self.verdict
+    }
+
+    /// The stretch of the input.
+    #[must_use]
+    pub const fn text(&self) -> &'t str {
+        self.text
     }
 
     /// Byte range of the input, on character boundaries.
@@ -387,6 +397,11 @@ mod tests {
         );
     }
 
+    /// ASCII text whose byte `2i..2i+2` is token `i` of [`spans`].
+    fn text(n: usize) -> String {
+        "ab".repeat(n)
+    }
+
     fn spans(n: usize) -> Vec<TokenSpan> {
         (0..n)
             .map(|i| TokenSpan {
@@ -406,7 +421,8 @@ mod tests {
         p.extend(vec![0.99; w - 1]);
         let scores = scores(p);
         let tokens = spans(scores.len());
-        let spots = scores.hotspots(&tokens);
+        let body = text(scores.len());
+        let spots = scores.hotspots(&body, &tokens);
         assert_eq!(spots.len(), 2, "{spots:?}");
         assert_eq!(spots[0].verdict(), Verdict::Ai);
         assert_eq!(spots[0].range(), &(0..(w + 2) * 2));
@@ -423,7 +439,8 @@ mod tests {
         p.extend(vec![0.5; MAX_BRIDGED_GAP]);
         p.extend(vec![0.99; w]);
         let joined = scores(p);
-        let spots = joined.hotspots(&spans(joined.len()));
+        let body = text(joined.len());
+        let spots = joined.hotspots(&body, &spans(joined.len()));
         assert_eq!(spots.len(), 1, "{spots:?}");
         assert_eq!(spots[0].tokens(), 2 * w + MAX_BRIDGED_GAP);
 
@@ -432,7 +449,12 @@ mod tests {
         p.push(0.5);
         p.extend(vec![0.01; w - 3]);
         let split = scores(p);
-        assert_eq!(split.hotspots(&spans(split.len())).len(), 1);
+        assert_eq!(
+            split
+                .hotspots(&text(split.len()), &spans(split.len()))
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -442,20 +464,29 @@ mod tests {
         long_gap.extend(vec![0.5; MAX_BRIDGED_GAP + 1]);
         long_gap.extend(vec![0.99; w]);
         let long_gap = scores(long_gap);
-        assert_eq!(long_gap.hotspots(&spans(long_gap.len())).len(), 2);
+        assert_eq!(
+            long_gap
+                .hotspots(&text(long_gap.len()), &spans(long_gap.len()))
+                .len(),
+            2
+        );
 
         let mut flip = vec![0.99; w];
         flip.extend(vec![0.5; 3]);
         flip.extend(vec![0.01; w]);
         let flip = scores(flip);
-        assert_eq!(flip.hotspots(&spans(flip.len())).len(), 2);
+        assert_eq!(
+            flip.hotspots(&text(flip.len()), &spans(flip.len())).len(),
+            2
+        );
     }
 
     #[test]
     fn hotspots_only_cover_tokens_the_model_scored() {
         let scores = scores(vec![0.99; SMOOTHING_WINDOW]);
         // More spans than scores (the document was capped): only the scored prefix is used.
-        let spots = scores.hotspots(&spans(SMOOTHING_WINDOW + 10));
+        let body = text(SMOOTHING_WINDOW + 10);
+        let spots = scores.hotspots(&body, &spans(SMOOTHING_WINDOW + 10));
         assert_eq!(spots.len(), 1);
         assert_eq!(spots[0].tokens(), SMOOTHING_WINDOW);
     }

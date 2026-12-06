@@ -3,14 +3,14 @@
 //! These tests validate the full end-to-end pipeline from text input to prediction,
 //! including text cleaning, tokenization, encoding, and the Burn forward pass.
 
-use is_it_slop::{Classification, MODEL_VERSION, Predictor, Threshold};
+use is_it_slop::{Classification, Detector, MODEL_VERSION, Threshold};
 
 /// Test basic single-text prediction
 #[test]
 fn test_predict_single_text() {
     let text = "This is a test text for the inference pipeline.";
-    let predictor = Predictor::new();
-    let result = predictor.predict(text);
+    let predictor = Detector::new();
+    let result = predictor.analyze(text);
 
     assert!(result.is_ok(), "Prediction should succeed");
     let prediction = result.unwrap();
@@ -41,7 +41,7 @@ fn test_predict_single_text() {
 
     // Verify chunk predictions exist
     assert!(
-        !prediction.chunk_predictions().is_empty(),
+        prediction.num_chunks() > 0,
         "Should have at least one chunk prediction"
     );
 
@@ -57,15 +57,15 @@ fn test_predict_single_text() {
 #[test]
 fn test_predict_short_text() {
     let short_text = "Hello world";
-    let predictor = Predictor::new();
-    let result = predictor.predict(short_text);
+    let predictor = Detector::new();
+    let result = predictor.analyze(short_text);
 
     assert!(result.is_ok(), "Short text prediction should succeed");
     let prediction = result.unwrap();
 
     // Short text should produce single chunk
     assert_eq!(
-        prediction.chunk_predictions().len(),
+        prediction.num_chunks(),
         1,
         "Short text should produce exactly one chunk"
     );
@@ -81,21 +81,21 @@ fn test_predict_short_text() {
 fn test_predict_long_text() {
     // Create text long enough to produce multiple chunks (~500 words)
     let long_text = "word example test sample ".repeat(125);
-    let predictor = Predictor::new();
-    let result = predictor.predict(&long_text);
+    let predictor = Detector::new();
+    let result = predictor.analyze(&long_text);
 
     assert!(result.is_ok(), "Long text prediction should succeed");
     let prediction = result.unwrap();
 
     // Long text should produce multiple chunks
     assert!(
-        prediction.chunk_predictions().len() > 1,
+        prediction.num_chunks() > 1,
         "Long text should produce multiple chunks, got {}",
-        prediction.chunk_predictions().len()
+        prediction.num_chunks()
     );
 
     // Verify all chunk predictions are valid
-    for (i, chunk_pred) in prediction.chunk_predictions().iter().enumerate() {
+    for (i, chunk_pred) in prediction.chunks().iter().enumerate() {
         assert!(
             chunk_pred.ai_probability() >= 0.0 && chunk_pred.ai_probability() <= 1.0,
             "Chunk {i} has invalid probability: {}",
@@ -117,8 +117,8 @@ fn test_predict_long_text() {
 #[test]
 fn test_predict_batch() {
     let texts = vec!["First test text.", "Second test text.", "Third test text."];
-    let predictor = Predictor::new();
-    let results = predictor.predict_batch(&texts);
+    let predictor = Detector::new();
+    let results = predictor.analyze_batch(&texts);
 
     assert!(results.is_ok(), "Batch prediction should succeed");
     let predictions = results.unwrap();
@@ -137,7 +137,7 @@ fn test_predict_batch() {
             "Prediction {i} has invalid probability"
         );
         assert!(
-            !prediction.chunk_predictions().is_empty(),
+            prediction.num_chunks() > 0,
             "Prediction {i} should have chunk predictions"
         );
     }
@@ -147,12 +147,12 @@ fn test_predict_batch() {
 #[test]
 fn test_predict_batch_empty() {
     let texts: Vec<&str> = vec![];
-    let predictor = Predictor::new();
+    let predictor = Detector::new();
     let err = predictor
-        .predict_batch(&texts)
+        .analyze_batch(&texts)
         .expect_err("empty batch must return EmptyInput");
     assert!(
-        matches!(err, is_it_slop::pipeline::PipelineError::EmptyInput),
+        matches!(err, is_it_slop::Error::EmptyInput),
         "unexpected error: {err}"
     );
 }
@@ -161,10 +161,10 @@ fn test_predict_batch_empty() {
 #[test]
 fn test_predict_deterministic() {
     let text = "Deterministic prediction test.";
-    let predictor = Predictor::new();
+    let predictor = Detector::new();
 
-    let result1 = predictor.predict(text).unwrap();
-    let result2 = predictor.predict(text).unwrap();
+    let result1 = predictor.analyze(text).unwrap();
+    let result2 = predictor.analyze(text).unwrap();
 
     // Same input should produce identical results
     assert_eq!(
@@ -173,13 +173,13 @@ fn test_predict_deterministic() {
         "Predictions should be deterministic"
     );
     assert_eq!(
-        result1.classification(predictor.threshold()),
-        result2.classification(predictor.threshold()),
+        result1.classification(),
+        result2.classification(),
         "Classifications should be deterministic"
     );
     assert_eq!(
-        result1.chunk_predictions().len(),
-        result2.chunk_predictions().len(),
+        result1.num_chunks(),
+        result2.num_chunks(),
         "Chunk counts should be deterministic"
     );
 }
@@ -188,20 +188,19 @@ fn test_predict_deterministic() {
 #[test]
 fn test_batch_vs_single_consistency() {
     let texts = vec!["Test one.", "Test two."];
-    let predictor = Predictor::new();
+    let predictor = Detector::new();
 
     // Batch prediction
-    let batch_results = predictor.predict_batch(&texts).unwrap();
+    let batch_results = predictor.analyze_batch(&texts).unwrap();
 
     // Individual predictions
     let single_results: Vec<_> = texts
         .iter()
-        .map(|&text| predictor.predict(text).unwrap())
+        .map(|&text| predictor.analyze(text).unwrap())
         .collect();
 
     // Results should match
     assert_eq!(batch_results.len(), single_results.len());
-    let threshold = predictor.threshold();
     for (batch, single) in batch_results.iter().zip(single_results.iter()) {
         let diff = (batch.ai_probability() - single.ai_probability()).abs();
         assert!(
@@ -209,8 +208,8 @@ fn test_batch_vs_single_consistency() {
             "Batch and single predictions should match (diff = {diff:e})"
         );
         assert_eq!(
-            batch.classification(threshold),
-            single.classification(threshold),
+            batch.classification(),
+            single.classification(),
             "Batch and single classifications should match"
         );
     }
@@ -220,8 +219,8 @@ fn test_batch_vs_single_consistency() {
 #[test]
 fn test_predict_special_characters() {
     let text = "Test with émojis 🚀 and spëcial çhars ñ";
-    let predictor = Predictor::new();
-    let result = predictor.predict(text);
+    let predictor = Detector::new();
+    let result = predictor.analyze(text);
 
     assert!(
         result.is_ok(),
@@ -238,10 +237,10 @@ fn test_predict_unicode() {
         "النص العربي",      // Arabic
         "中文文本",         // Chinese
     ];
-    let predictor = Predictor::new();
+    let predictor = Detector::new();
 
     for text in texts {
-        let result = predictor.predict(text);
+        let result = predictor.analyze(text);
         assert!(
             result.is_ok(),
             "Unicode text prediction should succeed for: {text}"
@@ -253,8 +252,8 @@ fn test_predict_unicode() {
 #[test]
 fn test_predict_whitespace_only() {
     let text = "   \n\t  ";
-    let predictor = Predictor::new();
-    let result = predictor.predict(text);
+    let predictor = Detector::new();
+    let result = predictor.analyze(text);
 
     assert!(result.is_err(), "Whitespace-only text should be rejected");
 }
@@ -263,8 +262,8 @@ fn test_predict_whitespace_only() {
 #[test]
 fn test_predict_html_entities() {
     let text = "Test&nbsp;with&mdash;HTML&quot;entities";
-    let predictor = Predictor::new();
-    let result = predictor.predict(text);
+    let predictor = Detector::new();
+    let result = predictor.analyze(text);
 
     assert!(
         result.is_ok(),
@@ -277,9 +276,9 @@ fn test_predict_html_entities() {
 fn test_predict_large_batch() {
     let texts: Vec<String> = (0..100).map(|i| format!("Test text number {i}")).collect();
     let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-    let predictor = Predictor::new();
+    let predictor = Detector::new();
 
-    let result = predictor.predict_batch(&text_refs);
+    let result = predictor.analyze_batch(&text_refs);
 
     assert!(result.is_ok(), "Large batch should succeed");
     let predictions = result.unwrap();
@@ -297,7 +296,7 @@ fn test_predict_large_batch() {
 #[test]
 fn test_classify_method() {
     let text = "Test classification method.";
-    let predictor = Predictor::new();
+    let predictor = Detector::new();
     let result = predictor.classify(text);
 
     assert!(result.is_ok(), "Classification should succeed");
@@ -323,8 +322,8 @@ fn test_model_version_available() {
 #[test]
 fn test_confidence_metrics() {
     let text = "Test confidence metrics calculation.";
-    let predictor = Predictor::new();
-    let result = predictor.predict(text).unwrap();
+    let predictor = Detector::new();
+    let result = predictor.analyze(text).unwrap();
 
     let confidence = result.confidence();
     assert!(
@@ -338,8 +337,8 @@ fn test_confidence_metrics() {
 fn test_chunking_boundaries() {
     // Contiguous 256-token chunks with no overlap.
     let boundary_text = "word ".repeat(256);
-    let predictor = Predictor::new();
-    let result = predictor.predict(&boundary_text);
+    let predictor = Detector::new();
+    let result = predictor.analyze(&boundary_text);
 
     assert!(result.is_ok(), "Boundary text should be handled");
     let prediction = result.unwrap();
@@ -351,12 +350,12 @@ fn test_chunking_boundaries() {
 /// Test empty text handling
 #[test]
 fn test_predict_empty_text() {
-    let predictor = Predictor::new();
+    let predictor = Detector::new();
     let err = predictor
-        .predict("")
+        .analyze("")
         .expect_err("empty text must return EmptyInput");
     assert!(
-        matches!(err, is_it_slop::pipeline::PipelineError::EmptyInput),
+        matches!(err, is_it_slop::Error::EmptyInput),
         "unexpected error: {err}"
     );
 }
@@ -370,9 +369,9 @@ fn test_predict_batch_mixed_lengths() {
         "Medium length text here with more words",
         long_text.as_str(),
     ];
-    let predictor = Predictor::new();
+    let predictor = Detector::new();
 
-    let result = predictor.predict_batch(&texts);
+    let result = predictor.analyze_batch(&texts);
 
     assert!(result.is_ok(), "Mixed-length batch should succeed");
     let predictions = result.unwrap();
@@ -380,8 +379,8 @@ fn test_predict_batch_mixed_lengths() {
     assert_eq!(predictions.len(), 3, "Should predict all three texts");
 
     // Verify chunk counts vary with text length
-    let short_chunks = predictions[0].chunk_predictions().len();
-    let long_chunks = predictions[2].chunk_predictions().len();
+    let short_chunks = predictions[0].num_chunks();
+    let long_chunks = predictions[2].num_chunks();
 
     // Long text should have more chunks than short text
     assert!(
@@ -396,8 +395,8 @@ fn test_custom_threshold() {
     let text = "Test custom threshold.";
 
     // Create predictors with different thresholds
-    let predictor_low = Predictor::new().with_threshold(Threshold::new(0.1));
-    let predictor_high = Predictor::new().with_threshold(Threshold::new(0.9));
+    let predictor_low = Detector::new().with_threshold(Threshold::new(0.1));
+    let predictor_high = Detector::new().with_threshold(Threshold::new(0.9));
 
     let class_low = predictor_low.classify(text).unwrap();
     let class_high = predictor_high.classify(text).unwrap();
@@ -417,12 +416,16 @@ fn test_custom_threshold() {
 #[test]
 fn test_batch_classification() {
     let texts = vec!["Text 1", "Text 2", "Text 3"];
-    let predictor = Predictor::new();
+    let predictor = Detector::new();
 
-    let results = predictor.classify_batch(&texts);
+    let results = predictor.analyze_batch(&texts);
 
     assert!(results.is_ok(), "Batch classification should succeed");
-    let classifications = results.unwrap();
+    let classifications: Vec<Classification> = results
+        .unwrap()
+        .iter()
+        .map(is_it_slop::Analysis::classification)
+        .collect();
 
     assert_eq!(classifications.len(), 3);
     for classification in classifications {

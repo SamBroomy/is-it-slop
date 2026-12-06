@@ -3,7 +3,7 @@
 use std::env;
 
 /// The backend features that run on an accelerator rather than the CPU; `cfg(accelerated)` is set
-/// when any is enabled so the scheduling policy has one switch (see `pipeline::Strategy`).
+/// when any is enabled so the scheduling policy has one switch (see `tuning::Strategy`).
 const ACCELERATED_FEATURES: [&str; 6] = ["CUDA", "ROCM", "METAL", "VULKAN", "WEBGPU", "WGPU"];
 
 fn main() {

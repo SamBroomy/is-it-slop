@@ -2,7 +2,9 @@
 
 use std::io::{self, Write};
 
-use super::{Scored, Sink, SinkOptions, prefix, report_error};
+use is_it_slop::Analysis;
+
+use super::{Sink, SinkOptions, prefix, report_error};
 use crate::input::DocumentId;
 
 pub(crate) struct Label {
@@ -18,8 +20,18 @@ impl Label {
 }
 
 impl Sink for Label {
-    fn emit(&mut self, out: &mut dyn Write, id: &DocumentId, scored: &Scored) -> io::Result<()> {
-        writeln!(out, "{}{}", prefix(self.labelled, id), scored.class)
+    fn emit(
+        &mut self,
+        out: &mut dyn Write,
+        id: &DocumentId,
+        analysis: &Analysis<'_>,
+    ) -> io::Result<()> {
+        writeln!(
+            out,
+            "{}{}",
+            prefix(self.labelled, id),
+            analysis.classification()
+        )
     }
 
     fn emit_error(
@@ -50,9 +62,9 @@ mod tests {
         let text = render(
             &mut Label::new(options),
             &[
-                (file_id(1), Ok(scored(0.9, &[0.9]))),
+                (file_id(1), Ok(ai())),
                 (file_id(2), Err(failed())),
-                (file_id(3), Ok(scored(0.1, &[0.1]))),
+                (file_id(3), Ok(human())),
             ],
         );
         assert_eq!(text, "texts.txt:1: AI\ntexts.txt:3: Human\n");
@@ -62,7 +74,7 @@ mod tests {
                 labelled: false,
                 ..options
             }),
-            &[(DocumentId::Whole(Source::Argument), Ok(scored(0.1, &[0.1])))],
+            &[(DocumentId::Whole(Source::Argument), Ok(human()))],
         );
         assert_eq!(text, "Human\n");
     }

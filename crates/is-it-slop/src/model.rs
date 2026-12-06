@@ -15,7 +15,7 @@ use is_it_slop_model::{ConvLex, pretrained};
 use is_it_slop_preprocessing::encoder::DocumentEncoder;
 
 /// The CPU backend's name, for logs and benchmark labels.
-pub const CPU_BACKEND: &str = if cfg!(feature = "cpu") {
+const CPU_BACKEND: &str = if cfg!(feature = "cpu") {
     "cpu"
 } else if cfg!(feature = "accelerate") {
     "ndarray-accelerate"

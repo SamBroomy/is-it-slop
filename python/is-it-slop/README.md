@@ -182,6 +182,7 @@ Predict multiple texts with one entry per input in order. Blank texts yield `Non
 - `token_count` (int): Number of tokens the model read
 - `is_short_text` (bool): The text is under 64 tokens, where `ai_probability` is noticeably less reliable
 - `is_mixed_content` (bool): The chunks disagree, or both the AI and human token shares are substantial, which suggests a mix of human and AI writing
+- `is_truncated` (bool): The text was longer than the model reads (about 65k tokens); the result covers its first part
 - `ai_share`, `human_share`, `neutral_share` (float): Fractions of the tokens that read as AI-written, human-written or neither; they add up to `1.0`
 - `hotspots` (tuple[`Hotspot`, ...] | None): With `is_this_slop(text, spans=True)`, the stretches of the text that read as AI or human. `text[h.start:h.end]` is the stretch, `h.classification` says which side, and `h.ai_probability` is its mean score
 

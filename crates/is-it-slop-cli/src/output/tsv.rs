@@ -3,18 +3,25 @@
 
 use std::io::{self, Write};
 
-use super::{Scored, Sink, report_error};
+use is_it_slop::Analysis;
+
+use super::{Sink, report_error};
 use crate::input::DocumentId;
 
 pub(crate) struct Tsv;
 
 impl Sink for Tsv {
-    fn emit(&mut self, out: &mut dyn Write, id: &DocumentId, scored: &Scored) -> io::Result<()> {
+    fn emit(
+        &mut self,
+        out: &mut dyn Write,
+        id: &DocumentId,
+        analysis: &Analysis<'_>,
+    ) -> io::Result<()> {
         writeln!(
             out,
             "{id}\t{}\t{:.4}",
-            scored.class,
-            scored.prediction.ai_probability()
+            analysis.classification(),
+            analysis.ai_probability()
         )
     }
 
@@ -37,11 +44,11 @@ mod tests {
     fn three_columns_and_errors_off_stdout() {
         let text = render(
             &mut Tsv,
-            &[
-                (file_id(1), Ok(scored(0.9, &[0.9]))),
-                (file_id(2), Err(failed())),
-            ],
+            &[(file_id(1), Ok(ai())), (file_id(2), Err(failed()))],
         );
-        assert_eq!(text, "texts.txt:1\tAI\t0.9000\n");
+        assert_eq!(
+            text,
+            format!("texts.txt:1\tAI\t{:.4}\n", ai().ai_probability())
+        );
     }
 }

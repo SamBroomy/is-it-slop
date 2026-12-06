@@ -26,7 +26,7 @@
 //! Flex ties Metal at 8 documents, ndarray at 256, and ndarray + Accelerate only at 512. The
 //! numbers are hardware-specific (an Apple M-series GPU and CPU); a discrete GPU will cross lower.
 
-use super::{Concurrency, Strategy, UnifiedPrediction, cpu, forward, schedule};
+use super::{Concurrency, Scored, Strategy, cpu, forward, schedule};
 
 /// Many documents per forward pass, passes one after another.
 pub(crate) const STRATEGY: Strategy = Strategy::new(64, Concurrency::Sequential);
@@ -42,7 +42,7 @@ pub(crate) const CPU_UP_TO: usize = if cfg!(feature = "accelerate") {
 };
 
 /// Score non-blank texts, results in input order: small calls on the CPU, large ones on the GPU.
-pub(crate) fn infer_each(texts: &[&str]) -> Vec<UnifiedPrediction> {
+pub(crate) fn infer_each(texts: &[&str]) -> Vec<Scored> {
     if texts.len() < CPU_UP_TO {
         schedule::run(texts, cpu::STRATEGY, forward::run_on_cpu)
     } else {

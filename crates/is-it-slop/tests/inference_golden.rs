@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 
-use is_it_slop::{Prediction, Predictor, UnifiedPrediction, pipeline::default_strategy};
+use is_it_slop::{Analysis, Chunk, Detector, tuning::default_strategy};
 use is_it_slop_preprocessing::pre_processor::tokenize;
 
 const TOLERANCE: f32 = 1e-5;
@@ -53,7 +53,7 @@ fn fixture_path() -> PathBuf {
 /// The documents the golden covers: real corpus documents at a spread of chunk counts, two of
 /// them concatenated for a many-window document, one whose token count leaves a runt tail for
 /// the `min_fill` rule to drop, and the degenerate inputs.
-fn select_texts(predictor: &Predictor) -> Vec<(String, String)> {
+fn select_texts(predictor: &Detector) -> Vec<(String, String)> {
     let corpus: Vec<String> = include_str!("../benches/corpus.jsonl")
         .lines()
         .map(|l| {
@@ -62,16 +62,16 @@ fn select_texts(predictor: &Predictor) -> Vec<(String, String)> {
                 .text
         })
         .collect();
-    let chunks_of = |text: &str| predictor.chunk_texts(text).len();
+    let chunks_of = |text: &str| predictor.analyze(text).map_or(0, |a| a.num_chunks());
     // How many chunk scores of `text` sit away from 0 and 1, i.e. could register a regression.
     let live_chunks = |text: &str| {
         predictor
-            .predict(text)
-            .expect("predict")
-            .chunk_predictions()
+            .analyze(text)
+            .expect("analyze")
+            .chunks()
             .iter()
-            .filter(|p| {
-                let p = p.ai_probability();
+            .filter(|chunk| {
+                let p = chunk.ai_probability();
                 p > SATURATED && p < 1.0 - SATURATED
             })
             .count()
@@ -143,11 +143,11 @@ fn select_texts(predictor: &Predictor) -> Vec<(String, String)> {
     cases
 }
 
-fn record(predictor: &Predictor) -> Golden {
+fn record(predictor: &Detector) -> Golden {
     let cases = select_texts(predictor)
         .into_iter()
         .map(|(name, text)| {
-            let prediction = predictor.predict(&text).expect("predict");
+            let prediction = predictor.analyze(&text).expect("analyze");
             let shares = prediction.shares();
             Case {
                 name,
@@ -157,9 +157,9 @@ fn record(predictor: &Predictor) -> Golden {
                 neutral_share: shares.neutral(),
                 doc_ai_probability: prediction.ai_probability(),
                 chunk_ai_probabilities: prediction
-                    .chunk_predictions()
+                    .chunks()
                     .iter()
-                    .map(Prediction::ai_probability)
+                    .map(Chunk::ai_probability)
                     .collect(),
                 text,
             }
@@ -168,7 +168,7 @@ fn record(predictor: &Predictor) -> Golden {
     Golden { cases }
 }
 
-fn assert_matches(case: &Case, got: &UnifiedPrediction, how: &str) {
+fn assert_matches(case: &Case, got: &Analysis<'_>, how: &str) {
     let doc = got.ai_probability();
     assert!(
         (doc - case.doc_ai_probability).abs() <= TOLERANCE,
@@ -176,11 +176,7 @@ fn assert_matches(case: &Case, got: &UnifiedPrediction, how: &str) {
         case.name,
         case.doc_ai_probability
     );
-    let chunks: Vec<f32> = got
-        .chunk_predictions()
-        .iter()
-        .map(Prediction::ai_probability)
-        .collect();
+    let chunks: Vec<f32> = got.chunks().iter().map(Chunk::ai_probability).collect();
     assert_eq!(
         chunks.len(),
         case.chunk_ai_probabilities.len(),
@@ -219,13 +215,13 @@ fn assert_matches(case: &Case, got: &UnifiedPrediction, how: &str) {
 
 #[test]
 fn shipped_model_reproduces_the_golden_outputs() {
-    let predictor = Predictor::new();
+    let predictor = Detector::new();
     let path = fixture_path();
 
     if std::env::var_os("IS_IT_SLOP_UPDATE_GOLDEN").is_some() {
         // The CPU backend is the reference numerics; a GPU build must not re-record the truth.
         assert_eq!(
-            is_it_slop::model::BACKEND,
+            is_it_slop::BACKEND,
             "flex",
             "regenerate the golden on the Flex backend only"
         );
@@ -246,28 +242,31 @@ fn shipped_model_reproduces_the_golden_outputs() {
 
     // One at a time.
     for case in &golden.cases {
-        let got = predictor.predict(&case.text).expect("predict");
-        assert_matches(case, &got, "predict");
+        let got = predictor.analyze(&case.text).expect("analyze");
+        assert_matches(case, &got, "analyze");
     }
 
     // All together, both batch entry points, in input order.
     let texts: Vec<&str> = golden.cases.iter().map(|c| c.text.as_str()).collect();
-    let batch = predictor.predict_batch(&texts).expect("predict_batch");
+    let batch = predictor.analyze_batch(&texts).expect("analyze_batch");
     for (case, got) in golden.cases.iter().zip(&batch) {
-        assert_matches(case, got, "predict_batch");
+        assert_matches(case, got, "analyze_batch");
     }
-    let each = predictor.predict_each(&texts);
+    let each = predictor.analyze_each(&texts);
     for (case, got) in golden.cases.iter().zip(&each) {
-        assert_matches(case, got.as_ref().expect("predict_each"), "predict_each");
+        assert_matches(case, got.as_ref().expect("analyze_each"), "analyze_each");
     }
     // Straight onto the primary backend under its own policy: on an accelerated build the calls
     // above are small enough to be routed to the CPU, so this is the pass that exercises the GPU.
-    let primary = predictor.predict_each_with(&texts, default_strategy());
+    let primary = predictor
+        .clone()
+        .with_strategy(default_strategy())
+        .analyze_each(&texts);
     for (case, got) in golden.cases.iter().zip(&primary) {
         assert_matches(
             case,
-            got.as_ref().expect("predict_each_with"),
-            "predict_each_with(default)",
+            got.as_ref().expect("analyze_each with strategy"),
+            "with_strategy(default)",
         );
     }
 }

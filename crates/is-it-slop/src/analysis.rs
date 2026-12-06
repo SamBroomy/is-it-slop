@@ -1,0 +1,387 @@
+//! The result of analysing one text.
+//!
+//! An [`Analysis`] borrows the text it was made from. The document probability and the shares are
+//! computed once, from calibrated scores; the stretches behind them ([`Analysis::hotspots`],
+//! [`Analysis::chunks`]) are slices of that same text, cut with the token spans recorded while
+//! encoding, so asking for them never tokenizes again and cannot be given the wrong text.
+//!
+//! # The decision contract
+//!
+//! The document probability is `sigmoid(doc_logit / T)` with a temperature `T` that depends on
+//! the document's length (see [`document_temperature`](crate::model::document_temperature)),
+//! fitted on the validation split; the classification threshold was fitted on those calibrated
+//! probabilities. The network's document head *is* the chunk aggregation: it was trained end to
+//! end to combine chunk representations, so nothing outside the model recombines chunk scores.
+//!
+//! Per-chunk probabilities (`sigmoid(chunk_logit / T_chunk)`) show which parts of a document look
+//! AI-written and how much the chunks disagree ([`Analysis::chunk_dispersion`]).
+//! [`Analysis::is_mixed_content`] combines that with the token shares, which also cover documents
+//! of a single chunk.
+//!
+//! The network also scores every token. [`Analysis::shares`] says what fraction of the document
+//! reads as AI, human or neither, and [`Analysis::hotspots`] marks where.
+
+use core::ops::Range;
+
+use is_it_slop_preprocessing::encoder::TokenSpan;
+
+use crate::{
+    Classification, Threshold,
+    model::SHORT_TEXT_WARNING_TOKENS,
+    pipeline::Scored,
+    tokens::{Hotspot, TokenScores, TokenShares},
+};
+
+/// Chunk dispersion above which a document reads as mixed human/AI.
+const MIXED_CHUNK_DISPERSION: f32 = 0.25;
+
+/// Documents at least this long, with at least [`MIXED_MIN_SHARE`] of tokens in both the AI and
+/// the human share, read as mixed. Shorter ones have too few tokens for the shares to be stable.
+const MIXED_MIN_TOKENS: usize = 48;
+
+/// See [`MIXED_MIN_TOKENS`].
+const MIXED_MIN_SHARE: f32 = 0.20;
+
+/// Things a reader of the result should know about how far to trust it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Warnings {
+    /// The text is short enough that its probability is markedly less reliable.
+    pub short_text: bool,
+    /// The chunks or the token shares suggest a mix of human and AI writing.
+    pub mixed_content: bool,
+    /// The text was longer than the model reads; the result covers its first part.
+    pub truncated: bool,
+}
+
+/// One chunk of the text the model scored: a stretch of the input and the chunk's AI probability.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chunk<'t> {
+    text: &'t str,
+    range: Range<usize>,
+    ai_probability: f32,
+}
+
+impl<'t> Chunk<'t> {
+    /// The stretch of the input behind the chunk.
+    #[must_use]
+    pub const fn text(&self) -> &'t str {
+        self.text
+    }
+
+    /// Byte range of the input, on character boundaries.
+    #[must_use]
+    pub const fn range(&self) -> &Range<usize> {
+        &self.range
+    }
+
+    /// Calibrated probability that this chunk is AI-generated.
+    #[must_use]
+    pub const fn ai_probability(&self) -> f32 {
+        self.ai_probability
+    }
+
+    /// Calibrated probability that this chunk is human-written.
+    #[must_use]
+    pub fn human_probability(&self) -> f32 {
+        1.0 - self.ai_probability
+    }
+}
+
+/// What the model made of one text. Made by [`Detector::analyze`](crate::Detector::analyze).
+///
+/// # Examples
+///
+/// ```rust
+/// use is_it_slop::Detector;
+///
+/// let text = "Some text to analyze";
+/// let analysis = Detector::new().analyze(text)?;
+/// println!(
+///     "{}: {:.1}% AI",
+///     analysis.classification(),
+///     analysis.ai_probability() * 100.0
+/// );
+/// for spot in analysis.hotspots() {
+///     println!("{:?}: {}", spot.verdict(), spot.text());
+/// }
+/// # Ok::<(), is_it_slop::Error>(())
+/// ```
+#[derive(Debug, Clone)]
+pub struct Analysis<'t> {
+    text: &'t str,
+    threshold: Threshold,
+    ai_probability: f32,
+    chunk_probabilities: Vec<f32>,
+    tokens: TokenScores,
+    spans: Vec<TokenSpan>,
+    chunk_tokens: Vec<Range<usize>>,
+    truncated: bool,
+}
+
+impl<'t> Analysis<'t> {
+    /// Calibrate a scored document.
+    pub(crate) fn new(text: &'t str, threshold: Threshold, scored: Scored) -> Self {
+        let calibrated = scored.raw.calibrate();
+        Self {
+            text,
+            threshold,
+            ai_probability: calibrated.doc,
+            chunk_probabilities: calibrated.chunks,
+            tokens: calibrated.tokens,
+            spans: scored.encoded.spans,
+            chunk_tokens: scored.encoded.chunks,
+            truncated: scored.truncated,
+        }
+    }
+
+    /// The text this is an analysis of.
+    #[must_use]
+    pub const fn text(&self) -> &'t str {
+        self.text
+    }
+
+    /// Calibrated probability that the text is AI-generated, in `[0.0, 1.0]`.
+    #[must_use]
+    pub const fn ai_probability(&self) -> f32 {
+        self.ai_probability
+    }
+
+    /// Calibrated probability that the text is human-written, in `[0.0, 1.0]`.
+    #[must_use]
+    pub fn human_probability(&self) -> f32 {
+        1.0 - self.ai_probability
+    }
+
+    /// The threshold [`Self::classification`] uses.
+    #[must_use]
+    pub const fn threshold(&self) -> Threshold {
+        self.threshold
+    }
+
+    /// AI if the probability reaches the detector's [`Threshold`], else human.
+    #[must_use]
+    pub fn classification(&self) -> Classification {
+        self.classification_at(self.threshold)
+    }
+
+    /// The classification under another threshold.
+    #[must_use]
+    pub fn classification_at(&self, threshold: Threshold) -> Classification {
+        if self.ai_probability >= threshold.value() {
+            Classification::AI
+        } else {
+            Classification::Human
+        }
+    }
+
+    /// The calibrated margin: distance of the probability from 0.5, scaled to 0.0-1.0. Near 0
+    /// means the model is guessing; near 1 means it is certain either way.
+    ///
+    /// Length is already in it: the temperature grows for short texts, which pulls their
+    /// probability towards 0.5. Even so, texts under [`SHORT_TEXT_WARNING_TOKENS`] tokens
+    /// calibrate much worse than longer ones; see [`Warnings::short_text`].
+    #[must_use]
+    pub fn confidence(&self) -> f32 {
+        (self.ai_probability - 0.5).abs() * 2.0
+    }
+
+    /// Number of tokens the model read, which is capped for very long texts.
+    #[must_use]
+    pub const fn token_count(&self) -> usize {
+        self.tokens.len()
+    }
+
+    /// The fraction of tokens that read as AI-written, human-written or neither.
+    #[must_use]
+    pub fn shares(&self) -> TokenShares {
+        self.tokens.shares()
+    }
+
+    /// The smoothed AI probability of each token the model read.
+    #[must_use]
+    pub fn token_probabilities(&self) -> &[f32] {
+        self.tokens.probabilities()
+    }
+
+    /// Runs of consecutive tokens that all read AI or all read human, with the stretch of the
+    /// text each covers. Runs shorter than the smoothing window are dropped.
+    #[must_use]
+    pub fn hotspots(&self) -> Vec<Hotspot<'t>> {
+        self.tokens.hotspots(self.text, &self.spans)
+    }
+
+    /// Number of chunks the text was split into (at least one).
+    #[must_use]
+    pub const fn num_chunks(&self) -> usize {
+        self.chunk_probabilities.len()
+    }
+
+    /// Each chunk the model scored, in order, with the stretch of the text behind it.
+    #[must_use]
+    pub fn chunks(&self) -> Vec<Chunk<'t>> {
+        let mut previous_end = 0;
+        self.chunk_tokens
+            .iter()
+            .zip(&self.chunk_probabilities)
+            .map(|(tokens, &ai_probability)| {
+                // Tokens that split one character share its range, so a chunk may start before
+                // the previous one ended; keep the stretches apart.
+                let (from, to) = match (self.spans.get(tokens.start), tokens.end.checked_sub(1)) {
+                    (Some(first), Some(last)) if !tokens.is_empty() => {
+                        let from = first.span.start.max(previous_end);
+                        (from, self.spans[last].span.end.max(from))
+                    }
+                    _ => (previous_end, previous_end),
+                };
+                previous_end = to;
+                Chunk {
+                    text: &self.text[from..to],
+                    range: from..to,
+                    ai_probability,
+                }
+            })
+            .collect()
+    }
+
+    /// Standard deviation of chunk AI probabilities.
+    ///
+    /// High dispersion is the mixed-content signal: some chunks look AI, others human. `None`
+    /// for a single chunk.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the text has more than `u16::MAX` chunks; the pipeline caps chunks far below
+    /// that.
+    #[must_use]
+    pub fn chunk_dispersion(&self) -> Option<f32> {
+        let len = self.chunk_probabilities.len();
+        if len < 2 {
+            return None;
+        }
+        let count = f32::from(u16::try_from(len).expect("chunk count fits u16"));
+        let mean = self.chunk_probabilities.iter().sum::<f32>() / count;
+        let variance = self
+            .chunk_probabilities
+            .iter()
+            .map(|p| (p - mean).powi(2))
+            .sum::<f32>()
+            / count;
+        Some(variance.sqrt())
+    }
+
+    /// How far to trust this result.
+    #[must_use]
+    pub fn warnings(&self) -> Warnings {
+        Warnings {
+            short_text: self.token_count() < SHORT_TEXT_WARNING_TOKENS,
+            mixed_content: self.is_mixed_content(),
+            truncated: self.truncated,
+        }
+    }
+
+    /// Whether the text reads as a mix of human and AI writing.
+    ///
+    /// True when the chunks disagree ([`Self::chunk_dispersion`]), or, for texts too short for
+    /// that, when both the AI and the human share of tokens are substantial.
+    fn is_mixed_content(&self) -> bool {
+        let shares = self.shares();
+        self.chunk_dispersion()
+            .is_some_and(|dispersion| dispersion > MIXED_CHUNK_DISPERSION)
+            || (self.token_count() >= MIXED_MIN_TOKENS
+                && shares.ai().min(shares.human()) >= MIXED_MIN_SHARE)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use is_it_slop_preprocessing::encoder::EncodedText;
+
+    use super::*;
+    use crate::calibration::RawScores;
+
+    /// An analysis of `text` with the given document logit, chunk logits and token logits, and no
+    /// spans.
+    fn fake<'t>(text: &'t str, doc: f32, chunks: &[f32], tokens: &[f32]) -> Analysis<'t> {
+        Analysis::new(
+            text,
+            Threshold::default(),
+            Scored {
+                encoded: EncodedText {
+                    ids: Vec::new(),
+                    spans: Vec::new(),
+                    chunks: vec![0..0; chunks.len()],
+                },
+                raw: RawScores {
+                    doc_logit: doc,
+                    chunk_logits: chunks.to_vec(),
+                    token_logits: tokens.to_vec(),
+                },
+                truncated: false,
+            },
+        )
+    }
+
+    #[test]
+    fn classification_follows_the_threshold() {
+        let analysis = fake("", 8.0, &[8.0], &[]);
+        assert_eq!(analysis.classification(), Classification::AI);
+        assert_eq!(
+            analysis.classification_at(Threshold::new(1.0)),
+            Classification::Human
+        );
+        let human = fake("", -8.0, &[-8.0], &[]);
+        assert_eq!(human.classification(), Classification::Human);
+    }
+
+    #[test]
+    fn confidence_is_the_calibrated_margin() {
+        assert!(fake("", 0.0, &[0.0], &[]).confidence() < 1e-6);
+        let sure = fake("", 12.0, &[12.0], &[0.0; 500]);
+        assert!(sure.confidence() > 0.99);
+        assert!((sure.ai_probability() + sure.human_probability() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn short_text_flag_follows_length() {
+        let tokens = |n| vec![0.0; n];
+        assert!(
+            fake("", 0.0, &[0.0], &tokens(SHORT_TEXT_WARNING_TOKENS - 1))
+                .warnings()
+                .short_text
+        );
+        assert!(
+            !fake("", 0.0, &[0.0], &tokens(SHORT_TEXT_WARNING_TOKENS))
+                .warnings()
+                .short_text
+        );
+    }
+
+    #[test]
+    fn mixed_content_from_token_shares() {
+        let half_and_half: Vec<f32> = [[8.0; 60], [-8.0; 60]].concat();
+        assert!(
+            fake("", 0.0, &[0.0], &half_and_half)
+                .warnings()
+                .mixed_content
+        );
+        assert!(!fake("", 0.0, &[0.0], &[8.0; 120]).warnings().mixed_content);
+        // Too short for the shares to count.
+        let short: Vec<f32> = [[8.0; 20], [-8.0; 20]].concat();
+        assert!(!fake("", 0.0, &[0.0], &short).warnings().mixed_content);
+    }
+
+    #[test]
+    fn mixed_content_from_chunk_dispersion() {
+        assert!(fake("", 0.0, &[-6.0, 6.0], &[]).warnings().mixed_content);
+    }
+
+    #[test]
+    fn chunk_dispersion_is_none_for_one_chunk_and_small_for_agreeing_ones() {
+        assert!(fake("", 0.0, &[3.0], &[]).chunk_dispersion().is_none());
+        let agree = fake("", 0.0, &[3.0, 3.0, 3.0], &[]);
+        assert!(agree.chunk_dispersion().unwrap() < 1e-6);
+        let split = fake("", 0.0, &[-6.0, 6.0, -6.0, 6.0], &[]);
+        assert!(split.chunk_dispersion().unwrap() > 0.4);
+    }
+}

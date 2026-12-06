@@ -2,7 +2,9 @@
 
 use std::io::{self, Write};
 
-use super::{Scored, Sink, SinkOptions, prefix, report_error};
+use is_it_slop::Analysis;
+
+use super::{Sink, SinkOptions, prefix, report_error};
 use crate::input::DocumentId;
 
 pub(crate) struct Score {
@@ -18,12 +20,17 @@ impl Score {
 }
 
 impl Sink for Score {
-    fn emit(&mut self, out: &mut dyn Write, id: &DocumentId, scored: &Scored) -> io::Result<()> {
+    fn emit(
+        &mut self,
+        out: &mut dyn Write,
+        id: &DocumentId,
+        analysis: &Analysis<'_>,
+    ) -> io::Result<()> {
         writeln!(
             out,
             "{}{:.4}",
             prefix(self.labelled, id),
-            scored.prediction.ai_probability()
+            analysis.ai_probability()
         )
     }
 
@@ -54,20 +61,20 @@ mod tests {
         };
         let text = render(
             &mut Score::new(options),
-            &[(
-                DocumentId::Whole(Source::Argument),
-                Ok(scored(0.12345, &[0.1])),
-            )],
+            &[(DocumentId::Whole(Source::Argument), Ok(ai()))],
         );
-        assert_eq!(text, "0.1235\n");
+        assert_eq!(text, format!("{:.4}\n", ai().ai_probability()));
 
         let text = render(
             &mut Score::new(SinkOptions {
                 labelled: true,
                 ..options
             }),
-            &[(file_id(4), Ok(scored(0.5, &[0.5])))],
+            &[(file_id(4), Ok(human()))],
         );
-        assert_eq!(text, "texts.txt:4: 0.5000\n");
+        assert_eq!(
+            text,
+            format!("texts.txt:4: {:.4}\n", human().ai_probability())
+        );
     }
 }

@@ -190,11 +190,13 @@ print(f"AI: {result.ai_probability:.1%}")  # AI: 8.8%
 ### Rust
 
 ```rust
-use is_it_slop::Predictor;
+use is_it_slop::Detector;
 
-let predictor = Predictor::new();
-let result = predictor.predict("Your text here")?;
-println!("AI probability: {:.2}%", result.prediction.ai_probability() * 100.0);
+let analysis = Detector::new().analyze("Your text here")?;
+println!("{}: {:.2}% AI", analysis.classification(), analysis.ai_probability() * 100.0);
+for spot in analysis.hotspots() {
+    println!("{:?}: {}", spot.verdict(), spot.text());
+}
 ```
 
 Inference runs on Burn's pure-Rust CPU backend by default. The `metal` (Apple GPUs), `wgpu` (any

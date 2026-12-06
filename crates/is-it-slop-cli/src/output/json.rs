@@ -2,7 +2,9 @@
 
 use std::io::{self, Write};
 
-use super::{RunSummary, Scored, Sink, SinkOptions, error_row, ok_row};
+use is_it_slop::Analysis;
+
+use super::{RunSummary, Sink, SinkOptions, error_row, ok_row};
 use crate::input::DocumentId;
 
 pub(crate) struct Json {
@@ -29,16 +31,17 @@ impl Json {
 }
 
 impl Sink for Json {
-    fn wants_hotspots(&self) -> bool {
-        self.spans
-    }
-
     fn begin(&mut self, out: &mut dyn Write) -> io::Result<()> {
         write!(out, "[")
     }
 
-    fn emit(&mut self, out: &mut dyn Write, id: &DocumentId, scored: &Scored) -> io::Result<()> {
-        self.write_row(out, &ok_row(id, scored))
+    fn emit(
+        &mut self,
+        out: &mut dyn Write,
+        id: &DocumentId,
+        analysis: &Analysis<'_>,
+    ) -> io::Result<()> {
+        self.write_row(out, &ok_row(id, analysis, self.spans))
     }
 
     fn emit_error(
@@ -57,11 +60,6 @@ impl Sink for Json {
 
 #[cfg(test)]
 mod tests {
-    use is_it_slop::{
-        Threshold, UnifiedPrediction,
-        pipeline::{self, TokenScores},
-    };
-
     use super::{super::tests::*, *};
     use crate::{
         input::{DocumentId, Source},
@@ -82,10 +80,7 @@ mod tests {
     fn array_of_rows_including_errors() {
         let text = render(
             &mut Json::new(plain()),
-            &[
-                (file_id(1), Ok(scored(0.9, &[0.9]))),
-                (file_id(2), Err(failed())),
-            ],
+            &[(file_id(1), Ok(ai())), (file_id(2), Err(failed()))],
         );
         let rows: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
         assert_eq!(rows.len(), 2);
@@ -93,14 +88,13 @@ mod tests {
         assert_eq!(rows[0]["id"], "texts.txt:1");
         assert_eq!(rows[0]["classification"], "AI");
         assert!(rows[0]["confidence"].is_f64());
-        assert!(rows[0]["short_text"].is_boolean());
-        assert!(rows[0]["mixed_content"].is_boolean());
+        for flag in ["short_text", "mixed_content", "truncated"] {
+            assert!(rows[0]["warnings"][flag].is_boolean(), "{flag}");
+        }
         assert_eq!(rows[0]["chunks"]["count"], 1);
         assert!(rows[0]["chunks"]["dispersion"].is_null());
-        assert_eq!(
-            rows[0]["chunks"]["predictions"].as_array().unwrap().len(),
-            1
-        );
+        assert_eq!(rows[0]["chunks"]["items"].as_array().unwrap().len(), 1);
+        assert!(rows[0]["tokens"]["hotspots"].is_null(), "only with spans");
         assert_eq!(rows[1]["status"], "error");
         assert_eq!(rows[1]["error"], "boom");
     }
@@ -111,30 +105,43 @@ mod tests {
     }
 
     #[test]
-    fn hotspot_rows_use_character_offsets() {
-        // "é", "ö" and "✓" are multi-byte, so the byte-range offsets differ from the character
-        // offsets the row must report.
-        let words = "héllo wörld ✓ one two three four five six seven eight nine ten eleven twelve \
-                     thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty";
-        let prediction =
-            UnifiedPrediction::new(0.9, &[0.9], TokenScores::from_logits(&vec![40.0; 200]));
-        let hotspots = pipeline::hotspots(words, &prediction);
-        assert_eq!(hotspots.len(), 1, "{hotspots:?}");
-        let item =
-            Scored::new(prediction, Threshold::new(0.5)).with_hotspots(words.to_owned(), hotspots);
+    fn chunk_and_hotspot_rows_use_character_offsets() {
+        // Multi-byte characters ("é", "ö", "✓") make UTF-8 byte offsets diverge from character
+        // offsets; both chunk items and hotspots in JSON must report character offsets.
+        let words = "héllo wörld ✓ Furthermore, it is important to note that delving into this \
+                     comprehensive landscape reveals a nuanced tapestry of interconnected \
+                     considerations. Moreover, leveraging these multifaceted strategies fosters \
+                     sustainable innovation across diverse operational contexts.";
+        let analysis = analyzed(words);
+        let expected_hotspots = analysis.hotspots();
+        assert!(
+            !expected_hotspots.is_empty(),
+            "test text must yield at least one hotspot"
+        );
+        assert!(
+            words.len() > words.chars().count(),
+            "the test text must contain multi-byte characters"
+        );
 
         let sink = &mut Json::new(SinkOptions {
             spans: true,
             ..plain()
         });
-        let text = render(sink, &[(DocumentId::Whole(Source::Argument), Ok(item))]);
+        let text = render(sink, &[(DocumentId::Whole(Source::Argument), Ok(analysis))]);
         let rows: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
-        assert!(
-            words.len() > words.chars().count(),
-            "the test text must contain multi-byte characters"
-        );
-        let spot = &rows[0]["tokens"]["hotspots"][0];
-        assert_eq!(spot["start"], 0);
-        assert_eq!(spot["end"], words.chars().count());
+        let chars: Vec<char> = words.chars().collect();
+
+        let chunk = &rows[0]["chunks"]["items"][0];
+        assert_eq!(chunk["start"], 0);
+        assert_eq!(chunk["end"], chars.len());
+
+        let spots = rows[0]["tokens"]["hotspots"].as_array().unwrap();
+        assert_eq!(spots.len(), expected_hotspots.len());
+        for (row, spot) in spots.iter().zip(&expected_hotspots) {
+            let start = usize::try_from(row["start"].as_u64().unwrap()).unwrap();
+            let end = usize::try_from(row["end"].as_u64().unwrap()).unwrap();
+            let sliced: String = chars[start..end].iter().collect();
+            assert_eq!(sliced, spot.text());
+        }
     }
 }

@@ -16,7 +16,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use is_it_slop::{CLASSIFICATION_THRESHOLD, MODEL_VERSION, Predictor, pipeline::PipelineError};
+use is_it_slop::{CLASSIFICATION_THRESHOLD, Detector, Error, MODEL_VERSION};
 use jni::{
     Env, EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
@@ -36,10 +36,10 @@ pub const STRIDE: usize = 8;
 ///
 /// # Errors
 ///
-/// Returns any non-[`PipelineError::EmptyInput`] error from the inference pipeline.
-pub fn predict_rows<T: AsRef<str>>(texts: &[T]) -> Result<Vec<f32>, PipelineError> {
+/// Returns any non-[`Error::EmptyInput`] error from the inference pipeline.
+pub fn predict_rows<T: AsRef<str>>(texts: &[T]) -> Result<Vec<f32>, Error> {
     let mut rows = Vec::with_capacity(texts.len() * STRIDE);
-    for result in Predictor::new().predict_each(texts) {
+    for result in Detector::new().analyze_each(texts) {
         match result {
             Ok(p) => {
                 let shares = p.shares();
@@ -55,7 +55,7 @@ pub fn predict_rows<T: AsRef<str>>(texts: &[T]) -> Result<Vec<f32>, PipelineErro
                     shares.neutral(),
                 ]);
             }
-            Err(PipelineError::EmptyInput) => rows.extend_from_slice(&[f32::NAN; STRIDE]),
+            Err(Error::EmptyInput) => rows.extend_from_slice(&[f32::NAN; STRIDE]),
             Err(other) => return Err(other),
         }
     }

@@ -3,11 +3,12 @@
 //! The two knobs trade against each other differently per backend, which is why the defaults live
 //! in the backend module (`cpu` or `accelerated`) and the bench sweeps both.
 
+use is_it_slop_preprocessing::encoder::EncodedText;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
-use super::{MAX_CHUNKS_PER_DOCUMENT, UnifiedPrediction, forward::Forward};
-use crate::model::ENCODER;
+use super::{MAX_CHUNKS_PER_DOCUMENT, Scored, forward::Forward};
+use crate::{calibration::RawScores, model::ENCODER};
 
 /// Whether forward passes run one after another or concurrently on rayon's pool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,19 +50,37 @@ impl Strategy {
     }
 }
 
-/// Score non-blank texts under `strategy`, one `forward` per group, results in input order.
-pub(crate) fn run(texts: &[&str], strategy: Strategy, forward: Forward) -> Vec<UnifiedPrediction> {
-    let chunk_size = ENCODER.chunk_size();
-    let max_ids = MAX_CHUNKS_PER_DOCUMENT * chunk_size;
+/// Encode one text for scoring: the encoding capped at [`MAX_CHUNKS_PER_DOCUMENT`] chunks, and
+/// whether the cap cut anything.
+fn encode(text: &str) -> (EncodedText, bool) {
+    let mut encoded = ENCODER.encode_text(text);
+    let truncated = encoded.chunks.len() > MAX_CHUNKS_PER_DOCUMENT;
+    if truncated {
+        encoded.chunks.truncate(MAX_CHUNKS_PER_DOCUMENT);
+        encoded
+            .ids
+            .truncate(MAX_CHUNKS_PER_DOCUMENT * ENCODER.chunk_size());
+    }
+    // The tokens past the last scored chunk are not part of the result.
+    let scored = encoded.chunks.last().map_or(0, |chunk| chunk.end);
+    encoded.spans.truncate(scored);
+    (encoded, truncated)
+}
 
+/// Score non-blank texts under `strategy`, one `forward` per group, results in input order.
+pub(crate) fn run(texts: &[&str], strategy: Strategy, forward: Forward) -> Vec<Scored> {
     // For single-document passes (the CPU default), fuse clean -> tokenize -> chunk -> forward per
     // document so single calls never touch rayon and medium batches (like CLI 256-doc windows)
     // parallelize tokenization alongside inference with no batch-wide intermediate buffers.
     if strategy.docs_per_forward == 1 {
         let score_one = |text: &str| {
-            let mut doc = ENCODER.encode_chunks(text);
-            doc.truncate(max_ids);
-            forward(&[doc.as_slice()]).remove(0)
+            let (encoded, truncated) = encode(text);
+            let raw = forward(&[encoded.ids.as_slice()]).remove(0);
+            Scored {
+                encoded,
+                raw,
+                truncated,
+            }
         };
         #[cfg(feature = "parallel")]
         if matches!(strategy.concurrency, Concurrency::Concurrent) && texts.len() > 1 {
@@ -70,20 +89,20 @@ pub(crate) fn run(texts: &[&str], strategy: Strategy, forward: Forward) -> Vec<U
         return texts.iter().map(|&text| score_one(text)).collect();
     }
 
-    let mut docs = ENCODER.encode_batch_chunks(texts);
-    for doc in &mut docs {
-        doc.truncate(max_ids);
-    }
+    #[cfg(feature = "parallel")]
+    let docs: Vec<(EncodedText, bool)> = texts.par_iter().map(|&text| encode(text)).collect();
+    #[cfg(not(feature = "parallel"))]
+    let docs: Vec<(EncodedText, bool)> = texts.iter().map(|&text| encode(text)).collect();
 
     // Neighbours in length share a pass, so each pass pads as little as possible.
     let mut order: Vec<usize> = (0..docs.len()).collect();
-    order.sort_by_key(|&i| docs[i].len());
+    order.sort_by_key(|&i| docs[i].0.ids.len());
     let groups: Vec<&[usize]> = order.chunks(strategy.docs_per_forward).collect();
     let score = |group: &[usize]| {
-        let batch: Vec<&[u16]> = group.iter().map(|&i| docs[i].as_slice()).collect();
+        let batch: Vec<&[u16]> = group.iter().map(|&i| docs[i].0.ids.as_slice()).collect();
         forward(&batch)
     };
-    let scored: Vec<Vec<UnifiedPrediction>> = {
+    let raws: Vec<Vec<RawScores>> = {
         #[cfg(feature = "parallel")]
         if matches!(strategy.concurrency, Concurrency::Concurrent) && groups.len() > 1 {
             groups.par_iter().map(|group| score(group)).collect()
@@ -96,13 +115,18 @@ pub(crate) fn run(texts: &[&str], strategy: Strategy, forward: Forward) -> Vec<U
         }
     };
 
-    let mut out: Vec<Option<UnifiedPrediction>> = vec![None; texts.len()];
-    for (group, predictions) in groups.iter().zip(scored) {
-        for (&i, prediction) in group.iter().zip(predictions) {
-            out[i] = Some(prediction);
+    let mut raw_by_doc: Vec<Option<RawScores>> = vec![None; docs.len()];
+    for (group, group_raws) in groups.iter().zip(raws) {
+        for (&i, raw) in group.iter().zip(group_raws) {
+            raw_by_doc[i] = Some(raw);
         }
     }
-    out.into_iter()
-        .map(|prediction| prediction.expect("every document scored exactly once"))
+    docs.into_iter()
+        .zip(raw_by_doc)
+        .map(|((encoded, truncated), raw)| Scored {
+            encoded,
+            raw: raw.expect("every document scored exactly once"),
+            truncated,
+        })
         .collect()
 }

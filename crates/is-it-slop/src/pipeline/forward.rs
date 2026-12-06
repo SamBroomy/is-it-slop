@@ -1,30 +1,32 @@
 //! One forward pass over a group of encoded documents.
 
-use burn::tensor::{Device, Int, Tensor, activation::sigmoid};
+use burn::tensor::{Device, Int, Tensor};
 use is_it_slop_model::ConvLex;
 
-use super::{TokenScores, UnifiedPrediction};
-use crate::model::{CHUNK_TEMPERATURE, ENCODER, MODEL, device, document_temperature};
+use crate::{
+    calibration::RawScores,
+    model::{ENCODER, MODEL, device},
+};
 
 /// A function that scores one group of documents; see [`run`] for the contract.
-pub(crate) type Forward = fn(&[&[u16]]) -> Vec<UnifiedPrediction>;
+pub(crate) type Forward = fn(&[&[u16]]) -> Vec<RawScores>;
 
 /// Score a group of documents in one forward pass on the primary backend.
 ///
 /// Each document is its chunk ids, row-major `[chunks, chunk_size]`, already capped. The group
 /// is padded to its longest member with pad-id chunks, which the model masks out of every
 /// pooling step, so a document's result does not depend on what it was grouped with.
-pub(crate) fn run(docs: &[&[u16]]) -> Vec<UnifiedPrediction> {
+pub(crate) fn run(docs: &[&[u16]]) -> Vec<RawScores> {
     run_with(&MODEL, &device(), docs)
 }
 
 /// [`run`] on the CPU backend's copy of the model.
 #[cfg(accelerated)]
-pub(crate) fn run_on_cpu(docs: &[&[u16]]) -> Vec<UnifiedPrediction> {
+pub(crate) fn run_on_cpu(docs: &[&[u16]]) -> Vec<RawScores> {
     run_with(&crate::model::CPU_MODEL, &crate::model::cpu_device(), docs)
 }
 
-fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<UnifiedPrediction> {
+fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<RawScores> {
     let chunk_size = ENCODER.chunk_size();
     let pad = ENCODER.pad_id();
     let batch = docs.len();
@@ -56,10 +58,11 @@ fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<UnifiedPre
         .into_data()
         .try_to_vec()
         .expect("document logits");
-    let chunk_probs: Vec<f32> = sigmoid(output.chunk_logits / f64::from(CHUNK_TEMPERATURE))
+    let chunk_logits: Vec<f32> = output
+        .chunk_logits
         .into_data()
         .try_to_vec()
-        .expect("chunk probabilities");
+        .expect("chunk logits");
     let token_logits: Vec<f32> = output
         .pos_logits
         .into_data()
@@ -100,13 +103,12 @@ fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<UnifiedPre
             let start = row * max_chunks;
             // Padding only fills the end of the last chunk, so the real tokens are a prefix.
             let real_tokens = doc.iter().filter(|&&id| id != pad).count();
-            let doc_prob = 1.0 / (1.0 + (-doc_logit / document_temperature(real_tokens)).exp());
             let first_token = row * max_chunks * chunk_size;
-            UnifiedPrediction::new(
-                doc_prob,
-                &chunk_probs[start..start + real_chunks],
-                TokenScores::from_logits(&token_logits[first_token..first_token + real_tokens]),
-            )
+            RawScores {
+                doc_logit,
+                chunk_logits: chunk_logits[start..start + real_chunks].to_vec(),
+                token_logits: token_logits[first_token..first_token + real_tokens].to_vec(),
+            }
         })
         .collect()
 }

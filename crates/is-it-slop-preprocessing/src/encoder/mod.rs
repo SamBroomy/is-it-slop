@@ -116,6 +116,19 @@ pub struct TokenSpan {
     pub span: Range<usize>,
 }
 
+/// One raw text encoded for inference in a single pass: the chunk grid the model reads, and the
+/// bytes of the raw text behind every token and chunk; see [`DocumentEncoder::encode_text`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodedText {
+    /// Chunk ids, row-major `[chunks, chunk_size]`, only the last chunk padded.
+    pub ids: Vec<u16>,
+    /// Every token of the text with the bytes of the raw input it covers, in order.
+    pub spans: Vec<TokenSpan>,
+    /// The tokens of each chunk, as ranges into `spans`. Tokens a dropped tail leaves out belong
+    /// to no chunk.
+    pub chunks: Vec<Range<usize>>,
+}
+
 /// Whether the encoder cleans text before tokenizing.
 ///
 /// The training parquets were cleaned during dataset curation, so the training path tokenizes
@@ -342,6 +355,23 @@ impl DocumentEncoder {
             .collect()
     }
 
+    /// Encode one raw text for inference with one cleaning and one tokenization: the chunk ids
+    /// the model reads, plus the raw bytes behind every token and chunk.
+    ///
+    /// The ids and chunks are those of [`Self::encode_chunks`], and the spans those of
+    /// [`Self::encode_with_spans`].
+    #[must_use]
+    pub fn encode_text(&self, raw: &str) -> EncodedText {
+        let (cleaned, origin) = self.cleaned_with_offsets(raw);
+        let tokens = tokenize_one(&cleaned);
+        let chunks: Vec<Range<usize>> = self.chunk_ranges(tokens.len()).collect();
+        EncodedText {
+            ids: self.chunk_ids(&tokens),
+            spans: token_spans(&tokens, &origin),
+            chunks,
+        }
+    }
+
     /// Tokenize `raw` the way the encoder does and pair every token with the bytes of `raw` it
     /// covers, so a token (or a run of them, such as a chunk) maps back to exact source text.
     ///
@@ -354,21 +384,7 @@ impl DocumentEncoder {
     #[must_use]
     pub fn encode_with_spans(&self, raw: &str) -> Vec<TokenSpan> {
         let (cleaned, origin) = self.cleaned_with_offsets(raw);
-        let tokens = tokenize_one(&cleaned);
-        let mut start = 0;
-        tokens
-            .into_iter()
-            .map(|token| {
-                let end = start + token_len(token);
-                let covered = &origin[start..end];
-                start = end;
-                TokenSpan {
-                    id: token,
-                    span: covered.iter().map(|r| r.start).min().unwrap_or(0)
-                        ..covered.iter().map(|r| r.end).max().unwrap_or(0),
-                }
-            })
-            .collect()
+        token_spans(&tokenize_one(&cleaned), &origin)
     }
 
     /// The tokenizer's input for `raw` — [`Self::cleaned`] — with, for each of its bytes, the byte
@@ -550,6 +566,25 @@ impl DocumentEncoder {
     }
 }
 
+/// Pair each token with the span of the raw input its bytes came from, given the raw range of
+/// each byte of the tokenized text.
+fn token_spans(tokens: &[TokenId], origin: &[Range<usize>]) -> Vec<TokenSpan> {
+    let mut start = 0;
+    tokens
+        .iter()
+        .map(|&token| {
+            let end = start + token_len(token);
+            let covered = &origin[start..end];
+            start = end;
+            TokenSpan {
+                id: token,
+                span: covered.iter().map(|r| r.start).min().unwrap_or(0)
+                    ..covered.iter().map(|r| r.end).max().unwrap_or(0),
+            }
+        })
+        .collect()
+}
+
 /// Cargo's compatibility rule: the same major, and also the same minor while the major is 0.
 /// Pre-release and build tags are ignored; anything unparseable is incompatible.
 fn compatible_versions(a: &str, b: &str) -> bool {
@@ -723,6 +758,26 @@ mod tests {
                 assert_eq!(chunk_ids, from_windows, "{n} tokens");
             }
             assert_eq!(chunk_ids.len() % 4, 0);
+        }
+    }
+
+    #[test]
+    fn encode_text_agrees_with_the_separate_encodings() {
+        let enc = DocumentEncoder::new()
+            .with_grid(8, 4, 0.10)
+            .with_cleaning(TextCleaning::Inference);
+        for raw in [
+            "  Hello, wörld! This is **markdown** text with a [link](https://example.com).  ",
+            "short",
+            "   ",
+            &"The quick brown fox jumps over the lazy dog. ".repeat(20),
+        ] {
+            let encoded = enc.encode_text(raw);
+            assert_eq!(encoded.ids, enc.encode_chunks(raw), "{raw:.30?}");
+            assert_eq!(encoded.spans, enc.encode_with_spans(raw), "{raw:.30?}");
+            assert_eq!(encoded.ids.len(), encoded.chunks.len() * 8);
+            let last = encoded.chunks.last().map_or(0, |c| c.end);
+            assert!(last <= encoded.spans.len());
         }
     }
 

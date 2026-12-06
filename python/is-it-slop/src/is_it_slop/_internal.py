@@ -105,6 +105,7 @@ class Prediction:
         token_count: Number of tokens the model read.
         is_short_text: The text is short enough that `ai_probability` is less reliable.
         is_mixed_content: The chunks or the token shares suggest a mix of human and AI writing.
+        is_truncated: The text was longer than the model reads; the result covers its first part.
         ai_share: Fraction of tokens that read as AI-written.
         human_share: Fraction of tokens that read as human-written.
         neutral_share: Fraction of tokens that read as neither. The three shares add up to 1.0.
@@ -129,6 +130,7 @@ class Prediction:
     token_count: int
     is_short_text: bool
     is_mixed_content: bool
+    is_truncated: bool
     ai_share: float
     human_share: float
     neutral_share: float
@@ -165,6 +167,7 @@ def _to_prediction(inner: _PredictionResult) -> Prediction:
         token_count=inner.token_count,
         is_short_text=inner.is_short_text,
         is_mixed_content=inner.is_mixed_content,
+        is_truncated=inner.is_truncated,
         ai_share=inner.ai_share,
         human_share=inner.human_share,
         neutral_share=inner.neutral_share,

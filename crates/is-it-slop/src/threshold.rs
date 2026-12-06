@@ -1,0 +1,197 @@
+//! The classification threshold.
+
+use core::fmt;
+use std::str::FromStr;
+
+use crate::CLASSIFICATION_THRESHOLD;
+
+/// A value that is not a classification threshold.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum ThresholdError {
+    /// Outside `[0.0, 1.0]`.
+    #[error("threshold must be in [0.0, 1.0], got {0}")]
+    OutOfRange(f32),
+    /// Text that is not a number.
+    #[error("threshold is not a number: {0}")]
+    Parse(#[from] std::num::ParseFloatError),
+}
+
+/// A validated classification threshold in the range `[0.0, 1.0]`.
+///
+/// Text with a predicted AI probability >= the threshold is classified as AI;
+/// anything below is classified as Human.
+///
+/// Construct with [`Threshold::new`] (panics on invalid input) or
+/// [`Threshold::try_new`] (returns `Err` on invalid input). Also constructible
+/// via [`TryFrom`] for `f32` and `f64`, and via [`FromStr`].
+///
+/// The default value is [`CLASSIFICATION_THRESHOLD`], chosen by the training process to maximise
+/// overall F1. Prefer it; a custom threshold is an escape hatch for a deliberate precision/recall
+/// trade-off.
+///
+/// # Examples
+///
+/// ```rust
+/// use is_it_slop::{Threshold, ThresholdError};
+///
+/// let t = Threshold::new(0.7);
+///
+/// // Fallible construction
+/// let t = Threshold::try_new(0.7)?;
+/// assert!(Threshold::try_new(1.5).is_err());
+///
+/// // From numeric types or strings
+/// let t = Threshold::try_from(0.7_f32)?;
+/// let t = Threshold::try_from(0.7_f64)?;
+/// let t: Threshold = "0.7".parse()?;
+/// assert!((t.value() - 0.7).abs() < 1e-6);
+/// # Ok::<(), ThresholdError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct Threshold(f32);
+
+impl Threshold {
+    /// Create a `Threshold`, panicking if `value` is outside `[0.0, 1.0]`.
+    ///
+    /// Use this when the value is a compile-time constant or programmer-controlled.
+    /// For user-supplied values, prefer [`Threshold::try_new`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if `value` is not in the range `[0.0, 1.0]`.
+    #[must_use]
+    pub fn new(value: f32) -> Self {
+        Self::try_new(value).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Create a `Threshold`, returning `Err` if `value` is outside `[0.0, 1.0]`.
+    ///
+    /// Use this when the value comes from user input or configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ThresholdError::OutOfRange`] if `value` is outside `[0.0, 1.0]`.
+    pub fn try_new(value: f32) -> Result<Self, ThresholdError> {
+        if (0.0..=1.0).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err(ThresholdError::OutOfRange(value))
+        }
+    }
+
+    /// The underlying threshold value in `[0.0, 1.0]`.
+    #[must_use]
+    pub const fn value(self) -> f32 {
+        self.0
+    }
+
+    /// Get the default classification threshold, fitted on calibrated validation probabilities.
+    /// The default value is [`CLASSIFICATION_THRESHOLD`].
+    const fn classification_threshold() -> Self {
+        Self(CLASSIFICATION_THRESHOLD)
+    }
+}
+
+impl From<Threshold> for f32 {
+    fn from(threshold: Threshold) -> Self {
+        threshold.0
+    }
+}
+
+impl TryFrom<f64> for Threshold {
+    type Error = ThresholdError;
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "thresholds are in [0, 1]; f64 to f32 is intentional"
+    )]
+    fn try_from(value: f64) -> Result<Self, Self::Error> {
+        if !(0.0..=1.0).contains(&value) {
+            return Err(ThresholdError::OutOfRange(value as f32));
+        }
+        Self::try_new(value as f32)
+    }
+}
+
+impl TryFrom<f32> for Threshold {
+    type Error = ThresholdError;
+
+    fn try_from(value: f32) -> Result<Self, Self::Error> {
+        Self::try_new(value)
+    }
+}
+
+impl FromStr for Threshold {
+    type Err = ThresholdError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_new(value.parse::<f32>()?)
+    }
+}
+
+impl Default for Threshold {
+    fn default() -> Self {
+        Self::classification_threshold()
+    }
+}
+
+impl fmt::Display for Threshold {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "threshold must be in [0.0, 1.0]")]
+    fn test_with_threshold_rejects_negative() {
+        let _ = Threshold::new(-0.1);
+    }
+
+    #[test]
+    #[should_panic(expected = "threshold must be in [0.0, 1.0]")]
+    fn test_with_threshold_rejects_over_one() {
+        let _ = Threshold::new(1.5);
+    }
+
+    #[test]
+    fn test_threshold_from_str() {
+        assert!((("0.65".parse::<Threshold>().unwrap()).value() - 0.65).abs() < 1e-6);
+        assert!("1.5".parse::<Threshold>().is_err());
+        assert!("not-a-number".parse::<Threshold>().is_err());
+    }
+
+    #[test]
+    fn test_threshold_try_new_valid() {
+        assert!(Threshold::try_new(0.0).is_ok());
+        assert!(Threshold::try_new(0.5).is_ok());
+        assert!(Threshold::try_new(1.0).is_ok());
+    }
+
+    #[test]
+    fn test_threshold_try_new_invalid() {
+        assert!(Threshold::try_new(-0.1).is_err());
+        assert!(Threshold::try_new(1.1).is_err());
+        let err = Threshold::try_new(-0.5).unwrap_err();
+        assert_eq!(err, ThresholdError::OutOfRange(-0.5));
+    }
+
+    #[test]
+    fn test_threshold_try_from() {
+        assert!(Threshold::try_from(0.5_f32).is_ok());
+        assert!(Threshold::try_from(1.5_f32).is_err());
+        assert!(Threshold::try_from(0.5_f64).is_ok());
+        assert!(Threshold::try_from(-0.1_f64).is_err());
+        assert!(
+            Threshold::try_from(1.0 + 1e-10_f64).is_err(),
+            "out-of-range f64 that rounds to 1.0_f32 must still fail"
+        );
+        assert!(Threshold::try_from(f64::NAN).is_err());
+    }
+}

@@ -8,7 +8,7 @@
 
 use super::{Concurrency, Strategy};
 #[cfg(not(accelerated))]
-use super::{UnifiedPrediction, forward, schedule};
+use super::{Scored, forward, schedule};
 
 /// One document per forward pass, passes concurrent.
 pub(crate) const STRATEGY: Strategy = Strategy::new(1, Concurrency::Concurrent);
@@ -16,6 +16,6 @@ pub(crate) const STRATEGY: Strategy = Strategy::new(1, Concurrency::Concurrent);
 /// Score non-blank texts, results in input order. An accelerated build routes its small calls
 /// through [`STRATEGY`] on the CPU copy of the model instead (see `accelerated`).
 #[cfg(not(accelerated))]
-pub(crate) fn infer_each(texts: &[&str]) -> Vec<UnifiedPrediction> {
+pub(crate) fn infer_each(texts: &[&str]) -> Vec<Scored> {
     schedule::run(texts, STRATEGY, forward::run)
 }

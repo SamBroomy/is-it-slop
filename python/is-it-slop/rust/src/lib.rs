@@ -28,14 +28,11 @@
 //! - `classification`: "Human" or "AI"
 //! - `confidence`: calibrated margin in [0.0, 1.0]
 //! - `num_chunks` / `chunk_dispersion`: per-chunk analysis
-//! - `is_short_text` / `is_mixed_content`: reliability and mixed-content flags
+//! - `is_short_text` / `is_mixed_content` / `is_truncated`: how far to trust the result
 //! - `token_count` / `ai_share` / `human_share` / `neutral_share`: per-token analysis
 //! - `hotspots`: stretches of the text that read as AI or human, with `spans=True`
 
-use is_it_slop::{
-    Predictor, Threshold, UnifiedPrediction,
-    pipeline::{self, PipelineError, Verdict},
-};
+use is_it_slop::{Analysis, Detector, Error, Threshold, Verdict};
 use pyo3::{exceptions::PyValueError, prelude::*};
 
 /// Python prediction result containing probabilities and classification.
@@ -52,6 +49,8 @@ use pyo3::{exceptions::PyValueError, prelude::*};
 ///     `is_short_text` (bool): The text is short enough that its probability is less reliable
 ///     `is_mixed_content` (bool): The chunks or the token shares suggest a mix of human and AI
 ///         writing
+///     `is_truncated` (bool): The text was longer than the model reads; the result covers its
+///         first part
 ///     `ai_share` / `human_share` / `neutral_share` (float): Fractions of the tokens that read as
 ///         AI-written, human-written or neither; they add up to 1.0
 ///     hotspots (list[Hotspot] | None): Stretches of the text that read as AI or human; None
@@ -77,6 +76,8 @@ struct PredictionResult {
     is_short_text: bool,
     #[pyo3(get)]
     is_mixed_content: bool,
+    #[pyo3(get)]
+    is_truncated: bool,
     #[pyo3(get)]
     ai_share: f32,
     #[pyo3(get)]
@@ -123,7 +124,8 @@ impl Hotspot {
 impl Hotspot {
     /// The hotspots of `prediction` for `text`, with byte ranges turned into character offsets
     /// (Python indexes strings by character).
-    fn all(text: &str, prediction: &UnifiedPrediction) -> Vec<Self> {
+    fn all(analysis: &Analysis<'_>) -> Vec<Self> {
+        let text = analysis.text();
         // Hotspots are ordered and disjoint, so one forward pass over the text counts every
         // character offset.
         let (mut byte, mut chars) = (0, 0);
@@ -132,7 +134,8 @@ impl Hotspot {
             byte = to;
             chars
         };
-        pipeline::hotspots(text, prediction)
+        analysis
+            .hotspots()
             .iter()
             .map(|spot| Self {
                 start: chars_at(spot.range().start),
@@ -168,22 +171,20 @@ impl PredictionResult {
 }
 
 impl PredictionResult {
-    fn new(
-        prediction: &UnifiedPrediction,
-        threshold: Threshold,
-        hotspots: Option<Vec<Hotspot>>,
-    ) -> Self {
-        let shares = prediction.shares();
+    fn new(analysis: &Analysis<'_>, hotspots: Option<Vec<Hotspot>>) -> Self {
+        let shares = analysis.shares();
+        let warnings = analysis.warnings();
         Self {
-            human_probability: prediction.human_probability(),
-            ai_probability: prediction.ai_probability(),
-            classification: prediction.classification(threshold).to_string(),
-            confidence: prediction.confidence(),
-            num_chunks: prediction.num_chunks(),
-            chunk_dispersion: prediction.chunk_dispersion(),
-            token_count: prediction.token_count(),
-            is_short_text: prediction.is_short_text(),
-            is_mixed_content: prediction.is_mixed_content(),
+            human_probability: analysis.human_probability(),
+            ai_probability: analysis.ai_probability(),
+            classification: analysis.classification().to_string(),
+            confidence: analysis.confidence(),
+            num_chunks: analysis.num_chunks(),
+            chunk_dispersion: analysis.chunk_dispersion(),
+            token_count: analysis.token_count(),
+            is_short_text: warnings.short_text,
+            is_mixed_content: warnings.mixed_content,
+            is_truncated: warnings.truncated,
             ai_share: shares.ai(),
             human_share: shares.human(),
             neutral_share: shares.neutral(),
@@ -192,20 +193,20 @@ impl PredictionResult {
     }
 }
 
-/// Build a predictor from an optional user-supplied threshold.
-fn predictor(threshold: Option<f32>) -> PyResult<Predictor> {
-    let predictor = Predictor::new();
+/// Build a detector from an optional user-supplied threshold.
+fn detector(threshold: Option<f32>) -> PyResult<Detector> {
+    let detector = Detector::new();
     match threshold {
-        None => Ok(predictor),
+        None => Ok(detector),
         Some(t) => Threshold::try_new(t)
-            .map(|t| predictor.with_threshold(t))
+            .map(|t| detector.with_threshold(t))
             .map_err(|e| PyValueError::new_err(format!("Invalid threshold: {e}"))),
     }
 }
 
-fn pipeline_error(error: &PipelineError) -> PyErr {
+fn analysis_error(error: &Error) -> PyErr {
     match error {
-        PipelineError::EmptyInput => {
+        Error::EmptyInput => {
             PyValueError::new_err("Input text is empty. Please provide a non-empty string.")
         }
         other => PyValueError::new_err(other.to_string()),
@@ -229,14 +230,12 @@ fn is_this_slop(
     threshold: Option<f32>,
     spans: bool,
 ) -> PyResult<PredictionResult> {
-    let predictor = predictor(threshold)?;
+    let detector = detector(threshold)?;
     py.detach(|| {
-        let prediction = predictor.predict(text).map_err(|e| pipeline_error(&e))?;
-        let hotspots = spans.then(|| Hotspot::all(text, &prediction));
+        let analysis = detector.analyze(text).map_err(|e| analysis_error(&e))?;
         Ok(PredictionResult::new(
-            &prediction,
-            predictor.threshold(),
-            hotspots,
+            &analysis,
+            spans.then(|| Hotspot::all(&analysis)),
         ))
     })
 }
@@ -254,7 +253,7 @@ fn is_this_slop_batch(
     threshold: Option<f32>,
     spans: bool,
 ) -> PyResult<Vec<PredictionResult>> {
-    let predictor = predictor(threshold)?;
+    let detector = detector(threshold)?;
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
         return Err(PyValueError::new_err(
@@ -262,16 +261,12 @@ fn is_this_slop_batch(
         ));
     }
     py.detach(|| {
-        let predictions = predictor
-            .predict_batch(&texts)
-            .map_err(|e| pipeline_error(&e))?;
-        Ok(predictions
+        let analyses = detector
+            .analyze_batch(&texts)
+            .map_err(|e| analysis_error(&e))?;
+        Ok(analyses
             .iter()
-            .zip(&texts)
-            .map(|(p, text)| {
-                let hotspots = spans.then(|| Hotspot::all(text, p));
-                PredictionResult::new(p, predictor.threshold(), hotspots)
-            })
+            .map(|analysis| PredictionResult::new(analysis, spans.then(|| Hotspot::all(analysis))))
             .collect())
     })
 }
@@ -289,27 +284,22 @@ fn is_this_slop_each(
     threshold: Option<f32>,
     spans: bool,
 ) -> PyResult<Vec<Option<PredictionResult>>> {
-    let predictor = predictor(threshold)?;
+    let detector = detector(threshold)?;
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
         return Ok(Vec::new());
     }
     py.detach(|| {
-        predictor
-            .predict_each(&texts)
+        detector
+            .analyze_each(&texts)
             .into_iter()
-            .zip(&texts)
-            .map(|(result, text)| match result {
-                Ok(p) => {
-                    let hotspots = spans.then(|| Hotspot::all(text, &p));
-                    Ok(Some(PredictionResult::new(
-                        &p,
-                        predictor.threshold(),
-                        hotspots,
-                    )))
-                }
-                Err(PipelineError::EmptyInput) => Ok(None),
-                Err(other) => Err(pipeline_error(&other)),
+            .map(|result| match result {
+                Ok(analysis) => Ok(Some(PredictionResult::new(
+                    &analysis,
+                    spans.then(|| Hotspot::all(&analysis)),
+                ))),
+                Err(Error::EmptyInput) => Ok(None),
+                Err(other) => Err(analysis_error(&other)),
             })
             .collect()
     })

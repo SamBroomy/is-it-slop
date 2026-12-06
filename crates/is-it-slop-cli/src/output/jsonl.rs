@@ -2,7 +2,9 @@
 
 use std::io::{self, Write};
 
-use super::{Scored, Sink, SinkOptions, error_row, ok_row};
+use is_it_slop::Analysis;
+
+use super::{Sink, SinkOptions, error_row, ok_row};
 use crate::input::DocumentId;
 
 pub(crate) struct Jsonl {
@@ -23,12 +25,13 @@ impl Jsonl {
 }
 
 impl Sink for Jsonl {
-    fn wants_hotspots(&self) -> bool {
-        self.spans
-    }
-
-    fn emit(&mut self, out: &mut dyn Write, id: &DocumentId, scored: &Scored) -> io::Result<()> {
-        write_line(out, &ok_row(id, scored))
+    fn emit(
+        &mut self,
+        out: &mut dyn Write,
+        id: &DocumentId,
+        analysis: &Analysis<'_>,
+    ) -> io::Result<()> {
+        write_line(out, &ok_row(id, analysis, self.spans))
     }
 
     fn emit_error(
@@ -49,10 +52,7 @@ mod tests {
     fn one_row_per_line_including_errors() {
         let text = render(
             &mut Jsonl { spans: false },
-            &[
-                (file_id(1), Ok(scored(0.9, &[0.9]))),
-                (file_id(2), Err(failed())),
-            ],
+            &[(file_id(1), Ok(ai())), (file_id(2), Err(failed()))],
         );
         let rows: Vec<serde_json::Value> = text
             .lines()

@@ -17,73 +17,12 @@ use std::{
 };
 
 use clap::ValueEnum;
-use is_it_slop::{Classification, Threshold, UnifiedPrediction, pipeline::Hotspot};
+use is_it_slop::{Analysis, Chunk, Classification, Hotspot};
 
 use super::input::DocumentId;
 
-/// A prediction with the classification the run's threshold gives it.
-#[derive(Debug)]
-pub struct Scored {
-    /// The model output.
-    pub prediction: UnifiedPrediction,
-    /// The prediction thresholded.
-    pub class: Classification,
-    /// The text behind each chunk prediction, when the sink asked for it
-    /// ([`Sink::wants_chunk_texts`]).
-    pub chunk_texts: Option<Vec<String>>,
-    /// The input text and the stretches of it that read as AI or human, when the sink asked for
-    /// them ([`Sink::wants_hotspots`]).
-    pub marked: Option<Marked>,
-}
-
-/// A document's text with the stretches the model flagged.
-#[derive(Debug)]
-pub struct Marked {
-    /// The input text.
-    pub text: String,
-    /// Byte ranges of `text` that read as AI or human, in order and not overlapping.
-    pub hotspots: Vec<Hotspot>,
-}
-
-impl Scored {
-    /// Classify `prediction` at `threshold`.
-    #[must_use]
-    pub fn new(prediction: UnifiedPrediction, threshold: Threshold) -> Self {
-        let class = prediction.classification(threshold);
-        Self {
-            prediction,
-            class,
-            chunk_texts: None,
-            marked: None,
-        }
-    }
-
-    /// Attach the input text with its hotspots.
-    #[must_use]
-    pub fn with_hotspots(mut self, text: String, hotspots: Vec<Hotspot>) -> Self {
-        self.marked = Some(Marked { text, hotspots });
-        self
-    }
-
-    /// Attach the chunk texts, index for index with `prediction.chunk_predictions()`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `chunk_texts` is not the same length as `prediction.chunk_predictions()`.
-    #[must_use]
-    pub fn with_chunk_texts(mut self, chunk_texts: Vec<String>) -> Self {
-        assert_eq!(
-            chunk_texts.len(),
-            self.prediction.chunk_predictions().len(),
-            "chunk texts must match the prediction chunk count"
-        );
-        self.chunk_texts = Some(chunk_texts);
-        self
-    }
-}
-
 /// One document's outcome: scored, or failed before or during prediction.
-pub type Item = Result<Scored, anyhow::Error>;
+pub type Item<'t> = Result<Analysis<'t>, anyhow::Error>;
 
 /// Writes results in one output format.
 pub trait Sink {
@@ -102,7 +41,12 @@ pub trait Sink {
     /// # Errors
     ///
     /// Returns an error if writing to `out` fails.
-    fn emit(&mut self, out: &mut dyn Write, id: &DocumentId, scored: &Scored) -> io::Result<()>;
+    fn emit(
+        &mut self,
+        out: &mut dyn Write,
+        id: &DocumentId,
+        analysis: &Analysis<'_>,
+    ) -> io::Result<()>;
 
     /// Report one document that could not be scored.
     ///
@@ -124,18 +68,6 @@ pub trait Sink {
     fn finish(&mut self, out: &mut dyn Write, summary: &RunSummary) -> io::Result<()> {
         let _ = (out, summary);
         Ok(())
-    }
-
-    /// Whether emitted items should carry [`Scored::chunk_texts`]; the texts cost a second
-    /// tokenization per document, so they are only produced on request.
-    fn wants_chunk_texts(&self) -> bool {
-        false
-    }
-
-    /// Whether emitted items should carry [`Scored::marked`]; finding the hotspots tokenizes the
-    /// text a second time, so they are only produced on request.
-    fn wants_hotspots(&self) -> bool {
-        false
     }
 }
 
@@ -256,16 +188,12 @@ pub struct RunSummary {
 
 impl RunSummary {
     /// Count one document's outcome.
-    pub const fn record(&mut self, item: &Item) {
+    pub fn record(&mut self, item: &Item<'_>) {
         match item {
-            Ok(Scored {
-                class: Classification::AI,
-                ..
-            }) => self.ai += 1,
-            Ok(Scored {
-                class: Classification::Human,
-                ..
-            }) => self.human += 1,
+            Ok(analysis) => match analysis.classification() {
+                Classification::AI => self.ai += 1,
+                Classification::Human => self.human += 1,
+            },
             Err(_) => self.errors += 1,
         }
     }
@@ -293,9 +221,9 @@ impl RunSummary {
 
 /// Character offsets of ordered, disjoint byte ranges into `text`.
 ///
-/// The library reports hotspots as byte ranges; the JSON rows report character offsets so
-/// consumers can slice `text[start..end]` in languages that index strings by character.
-/// Hotspots are ordered and disjoint, so one forward pass over the text counts every offset.
+/// The library reports chunks and hotspots as byte ranges; the JSON rows report character offsets
+/// so consumers can slice `text[start..end]` in languages that index strings by character.
+/// Ranges are ordered and disjoint, so one forward pass over the text counts every offset.
 fn char_spans<'a>(
     text: &'a str,
     ranges: impl Iterator<Item = &'a Range<usize>>,
@@ -313,30 +241,44 @@ fn char_spans<'a>(
         .collect()
 }
 
-/// The JSON object for one scored document.
-fn ok_row(id: &DocumentId, scored: &Scored) -> serde_json::Value {
-    let prediction = &scored.prediction;
-    let shares = prediction.shares();
+/// The JSON object for one scored document. Hotspots are included when `spans` is set.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "private helper; the flag is named at every call site"
+)]
+fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> serde_json::Value {
+    let text = analysis.text();
+    let shares = analysis.shares();
+    let warnings = analysis.warnings();
+    let chunks = analysis.chunks();
+    let chunk_spans = char_spans(text, chunks.iter().map(Chunk::range));
     let mut row = serde_json::json!({
         "status": "ok",
         "id": id.to_json(),
-        "classification": scored.class,
+        "classification": analysis.classification(),
         "probabilities": {
-            "human": prediction.human_probability(),
-            "ai": prediction.ai_probability(),
+            "human": analysis.human_probability(),
+            "ai": analysis.ai_probability(),
         },
-        "confidence": prediction.confidence(),
-        "short_text": prediction.is_short_text(),
-        "mixed_content": prediction.is_mixed_content(),
+        "confidence": analysis.confidence(),
+        "warnings": {
+            "short_text": warnings.short_text,
+            "mixed_content": warnings.mixed_content,
+            "truncated": warnings.truncated,
+        },
         "chunks": {
-            "count": prediction.num_chunks(),
-            "dispersion": prediction.chunk_dispersion(),
-            "predictions": prediction.chunk_predictions().iter().map(|p| {
-                (p.human_probability(), p.ai_probability())
+            "count": analysis.num_chunks(),
+            "dispersion": analysis.chunk_dispersion(),
+            "items": chunk_spans.iter().zip(&chunks).map(|(&(start, end), chunk)| {
+                serde_json::json!({
+                    "start": start,
+                    "end": end,
+                    "ai_probability": chunk.ai_probability(),
+                })
             }).collect::<Vec<_>>(),
         },
         "tokens": {
-            "count": prediction.token_count(),
+            "count": analysis.token_count(),
             "shares": {
                 "ai": shares.ai(),
                 "human": shares.human(),
@@ -344,11 +286,12 @@ fn ok_row(id: &DocumentId, scored: &Scored) -> serde_json::Value {
             },
         },
     });
-    if let Some(marked) = &scored.marked {
-        let spans = char_spans(&marked.text, marked.hotspots.iter().map(Hotspot::range));
-        row["tokens"]["hotspots"] = spans
+    if spans {
+        let hotspots = analysis.hotspots();
+        let hotspot_spans = char_spans(text, hotspots.iter().map(Hotspot::range));
+        row["tokens"]["hotspots"] = hotspot_spans
             .iter()
-            .zip(&marked.hotspots)
+            .zip(&hotspots)
             .map(|(&(start, end), spot)| {
                 serde_json::json!({
                     "verdict": spot.verdict().to_string(),
@@ -402,16 +345,37 @@ fn prefix(labelled: bool, id: &DocumentId) -> String {
 pub(super) mod tests {
     use std::path::PathBuf;
 
-    use is_it_slop::pipeline::TokenScores;
+    use is_it_slop::{Detector, Threshold};
 
     use super::*;
     use crate::input::Source;
 
-    pub(crate) fn scored(ai: f32, chunks: &[f32]) -> Scored {
-        Scored::new(
-            UnifiedPrediction::new(ai, chunks, TokenScores::from_logits(&[])),
-            Threshold::new(0.5),
-        )
+    /// A real analysis of `text`.
+    pub(crate) fn analyzed(text: &'static str) -> Analysis<'static> {
+        Detector::new().analyze(text).expect("analysis succeeds")
+    }
+
+    /// A real analysis of `text` whose classification is `class`, by putting the threshold at
+    /// one end of the range.
+    pub(crate) fn analyzed_as(text: &'static str, class: Classification) -> Analysis<'static> {
+        let threshold = match class {
+            Classification::AI => Threshold::new(0.0),
+            Classification::Human => Threshold::new(1.0),
+        };
+        let analysis = Detector::new()
+            .with_threshold(threshold)
+            .analyze(text)
+            .expect("analysis succeeds");
+        assert_eq!(analysis.classification(), class);
+        analysis
+    }
+
+    pub(crate) fn ai() -> Analysis<'static> {
+        analyzed_as("A short text.", Classification::AI)
+    }
+
+    pub(crate) fn human() -> Analysis<'static> {
+        analyzed_as("A short text.", Classification::Human)
     }
 
     pub(crate) fn file_id(index: usize) -> DocumentId {
@@ -427,13 +391,13 @@ pub(super) mod tests {
     }
 
     /// Drive a sink over `items` into a buffer, returning the text it wrote.
-    pub(crate) fn render(sink: &mut dyn Sink, items: &[(DocumentId, Item)]) -> String {
+    pub(crate) fn render(sink: &mut dyn Sink, items: &[(DocumentId, Item<'_>)]) -> String {
         let mut out = Vec::new();
         let mut summary = RunSummary::default();
         sink.begin(&mut out).unwrap();
         for (id, item) in items {
             match item {
-                Ok(scored) => sink.emit(&mut out, id, scored).unwrap(),
+                Ok(analysis) => sink.emit(&mut out, id, analysis).unwrap(),
                 Err(error) => sink.emit_error(&mut out, id, error).unwrap(),
             }
             summary.record(item);
@@ -452,11 +416,11 @@ pub(super) mod tests {
             "no documents means no AI found"
         );
 
-        summary.record(&Ok(scored(0.1, &[0.1])));
+        summary.record(&Ok(analyzed_as("A short text.", Classification::Human)));
         assert_eq!(summary.exit_code(ExitPolicy::Standard), 0);
         assert_eq!(summary.exit_code(ExitPolicy::Classification), 1);
 
-        summary.record(&Ok(scored(0.9, &[0.9])));
+        summary.record(&Ok(analyzed_as("A short text.", Classification::AI)));
         assert_eq!(summary.exit_code(ExitPolicy::Classification), 0);
 
         summary.record(&Err(failed()));

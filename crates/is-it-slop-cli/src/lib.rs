@@ -1,6 +1,6 @@
 //! CLI module for the is-it-slop text classification tool.
 //!
-//! A run is a pipeline: an [`input::Input`] yields documents, the predictor scores them, and an
+//! A run is a pipeline: an [`input::Input`] yields documents, the detector scores them, and an
 //! [`output::Sink`] writes each result in the `--output` format. Input location and framing are
 //! orthogonal (`--input`), and so are output format and exit policy (`--exit-status`).
 //!
@@ -44,10 +44,8 @@ pub mod output;
 pub mod self_update;
 
 use input::{Document, DocumentId, Framing, Input, SourceError};
-use is_it_slop::{Predictor, Threshold, pipeline};
-use output::{
-    ColorChoice, Detail, ExitPolicy, Item, OutputFormat, RunSummary, Scored, Sink, SinkOptions,
-};
+use is_it_slop::{Detector, Threshold};
+use output::{ColorChoice, Detail, ExitPolicy, Item, OutputFormat, RunSummary, Sink, SinkOptions};
 
 const AFTER_LONG_HELP: &str = "\
 \u{1b}[1;33mConfidence:\u{1b}[0m
@@ -313,7 +311,7 @@ pub fn run(cli: &Cli) -> Result<u8> {
         chunks: cli.pretty.chunks,
         spans: cli.spans,
     });
-    let predictor = Predictor::default().with_threshold(cli.threshold);
+    let detector = Detector::new().with_threshold(cli.threshold);
 
     let stdout = io::stdout();
     let mut out = stdout.lock();
@@ -324,7 +322,7 @@ pub fn run(cli: &Cli) -> Result<u8> {
     };
     match drive(
         &input,
-        &predictor,
+        &detector,
         sink.as_mut(),
         &mut out,
         cli.batch_size.get(),
@@ -342,7 +340,7 @@ fn is_broken_pipe(error: &anyhow::Error) -> bool {
         .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
 }
 
-/// Documents handed to the predictor per pass; the backend's [`pipeline::Strategy`] decides how
+/// Documents handed to the detector per pass; the backend's scheduling strategy decides how
 /// a pass is spread over forwards and threads. Bounds memory and how much output waits on the
 /// model at once. 256 is the knee of the window sweep on the CPU backend (97% of the plateau,
 /// ~85 ms to first output) and holds four of the GPU backend's 64-document passes.
@@ -354,13 +352,13 @@ const DEFAULT_BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(BATCH_SIZE).expect("B
 /// order as soon as its batch is scored.
 fn drive(
     input: &Input,
-    predictor: &Predictor,
+    detector: &Detector,
     sink: &mut dyn Sink,
     out: &mut dyn Write,
     batch_size: usize,
 ) -> Result<RunSummary> {
     let mut run = Run {
-        predictor,
+        detector,
         sink,
         out,
         summary: RunSummary::default(),
@@ -392,7 +390,7 @@ fn drive(
 
 /// One run's moving parts: the batch waiting to be scored and where results go.
 struct Run<'a> {
-    predictor: &'a Predictor,
+    detector: &'a Detector,
     sink: &'a mut dyn Sink,
     out: &'a mut dyn Write,
     summary: RunSummary,
@@ -401,36 +399,22 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn score_pending(&mut self) -> Result<()> {
-        let texts: Vec<&str> = self.pending.iter().map(|d| d.text.as_str()).collect();
-        let results = pipeline::predict_each(&texts);
         // Swapped out so the buffer keeps its capacity across batches.
         let mut batch = std::mem::take(&mut self.pending);
-        let want_chunk_texts = self.sink.wants_chunk_texts();
-        let want_hotspots = self.sink.wants_hotspots();
+        let texts: Vec<&str> = batch.iter().map(|d| d.text.as_str()).collect();
+        let results = self.detector.analyze_each(&texts);
         for (document, result) in batch.iter().zip(results) {
-            let item = result
-                .map(|prediction| {
-                    let mut scored = Scored::new(prediction, self.predictor.threshold());
-                    if want_chunk_texts {
-                        scored = scored.with_chunk_texts(pipeline::chunk_texts(&document.text));
-                    }
-                    if want_hotspots {
-                        let hotspots = pipeline::hotspots(&document.text, &scored.prediction);
-                        scored = scored.with_hotspots(document.text.clone(), hotspots);
-                    }
-                    scored
-                })
-                .map_err(Into::into);
-            self.emit(&document.id, &item)?;
+            self.emit(&document.id, &result.map_err(Into::into))?;
         }
+        drop(texts);
         batch.clear();
         self.pending = batch;
         Ok(())
     }
 
-    fn emit(&mut self, id: &DocumentId, item: &Item) -> Result<()> {
+    fn emit(&mut self, id: &DocumentId, item: &Item<'_>) -> Result<()> {
         match item {
-            Ok(scored) => self.sink.emit(self.out, id, scored)?,
+            Ok(analysis) => self.sink.emit(self.out, id, analysis)?,
             Err(error) => self.sink.emit_error(self.out, id, error)?,
         }
         self.summary.record(item);
