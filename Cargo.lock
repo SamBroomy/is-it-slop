@@ -3796,6 +3796,7 @@ dependencies = [
  "dirs 7.0.0",
  "is-it-slop",
  "owo-colors 4.4.2",
+ "semver",
  "serde",
  "serde_json",
  "supports-color",

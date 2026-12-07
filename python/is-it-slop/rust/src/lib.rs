@@ -320,10 +320,10 @@ fn is_this_slop_each(
 /// Parses arguments from `env::args()` and runs the CLI.
 /// Handles errors cleanly without Python tracebacks.
 ///
-/// **Note:** GIL is automatically released for the entire function since we don't
-/// take `py: Python<'_>` parameter. This allows optimal rayon parallelization.
+/// **Note:** the GIL is released around `run` via `py.detach`, so scoring documents does not
+/// block other Python threads; the inference itself is pure Rust either way.
 #[pyfunction]
-fn cli_main() -> PyResult<()> {
+fn cli_main(py: Python<'_>) -> PyResult<()> {
     use clap::Parser;
     use is_it_slop_cli::{Cli, Commands, SelfCommand, run};
 
@@ -338,7 +338,7 @@ fn cli_main() -> PyResult<()> {
     if let Some(command) = &cli.command {
         match command {
             Commands::Self_(namespace) => match namespace.command {
-                SelfCommand::Update => {
+                SelfCommand::Update { .. } => {
                     eprintln!(
                         "Error: The 'self update' command is not available for Python installations."
                     );
@@ -353,7 +353,7 @@ fn cli_main() -> PyResult<()> {
         }
     }
 
-    match run(&cli) {
+    match py.detach(|| run(&cli)) {
         Ok(0) => Ok(()),
         Ok(code) => Err(PyErr::new::<pyo3::exceptions::PySystemExit, _>(i32::from(
             code,

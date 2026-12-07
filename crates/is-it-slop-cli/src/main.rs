@@ -11,7 +11,7 @@ fn main() -> ExitCode {
     if let Some(command) = cli.command {
         return match command {
             Commands::Self_(namespace) => match namespace.command {
-                SelfCommand::Update => handle_self_update(),
+                SelfCommand::Update { allow_downgrade } => handle_self_update(allow_downgrade),
             },
         };
     }
@@ -28,13 +28,21 @@ fn main() -> ExitCode {
 
 /// Handle the self update command based on feature flags
 #[cfg(feature = "self-update")]
-fn handle_self_update() -> ExitCode {
-    cli::self_update::run_update()
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the CLI's --allow-downgrade flag maps directly onto this switch"
+)]
+fn handle_self_update(allow_downgrade: bool) -> ExitCode {
+    cli::self_update::run_update(allow_downgrade)
 }
 
 /// Handle the self update command for package manager installations
 #[cfg(not(feature = "self-update"))]
-fn handle_self_update() -> ExitCode {
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the CLI's --allow-downgrade flag maps directly onto this switch"
+)]
+fn handle_self_update(_allow_downgrade: bool) -> ExitCode {
     use cli::install_source::InstallSource;
 
     const BASE_MESSAGE: &str =

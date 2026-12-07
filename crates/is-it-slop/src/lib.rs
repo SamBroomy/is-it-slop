@@ -283,6 +283,7 @@ impl Predictor {
     /// Predict each text in one forward pass, with a result per text.
     ///
     /// A blank text fails on its own instead of failing the batch.
+    #[must_use]
     pub fn predict_each<T: AsRef<str>>(
         &self,
         texts: &[T],
@@ -320,6 +321,7 @@ impl Predictor {
     /// Classify each text in one forward pass, with a result per text.
     ///
     /// A blank text fails on its own instead of failing the batch.
+    #[must_use]
     pub fn classify_each<T: AsRef<str>>(
         &self,
         texts: &[T],

@@ -11,7 +11,10 @@ mod pretty;
 mod score;
 mod tsv;
 
-use std::io::{self, Write};
+use std::{
+    io::{self, Write},
+    ops::Range,
+};
 
 use clap::ValueEnum;
 use is_it_slop::{Classification, Threshold, UnifiedPrediction, pipeline::Hotspot};
@@ -288,6 +291,28 @@ impl RunSummary {
     }
 }
 
+/// Character offsets of ordered, disjoint byte ranges into `text`.
+///
+/// The library reports hotspots as byte ranges; the JSON rows report character offsets so
+/// consumers can slice `text[start..end]` in languages that index strings by character.
+/// Hotspots are ordered and disjoint, so one forward pass over the text counts every offset.
+fn char_spans<'a>(
+    text: &'a str,
+    ranges: impl Iterator<Item = &'a Range<usize>>,
+) -> Vec<(usize, usize)> {
+    let mut byte = 0;
+    let mut chars = 0;
+    ranges
+        .map(|range| {
+            chars += text[byte..range.start].chars().count();
+            let start = chars;
+            chars += text[range.start..range.end].chars().count();
+            byte = range.end;
+            (start, chars)
+        })
+        .collect()
+}
+
 /// The JSON object for one scored document.
 fn ok_row(id: &DocumentId, scored: &Scored) -> serde_json::Value {
     let prediction = &scored.prediction;
@@ -320,14 +345,15 @@ fn ok_row(id: &DocumentId, scored: &Scored) -> serde_json::Value {
         },
     });
     if let Some(marked) = &scored.marked {
-        row["tokens"]["hotspots"] = marked
-            .hotspots
+        let spans = char_spans(&marked.text, marked.hotspots.iter().map(Hotspot::range));
+        row["tokens"]["hotspots"] = spans
             .iter()
-            .map(|spot| {
+            .zip(&marked.hotspots)
+            .map(|(&(start, end), spot)| {
                 serde_json::json!({
                     "verdict": spot.verdict().to_string(),
-                    "start": spot.range().start,
-                    "end": spot.range().end,
+                    "start": start,
+                    "end": end,
                     "tokens": spot.tokens(),
                     "ai_probability": spot.probability(),
                 })
@@ -453,5 +479,16 @@ pub(super) mod tests {
         assert_eq!(row["status"], "error");
         assert_eq!(row["id"], "texts.txt:2");
         assert_eq!(row["error"], "boom");
+    }
+
+    #[test]
+    fn char_spans_counts_characters_not_bytes() {
+        // "é" and "ö" are two bytes, "✓" three, so byte offsets run ahead of character offsets:
+        // 17 bytes, 13 characters.
+        let text = "héllo wörld ✓";
+        let wörld = 7..13;
+        assert_eq!(char_spans(text, [&wörld].into_iter()), vec![(6, 11)]);
+        let whole = 0..text.len();
+        assert_eq!(char_spans(text, [&whole].into_iter()), vec![(0, 13)]);
     }
 }

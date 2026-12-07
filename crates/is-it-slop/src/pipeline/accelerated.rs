@@ -29,11 +29,11 @@
 use super::{Concurrency, Strategy, UnifiedPrediction, cpu, forward, schedule};
 
 /// Many documents per forward pass, passes one after another.
-pub const STRATEGY: Strategy = Strategy::new(64, Concurrency::Sequential);
+pub(crate) const STRATEGY: Strategy = Strategy::new(64, Concurrency::Sequential);
 
 /// Calls with fewer documents than this run on the CPU instead: the tie point of the compiled CPU
 /// backend against the GPU in the table above.
-pub const CPU_UP_TO: usize = if cfg!(feature = "accelerate") {
+pub(crate) const CPU_UP_TO: usize = if cfg!(feature = "accelerate") {
     512
 } else if cfg!(feature = "ndarray") {
     256
@@ -42,7 +42,7 @@ pub const CPU_UP_TO: usize = if cfg!(feature = "accelerate") {
 };
 
 /// Score non-blank texts, results in input order: small calls on the CPU, large ones on the GPU.
-pub fn infer_each(texts: &[&str]) -> Vec<UnifiedPrediction> {
+pub(crate) fn infer_each(texts: &[&str]) -> Vec<UnifiedPrediction> {
     if texts.len() < CPU_UP_TO {
         schedule::run(texts, cpu::STRATEGY, forward::run_on_cpu)
     } else {

@@ -25,6 +25,7 @@ dirs = { workspace = true }
 owo-colors = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+semver = { workspace = true, optional = true }
 supports-color = { workspace = true }
 which = { workspace = true }
 
@@ -35,7 +36,7 @@ tempfile = { workspace = true }
 [features]
 default = []
 # Enable self-update for standalone binaries (not package manager installs).
-self-update = []
+self-update = ["semver"]
 # Inference backend forwarding features.
 flex-rayon = ["is-it-slop/flex-rayon"]
 wgpu = ["is-it-slop/wgpu"]

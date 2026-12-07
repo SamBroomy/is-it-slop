@@ -4,7 +4,10 @@
 //! which should only be used for standalone binary distributions (CI-built releases).
 //! Package manager installations (pip, homebrew, cargo install) should not enable this feature.
 
-use std::process::{Command, ExitCode};
+use std::{
+    cmp::Ordering,
+    process::{Command, ExitCode},
+};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -50,11 +53,40 @@ fn print_manual_upgrade(tag: Option<&str>) {
     }
 }
 
+/// What `self update` should do with the latest release tag.
+#[derive(Debug, PartialEq, Eq)]
+enum UpdateDecision {
+    /// The latest release is the installed version.
+    UpToDate,
+    /// The latest release is newer: install it.
+    Upgrade,
+    /// The latest release is older: install only with `--allow-downgrade`.
+    Downgrade,
+}
+
+/// Compare the installed version with the latest release tag.
+fn decide(current: &str, latest_tag: &str) -> Result<UpdateDecision> {
+    let latest = semver::Version::parse(latest_tag.strip_prefix('v').unwrap_or(latest_tag))
+        .with_context(|| format!("release tag {latest_tag:?} is not a valid version"))?;
+    let current = semver::Version::parse(current)
+        .with_context(|| format!("installed version {current:?} is not a valid version"))?;
+    Ok(match latest.cmp(&current) {
+        Ordering::Greater => UpdateDecision::Upgrade,
+        Ordering::Less => UpdateDecision::Downgrade,
+        Ordering::Equal => UpdateDecision::UpToDate,
+    })
+}
+
 /// Run the self-update command.
 ///
-/// Fetches the latest release tag from GitHub, compares to the current version,
-/// and runs the install script to upgrade if a newer version is available.
-pub fn run_update() -> ExitCode {
+/// Fetches the latest release tag from GitHub and compares it to the current version: a newer
+/// release upgrades, an older one installs only when `allow_downgrade` is set, so an install
+/// ahead of the releases (or a pre-release) is never quietly rolled back.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the CLI's --allow-downgrade flag maps directly onto this switch"
+)]
+pub fn run_update(allow_downgrade: bool) -> ExitCode {
     let current_version = env!("CARGO_PKG_VERSION");
     println!("Checking for updates...");
     println!("Current version: v{current_version}");
@@ -69,31 +101,54 @@ pub fn run_update() -> ExitCode {
         }
     };
 
-    let latest_version = latest_tag.strip_prefix('v').unwrap_or(&latest_tag);
+    let decision = match decide(current_version, &latest_tag) {
+        Ok(decision) => decision,
+        Err(e) => {
+            eprintln!("Failed to compare versions: {e:#}");
+            eprintln!();
+            print_manual_upgrade(None);
+            return ExitCode::FAILURE;
+        }
+    };
 
-    if latest_version == current_version {
-        println!("Already up to date (v{current_version})");
-        return ExitCode::SUCCESS;
+    match decision {
+        UpdateDecision::UpToDate => {
+            println!("Already up to date (v{current_version})");
+            return ExitCode::SUCCESS;
+        }
+        UpdateDecision::Downgrade if !allow_downgrade => {
+            eprintln!(
+                "Latest release {latest_tag} is older than the installed version v{current_version}."
+            );
+            eprintln!("Refusing to downgrade; re-run with --allow-downgrade to install it anyway.");
+            return ExitCode::FAILURE;
+        }
+        UpdateDecision::Downgrade => {
+            println!();
+            println!("Downgrading from v{current_version} to {latest_tag}...");
+            println!();
+        }
+        UpdateDecision::Upgrade => {
+            println!();
+            println!("Upgrading from v{current_version} to {latest_tag}...");
+            println!();
+        }
     }
-
-    println!();
-    println!("Upgrading from v{current_version} to {latest_tag}...");
-    println!();
 
     let status = run_installer(&latest_tag);
 
     match status {
         Ok(exit_status) if exit_status.success() => {
             println!();
-            println!("Upgraded to {latest_tag}");
+            println!("Installed {latest_tag}");
             ExitCode::SUCCESS
         }
         Ok(exit_status) => {
-            eprintln!("Upgrade failed with exit code: {exit_status}");
+            eprintln!("Update failed with exit code: {exit_status}");
             ExitCode::FAILURE
         }
         Err(e) => {
-            eprintln!("Error running upgrade: {e}");
+            eprintln!("Error running update: {e}");
             eprintln!();
             print_manual_upgrade(Some(&latest_tag));
             ExitCode::FAILURE
@@ -187,5 +242,28 @@ mod tests {
         assert!(!is_valid_release_tag("v"));
         assert!(!is_valid_release_tag("v0.7.0; rm -rf /"));
         assert!(!is_valid_release_tag("v0.7.0$(whoami)"));
+    }
+
+    #[test]
+    fn version_decisions() {
+        assert_eq!(decide("0.7.0", "v0.7.0").unwrap(), UpdateDecision::UpToDate);
+        assert_eq!(decide("0.6.0", "v0.7.0").unwrap(), UpdateDecision::Upgrade);
+        assert_eq!(
+            decide("0.7.0", "v0.6.0").unwrap(),
+            UpdateDecision::Downgrade
+        );
+        // A pre-release sorts below its release, so moving an alpha onto the older stable is
+        // a downgrade.
+        assert_eq!(
+            decide("0.7.0-alpha.1", "v0.6.0").unwrap(),
+            UpdateDecision::Downgrade
+        );
+        assert_eq!(
+            decide("0.7.0-alpha.1", "v0.7.0-alpha.2").unwrap(),
+            UpdateDecision::Upgrade
+        );
+        assert!(decide("not-a-version", "v0.7.0").is_err());
+        // The tag charset allows two-part versions, which are not semver.
+        assert!(decide("0.7.0", "v1.2").is_err());
     }
 }

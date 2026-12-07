@@ -57,8 +57,16 @@ impl Sink for Json {
 
 #[cfg(test)]
 mod tests {
+    use is_it_slop::{
+        Threshold, UnifiedPrediction,
+        pipeline::{self, TokenScores},
+    };
+
     use super::{super::tests::*, *};
-    use crate::output::Detail;
+    use crate::{
+        input::{DocumentId, Source},
+        output::Detail,
+    };
 
     fn plain() -> SinkOptions {
         SinkOptions {
@@ -100,5 +108,33 @@ mod tests {
     #[test]
     fn empty_run_is_an_empty_array() {
         assert_eq!(render(&mut Json::new(plain()), &[]), "[]\n");
+    }
+
+    #[test]
+    fn hotspot_rows_use_character_offsets() {
+        // "é", "ö" and "✓" are multi-byte, so the byte-range offsets differ from the character
+        // offsets the row must report.
+        let words = "héllo wörld ✓ one two three four five six seven eight nine ten eleven twelve \
+                     thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty";
+        let prediction =
+            UnifiedPrediction::new(0.9, &[0.9], TokenScores::from_logits(&vec![40.0; 200]));
+        let hotspots = pipeline::hotspots(words, &prediction);
+        assert_eq!(hotspots.len(), 1, "{hotspots:?}");
+        let item =
+            Scored::new(prediction, Threshold::new(0.5)).with_hotspots(words.to_owned(), hotspots);
+
+        let sink = &mut Json::new(SinkOptions {
+            spans: true,
+            ..plain()
+        });
+        let text = render(sink, &[(DocumentId::Whole(Source::Argument), Ok(item))]);
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+        assert!(
+            words.len() > words.chars().count(),
+            "the test text must contain multi-byte characters"
+        );
+        let spot = &rows[0]["tokens"]["hotspots"][0];
+        assert_eq!(spot["start"], 0);
+        assert_eq!(spot["end"], words.chars().count());
     }
 }

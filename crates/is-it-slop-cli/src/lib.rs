@@ -126,7 +126,11 @@ pub struct SelfNamespace {
 #[derive(Debug, Subcommand)]
 pub enum SelfCommand {
     /// Update to the latest version
-    Update,
+    Update {
+        /// Install an older release than the installed version
+        #[arg(long)]
+        allow_downgrade: bool,
+    },
 }
 
 /// Command-line arguments for the is-it-slop text classifier.
