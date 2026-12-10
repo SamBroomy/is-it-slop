@@ -108,7 +108,7 @@ impl ConvLexConfig {
     }
 }
 
-/// The dual-branch classifier; see the [module documentation](self).
+/// The dual-branch syntactic/lexical document and token classifier.
 #[derive(Module, Debug)]
 pub struct ConvLex {
     embedder: TokenEmbedder,

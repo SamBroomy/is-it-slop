@@ -7,10 +7,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
-    /// The input text is empty or reduces to nothing after cleaning.
+    /// The input text is empty or contains only whitespace.
     ///
-    /// This covers both a literally empty or whitespace-only string and text that contains only
-    /// cleaning artifacts (HTML entities, encoding noise, etc.) with no real content left.
+    /// A non-blank input that reduces to nothing after cleaning (for example, `""`) is still
+    /// scored with a single empty chunk and zero tokens rather than returning this error.
     #[error("Input text must be non-empty")]
     EmptyInput,
 }
