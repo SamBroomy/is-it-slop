@@ -94,8 +94,9 @@ const fn map_non_ascii_char(c: char) -> Option<&'static str> {
         '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' | '\u{2032}' => Some("'"),
         // Ellipsis -> three dots
         '\u{2026}' => Some("..."),
-        // En-dash, figure dash, horizontal bar -> ASCII hyphen (em-dash '—' is kept)
-        '\u{2012}' | '\u{2013}' | '\u{2015}' => Some("-"),
+        // Hyphen variants, en-dash, figure dash, horizontal bar, minus sign -> ASCII hyphen
+        // (em-dash '—' is kept as stylistic signal).
+        '\u{2010}'..='\u{2013}' | '\u{2015}' | '\u{2212}' => Some("-"),
         _ => None,
     }
 }
@@ -659,7 +660,12 @@ mod tests {
                 cleaner.clean(Cow::from("«guillemets» and\u{2009}thin\u{202F}space")),
                 "\"guillemets\" and thin space"
             );
-            assert_eq!(cleaner.clean(Cow::from("soft\u{00AD}hyphen")), "softhyphen");
+            assert_eq!(
+                cleaner.clean(Cow::from(
+                    "soft\u{00AD}hyphen and non\u{2011}breaking\u{2010}dash 3\u{2212}1"
+                )),
+                "softhyphen and non-breaking-dash 3-1"
+            );
         }
 
         #[test]
