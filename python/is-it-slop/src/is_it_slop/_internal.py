@@ -11,8 +11,10 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
-from ._is_it_slop_rust_bindings import CLASSIFICATION_THRESHOLD as _CLASSIFICATION_THRESHOLD
+from ._is_it_slop_rust_bindings import DOC_AI_THRESHOLD as _DOC_AI_THRESHOLD
+from ._is_it_slop_rust_bindings import DOC_HUMAN_THRESHOLD as _DOC_HUMAN_THRESHOLD
 from ._is_it_slop_rust_bindings import MODEL_VERSION as _MODEL_VERSION
+from ._is_it_slop_rust_bindings import Chunk as _Chunk
 from ._is_it_slop_rust_bindings import Hotspot as _Hotspot
 from ._is_it_slop_rust_bindings import PredictionResult as _PredictionResult
 from ._is_it_slop_rust_bindings import __version__
@@ -23,21 +25,20 @@ from ._is_it_slop_rust_bindings import is_this_slop_each as _is_this_slop_each
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-CLASSIFICATION_THRESHOLD: Final[float] = _CLASSIFICATION_THRESHOLD
-"""Default classification threshold between 0.0 and 1.0.
+DOC_AI_THRESHOLD: Final[float] = _DOC_AI_THRESHOLD
+"""Calibrated probability at or above which a document reads as AI (fitted at 1% validation FPR)."""
 
-If P(AI) >= threshold, the text is classified as AI-generated.
-Lower thresholds are more sensitive (classify more as AI), higher thresholds are more
-conservative (classify more as Human). The default is fitted on calibrated validation
-probabilities and is used whenever no threshold is passed.
-"""
+DOC_HUMAN_THRESHOLD: Final[float] = _DOC_HUMAN_THRESHOLD
+"""Calibrated probability at or below which a document reads as Human (fitted at 2% validation FNR)."""
 
 MODEL_VERSION: Final[str] = _MODEL_VERSION
 """Version of the underlying ML model used for predictions."""
 
 __all__ = [
-    "CLASSIFICATION_THRESHOLD",
+    "DOC_AI_THRESHOLD",
+    "DOC_HUMAN_THRESHOLD",
     "MODEL_VERSION",
+    "Chunk",
     "Classification",
     "Hotspot",
     "Prediction",
@@ -49,7 +50,7 @@ __all__ = [
 
 
 class Classification(StrEnum):
-    """Whether a text was judged human-written or AI-generated.
+    """Four-way authorship verdict for a text.
 
     A `str` enum: members compare equal to their labels, so
     `result.classification == "AI"` and `== Classification.AI` both work.
@@ -57,15 +58,33 @@ class Classification(StrEnum):
 
     HUMAN = "Human"
     AI = "AI"
+    MIXED = "Mixed"
+    UNCERTAIN = "Uncertain"
 
     def __str__(self) -> str:
         """Return the label.
 
         Returns:
-            str: "Human" or "AI".
+            str: "Human", "AI", "Mixed" or "Uncertain".
 
         """
         return self.value
+
+
+@dataclass(frozen=True, slots=True)
+class Chunk:
+    """One 256-token chunk the model scored.
+
+    Attributes:
+        start: Start of the chunk, as a character offset into the text.
+        end: End of the chunk (exclusive), as a character offset, so `text[start:end]` is the chunk.
+        ai_probability: Calibrated AI probability for this chunk.
+
+    """
+
+    start: int
+    end: int
+    ai_probability: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +153,7 @@ class Prediction:
     ai_share: float
     human_share: float
     neutral_share: float
+    chunks: tuple[Chunk, ...] = ()
     hotspots: tuple[Hotspot, ...] | None = None
 
     def __str__(self) -> str:
@@ -144,6 +164,10 @@ class Prediction:
 
         """
         return f"{self.classification} (AI: {self.ai_probability * 100:.1f}%)"
+
+
+def _to_chunk(inner: _Chunk) -> Chunk:
+    return Chunk(start=inner.start, end=inner.end, ai_probability=inner.ai_probability)
 
 
 def _to_hotspot(inner: _Hotspot) -> Hotspot:
@@ -171,6 +195,7 @@ def _to_prediction(inner: _PredictionResult) -> Prediction:
         ai_share=inner.ai_share,
         human_share=inner.human_share,
         neutral_share=inner.neutral_share,
+        chunks=tuple(_to_chunk(c) for c in inner.chunks),
         hotspots=None if inner.hotspots is None else tuple(_to_hotspot(h) for h in inner.hotspots),
     )
 
@@ -180,12 +205,12 @@ def is_this_slop(text: str, *, threshold: float | None = None, spans: bool = Fal
 
     Args:
         text: Input text to classify. Must be non-empty.
-        threshold: Classification threshold in [0.0, 1.0]. Leave unset: the default,
-            `CLASSIFICATION_THRESHOLD`, was chosen by training to maximise overall F1. A custom
-            value is an escape hatch for a deliberate precision/recall trade-off.
-            If P(AI) >= threshold the text is classified as AI.
+        threshold: Optional binary override threshold in [0.0, 1.0]. When omitted, returns a
+            calibrated four-way verdict (`Human`, `AI`, `Mixed`, or `Uncertain`) using
+            `DOC_HUMAN_THRESHOLD` and `DOC_AI_THRESHOLD`. When set, collapses the verdict to
+            binary `AI` (if P(AI) >= threshold) or `Human`.
         spans: Also locate the stretches of the text that read as AI or human, in
-            `Prediction.hotspots`. This tokenizes the text a second time.
+            `Prediction.hotspots`.
 
     Returns:
         Prediction: Probabilities, classification, confidence and token shares.

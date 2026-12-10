@@ -121,7 +121,7 @@ Predict whether a single text is AI-generated or human-written.
 **Parameters:**
 
 - `text` (str): Input text string (must be non-empty)
-- `threshold` (float, optional, keyword-only): Classification threshold in `[0.0, 1.0]`. If omitted, uses `CLASSIFICATION_THRESHOLD`.
+- `threshold` (float, optional, keyword-only): Optional binary override threshold in `[0.0, 1.0]`. When omitted, returns a calibrated four-way verdict (`Human`, `AI`, `Mixed`, or `Uncertain`) using `DOC_HUMAN_THRESHOLD` and `DOC_AI_THRESHOLD`. When set, collapses the verdict to binary `AI` or `Human`.
 
 **Returns:** `Prediction`
 
@@ -173,17 +173,18 @@ Predict multiple texts with one entry per input in order. Blank texts yield `Non
 
 `Prediction` is a frozen dataclass with:
 
-- `classification` (`Classification`, a `StrEnum` with `Classification.HUMAN == "Human"` and `Classification.AI == "AI"`)
+- `classification` (`Classification`, a `StrEnum` with `HUMAN == "Human"`, `AI == "AI"`, `MIXED == "Mixed"`, and `UNCERTAIN == "Uncertain"`)
 - `human_probability` (float): Probability of human-written text (`0.0` to `1.0`)
 - `ai_probability` (float): Probability of AI-generated text (`0.0` to `1.0`)
 - `confidence` (float): Calibrated margin from 0.5 (`0.0` to `1.0`)
 - `num_chunks` (int): Number of 256-token chunks processed (1 for short texts, more for long)
-- `chunk_dispersion` (float | None): Std dev of per-chunk AI probabilities; high values suggest mixed human/AI content. `None` for single-chunk texts
+- `chunk_dispersion` (float | None): Std dev of per-chunk AI probabilities. `None` for single-chunk texts
 - `token_count` (int): Number of tokens the model read
 - `is_short_text` (bool): The text is under 64 tokens, where `ai_probability` is noticeably less reliable
-- `is_mixed_content` (bool): The chunks disagree, or both the AI and human token shares are substantial, which suggests a mix of human and AI writing
+- `is_mixed_content` (bool): Both the AI and human token shares are substantial, which suggests a mix of human and AI writing
 - `is_truncated` (bool): The text was longer than the model reads (about 65k tokens); the result covers its first part
 - `ai_share`, `human_share`, `neutral_share` (float): Fractions of the tokens that read as AI-written, human-written or neither; they add up to `1.0`
+- `chunks` (tuple[`Chunk`, ...]): Per-chunk character ranges and calibrated AI probabilities (`text[c.start:c.end]` is the chunk)
 - `hotspots` (tuple[`Hotspot`, ...] | None): With `is_this_slop(text, spans=True)`, the stretches of the text that read as AI or human. `text[h.start:h.end]` is the stretch, `h.classification` says which side, and `h.ai_probability` is its mean score
 
 **Note:** `human_probability + ai_probability == 1.0`
@@ -198,14 +199,14 @@ Human (AI: 12.3%)
 
 ### Constants
 
-**`CLASSIFICATION_THRESHOLD`**
+**`DOC_AI_THRESHOLD` and `DOC_HUMAN_THRESHOLD`**
 
-The default threshold value used for classification. This threshold is optimized for overall F1 score based on validation data.
+The calibrated document probability cutoffs fitted on the validation split: `DOC_AI_THRESHOLD` at 1% validation FPR and `DOC_HUMAN_THRESHOLD` at 2% validation FNR.
 
 ```python
-from is_it_slop import CLASSIFICATION_THRESHOLD
+from is_it_slop import DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD
 
-print(f"Default threshold: {CLASSIFICATION_THRESHOLD}")
+print(f"Human <= {DOC_HUMAN_THRESHOLD}, AI >= {DOC_AI_THRESHOLD}")
 ```
 
 **`MODEL_VERSION`**

@@ -32,11 +32,17 @@ fn test_predict_single_text() {
         "Probabilities should sum to 1.0, got {total}"
     );
 
-    // Verify classification is valid (using default threshold)
+    // Verify classification is one of the valid four-way verdicts
     let classification = predictor.classify(text).unwrap();
     assert!(
-        matches!(classification, Classification::Human | Classification::AI),
-        "Classification should be Human or AI"
+        matches!(
+            classification,
+            Classification::Human
+                | Classification::AI
+                | Classification::Mixed
+                | Classification::Uncertain
+        ),
+        "Classification should be a valid verdict, got {classification}"
     );
 
     // Verify chunk predictions exist
@@ -303,8 +309,14 @@ fn test_classify_method() {
     let classification = result.unwrap();
 
     assert!(
-        matches!(classification, Classification::Human | Classification::AI),
-        "Classification should be Human or AI"
+        matches!(
+            classification,
+            Classification::Human
+                | Classification::AI
+                | Classification::Mixed
+                | Classification::Uncertain
+        ),
+        "Classification should be a valid four-way verdict, got {classification}"
     );
 }
 
@@ -431,7 +443,10 @@ fn test_batch_classification() {
     for classification in classifications {
         assert!(matches!(
             classification,
-            Classification::Human | Classification::AI
+            Classification::Human
+                | Classification::AI
+                | Classification::Mixed
+                | Classification::Uncertain
         ));
     }
 }

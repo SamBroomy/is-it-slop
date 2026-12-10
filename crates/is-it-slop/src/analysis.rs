@@ -27,20 +27,25 @@ use is_it_slop_preprocessing::encoder::TokenSpan;
 
 use crate::{
     Classification, Threshold,
-    model::SHORT_TEXT_WARNING_TOKENS,
+    model::{DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, SHORT_TEXT_WARNING_TOKENS},
     pipeline::Scored,
     tokens::{Hotspot, TokenScores, TokenShares},
 };
 
-/// Chunk dispersion above which a document reads as mixed human/AI.
-const MIXED_CHUNK_DISPERSION: f32 = 0.25;
-
 /// Documents at least this long, with at least [`MIXED_MIN_SHARE`] of tokens in both the AI and
 /// the human share, read as mixed. Shorter ones have too few tokens for the shares to be stable.
-const MIXED_MIN_TOKENS: usize = 48;
+const MIXED_MIN_TOKENS: usize = SHORT_TEXT_WARNING_TOKENS;
 
 /// See [`MIXED_MIN_TOKENS`].
 const MIXED_MIN_SHARE: f32 = 0.20;
+
+/// Guard against document-head false positives where the token head strongly reads the text as
+/// human: if at least this share of tokens read human and the mean smoothed token AI probability
+/// is at most [`CONTRADICTION_MAX_MEAN_TOKEN_PROB`], demote `AI` to `Uncertain`.
+const CONTRADICTION_HUMAN_SHARE: f32 = 0.60;
+
+/// See [`CONTRADICTION_HUMAN_SHARE`].
+const CONTRADICTION_MAX_MEAN_TOKEN_PROB: f32 = 0.44;
 
 /// Things a reader of the result should know about how far to trust it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,7 +115,7 @@ impl<'t> Chunk<'t> {
 #[derive(Clone)]
 pub struct Analysis<'t> {
     text: &'t str,
-    threshold: Threshold,
+    threshold: Option<Threshold>,
     ai_probability: f32,
     chunk_probabilities: Vec<f32>,
     tokens: TokenScores,
@@ -134,7 +139,7 @@ impl core::fmt::Debug for Analysis<'_> {
 
 impl<'t> Analysis<'t> {
     /// Calibrate a scored document.
-    pub(crate) fn new(text: &'t str, threshold: Threshold, scored: Scored) -> Self {
+    pub(crate) fn new(text: &'t str, threshold: Option<Threshold>, scored: Scored) -> Self {
         let calibrated = scored.raw.calibrate();
         Self {
             text,
@@ -166,26 +171,60 @@ impl<'t> Analysis<'t> {
         1.0 - self.ai_probability
     }
 
-    /// The threshold [`Self::classification`] uses.
+    /// Explicit binary threshold override, if the detector was configured with one.
+    ///
+    /// `None` means [`Self::classification`] uses the shipped four-way calibrated bands
+    /// ([`DOC_HUMAN_THRESHOLD`], [`DOC_AI_THRESHOLD`]).
     #[must_use]
-    pub const fn threshold(&self) -> Threshold {
+    pub const fn threshold(&self) -> Option<Threshold> {
         self.threshold
     }
 
-    /// AI if the probability reaches the detector's [`Threshold`], else human.
+    /// Verdict for this text.
+    ///
+    /// With the default detector this returns one of four states:
+    /// - [`Classification::Mixed`] when both AI and human token shares are substantial.
+    /// - [`Classification::AI`] when `ai_probability >= DOC_AI_THRESHOLD` and the token head does
+    ///   not strongly contradict it.
+    /// - [`Classification::Human`] when `ai_probability <= DOC_HUMAN_THRESHOLD`.
+    /// - [`Classification::Uncertain`] otherwise.
+    ///
+    /// If the detector was configured with an explicit [`Threshold`], this collapses to binary
+    /// [`Classification::AI`] or [`Classification::Human`] at that threshold.
     #[must_use]
     pub fn classification(&self) -> Classification {
-        self.classification_at(self.threshold)
+        if let Some(threshold) = self.threshold {
+            return self.classification_at(threshold);
+        }
+        let shares = self.shares();
+        if self.is_mixed_content() {
+            Classification::Mixed
+        } else if self.ai_probability >= DOC_AI_THRESHOLD
+            && !(shares.human() >= CONTRADICTION_HUMAN_SHARE
+                && self.tokens.mean_probability() <= CONTRADICTION_MAX_MEAN_TOKEN_PROB)
+        {
+            Classification::AI
+        } else if self.ai_probability <= DOC_HUMAN_THRESHOLD {
+            Classification::Human
+        } else {
+            Classification::Uncertain
+        }
     }
 
-    /// The classification under another threshold.
+    /// Binary classification under an explicit threshold (`AI` if `>= threshold`, else `Human`).
     #[must_use]
     pub fn classification_at(&self, threshold: Threshold) -> Classification {
-        if self.ai_probability >= threshold.value() {
+        if self.is_ai_at(threshold) {
             Classification::AI
         } else {
             Classification::Human
         }
+    }
+
+    /// Whether [`Self::ai_probability`] reaches `threshold`.
+    #[must_use]
+    pub fn is_ai_at(&self, threshold: Threshold) -> bool {
+        self.ai_probability >= threshold.value()
     }
 
     /// The calibrated margin: distance of the probability from 0.5, scaled to 0.0-1.0. Near 0
@@ -293,16 +332,10 @@ impl<'t> Analysis<'t> {
         }
     }
 
-    /// Whether the text reads as a mix of human and AI writing.
-    ///
-    /// True when the chunks disagree ([`Self::chunk_dispersion`]), or, for texts too short for
-    /// that, when both the AI and the human share of tokens are substantial.
+    /// Whether the text shows active evidence of both human and AI passages.
     fn is_mixed_content(&self) -> bool {
         let shares = self.shares();
-        self.chunk_dispersion()
-            .is_some_and(|dispersion| dispersion > MIXED_CHUNK_DISPERSION)
-            || (self.token_count() >= MIXED_MIN_TOKENS
-                && shares.ai().min(shares.human()) >= MIXED_MIN_SHARE)
+        self.token_count() >= MIXED_MIN_TOKENS && shares.ai().min(shares.human()) >= MIXED_MIN_SHARE
     }
 }
 
@@ -316,9 +349,19 @@ mod tests {
     /// An analysis of `text` with the given document logit, chunk logits and token logits, and no
     /// spans.
     fn fake<'t>(text: &'t str, doc: f32, chunks: &[f32], tokens: &[f32]) -> Analysis<'t> {
+        fake_with(text, None, doc, chunks, tokens)
+    }
+
+    fn fake_with<'t>(
+        text: &'t str,
+        threshold: Option<Threshold>,
+        doc: f32,
+        chunks: &[f32],
+        tokens: &[f32],
+    ) -> Analysis<'t> {
         Analysis::new(
             text,
-            Threshold::default(),
+            threshold,
             Scored {
                 encoded: EncodedText {
                     ids: Vec::new(),
@@ -336,15 +379,39 @@ mod tests {
     }
 
     #[test]
-    fn classification_follows_the_threshold() {
-        let analysis = fake("", 8.0, &[8.0], &[]);
-        assert_eq!(analysis.classification(), Classification::AI);
+    fn four_way_classification_covers_all_states() {
         assert_eq!(
-            analysis.classification_at(Threshold::new(1.0)),
+            fake("", 8.0, &[8.0], &[8.0; 100]).classification(),
+            Classification::AI
+        );
+        assert_eq!(
+            fake("", -8.0, &[-8.0], &[-8.0; 100]).classification(),
             Classification::Human
         );
-        let human = fake("", -8.0, &[-8.0], &[]);
-        assert_eq!(human.classification(), Classification::Human);
+        assert_eq!(
+            fake("", 0.0, &[0.0], &[0.0; 100]).classification(),
+            Classification::Uncertain
+        );
+        let half_and_half: Vec<f32> = [[8.0; 60], [-8.0; 60]].concat();
+        assert_eq!(
+            fake("", 0.0, &[0.0], &half_and_half).classification(),
+            Classification::Mixed
+        );
+        // Contradiction guard: high doc logit with strongly human tokens demotes AI to Uncertain.
+        assert_eq!(
+            fake("", 8.0, &[8.0], &[-8.0; 100]).classification(),
+            Classification::Uncertain
+        );
+        // Explicit binary threshold override collapses to AI or Human.
+        assert_eq!(
+            fake_with("", Some(Threshold::new(0.4)), 0.0, &[0.0], &[0.0; 100]).classification(),
+            Classification::AI
+        );
+        assert_eq!(
+            fake("", 8.0, &[8.0], &[8.0; 100]).classification_at(Threshold::new(1.0)),
+            Classification::Human
+        );
+        assert!(fake("", 8.0, &[8.0], &[8.0; 100]).is_ai_at(Threshold::new(0.5)));
     }
 
     #[test]
@@ -371,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn mixed_content_from_token_shares() {
+    fn mixed_content_requires_substantial_opposing_token_shares() {
         let half_and_half: Vec<f32> = [[8.0; 60], [-8.0; 60]].concat();
         assert!(
             fake("", 0.0, &[0.0], &half_and_half)
@@ -379,14 +446,15 @@ mod tests {
                 .mixed_content
         );
         assert!(!fake("", 0.0, &[0.0], &[8.0; 120]).warnings().mixed_content);
+        // High chunk dispersion alone without opposing token shares does not trigger Mixed.
+        assert!(
+            !fake("", 0.0, &[-6.0, 6.0], &[-8.0; 120])
+                .warnings()
+                .mixed_content
+        );
         // Too short for the shares to count.
         let short: Vec<f32> = [[8.0; 20], [-8.0; 20]].concat();
         assert!(!fake("", 0.0, &[0.0], &short).warnings().mixed_content);
-    }
-
-    #[test]
-    fn mixed_content_from_chunk_dispersion() {
-        assert!(fake("", 0.0, &[-6.0, 6.0], &[]).warnings().mixed_content);
     }
 
     #[test]

@@ -46,8 +46,10 @@ Run `is-it-slop --help` for all options.
 """
 
 from ._internal import (
-    CLASSIFICATION_THRESHOLD,
+    DOC_AI_THRESHOLD,
+    DOC_HUMAN_THRESHOLD,
     MODEL_VERSION,
+    Chunk,
     Classification,
     Hotspot,
     Prediction,
@@ -58,8 +60,10 @@ from ._internal import (
 )
 
 __all__ = [
-    "CLASSIFICATION_THRESHOLD",
+    "DOC_AI_THRESHOLD",
+    "DOC_HUMAN_THRESHOLD",
     "MODEL_VERSION",
+    "Chunk",
     "Classification",
     "Hotspot",
     "Prediction",

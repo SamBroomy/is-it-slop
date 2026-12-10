@@ -5,15 +5,16 @@ import pytest
 
 torch = pytest.importorskip("torch")  # an optional extra, see the package README
 
-from training.calibrate import fit_length_temperature, threshold_at_best_f1  # ruff: ignore[module-import-not-at-top-of-file]
+from training.calibrate import fit_length_temperature, threshold_at_fnr, threshold_at_fpr  # ruff: ignore[module-import-not-at-top-of-file]
 from training.evaluate import fit_temperature, smooth_1d  # ruff: ignore[module-import-not-at-top-of-file]
 from training.model import ConvLex, ModelConfig  # ruff: ignore[module-import-not-at-top-of-file]
 
 
-def test_threshold_is_the_first_best_f1() -> None:
-    labels = np.array([0, 0, 1, 1, 1], dtype=np.float32)
-    probs = np.array([0.1, 0.4, 0.35, 0.8, 0.9], dtype=np.float32)
-    assert threshold_at_best_f1(labels, probs) == pytest.approx(0.35)
+def test_fpr_and_fnr_thresholds_match_class_quantiles() -> None:
+    labels = np.array([0] * 100 + [1] * 100, dtype=np.float32)
+    probs = np.concatenate([np.linspace(0.0, 0.5, 100), np.linspace(0.5, 1.0, 100)])
+    assert threshold_at_fpr(labels, probs, max_fpr=0.10) == pytest.approx(0.45, abs=0.01)
+    assert threshold_at_fnr(labels, probs, max_fnr=0.10) == pytest.approx(0.55, abs=0.01)
 
 
 def test_temperature_recovers_a_known_scale() -> None:

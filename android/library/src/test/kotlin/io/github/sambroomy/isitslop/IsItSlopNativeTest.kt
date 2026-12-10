@@ -26,11 +26,11 @@ class IsItSlopNativeTest {
     }
 
     @Test
-    fun defaultClassificationUsesTheDefaultThreshold() {
+    fun binaryClassifyOverrideFollowsThreshold() {
         val prediction = IsItSlop.predictBlocking(text)
 
-        assertEquals(prediction.classify(IsItSlop.defaultThreshold), prediction.classification)
         assertEquals(Classification.Ai, prediction.classify(0f))
+        assertEquals(Classification.Human, prediction.classify(1f))
     }
 
     @Test
@@ -60,6 +60,8 @@ class IsItSlopNativeTest {
     @Test
     fun exposesModelMetadata() {
         assertTrue(IsItSlop.modelVersion.isNotBlank())
-        assertTrue(IsItSlop.defaultThreshold in 0f..1f)
+        assertTrue(IsItSlop.docHumanThreshold in 0f..1f)
+        assertTrue(IsItSlop.docAiThreshold in 0f..1f)
+        assertTrue(IsItSlop.docHumanThreshold < IsItSlop.docAiThreshold)
     }
 }

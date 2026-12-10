@@ -14,8 +14,12 @@ const STYLE_DIM: Style = Style::new().dimmed();
 const STYLE_WARN: Style = Style::new().yellow();
 const STYLE_AI_LABEL: Style = Style::new().cyan().bold();
 const STYLE_HUMAN_LABEL: Style = Style::new().truecolor(0xFF, 0x8C, 0x00).bold();
+const STYLE_MIXED_LABEL: Style = Style::new().magenta().bold();
+const STYLE_UNCERTAIN_LABEL: Style = Style::new().yellow().bold();
 const STYLE_AI_BAR: Style = Style::new().cyan();
 const STYLE_HUMAN_BAR: Style = Style::new().truecolor(0xFF, 0x8C, 0x00);
+const STYLE_MIXED_BAR: Style = Style::new().magenta();
+const STYLE_UNCERTAIN_BAR: Style = Style::new().yellow();
 
 // "Human" (5 chars) is the widest label; BAR_WIDTH matches render_bar's visual width.
 const LABEL_WIDTH: usize = 5;
@@ -69,19 +73,37 @@ impl Pretty {
         let margin = analysis.confidence();
         let warnings = analysis.warnings();
 
-        let (bar_value, bar_style) = match class {
-            Classification::Human => (human_prob, STYLE_HUMAN_BAR),
-            Classification::AI => (ai_prob, STYLE_AI_BAR),
+        let ai_dominant = match class {
+            Classification::AI => true,
+            Classification::Human => false,
+            _ => ai_prob >= 0.5,
+        };
+        let (bar_value, left_class, right_class) = if ai_dominant {
+            (ai_prob, Classification::AI, Classification::Human)
+        } else {
+            (human_prob, Classification::Human, Classification::AI)
+        };
+        let bar_style = match class {
+            Classification::Human => STYLE_HUMAN_BAR,
+            Classification::AI => STYLE_AI_BAR,
+            Classification::Mixed => STYLE_MIXED_BAR,
+            _ => STYLE_UNCERTAIN_BAR,
         };
         let bar = self.paint(&render_bar(bar_value), bar_style);
 
-        // Left = predicted class probability, right = other class probability.
+        // Left = stronger pole probability, right = other pole probability.
         let left_pct = format!("{:.1}%", bar_value * 100.0);
         let right_pct = format!("{:.1}%", (1.0 - bar_value) * 100.0);
-        let left_label = self.class_label(class, &format!("{class:>LABEL_WIDTH$}"));
-        let right_label = self.class_label(!class, &format!("{:<LABEL_WIDTH$}", !class));
+        let left_label = self.class_label(left_class, &format!("{left_class:>LABEL_WIDTH$}"));
+        let right_label = self.class_label(right_class, &format!("{right_class:<LABEL_WIDTH$}"));
 
         writeln!(out)?;
+        writeln!(
+            out,
+            "  {} {}",
+            self.paint(&format!("{:<12}", "Verdict"), STYLE_HEADER),
+            self.class_label(class, &class.to_string()),
+        )?;
         writeln!(out, "  {left_label}  [{bar}]  {right_label}")?;
 
         // Indent to align percentages inside the [ ]: 2sp + LABEL_WIDTH + 2sp + "["
@@ -168,14 +190,14 @@ impl Pretty {
                 self.paint("Long input — only the first part was read", STYLE_WARN)
             )?;
         }
-        if warnings.mixed_content {
+        if warnings.mixed_content && !class.is_mixed() {
             writeln!(out)?;
             writeln!(
                 out,
                 "{}",
                 self.paint("Possible mixed human/AI content", STYLE_WARN)
             )?;
-        } else if margin < 0.3 {
+        } else if margin < 0.3 && !class.is_uncertain() && !class.is_mixed() {
             writeln!(out)?;
             writeln!(
                 out,
@@ -271,6 +293,8 @@ impl Pretty {
         let style = match class {
             Classification::AI => STYLE_AI_LABEL,
             Classification::Human => STYLE_HUMAN_LABEL,
+            Classification::Mixed => STYLE_MIXED_LABEL,
+            _ => STYLE_UNCERTAIN_LABEL,
         };
         self.paint(text, style)
     }
@@ -327,17 +351,24 @@ impl Sink for Pretty {
         if !self.labelled {
             return Ok(());
         }
-        let errors = if summary.errors > 0 {
-            format!(", {} failed", summary.errors)
-        } else {
-            String::new()
-        };
+        let mut parts = vec![
+            format!("{} AI", summary.ai),
+            format!("{} Human", summary.human),
+        ];
+        if summary.mixed > 0 {
+            parts.push(format!("{} Mixed", summary.mixed));
+        }
+        if summary.uncertain > 0 {
+            parts.push(format!("{} Uncertain", summary.uncertain));
+        }
+        if summary.errors > 0 {
+            parts.push(format!("{} failed", summary.errors));
+        }
         writeln!(
             out,
-            "{} documents: {} AI, {} Human{errors}",
+            "{} documents: {}",
             summary.documents(),
-            summary.ai,
-            summary.human
+            parts.join(", ")
         )
     }
 }

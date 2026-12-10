@@ -85,7 +85,57 @@ struct PredictionResult {
     #[pyo3(get)]
     neutral_share: f32,
     #[pyo3(get)]
+    chunks: Vec<Chunk>,
+    #[pyo3(get)]
     hotspots: Option<Vec<Hotspot>>,
+}
+
+/// One 256-token chunk the model scored.
+///
+/// Attributes:
+///     start (int): Start of the chunk, as a character offset into the text
+///     end (int): End of the chunk (exclusive), as a character offset
+///     `ai_probability` (float): Calibrated AI probability for this chunk
+#[pyclass(from_py_object)]
+#[derive(Debug, Clone)]
+struct Chunk {
+    #[pyo3(get)]
+    start: usize,
+    #[pyo3(get)]
+    end: usize,
+    #[pyo3(get)]
+    ai_probability: f32,
+}
+
+#[pymethods]
+impl Chunk {
+    fn __repr__(&self) -> String {
+        format!(
+            "Chunk({}..{}, ai={:.3})",
+            self.start, self.end, self.ai_probability
+        )
+    }
+}
+
+impl Chunk {
+    fn all(analysis: &Analysis<'_>) -> Vec<Self> {
+        let text = analysis.text();
+        let (mut byte, mut chars) = (0, 0);
+        let mut chars_at = |to: usize| {
+            chars += text[byte..to].chars().count();
+            byte = to;
+            chars
+        };
+        analysis
+            .chunks()
+            .iter()
+            .map(|chunk| Self {
+                start: chars_at(chunk.range().start),
+                end: chars_at(chunk.range().end),
+                ai_probability: chunk.ai_probability(),
+            })
+            .collect()
+    }
 }
 
 /// A stretch of the text that reads as AI-written or human-written.
@@ -188,6 +238,7 @@ impl PredictionResult {
             ai_share: shares.ai(),
             human_share: shares.human(),
             neutral_share: shares.neutral(),
+            chunks: Chunk::all(analysis),
             hotspots,
         }
     }
@@ -359,13 +410,12 @@ fn cli_main(py: Python<'_>) -> PyResult<()> {
 #[pyo3(name = "_is_it_slop_rust_bindings")]
 fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
-    m.add(
-        "CLASSIFICATION_THRESHOLD",
-        is_it_slop::CLASSIFICATION_THRESHOLD,
-    )?;
+    m.add("DOC_AI_THRESHOLD", is_it_slop::DOC_AI_THRESHOLD)?;
+    m.add("DOC_HUMAN_THRESHOLD", is_it_slop::DOC_HUMAN_THRESHOLD)?;
     m.add("MODEL_VERSION", is_it_slop::MODEL_VERSION)?;
 
     m.add_class::<PredictionResult>()?;
+    m.add_class::<Chunk>()?;
     m.add_class::<Hotspot>()?;
     m.add_function(wrap_pyfunction!(is_this_slop, m)?)?;
     m.add_function(wrap_pyfunction!(is_this_slop_batch, m)?)?;

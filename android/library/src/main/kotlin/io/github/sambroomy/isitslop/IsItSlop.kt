@@ -19,11 +19,16 @@ import kotlinx.coroutines.withContext
  */
 object IsItSlop {
     /**
-     * Probability of AI at or above which a text is classified as [Classification.Ai].
-     * Fitted by the training process on calibrated validation probabilities to maximise overall F1;
-     * you should almost always use it as is.
+     * Calibrated probability at or above which a document reads as [Classification.Ai]
+     * (fitted at 1% validation FPR).
      */
-    val defaultThreshold: Float by lazy { guarded { NativeBridge.defaultThreshold() } }
+    val docAiThreshold: Float by lazy { guarded { NativeBridge.docAiThreshold() } }
+
+    /**
+     * Calibrated probability at or below which a document reads as [Classification.Human]
+     * (fitted at 2% validation FNR).
+     */
+    val docHumanThreshold: Float by lazy { guarded { NativeBridge.docHumanThreshold() } }
 
     /** Version of the embedded model. */
     val modelVersion: String by lazy { guarded { NativeBridge.modelVersion() } }
@@ -90,13 +95,14 @@ object IsItSlop {
     }
 }
 
-/** Whether a text was judged human-written or AI-generated. */
-enum class Classification { Human, Ai }
+/** Four-way authorship verdict for a text. */
+enum class Classification { Human, Ai, Mixed, Uncertain }
 
 /**
  * Result of analysing one text.
  *
  * @property aiProbability Calibrated probability the text is AI-generated, in `0.0..1.0`.
+ * @property classification Calibrated four-way verdict computed by the model.
  * @property confidence Margin from the 50% coin-flip point, in `0.0..1.0`: 0 means the model is
  *   guessing, 1 means it is certain either way.
  * @property numChunks Number of 256-token chunks the text produced (1 for short texts).
@@ -106,9 +112,13 @@ enum class Classification { Human, Ai }
  * @property aiShare Fraction of tokens that read as AI-written, in `0.0..1.0`.
  * @property humanShare Fraction of tokens that read as human-written.
  * @property neutralShare Fraction of tokens that read as neither; the three shares add up to 1.
+ * @property isShortText Whether the text is short enough that its probability is less reliable.
+ * @property isMixedContent Whether opposing token shares suggest a mix of human and AI writing.
+ * @property isTruncated Whether the text exceeded the model's maximum chunk cap.
  */
 data class Prediction(
     val aiProbability: Float,
+    val classification: Classification,
     val confidence: Float,
     val numChunks: Int,
     val chunkDispersion: Float?,
@@ -116,28 +126,25 @@ data class Prediction(
     val aiShare: Float,
     val humanShare: Float,
     val neutralShare: Float,
+    val isShortText: Boolean = false,
+    val isMixedContent: Boolean = false,
+    val isTruncated: Boolean = false,
 ) {
     /** Probability the text is human-written. */
     val humanProbability: Float get() = 1f - aiProbability
 
-    /** Classification at [IsItSlop.defaultThreshold]. */
-    val classification: Classification get() = classify()
-
     /**
-     * Classify, AI if [aiProbability] is at or above [threshold] (in `0.0..1.0`).
-     *
-     * Use the default. [IsItSlop.defaultThreshold] was chosen by the training process to maximise
-     * overall F1, so a custom threshold is an escape hatch for a deliberate precision/recall trade
-     * (a higher one flags fewer texts as AI, a lower one flags more), not a tuning knob.
+     * Binary classification under an explicit [threshold] (in `0.0..1.0`): [Classification.Ai] if
+     * [aiProbability] is at or above [threshold], else [Classification.Human].
      */
-    fun classify(threshold: Float = IsItSlop.defaultThreshold): Classification {
+    fun classify(threshold: Float): Classification {
         require(threshold in 0f..1f) { "threshold must be in 0.0..1.0, got $threshold" }
         return if (aiProbability >= threshold) Classification.Ai else Classification.Human
     }
 
     internal companion object {
         /** Values per text in the native result; keep in sync with `STRIDE` in the Rust crate. */
-        const val STRIDE = 8
+        const val STRIDE = 9
 
         /** Decode the flat native result. A row of `NaN`s is a blank text. */
         fun fromRows(rows: FloatArray): List<Prediction?> {
@@ -147,8 +154,16 @@ data class Prediction(
                 if (rows[o].isNaN()) {
                     null
                 } else {
+                    val packed = rows[o + 8].toInt()
+                    val classification = when (packed and 0x3) {
+                        0 -> Classification.Human
+                        1 -> Classification.Ai
+                        2 -> Classification.Mixed
+                        else -> Classification.Uncertain
+                    }
                     Prediction(
                         aiProbability = rows[o],
+                        classification = classification,
                         confidence = rows[o + 1],
                         numChunks = rows[o + 2].toInt(),
                         chunkDispersion = rows[o + 3].takeUnless { it.isNaN() },
@@ -156,6 +171,9 @@ data class Prediction(
                         aiShare = rows[o + 5],
                         humanShare = rows[o + 6],
                         neutralShare = rows[o + 7],
+                        isShortText = (packed and 4) != 0,
+                        isMixedContent = (packed and 8) != 0,
+                        isTruncated = (packed and 16) != 0,
                     )
                 }
             }

@@ -14,5 +14,7 @@ internal object NativeBridge {
 
     @JvmStatic external fun modelVersion(): String
 
-    @JvmStatic external fun defaultThreshold(): Float
+    @JvmStatic external fun docAiThreshold(): Float
+
+    @JvmStatic external fun docHumanThreshold(): Float
 }

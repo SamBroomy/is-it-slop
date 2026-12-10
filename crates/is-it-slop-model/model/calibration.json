@@ -1,11 +1,12 @@
 {
   "temperature": 1.0,
   "length_temperature_coeff": 1.5303,
-  "classification_threshold": 0.5461,
+  "doc_ai_threshold": 0.7949,
+  "doc_human_threshold": 0.2631,
   "temperature_chunk": 1.0,
   "temperature_pos": 1.1038,
-  "ai_threshold": 0.7655,
-  "human_threshold": 0.3085,
+  "token_ai_threshold": 0.7655,
+  "token_human_threshold": 0.3085,
   "smoothing_window": 15,
   "short_text_warning_tokens": 64
 }

@@ -48,8 +48,16 @@ use is_it_slop::{Detector, Threshold};
 use output::{ColorChoice, Detail, ExitPolicy, Item, OutputFormat, RunSummary, Sink, SinkOptions};
 
 const AFTER_LONG_HELP: &str = "\
+\u{1b}[1;33mVerdicts:\u{1b}[0m
+  By default, classification uses the model's calibrated four-way bands:
+    \u{1b}[1mHuman\u{1b}[0m      Confident the text is human-written.
+    \u{1b}[1mAI\u{1b}[0m         Confident the text is AI-generated (fitted at 1% validation FPR).
+    \u{1b}[1mMixed\u{1b}[0m      Active evidence of both human and AI passages.
+    \u{1b}[1mUncertain\u{1b}[0m  Insufficient or conflicting evidence for a confident verdict.
+  Passing --threshold overrides this with a binary AI/Human decision at that cutoff.
+
 \u{1b}[1;33mConfidence:\u{1b}[0m
-  The probability is calibrated (temperature-scaled on the validation split), so its
+  The probability is calibrated (length-aware temperature scaling on validation), so its
   distance from the 50% coin-flip point is a meaningful certainty measure:
 
   \u{1b}[1mConfidence\u{1b}[0m  0% = the model is guessing, 100% = certain either way.
@@ -65,15 +73,13 @@ const AFTER_LONG_HELP: &str = "\
 \u{1b}[1mChunk Analysis\u{1b}[0m (multi-chunk documents, >256 tokens):
     \u{1b}[1mChunks\u{1b}[0m       Number of 256-token chunks analyzed.
     \u{1b}[1mDispersion\u{1b}[0m   Standard deviation of per-chunk AI probabilities.
-                High dispersion = chunks disagree = possible mixed human/AI content.
 
-  Use --chunks to list every chunk with its AI score and the start of its text. Chunk
-  scores come from the model's auxiliary chunk head and are not calibrated: they locate
-  AI-looking passages but are not comparable to the document probability or --threshold.
+  Use --chunks to list every chunk with its calibrated AI score and the start of its text.
 
 \u{1b}[1;33mExit status:\u{1b}[0m
   0 on success, 1 if any document could not be scored. With --exit-status:
-  0 if any document is AI, 1 if none are, 2 if any document could not be scored.
+  0 = AI detected, 1 = Human only, 2 = Error, 3 = Mixed detected, 4 = Uncertain.
+  (Priority across multiple documents: error > AI > Mixed > Uncertain > Human.)
 ";
 
 fn output_welcome(color: ColorChoice) {
@@ -206,14 +212,9 @@ pub struct Cli {
     )]
     pub color: ColorChoice,
 
-    /// Classification threshold
-    #[arg(
-        short = 't',
-        long,
-        default_value_t = Threshold::default(),
-        help_heading = HEADING_CLASSIFICATION
-    )]
-    pub threshold: Threshold,
+    /// Override calibrated four-way verdicts with a binary AI/Human threshold in [0.0, 1.0]
+    #[arg(short = 't', long, help_heading = HEADING_CLASSIFICATION)]
+    pub threshold: Option<Threshold>,
 
     /// Documents buffered before each inference pass (use 1 for line-by-line streaming)
     #[arg(
@@ -224,7 +225,7 @@ pub struct Cli {
     )]
     pub batch_size: NonZeroUsize,
 
-    /// Exit 0 if any document is AI, 1 if none are, 2 on error
+    /// Exit 0 = AI, 1 = Human only, 2 = Error, 3 = Mixed, 4 = Uncertain
     #[arg(short, long, help_heading = HEADING_CLASSIFICATION)]
     pub exit_status: bool,
 }
@@ -311,7 +312,10 @@ pub fn run(cli: &Cli) -> Result<u8> {
         chunks: cli.pretty.chunks,
         spans: cli.spans,
     });
-    let detector = Detector::new().with_threshold(cli.threshold);
+    let mut detector = Detector::new();
+    if let Some(threshold) = cli.threshold {
+        detector = detector.with_threshold(threshold);
+    }
 
     let stdout = io::stdout();
     let mut out = stdout.lock();

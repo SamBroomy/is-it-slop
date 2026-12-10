@@ -12,8 +12,8 @@ Everything Android-specific (Gradle, Kotlin, the JNI glue crate) lives in this f
 val prediction = IsItSlop.predict("Some text to check")
 println("${prediction.classification}: ${prediction.aiProbability}")
 
-// `classification` uses IsItSlop.defaultThreshold, which training chose to maximise F1.
-// Pass your own only as a deliberate precision/recall trade-off.
+// `classification` is the calibrated four-way verdict (Human, Ai, Mixed, Uncertain).
+// Use `classify(threshold)` only for an explicit binary override.
 prediction.classify(threshold = 0.7f)
 
 // Many texts: all or nothing, or one nullable result per text (null = blank text)
@@ -33,8 +33,7 @@ thread. Errors are thrown as `IsItSlopException` (`EmptyInput`, `Native`).
 | `library/build.gradle.kts` | Builds the Rust crate with cargo-ndk and packages the AAR; the version comes from the workspace `Cargo.toml` |
 | `justfile` | `just android::build-aar`, `test`, `publish-local` from the repo root |
 
-The native layer is stateless and returns one row of floats per text. Labels and thresholds are
-applied in Kotlin.
+The native layer is stateless and returns one row of floats per text, including the calibrated verdict and warning flags; explicit binary overrides are applied in Kotlin.
 
 ## Building
 

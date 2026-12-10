@@ -3,8 +3,17 @@
 from collections.abc import Iterable
 
 __version__: str
-CLASSIFICATION_THRESHOLD: float
+DOC_AI_THRESHOLD: float
+DOC_HUMAN_THRESHOLD: float
 MODEL_VERSION: str
+
+class Chunk:
+    @property
+    def start(self) -> int: ...
+    @property
+    def end(self) -> int: ...
+    @property
+    def ai_probability(self) -> float: ...
 
 class PredictionResult:
     @property
@@ -33,6 +42,8 @@ class PredictionResult:
     def human_share(self) -> float: ...
     @property
     def neutral_share(self) -> float: ...
+    @property
+    def chunks(self) -> list[Chunk]: ...
     @property
     def hotspots(self) -> list[Hotspot] | None: ...
 

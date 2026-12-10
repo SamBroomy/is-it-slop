@@ -6,8 +6,10 @@
 //! because unwinding across the JNI boundary would abort the app.
 //!
 //! Row layout per text: `[ai_probability, confidence, num_chunks, chunk_dispersion, token_count,
-//! ai_share, human_share, neutral_share]`. `chunk_dispersion` is `NaN` for single-chunk texts. A
-//! blank text yields a row of all `NaN`.
+//! ai_share, human_share, neutral_share, verdict_and_flags]`. `chunk_dispersion` is `NaN` for
+//! single-chunk texts. `verdict_and_flags` packs the 2-bit verdict (`0=Human, 1=AI, 2=Mixed,
+//! 3=Uncertain`) in bits 0..2 and warning flags (`short_text=4, mixed_content=8, truncated=16`) in
+//! bits 2..5. A blank text yields a row of all `NaN`.
 
 #![expect(
     clippy::missing_const_for_fn,
@@ -16,7 +18,9 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use is_it_slop::{CLASSIFICATION_THRESHOLD, Detector, Error, MODEL_VERSION};
+use is_it_slop::{
+    Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error, MODEL_VERSION, Warnings,
+};
 use jni::{
     Env, EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
@@ -27,7 +31,20 @@ use jni::{
 };
 
 /// Floats per text in the array returned by `predictEach`.
-pub const STRIDE: usize = 8;
+pub const STRIDE: usize = 9;
+
+fn pack_verdict_and_flags(class: Classification, warnings: Warnings) -> f32 {
+    let verdict: u8 = match class {
+        Classification::Human => 0,
+        Classification::AI => 1,
+        Classification::Mixed => 2,
+        _ => 3,
+    };
+    let flags = (u8::from(warnings.short_text) << 2)
+        | (u8::from(warnings.mixed_content) << 3)
+        | (u8::from(warnings.truncated) << 4);
+    f32::from(verdict | flags)
+}
 
 /// Predict every text (concurrently, one result per text) into the flat row layout above.
 ///
@@ -43,6 +60,7 @@ pub fn predict_rows<T: AsRef<str>>(texts: &[T]) -> Result<Vec<f32>, Error> {
         match result {
             Ok(p) => {
                 let shares = p.shares();
+                let packed = pack_verdict_and_flags(p.classification(), p.warnings());
                 rows.extend_from_slice(&[
                     p.ai_probability(),
                     p.confidence(),
@@ -53,6 +71,7 @@ pub fn predict_rows<T: AsRef<str>>(texts: &[T]) -> Result<Vec<f32>, Error> {
                     shares.ai(),
                     shares.human(),
                     shares.neutral(),
+                    packed,
                 ]);
             }
             Err(Error::EmptyInput) => rows.extend_from_slice(&[f32::NAN; STRIDE]),
@@ -138,13 +157,22 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_modelVersi
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// `NativeBridge.defaultThreshold(): Float`
+/// `NativeBridge.docAiThreshold(): Float`
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_defaultThreshold<'local>(
+pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_docAiThreshold<'local>(
     _env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) -> jfloat {
-    CLASSIFICATION_THRESHOLD
+    DOC_AI_THRESHOLD
+}
+
+/// `NativeBridge.docHumanThreshold(): Float`
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_docHumanThreshold<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jfloat {
+    DOC_HUMAN_THRESHOLD
 }
 
 #[cfg(test)]

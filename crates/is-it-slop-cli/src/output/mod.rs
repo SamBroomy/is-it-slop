@@ -165,7 +165,7 @@ pub enum ExitPolicy {
     /// 0 on success, 1 if any document failed.
     #[default]
     Standard,
-    /// With `--exit-status`: 0 if any document is AI, 1 if none are, 2 if any failed.
+    /// With `--exit-status`: 0 = AI detected, 1 = Human only, 2 = Error, 3 = Mixed, 4 = Uncertain.
     Classification,
 }
 
@@ -182,6 +182,10 @@ pub struct RunSummary {
     pub ai: usize,
     /// Documents classified as human.
     pub human: usize,
+    /// Documents classified as mixed human/AI.
+    pub mixed: usize,
+    /// Documents classified as uncertain.
+    pub uncertain: usize,
     /// Documents that could not be scored.
     pub errors: usize,
 }
@@ -193,6 +197,8 @@ impl RunSummary {
             Ok(analysis) => match analysis.classification() {
                 Classification::AI => self.ai += 1,
                 Classification::Human => self.human += 1,
+                Classification::Mixed => self.mixed += 1,
+                _ => self.uncertain += 1,
             },
             Err(_) => self.errors += 1,
         }
@@ -201,20 +207,29 @@ impl RunSummary {
     /// Every document seen, scored or not.
     #[must_use]
     pub const fn documents(&self) -> usize {
-        self.ai + self.human + self.errors
+        self.ai + self.human + self.mixed + self.uncertain + self.errors
     }
 
-    /// Any error is a failure (1). With [`ExitPolicy::Classification`], 0 means at least one
-    /// document was AI, 1 means none were, and 2 means a document failed.
+    /// Exit code under `policy`.
+    ///
+    /// Under [`ExitPolicy::Standard`], 0 means success and 1 means at least one document failed.
+    /// Under [`ExitPolicy::Classification`], priority across documents is:
+    /// error (`2`) > AI (`0`) > Mixed (`3`) > Uncertain (`4`) > Human (`1`).
     #[must_use]
     pub const fn exit_code(&self, policy: ExitPolicy) -> u8 {
-        let classification = policy.is_classification();
+        if !policy.is_classification() {
+            return if self.errors > 0 { 1 } else { 0 };
+        }
         if self.errors > 0 {
-            if classification { 2 } else { 1 }
-        } else if classification && self.ai == 0 {
-            1
-        } else {
+            2
+        } else if self.ai > 0 {
             0
+        } else if self.mixed > 0 {
+            3
+        } else if self.uncertain > 0 {
+            4
+        } else {
+            1
         }
     }
 }
@@ -361,6 +376,7 @@ pub(super) mod tests {
         let threshold = match class {
             Classification::AI => Threshold::new(0.0),
             Classification::Human => Threshold::new(1.0),
+            _ => unreachable!("only Human and AI can be forced via binary threshold"),
         };
         let analysis = Detector::new()
             .with_threshold(threshold)
@@ -429,12 +445,28 @@ pub(super) mod tests {
             RunSummary {
                 ai: 1,
                 human: 1,
+                mixed: 0,
+                uncertain: 0,
                 errors: 1
             }
         );
         assert_eq!(summary.documents(), 3);
         assert_eq!(summary.exit_code(ExitPolicy::Standard), 1);
         assert_eq!(summary.exit_code(ExitPolicy::Classification), 2);
+
+        let uncertain = RunSummary {
+            human: 1,
+            uncertain: 1,
+            ..RunSummary::default()
+        };
+        assert_eq!(uncertain.exit_code(ExitPolicy::Classification), 4);
+        let mixed = RunSummary {
+            human: 1,
+            uncertain: 1,
+            mixed: 1,
+            ..RunSummary::default()
+        };
+        assert_eq!(mixed.exit_code(ExitPolicy::Classification), 3);
     }
 
     #[test]

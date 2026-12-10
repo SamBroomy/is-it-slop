@@ -86,7 +86,8 @@ mod tests {
     #[test]
     fn decision_contract_is_sane() {
         const {
-            assert!(CLASSIFICATION_THRESHOLD > 0.0 && CLASSIFICATION_THRESHOLD < 1.0);
+            assert!(DOC_HUMAN_THRESHOLD > 0.0 && DOC_HUMAN_THRESHOLD < DOC_AI_THRESHOLD);
+            assert!(DOC_AI_THRESHOLD < 1.0);
             assert!(CALIBRATION_TEMPERATURE >= 1.0 && POSITION_TEMPERATURE > 0.0);
             assert!(LENGTH_TEMPERATURE_COEFF >= 0.0 && CHUNK_TEMPERATURE >= 1.0);
             assert!(HUMAN_SHARE_THRESHOLD < AI_SHARE_THRESHOLD);

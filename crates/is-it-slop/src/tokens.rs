@@ -129,6 +129,15 @@ impl TokenScores {
         self.probabilities.is_empty()
     }
 
+    /// Mean smoothed AI probability across all real tokens, or `0.5` when empty.
+    #[must_use]
+    pub(crate) fn mean_probability(&self) -> f32 {
+        if self.is_empty() {
+            return 0.5;
+        }
+        self.probabilities.iter().sum::<f32>() / to_f32(self.len())
+    }
+
     /// The AI, human and neutral shares of the tokens.
     #[must_use]
     pub(crate) fn shares(&self) -> TokenShares {

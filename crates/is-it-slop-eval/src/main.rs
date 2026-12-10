@@ -76,7 +76,8 @@ struct Bundle {
 struct Calibration {
     temperature: f32,
     length_temperature_coeff: f32,
-    classification_threshold: f32,
+    doc_ai_threshold: f32,
+    doc_human_threshold: f32,
 }
 
 impl Calibration {
@@ -94,7 +95,8 @@ impl Bundle {
             calibration: Calibration {
                 temperature: pretrained::CALIBRATION_TEMPERATURE,
                 length_temperature_coeff: pretrained::LENGTH_TEMPERATURE_COEFF,
-                classification_threshold: pretrained::CLASSIFICATION_THRESHOLD,
+                doc_ai_threshold: pretrained::DOC_AI_THRESHOLD,
+                doc_human_threshold: pretrained::DOC_HUMAN_THRESHOLD,
             },
         })
     }
@@ -195,10 +197,11 @@ fn evaluate(args: &EvaluateArgs) -> Result<()> {
     };
     let calibration = &bundle.calibration;
     println!(
-        "temperature {:.4} + {:.4}/sqrt(tokens), threshold {:.4}",
+        "temperature {:.4} + {:.4}/sqrt(tokens), human <= {:.4}, ai >= {:.4}",
         calibration.temperature,
         calibration.length_temperature_coeff,
-        calibration.classification_threshold
+        calibration.doc_human_threshold,
+        calibration.doc_ai_threshold,
     );
     if let Some(dir) = &args.scores_dir {
         std::fs::create_dir_all(dir)?;
@@ -208,7 +211,7 @@ fn evaluate(args: &EvaluateArgs) -> Result<()> {
         let (logits, tokens) = logits(&bundle, &split, &device);
         let probs = calibrated(&logits, |row| calibration.temperature_for(tokens[row]));
 
-        let metrics = score(&split.labels, &probs, calibration.classification_threshold);
+        let metrics = score(&split.labels, &probs, calibration.doc_ai_threshold);
         #[expect(
             clippy::cast_possible_truncation,
             reason = "the temperature is a small positive scalar"

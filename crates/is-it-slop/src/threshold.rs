@@ -1,9 +1,9 @@
-//! The classification threshold.
+//! An explicit binary classification threshold.
 
 use core::fmt;
 use std::str::FromStr;
 
-use crate::CLASSIFICATION_THRESHOLD;
+use crate::DOC_AI_THRESHOLD;
 
 /// A value that is not a classification threshold.
 #[non_exhaustive]
@@ -17,18 +17,18 @@ pub enum ThresholdError {
     Parse(#[from] std::num::ParseFloatError),
 }
 
-/// A validated classification threshold in the range `[0.0, 1.0]`.
+/// A validated binary classification threshold in the range `[0.0, 1.0]`.
 ///
-/// Text with a predicted AI probability >= the threshold is classified as AI;
-/// anything below is classified as Human.
+/// By default [`Detector`](crate::Detector) uses the model's calibrated four-way bands
+/// ([`DOC_HUMAN_THRESHOLD`](crate::DOC_HUMAN_THRESHOLD) and [`DOC_AI_THRESHOLD`]) to return
+/// `Human`, `AI`, `Mixed` or `Uncertain`. Passing a `Threshold` to
+/// [`Detector::with_threshold`](crate::Detector::with_threshold) or
+/// [`Analysis::classification_at`](crate::Analysis::classification_at) collapses that decision to
+/// binary: `AI` if `ai_probability >= threshold`, else `Human`.
 ///
 /// Construct with [`Threshold::new`] (panics on invalid input) or
 /// [`Threshold::try_new`] (returns `Err` on invalid input). Also constructible
 /// via [`TryFrom`] for `f32` and `f64`, and via [`FromStr`].
-///
-/// The default value is [`CLASSIFICATION_THRESHOLD`], chosen by the training process to maximise
-/// overall F1. Prefer it; a custom threshold is an escape hatch for a deliberate precision/recall
-/// trade-off.
 ///
 /// # Examples
 ///
@@ -88,10 +88,9 @@ impl Threshold {
         self.0
     }
 
-    /// Get the default classification threshold, fitted on calibrated validation probabilities.
-    /// The default value is [`CLASSIFICATION_THRESHOLD`].
-    const fn classification_threshold() -> Self {
-        Self(CLASSIFICATION_THRESHOLD)
+    /// The shipped AI probability cutoff ([`DOC_AI_THRESHOLD`]).
+    const fn doc_ai_threshold() -> Self {
+        Self(DOC_AI_THRESHOLD)
     }
 }
 
@@ -134,7 +133,7 @@ impl FromStr for Threshold {
 
 impl Default for Threshold {
     fn default() -> Self {
-        Self::classification_threshold()
+        Self::doc_ai_threshold()
     }
 }
 

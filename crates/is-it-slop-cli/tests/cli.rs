@@ -136,7 +136,10 @@ fn single_file_has_no_prefix() {
     let output = run(&["-f", &paths[0], "-o", "label"], "");
     let lines = stdout_lines(&output);
     assert!(
-        matches!(lines.as_slice(), [label] if label == "Human" || label == "AI"),
+        matches!(
+            lines.as_slice(),
+            [label] if matches!(label.as_str(), "Human" | "AI" | "Mixed" | "Uncertain")
+        ),
         "{lines:?}"
     );
 }
@@ -160,13 +163,9 @@ fn pretty_multi_document_run_ends_with_a_summary() {
         stdout.contains(&format!("--- {} ---", paths[0])),
         "{stdout}"
     );
+    let summary = stdout.trim_end().lines().last().unwrap_or("");
     assert!(
-        stdout
-            .trim_end()
-            .ends_with("2 documents: 1 AI, 0 Human, 1 failed")
-            || stdout
-                .trim_end()
-                .ends_with("2 documents: 0 AI, 1 Human, 1 failed"),
+        summary.starts_with("2 documents: ") && summary.ends_with(", 1 failed"),
         "{stdout}"
     );
     assert!(stderr(&output).contains("b.txt"), "{}", stderr(&output));

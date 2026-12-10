@@ -6,8 +6,10 @@ including single and batch predictions, result structure, and edge cases.
 
 import pytest
 from is_it_slop import (
-    CLASSIFICATION_THRESHOLD,
+    DOC_AI_THRESHOLD,
+    DOC_HUMAN_THRESHOLD,
     MODEL_VERSION,
+    Chunk,
     Classification,
     Hotspot,
     Prediction,
@@ -20,13 +22,9 @@ from is_it_slop import (
 class TestConstants:
     """Test module constants."""
 
-    def test_classification_threshold_valid_range(self) -> None:
-        """Classification threshold should be between 0 and 1."""
-        assert 0.0 < CLASSIFICATION_THRESHOLD < 1.0
-
-    def test_classification_threshold_reasonable(self) -> None:
-        """Threshold should be in a reasonable range (not at extremes)."""
-        assert 0.1 < CLASSIFICATION_THRESHOLD < 0.9
+    def test_doc_thresholds_valid_and_ordered(self) -> None:
+        """Document thresholds should be ordered inside (0, 1)."""
+        assert 0.0 < DOC_HUMAN_THRESHOLD < DOC_AI_THRESHOLD < 1.0
 
     def test_model_version_format(self) -> None:
         """Model version should follow semver format."""
@@ -65,19 +63,26 @@ class TestPrediction:
         assert 0.0 <= result.ai_probability <= 1.0
 
     def test_prediction_classification_values(self) -> None:
-        """Classification should be either 'Human' or 'AI'."""
+        """Classification should be one of the four verdicts."""
         result = is_this_slop("Classification label test.")
 
-        assert result.classification in {"Human", "AI"}
+        assert result.classification in {"Human", "AI", "Mixed", "Uncertain"}
+
+    def test_prediction_chunks_match_text(self) -> None:
+        """Chunks should expose character offsets covering the text."""
+        text = "héllo wörld ✓ some sample text for chunk slicing."
+        result = is_this_slop(text)
+        assert len(result.chunks) == result.num_chunks == 1
+        chunk = result.chunks[0]
+        assert isinstance(chunk, Chunk)
+        assert text[chunk.start : chunk.end] == text
+        assert 0.0 <= chunk.ai_probability <= 1.0
 
     def test_prediction_classification_consistency(self) -> None:
-        """Classification should match probability threshold."""
-        result = is_this_slop("Consistency check between probability and label.")
-
-        if result.ai_probability >= CLASSIFICATION_THRESHOLD:
-            assert result.classification == "AI"
-        else:
-            assert result.classification == "Human"
+        """Explicit binary threshold should collapse verdict to AI or Human."""
+        text = "Consistency check between probability and label."
+        assert is_this_slop(text, threshold=0.0).classification == Classification.AI
+        assert is_this_slop(text, threshold=1.0).classification == Classification.HUMAN
 
     def test_prediction_repr(self) -> None:
         """Prediction should have string representation."""
@@ -105,7 +110,7 @@ class TestSingleInference:
         result = is_this_slop(text)
 
         assert isinstance(result, Prediction)
-        assert result.classification in {"Human", "AI"}
+        assert result.classification in {"Human", "AI", "Mixed", "Uncertain"}
 
     def test_short_text_inference(self) -> None:
         """Short texts should be handled correctly."""
@@ -121,7 +126,7 @@ class TestSingleInference:
         result = is_this_slop(long_text)
 
         assert isinstance(result, Prediction)
-        assert result.classification in {"Human", "AI"}
+        assert result.classification in {"Human", "AI", "Mixed", "Uncertain"}
 
     def test_deterministic_inference(self) -> None:
         """Same input should produce identical results."""
@@ -138,23 +143,17 @@ class TestSingleInference:
         """Lower threshold should classify more texts as AI."""
         text = "Test text for threshold sensitivity."
 
-        # Very low threshold (0.1) - more sensitive to AI
-        result_low = is_this_slop(text, threshold=0.1)
-
-        # If ai_probability is between 0.1 and default threshold
-        if 0.1 <= result_low.ai_probability < CLASSIFICATION_THRESHOLD:
-            assert result_low.classification == "AI"
+        # Very low threshold (0.0) - binary override to AI
+        result_low = is_this_slop(text, threshold=0.0)
+        assert result_low.classification == Classification.AI
 
     def test_custom_threshold_higher(self) -> None:
         """Higher threshold should classify more texts as Human."""
         text = "Test text for conservative classification."
 
-        # Very high threshold (0.9) - more conservative
-        result_high = is_this_slop(text, threshold=0.9)
-
-        # If ai_probability is between default threshold and 0.9
-        if CLASSIFICATION_THRESHOLD <= result_high.ai_probability < 0.9:
-            assert result_high.classification == "Human"
+        # Very high threshold (1.0) - binary override to Human
+        result_high = is_this_slop(text, threshold=1.0)
+        assert result_high.classification == Classification.HUMAN
 
     def test_threshold_edge_cases(self) -> None:
         """Test threshold boundary behavior."""

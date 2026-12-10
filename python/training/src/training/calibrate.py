@@ -9,14 +9,18 @@ result. `Calibration` holds:
   log-likelihood and then scaled up if needed so that `temperature >= 1`: a distilled student that
   looks under-confident on in-distribution data is over-confident out of distribution, so the
   calibration never sharpens a long document.
-- `classification_threshold` is the calibrated probability that maximises F1 on the same split.
+- `doc_ai_threshold` is the calibrated probability above which a document reads as `AI`, fitted on
+  the validation split at a 1% false positive rate.
+- `doc_human_threshold` is the calibrated probability below which a document reads as `Human`,
+  fitted on the validation split at a 2% false negative rate. Documents between the two thresholds
+  without strong mixed-authorship evidence read as `Uncertain`.
 - `temperature_chunk` does the same for the chunk logits, clamped to `>= 1`.
 - `temperature_pos` does the same for the per-token logits, fitted on the 15-token smoothed
   logits of the synthetic splice suite against the per-token source labels.
-- `ai_threshold` and `human_threshold` cut the smoothed per-token probabilities into the AI, human
-  and neutral shares. They are the 95th percentile of pure-human tokens and the 5th percentile of
-  pure-AI tokens on the same suite, so a pure document gets at most about 5% of its tokens in the
-  wrong share.
+- `token_ai_threshold` and `token_human_threshold` cut the smoothed per-token probabilities into
+  the AI, human and neutral shares. They are the 95th percentile of pure-human tokens and the 5th
+  percentile of pure-AI tokens on the same suite, so a pure document gets at most about 5% of its
+  tokens in the wrong share.
 - `short_text_warning_tokens` is the length under which the calibration is markedly worse.
 """
 
@@ -29,7 +33,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 import torch
 from scipy.optimize import minimize
-from sklearn.metrics import precision_recall_curve
 
 from .evaluate import SMOOTH_WINDOW, eval_docs_span, eval_hybrid_suite, fit_temperature, sigmoid, smooth_1d
 
@@ -43,6 +46,12 @@ MIN_LENGTH_TOKENS = 8
 
 SHORT_TEXT_WARNING_TOKENS = 64
 """Below this many tokens the holdout calibration error is several times higher."""
+
+TARGET_DOC_FPR = 0.01
+"""Validation false positive rate used to fit `doc_ai_threshold`."""
+
+TARGET_DOC_FNR = 0.02
+"""Validation false negative rate used to fit `doc_human_threshold`."""
 
 MAX_CHUNK_FIT_CHUNKS = 8
 """Chunks per document read when fitting `temperature_chunk`; more would not fit 256 documents on a GPU."""
@@ -60,11 +69,12 @@ class Calibration:
 
     temperature: float
     length_temperature_coeff: float
-    classification_threshold: float
+    doc_ai_threshold: float
+    doc_human_threshold: float
     temperature_chunk: float
     temperature_pos: float
-    ai_threshold: float
-    human_threshold: float
+    token_ai_threshold: float
+    token_human_threshold: float
     smoothing_window: int = SMOOTH_WINDOW
     short_text_warning_tokens: int = SHORT_TEXT_WARNING_TOKENS
 
@@ -78,13 +88,16 @@ def document_temperature(temperature: float, coeff: float, lengths: np.ndarray) 
     return temperature + coeff / np.sqrt(np.maximum(lengths.astype(np.float64), MIN_LENGTH_TOKENS))
 
 
-def threshold_at_best_f1(labels: np.ndarray, probs: np.ndarray) -> float:
-    """Return the threshold with the highest F1, the first one on ties."""
-    precision, recall, thresholds = precision_recall_curve(labels, probs)
-    # The last precision/recall point has no threshold.
-    p, r = precision[:-1], recall[:-1]
-    f1 = np.divide(2 * p * r, p + r, out=np.zeros_like(p), where=(p + r) > 0)
-    return float(thresholds[int(np.argmax(f1))])
+def threshold_at_fpr(labels: np.ndarray, probs: np.ndarray, max_fpr: float = TARGET_DOC_FPR) -> float:
+    """Return the calibrated AI probability cutoff whose false positive rate on human docs is `max_fpr`."""
+    human = probs[labels == 0]
+    return float(np.quantile(human, 1.0 - max_fpr))
+
+
+def threshold_at_fnr(labels: np.ndarray, probs: np.ndarray, max_fnr: float = TARGET_DOC_FNR) -> float:
+    """Return the calibrated Human probability cutoff whose false negative rate on AI docs is `max_fnr`."""
+    ai = probs[labels == 1]
+    return float(np.quantile(ai, max_fnr))
 
 
 def fit_length_temperature(labels: np.ndarray, logits: np.ndarray, lengths: np.ndarray) -> tuple[float, float]:
@@ -186,7 +199,9 @@ def fit_calibration(
 
     lengths = offsets[1:] - offsets[:-1]
     temperature, coeff = fit_length_temperature(labels, logits, lengths)
-    threshold = threshold_at_best_f1(labels, sigmoid(logits / document_temperature(temperature, coeff, lengths)))
+    probs = sigmoid(logits / document_temperature(temperature, coeff, lengths))
+    doc_ai_threshold = threshold_at_fpr(labels, probs)
+    doc_human_threshold = threshold_at_fnr(labels, probs)
 
     chunk_logits, chunk_labels = chunk_logits_and_labels(model, validation, device)
     temperature_chunk = max(1.0, fit_temperature(chunk_labels, chunk_logits))
@@ -199,9 +214,10 @@ def fit_calibration(
     return Calibration(
         temperature=temperature,
         length_temperature_coeff=coeff,
-        classification_threshold=threshold,
+        doc_ai_threshold=doc_ai_threshold,
+        doc_human_threshold=doc_human_threshold,
         temperature_chunk=temperature_chunk,
         temperature_pos=temperature_pos,
-        ai_threshold=shares["cal_hi_thr_5fp"],
-        human_threshold=shares["cal_lo_thr_5fp"],
+        token_ai_threshold=shares["cal_hi_thr_5fp"],
+        token_human_threshold=shares["cal_lo_thr_5fp"],
     )

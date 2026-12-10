@@ -25,12 +25,14 @@
 //! [`Analysis::chunks`]) and [`Warnings`] on how far to trust it. Asking for those views costs
 //! nothing extra and never tokenizes again.
 //!
-//! ## Custom threshold
+//! ## Custom binary threshold
 //!
 //! ```rust
 //! use is_it_slop::{Detector, Threshold};
 //!
-//! // The default is [`CLASSIFICATION_THRESHOLD`].
+//! // By default `Detector::new()` returns a four-way verdict (`Human`, `AI`, `Mixed`,
+//! // `Uncertain`) using [`DOC_HUMAN_THRESHOLD`] and [`DOC_AI_THRESHOLD`]. Passing a custom
+//! // threshold collapses the verdict to binary `Human` or `AI`:
 //! let detector = Detector::new().with_threshold(Threshold::new(0.7));
 //! let class = detector.classify("Some text")?;
 //! # Ok::<(), is_it_slop::Error>(())
@@ -66,7 +68,9 @@ pub use analysis::{Analysis, Chunk, Warnings};
 pub use classification::Classification;
 pub use error::{Error, Result};
 use is_it_slop_preprocessing::as_strs;
-pub use model::{BACKEND, CLASSIFICATION_THRESHOLD, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS};
+pub use model::{
+    BACKEND, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS,
+};
 use pipeline::Scored;
 pub use threshold::{Threshold, ThresholdError};
 pub use tokens::{Hotspot, TokenShares, Verdict};
@@ -95,21 +99,23 @@ pub mod tuning {
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct Detector {
-    threshold: Threshold,
+    threshold: Option<Threshold>,
     strategy: Option<tuning::Strategy>,
 }
 
 impl Detector {
-    /// A detector with the default threshold and the compiled backend's scheduling.
+    /// A detector using the shipped four-way calibrated bands and the compiled backend's
+    /// scheduling.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Use `threshold` to classify; see [`Threshold`].
+    /// Override the calibrated four-way verdict with a binary threshold (`AI` if
+    /// `ai_probability >= threshold`, else `Human`); see [`Threshold`].
     #[must_use]
     pub const fn with_threshold(mut self, threshold: Threshold) -> Self {
-        self.threshold = threshold;
+        self.threshold = Some(threshold);
         self
     }
 
@@ -120,9 +126,9 @@ impl Detector {
         self
     }
 
-    /// The classification threshold.
+    /// The explicit binary threshold override, or `None` for calibrated four-way verdicts.
     #[must_use]
-    pub const fn threshold(&self) -> Threshold {
+    pub const fn threshold(&self) -> Option<Threshold> {
         self.threshold
     }
 
@@ -253,9 +259,13 @@ mod tests {
     }
 
     #[test]
-    fn default_detector_uses_the_shipped_threshold() {
-        assert!(
-            (Detector::new().threshold().value() - CLASSIFICATION_THRESHOLD).abs() < f32::EPSILON
+    fn default_detector_uses_calibrated_four_way_verdict() {
+        assert!(Detector::new().threshold().is_none());
+        assert_eq!(
+            Detector::new()
+                .with_threshold(Threshold::new(0.7))
+                .threshold(),
+            Some(Threshold::new(0.7))
         );
     }
 
