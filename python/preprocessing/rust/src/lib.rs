@@ -45,6 +45,15 @@ fn clean_for_training(
     }))
 }
 
+/// Clean texts with the inference-time universal cleaner (no dataset-artifact stripping).
+#[pyfunction]
+fn clean_for_inference(py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+    let texts = texts(iterable)?;
+    Ok(py.detach(|| {
+        is_it_slop_preprocessing::pre_processor::text_cleaner_for_inference().clean_batch(&texts)
+    }))
+}
+
 /// Number of `joint-32k` tokens in each text.
 #[pyfunction]
 fn count_tokens(py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
@@ -74,6 +83,7 @@ fn tokenize(py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<u16
 fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add_function(wrap_pyfunction!(clean_for_training, m)?)?;
+    m.add_function(wrap_pyfunction!(clean_for_inference, m)?)?;
     m.add_function(wrap_pyfunction!(count_tokens, m)?)?;
     m.add_function(wrap_pyfunction!(tokenize, m)?)?;
     Ok(())
