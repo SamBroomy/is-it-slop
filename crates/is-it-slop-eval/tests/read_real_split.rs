@@ -2,10 +2,10 @@
 //! git; run with the data directory:
 //!
 //! ```sh
-//! IS_IT_SLOP_DATA=/path/to/repo/data/5.0.0 cargo test -p is-it-slop-training -- --ignored
+//! IS_IT_SLOP_DATA=/path/to/repo/data/5.0.0 cargo test -p is-it-slop-eval -- --ignored
 //! ```
 
-use is_it_slop_training::data::read_split;
+use is_it_slop_eval::data::read_split;
 
 #[test]
 #[ignore = "needs the released data parquets"]

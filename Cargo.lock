@@ -3805,6 +3805,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "is-it-slop-eval"
+version = "0.7.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "arrow-array",
+ "burn",
+ "clap",
+ "is-it-slop-model",
+ "is-it-slop-preprocessing",
+ "parquet",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "is-it-slop-model"
 version = "0.7.0-alpha.1"
 dependencies = [
@@ -3848,23 +3865,6 @@ dependencies = [
  "is-it-slop",
  "is-it-slop-cli",
  "pyo3",
-]
-
-[[package]]
-name = "is-it-slop-training"
-version = "0.7.0-alpha.1"
-dependencies = [
- "anyhow",
- "arrow-array",
- "burn",
- "clap",
- "is-it-slop-model",
- "is-it-slop-preprocessing",
- "parquet",
- "serde",
- "serde_json",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

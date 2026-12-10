@@ -8,7 +8,7 @@ mod curation 'python/curation'
 mod inference 'crates/is-it-slop'
 mod python
 mod pytraining 'python/training'
-mod training 'crates/is-it-slop-training'
+mod eval 'crates/is-it-slop-eval'
 
 # Show available recipes
 default:

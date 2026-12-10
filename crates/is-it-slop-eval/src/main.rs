@@ -5,8 +5,8 @@
 //! split can be checked before the bundle is committed:
 //!
 //! ```sh
-//! cargo run --release -p is-it-slop-training -- evaluate --data-dir data/5.0.0
-//! cargo run --release -p is-it-slop-training -- evaluate --data-dir data/5.0.0 \
+//! cargo run --release -p is-it-slop-eval -- evaluate --data-dir data/5.0.0
+//! cargo run --release -p is-it-slop-eval -- evaluate --data-dir data/5.0.0 \
 //!     --bundle-dir /tmp/candidate --splits validation,test --scores-dir /tmp/scores
 //! ```
 //!
@@ -23,12 +23,12 @@ use std::{
 use anyhow::{Context, Result};
 use burn::tensor::Device;
 use clap::{Parser, Subcommand};
-use is_it_slop_model::{ConvLex, ConvLexConfig, pretrained};
-use is_it_slop_preprocessing::encoder::{DocumentEncoder, TextCleaning};
-use is_it_slop_training::{
+use is_it_slop_eval::{
     data::{SplitData, read_split},
     evaluation::{fit_temperature, roc_auc, score, threshold_at_best_f1},
 };
+use is_it_slop_model::{ConvLex, ConvLexConfig, pretrained};
+use is_it_slop_preprocessing::encoder::{DocumentEncoder, TextCleaning};
 
 /// Documents per forward pass.
 const BATCH: usize = 256;

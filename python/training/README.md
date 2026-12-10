@@ -8,7 +8,7 @@ curation (data/<v>/*.parquet)
   -> training prepare    tokenize the splits with the Rust tokenizer into ragged caches
   -> training train      ConvLex with same-domain CutMix and per-token supervision
   -> training export     calibrate, then write the files the crate embeds
-  -> just training::evaluate   check the exported model in Burn on the splits
+  -> just eval::evaluate       check the exported model in Burn on the splits
 ```
 
 torch is an extra so that `uv sync --all-packages` (CI) does not install a CUDA build. On the

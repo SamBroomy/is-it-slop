@@ -5,7 +5,7 @@ members = [
     "crates/is-it-slop-cli",
     "crates/is-it-slop-model",
     "crates/is-it-slop-preprocessing",
-    "crates/is-it-slop-training",
+    "crates/is-it-slop-eval",
     "android/library/rust",
     "python/is-it-slop/rust",
     "python/preprocessing/rust",

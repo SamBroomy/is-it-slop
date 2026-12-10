@@ -1,5 +1,5 @@
 [package]
-name = "is-it-slop-training"
+name = "is-it-slop-eval"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

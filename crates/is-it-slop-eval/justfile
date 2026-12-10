@@ -1,5 +1,5 @@
 # Evaluation of the trained model and release assets.
-# Run from repo root as `just training::<recipe>`. Training itself is `just pytraining::train`.
+# Run from repo root as `just eval::<recipe>`. Training itself is `just pytraining::train`.
 
 default:
     @just --list
@@ -7,7 +7,7 @@ default:
 # Score splits with the embedded model, or a bundle from `training export` (--bundle-dir)
 [no-cd]
 evaluate *args:
-    cargo run --release -p is-it-slop-training -- evaluate {{ args }}
+    cargo run --release -p is-it-slop-eval -- evaluate {{ args }}
 
 # Package data/<version> into an uncompressed tarball for the GitHub release
 [no-cd]
@@ -33,7 +33,7 @@ create-release version weights:
     set -euo pipefail
     TAR_PATH="data/data-v{{ version }}.tar"
     if [ ! -f "{{ weights }}" ] || [ ! -f "${TAR_PATH}" ]; then
-        echo "Need {{ weights }} and ${TAR_PATH}; run 'just training::package-training-data {{ version }}' first."
+        echo "Need {{ weights }} and ${TAR_PATH}; run 'just eval::package-training-data {{ version }}' first."
         exit 1
     fi
     gh release create "model-v{{ version }}" \

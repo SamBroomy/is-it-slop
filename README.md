@@ -280,7 +280,7 @@ crates/
 ├── is-it-slop-model/          # ConvLex in Burn, plus the trained weights, config and calibration
 ├── is-it-slop/                # pipeline, predictions, token shares and spans
 ├── is-it-slop-cli/            # the command line
-└── is-it-slop-training/       # evaluation and calibration checks of the exported model
+└── is-it-slop-eval/           # evaluation and calibration checks of the exported model
 python/
 ├── is-it-slop/                # PyO3 bindings (PyPI package)
 ├── preprocessing/             # cleaner and tokenizer for the data pipeline
