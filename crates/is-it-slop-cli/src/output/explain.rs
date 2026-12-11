@@ -273,6 +273,47 @@ mod tests {
         assert!(warnings(&analysis)[0].starts_with("Short text"));
     }
 
+    const GETTYSBURG: &str = "Four score and seven years ago our fathers brought forth on this \
+        continent, a new nation, conceived in Liberty, and dedicated to the proposition that all \
+        men are created equal. Now we are engaged in a great civil war, testing whether that \
+        nation, or any nation so conceived and so dedicated, can long endure. We are met on a \
+        great battle-field of that war. We have come to dedicate a portion of that field, as a \
+        final resting place for those who here gave their lives that that nation might live. It \
+        is altogether fitting and proper that we should do this. But, in a larger sense, we can \
+        not dedicate, we can not consecrate, we can not hallow this ground.";
+
+    fn close_call_lines(analysis: &Analysis<'_>) -> Vec<String> {
+        reasons(analysis)
+            .into_iter()
+            .filter(|r| r.starts_with("Close call"))
+            .collect()
+    }
+
+    #[test]
+    fn strength_shows_in_the_summary_and_close_calls_say_why() {
+        let clear = Detector::new().analyze(GETTYSBURG).unwrap();
+        assert_eq!(clear.strength(), Strength::Clear);
+        assert_eq!(summary(&clear), "Clearly reads as human-written.");
+        assert_eq!(close_call_lines(&clear), Vec::<String>::new());
+
+        // The text scores about 2% AI, so a 3% threshold leaves it a close Human call.
+        let near = Detector::new()
+            .with_threshold(Threshold::new(0.03))
+            .analyze(GETTYSBURG)
+            .unwrap();
+        assert_eq!(near.strength(), Strength::Close);
+        assert_eq!(
+            close_call_lines(&near),
+            ["Close call: the score is near your threshold."]
+        );
+
+        // A short text is close, but its warning already says why.
+        let short = Detector::new().analyze("A short note.").unwrap();
+        assert_eq!(short.strength(), Strength::Close);
+        assert_eq!(close_call_lines(&short), Vec::<String>::new());
+        assert!(warnings(&short)[0].starts_with("Short text"));
+    }
+
     #[test]
     fn mixed_from_ai_assisted_rewriting_alone_does_not_claim_human_passages() {
         // Reads almost entirely AI-assisted with no human share: Mixed through the AI-assisted

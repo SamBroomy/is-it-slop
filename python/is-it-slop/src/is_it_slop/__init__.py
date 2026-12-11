@@ -29,9 +29,6 @@ After installation, use the `is-it-slop` command:
 
     $ is-it-slop "Your text here"
 
-      Human       Clearly reads as human-written.
-      ...
-
     $ is-it-slop "Your text" -o label
     AI
 

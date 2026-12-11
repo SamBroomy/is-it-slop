@@ -288,14 +288,7 @@ impl<'t> Analysis<'t> {
         let (class, basis) = self.decide();
         let clear = !self.warnings().short_text
             && match (class, basis) {
-                (Classification::Mixed, _) => {
-                    let shares = self.shares();
-                    let ai_any = shares.ai() + shares.ai_assisted();
-                    ai_any.min(shares.human()) >= MIXED_MIN_SHARE + STRENGTH_SHARE_MARGIN
-                        || (shares.ai_assisted()
-                            >= MIXED_ASSISTED_MIN_SHARE + STRENGTH_SHARE_MARGIN
-                            && shares.ai() < MIXED_ASSISTED_MAX_AI)
-                }
+                (Classification::Mixed, _) => self.shares_mixed_by(STRENGTH_SHARE_MARGIN),
                 (Classification::Human | Classification::AI, _) => {
                     let line = match (self.threshold, class) {
                         (Some(threshold), _) => threshold.value(),
@@ -428,12 +421,16 @@ impl<'t> Analysis<'t> {
     /// Whether the text shows active evidence of both human and AI passages, or substantial
     /// AI-assisted rewriting.
     fn is_mixed_content(&self) -> bool {
+        self.token_count() >= MIXED_MIN_TOKENS && self.shares_mixed_by(0.0)
+    }
+
+    /// Whether the shares meet either Mixed rule with `margin` to spare on its minimum share.
+    fn shares_mixed_by(&self, margin: f32) -> bool {
         let shares = self.shares();
         let ai_any = shares.ai() + shares.ai_assisted();
-        self.token_count() >= MIXED_MIN_TOKENS
-            && (ai_any.min(shares.human()) >= MIXED_MIN_SHARE
-                || (shares.ai_assisted() >= MIXED_ASSISTED_MIN_SHARE
-                    && shares.ai() < MIXED_ASSISTED_MAX_AI))
+        ai_any.min(shares.human()) >= MIXED_MIN_SHARE + margin
+            || (shares.ai_assisted() >= MIXED_ASSISTED_MIN_SHARE + margin
+                && shares.ai() < MIXED_ASSISTED_MAX_AI)
     }
 }
 
