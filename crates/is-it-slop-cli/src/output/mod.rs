@@ -86,7 +86,7 @@ pub struct SinkOptions {
     pub color: bool,
     /// How much the pretty format shows per document.
     pub detail: Detail,
-    /// Whether the pretty format renders the 2D Lean x Certainty decision grid.
+    /// Whether the pretty format renders the 2D Branch Map (Structure × Word Choice).
     pub grid: bool,
     /// Whether the pretty format lists every chunk with its score and text.
     pub chunks: bool,

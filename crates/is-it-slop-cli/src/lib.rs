@@ -63,7 +63,7 @@ const AFTER_LONG_HELP: &str = "\
   \u{1b}[1mBranches\u{1b}[0m     Separate syntactic (structure) vs lexical (word-choice) AI probabilities.
   \u{1b}[1mSpans (CRF)\u{1b}[0m  Contiguous sentence-snapped span coverage (AI, AI-assisted, human),
                paired with pre-CRF raw token lean when scattered phrases exist.
-  \u{1b}[1m--grid\u{1b}[0m       2D Lean x Certainty decision map showing where the document lands.
+  \u{1b}[1m--grid\u{1b}[0m       2D Branch Map (Structure x Word Choice) showing where the document lands.
   \u{1b}[1m--verbose\u{1b}[0m    Adds the 2D grid, chunk analysis, token count, and top AI-leaning sentences.
 
 \u{1b}[1;33mAgent mode:\u{1b}[0m
