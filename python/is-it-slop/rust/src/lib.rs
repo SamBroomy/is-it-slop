@@ -63,6 +63,10 @@ struct PredictionResult {
     #[pyo3(get)]
     ai_probability: f32,
     #[pyo3(get)]
+    syntactic_ai_probability: f32,
+    #[pyo3(get)]
+    lexical_ai_probability: f32,
+    #[pyo3(get)]
     classification: String,
     #[pyo3(get)]
     confidence: f32,
@@ -84,6 +88,8 @@ struct PredictionResult {
     ai_assisted_share: f32,
     #[pyo3(get)]
     human_share: f32,
+    #[pyo3(get)]
+    raw_token_ai_mean: f32,
     #[pyo3(get)]
     chunks: Vec<Chunk>,
     #[pyo3(get)]
@@ -224,10 +230,13 @@ impl PredictionResult {
 impl PredictionResult {
     fn new(analysis: &Analysis<'_>, hotspots: Option<Vec<Hotspot>>) -> Self {
         let shares = analysis.shares();
+        let branches = analysis.branch_scores();
         let warnings = analysis.warnings();
         Self {
             human_probability: analysis.human_probability(),
             ai_probability: analysis.ai_probability(),
+            syntactic_ai_probability: branches.syntactic_ai_probability(),
+            lexical_ai_probability: branches.lexical_ai_probability(),
             classification: analysis.classification().to_string(),
             confidence: analysis.confidence(),
             num_chunks: analysis.num_chunks(),
@@ -239,6 +248,7 @@ impl PredictionResult {
             ai_share: shares.ai(),
             ai_assisted_share: shares.ai_assisted(),
             human_share: shares.human(),
+            raw_token_ai_mean: analysis.raw_token_ai_mean(),
             chunks: Chunk::all(analysis),
             hotspots,
         }

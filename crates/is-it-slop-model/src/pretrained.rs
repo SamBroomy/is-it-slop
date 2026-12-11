@@ -75,8 +75,7 @@ mod tests {
     #[test]
     fn embedded_model_loads_with_the_expected_size() {
         let model = load(&Device::flex());
-        // Wave 10 ConvLexV2: trunk width 192, 4 dilated conv blocks, 15 chunk buckets, 3-class pos
-        // head.
+        // ConvLexV2: trunk width 192, 4 dilated conv blocks, 15 chunk buckets, 3-class pos head.
         assert_eq!(model.num_params(), 3_115_735);
         assert!(
             WEIGHTS.len() < 7_000_000,

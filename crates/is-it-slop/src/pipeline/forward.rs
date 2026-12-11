@@ -58,10 +58,20 @@ fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<RawScores>
         .into_data()
         .try_to_vec()
         .expect("document logits");
+    let syn_logits: Vec<f32> = output
+        .syn_logits
+        .into_data()
+        .try_to_vec()
+        .expect("syntactic logits");
+    let lex_logits: Vec<f32> = output
+        .lex_logits
+        .into_data()
+        .try_to_vec()
+        .expect("lexical logits");
     let [_, _, n_buckets] = output.chunk_bucket_logits.dims();
     debug_assert_eq!(
         n_buckets, 15,
-        "Wave 10 emits 15 ordered AI-fraction buckets"
+        "ConvLexV2 emits 15 ordered AI-fraction buckets"
     );
     let chunk_bucket_logits: Vec<f32> = output
         .chunk_bucket_logits
@@ -124,6 +134,8 @@ fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<RawScores>
 
             RawScores {
                 doc_logit,
+                syn_logit: syn_logits[row],
+                lex_logit: lex_logits[row],
                 chunk_bucket_logits: buckets,
                 chunk_mixed_logits: mixed,
                 token_logits: tokens,

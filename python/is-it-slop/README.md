@@ -184,6 +184,8 @@ Predict multiple texts with one entry per input in order. Blank texts yield `Non
 - `is_mixed_content` (bool): Both the AI and human token shares are substantial, which suggests a mix of human and AI writing
 - `is_truncated` (bool): The text was longer than the model reads (about 65k tokens); the result covers its first part
 - `ai_share`, `ai_assisted_share`, `human_share` (float): Fractions of the tokens decoded as AI-written, AI-assisted, or human-written; they add up to `1.0`
+- `syntactic_ai_probability`, `lexical_ai_probability` (float): Separate calibrated AI probabilities from the syntactic (structure) and lexical (word-choice) document branches
+- `raw_token_ai_mean` (float): Mean pre-CRF per-token AI probability across all tokens
 - `chunks` (tuple[`Chunk`, ...]): Per-chunk character ranges and calibrated AI probabilities (`text[c.start:c.end]` is the chunk)
 - `hotspots` (tuple[`Hotspot`, ...] | None): With `is_this_slop(text, spans=True)`, the stretches of the text decoded as AI, AI-assisted, or human. `text[h.start:h.end]` is the stretch, `h.verdict` (`Verdict`) says which class, and `h.ai_probability` is its mean CRF AI score
 

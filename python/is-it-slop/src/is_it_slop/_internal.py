@@ -171,6 +171,9 @@ class Prediction:
     ai_share: float
     ai_assisted_share: float
     human_share: float
+    syntactic_ai_probability: float = 0.5
+    lexical_ai_probability: float = 0.5
+    raw_token_ai_mean: float = 0.5
     chunks: tuple[Chunk, ...] = ()
     hotspots: tuple[Hotspot, ...] | None = None
 
@@ -213,6 +216,9 @@ def _to_prediction(inner: _PredictionResult) -> Prediction:
         ai_share=inner.ai_share,
         ai_assisted_share=inner.ai_assisted_share,
         human_share=inner.human_share,
+        syntactic_ai_probability=inner.syntactic_ai_probability,
+        lexical_ai_probability=inner.lexical_ai_probability,
+        raw_token_ai_mean=inner.raw_token_ai_mean,
         chunks=tuple(_to_chunk(c) for c in inner.chunks),
         hotspots=None if inner.hotspots is None else tuple(_to_hotspot(h) for h in inner.hotspots),
     )

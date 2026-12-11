@@ -67,11 +67,22 @@ fn assert_matches_pytorch(model: &ConvLex, parity: &[u8], device: &Device, what:
         Tensor::<1, Int>::from_ints(ids.as_slice(), device).reshape([shape[0], shape[1], shape[2]]);
     let ConvLexOutput {
         doc_logits,
+        syn_logits,
+        lex_logits,
         chunk_bucket_logits,
         chunk_mixed_logits,
         chunk_mask,
         pos_logits,
     } = model.forward(ids);
+    let syn_v = to_vec(syn_logits);
+    let lex_v = to_vec(lex_logits);
+    let doc_v = to_vec(doc_logits.clone());
+    for ((&s, &l), &d) in syn_v.iter().zip(&lex_v).zip(&doc_v) {
+        assert!(
+            (f32::midpoint(s, l) - d).abs() < 1e-5,
+            "doc_logits = 0.5*(syn+lex)"
+        );
+    }
 
     let (_, want_doc) = floats(&parity, "doc_logits");
     let (_, want_buckets) = floats(&parity, "chunk_bucket_logits");
@@ -214,10 +225,10 @@ fn matches_pytorch_on_real_holdout_documents() {
     let device = Device::flex();
     let weights = fs::read(dir.join("conv_lex_real.weights.safetensors")).unwrap();
     let parity = fs::read(dir.join("conv_lex_real.parity.safetensors")).unwrap();
-    // Wave 10 ConvLexV2 trunk width.
+    // Shipped ConvLexV2 trunk width.
     let model = ConvLexConfig::new()
         .with_trunk_dim(192)
         .load_pytorch(&weights, &device)
         .unwrap();
-    assert_matches_pytorch(&model, &parity, &device, "wave 10");
+    assert_matches_pytorch(&model, &parity, &device, "real holdout");
 }

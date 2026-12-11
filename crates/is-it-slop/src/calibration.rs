@@ -15,8 +15,12 @@ use crate::{model::document_temperature, tokens::TokenScores};
 /// What the network outputs for one document, before calibration.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RawScores {
-    /// The document head's logit.
+    /// The document head's logit (mean of syntactic and lexical branch logits).
     pub doc_logit: f32,
+    /// Syntactic/structural branch document logit.
+    pub syn_logit: f32,
+    /// Lexical/word-choice branch document logit.
+    pub lex_logit: f32,
     /// Per-chunk 15-bucket ordered AI-fraction logits, one per real chunk.
     pub chunk_bucket_logits: Vec<[f32; 15]>,
     /// Per-chunk mixed-authorship logits, one per real chunk.
@@ -25,14 +29,43 @@ pub(crate) struct RawScores {
     pub token_logits: Vec<[f32; 3]>,
 }
 
-/// A document's calibrated document, chunk, and 3-state CRF token scores.
+/// Calibrated AI probabilities of the two document branches (`syntactic` vs `lexical`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BranchScores {
+    syntactic_ai_probability: f32,
+    lexical_ai_probability: f32,
+}
+
+impl BranchScores {
+    /// Calibrated AI probability from the syntactic/structural branch (dilated convolutions).
+    #[must_use]
+    pub const fn syntactic_ai_probability(&self) -> f32 {
+        self.syntactic_ai_probability
+    }
+
+    /// Calibrated AI probability from the lexical/word-choice branch (token-pair convolution).
+    #[must_use]
+    pub const fn lexical_ai_probability(&self) -> f32 {
+        self.lexical_ai_probability
+    }
+
+    /// Absolute gap between the syntactic and lexical branch probabilities, in `[0.0, 1.0]`.
+    #[must_use]
+    pub fn disagreement(&self) -> f32 {
+        (self.syntactic_ai_probability - self.lexical_ai_probability).abs()
+    }
+}
+
+/// A document's calibrated document, branch, chunk, and 3-state CRF token scores.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Calibrated {
     /// P(AI) of the whole document.
     pub doc: f32,
+    /// P(AI) of the syntactic and lexical branches separately.
+    pub branches: BranchScores,
     /// Expected AI fraction of each real chunk, from the 15-bucket distribution.
     pub chunks: Vec<f32>,
-    /// 3-state CRF decoded token states and Forward-Backward marginals.
+    /// 3-state CRF decoded token states, Forward-Backward marginals, and pre-CRF raw scores.
     pub tokens: TokenScores,
 }
 
@@ -47,6 +80,10 @@ impl RawScores {
         let temperature = document_temperature(self.token_logits.len());
         Calibrated {
             doc: sigmoid(self.doc_logit / temperature),
+            branches: BranchScores {
+                syntactic_ai_probability: sigmoid(self.syn_logit / temperature),
+                lexical_ai_probability: sigmoid(self.lex_logit / temperature),
+            },
             chunks: self
                 .chunk_bucket_logits
                 .iter()
@@ -112,6 +149,8 @@ mod tests {
     fn short_documents_are_pulled_towards_one_half() {
         let raw = |tokens: usize| RawScores {
             doc_logit: 3.0,
+            syn_logit: 3.0,
+            lex_logit: 3.0,
             chunk_bucket_logits: vec![[0.0; 15]],
             chunk_mixed_logits: vec![0.0],
             token_logits: vec![[0.0; 3]; tokens],
@@ -125,6 +164,8 @@ mod tests {
     fn uniform_logits_give_one_half_at_any_length() {
         let raw = RawScores {
             doc_logit: 0.0,
+            syn_logit: 0.0,
+            lex_logit: 0.0,
             chunk_bucket_logits: vec![[0.0; 15]; 2],
             chunk_mixed_logits: vec![0.0; 2],
             token_logits: vec![[0.0; 3]; 100],
