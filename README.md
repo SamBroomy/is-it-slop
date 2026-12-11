@@ -257,7 +257,7 @@ span of a document is replaced by a span from the other class, and the per-token
 tokens came from where. `training export` writes the weights, the configs and the calibration to
 `crates/is-it-slop-model/model/`, and the Rust tests check that Burn reproduces PyTorch's outputs.
 
-The f32 weights and the training data are attached to the GitHub releases (`model-v<version>`).
+The f32 weights and the training data are attached to the GitHub releases (`model-v<version>`), and the generated synthetic hard-negative mirrors and AI-edited passages are hosted on Hugging Face at [`BobBurgers/is-it-slop-synthetic`](https://huggingface.co/datasets/BobBurgers/is-it-slop-synthetic).
 
 ## Architecture
 
