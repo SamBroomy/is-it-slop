@@ -65,6 +65,7 @@ mod threshold;
 mod tokens;
 
 pub use analysis::{Analysis, Chunk, Warnings};
+pub use calibration::BranchScores;
 pub use classification::Classification;
 pub use error::{Error, Result};
 use is_it_slop_preprocessing::as_strs;
@@ -73,7 +74,7 @@ pub use model::{
 };
 use pipeline::Scored;
 pub use threshold::{Threshold, ThresholdError};
-pub use tokens::{Hotspot, TokenShares, Verdict};
+pub use tokens::{Hotspot, SentenceScore, TokenShares, Verdict};
 
 /// Scheduling knobs for tuning throughput on particular hardware. The defaults suit the compiled
 /// backend, and every setting gives the same predictions; only the time taken differs.

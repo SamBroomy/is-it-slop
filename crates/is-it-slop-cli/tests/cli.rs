@@ -11,10 +11,17 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use is_it_slop_cli::BATCH_SIZE;
+use is_it_slop_cli::{BATCH_SIZE, agent::AGENT_ENV_VARS};
 
-fn run(args: &[&str], stdin: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_is-it-slop"))
+fn run_with_env(args: &[&str], stdin: &str, extra_env: &[(&str, &str)]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_is-it-slop"));
+    for var in AGENT_ENV_VARS {
+        cmd.env_remove(var);
+    }
+    for &(k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd
         .args(args)
         .args(["--color", "never"])
         .stdin(Stdio::piped())
@@ -29,6 +36,10 @@ fn run(args: &[&str], stdin: &str) -> Output {
         .write_all(stdin.as_bytes())
         .unwrap();
     child.wait_with_output().expect("binary exits")
+}
+
+fn run(args: &[&str], stdin: &str) -> Output {
+    run_with_env(args, stdin, &[])
 }
 
 fn stdout_lines(output: &Output) -> Vec<String> {
@@ -169,6 +180,33 @@ fn pretty_multi_document_run_ends_with_a_summary() {
         "{stdout}"
     );
     assert!(stderr(&output).contains("b.txt"), "{}", stderr(&output));
+}
+
+#[test]
+fn agent_env_auto_switches_and_no_agent_overrides() {
+    let auto = run_with_env(
+        &["A short text."],
+        "",
+        &[("CLAUDE_CODE_SESSION_ID", "sess-1")],
+    );
+    assert!(auto.status.success());
+    let auto_out = String::from_utf8_lossy(&auto.stdout);
+    assert!(
+        auto_out.contains("verdict:") && auto_out.contains("branches:"),
+        "{auto_out}"
+    );
+
+    let forced_human = run_with_env(
+        &["--no-agent", "A short text."],
+        "",
+        &[("CLAUDE_CODE_SESSION_ID", "sess-1")],
+    );
+    assert!(forced_human.status.success());
+    let human_out = String::from_utf8_lossy(&forced_human.stdout);
+    assert!(
+        human_out.contains("Spectrum") && human_out.contains("Signals"),
+        "{human_out}"
+    );
 }
 
 #[test]

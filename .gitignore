@@ -13,6 +13,7 @@
 !/crates/**/README.md
 !/crates/**/Cargo.toml
 !/crates/**/justfile
+!/crates/**/*.just
 !/Cargo.toml
 !/Cargo.lock
 !justfile

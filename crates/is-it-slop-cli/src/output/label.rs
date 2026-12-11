@@ -48,16 +48,13 @@ impl Sink for Label {
 #[cfg(test)]
 mod tests {
     use super::{super::tests::*, *};
-    use crate::{input::Source, output::Detail};
+    use crate::input::Source;
 
     #[test]
     fn one_label_per_line_with_id_only_when_labelled() {
         let options = SinkOptions {
             labelled: true,
-            color: false,
-            detail: Detail::Normal,
-            chunks: false,
-            spans: false,
+            ..SinkOptions::default()
         };
         let text = render(
             &mut Label::new(options),

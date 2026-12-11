@@ -36,6 +36,7 @@ use clap::{
 };
 use owo_colors::OwoColorize;
 
+pub mod agent;
 pub mod input;
 #[cfg(not(feature = "self-update"))]
 pub mod install_source;
@@ -50,30 +51,25 @@ use output::{ColorChoice, Detail, ExitPolicy, Item, OutputFormat, RunSummary, Si
 const AFTER_LONG_HELP: &str = "\
 \u{1b}[1;33mVerdicts:\u{1b}[0m
   By default, classification uses the model's calibrated four-way bands:
-    \u{1b}[1mHuman\u{1b}[0m      Confident the text is human-written.
-    \u{1b}[1mAI\u{1b}[0m         Confident the text is AI-generated (fitted at 1% validation FPR).
-    \u{1b}[1mMixed\u{1b}[0m      Active evidence of both human and AI passages.
-    \u{1b}[1mUncertain\u{1b}[0m  Insufficient or conflicting evidence for a confident verdict.
+    \u{1b}[1mHuman\u{1b}[0m      Confident the text is human-written (<= 16.3% AI).
+    \u{1b}[1mAI\u{1b}[0m         Confident the text is AI-generated (>= 85.7% AI, fitted at 1% val FPR).
+    \u{1b}[1mMixed\u{1b}[0m      Substantial opposing human and AI/AI-assisted spans.
+    \u{1b}[1mUncertain\u{1b}[0m  Borderline or conflicting evidence between the two bands.
   Passing --threshold overrides this with a binary AI/Human decision at that cutoff.
 
-\u{1b}[1;33mConfidence:\u{1b}[0m
-  The probability is calibrated (length-aware temperature scaling on validation), so its
-  distance from the 50% coin-flip point is a meaningful certainty measure:
+\u{1b}[1;33mSignals & Explanations:\u{1b}[0m
+  \u{1b}[1mSpectrum\u{1b}[0m     Fixed Human -> AI bar with calibrated band markers.
+  \u{1b}[1mCertainty\u{1b}[0m    Distance from 50% (0% = coin flip, 100% = certain either way).
+  \u{1b}[1mBranches\u{1b}[0m     Separate syntactic (structure) vs lexical (word-choice) AI probabilities.
+  \u{1b}[1mSpans (CRF)\u{1b}[0m  Contiguous sentence-snapped span coverage (AI, AI-assisted, human),
+               paired with pre-CRF raw token lean when scattered phrases exist.
+  \u{1b}[1m--grid\u{1b}[0m       2D Branch Map (Structure x Word Choice) showing where the document lands.
+  \u{1b}[1m--verbose\u{1b}[0m    Adds the 2D grid, chunk analysis, token count, and top AI-leaning sentences.
 
-  \u{1b}[1mConfidence\u{1b}[0m  0% = the model is guessing, 100% = certain either way.
-
-  Use --verbose to also show:
-
-\u{1b}[1mToken Shares\u{1b}[0m
-    The model scores every token across three provenance classes (AI, AI-assisted, human)
-    using a calibrated 3-state CRF aligned to sentence boundaries. The three shares add up to
-    100%. Use --spans to see which sentences each share covers.
-
-\u{1b}[1mChunk Analysis\u{1b}[0m (multi-chunk documents, >256 tokens):
-    \u{1b}[1mChunks\u{1b}[0m       Number of 256-token chunks analyzed.
-    \u{1b}[1mDispersion\u{1b}[0m   Standard deviation of per-chunk AI probabilities.
-
-  Use --chunks to list every chunk with its calibrated AI score and the start of its text.
+\u{1b}[1;33mAgent mode:\u{1b}[0m
+  When invoked inside a coding agent harness (Claude Code, Codex, Pi, Gemini, Cursor, etc.),
+  default output switches to ANSI-free structured diagnostics (`-o agent`). Override with
+  --agent, --no-agent, or an explicit --output format.
 
 \u{1b}[1;33mExit status:\u{1b}[0m
   0 on success, 1 if any document could not be scored. With --exit-status:
@@ -138,6 +134,7 @@ pub enum SelfCommand {
 
 /// Command-line arguments for the is-it-slop text classifier.
 #[derive(Debug, Parser)]
+#[expect(clippy::struct_excessive_bools, reason = "independent clap CLI flags")]
 #[command(
     name = "is-it-slop",
     author = env!("CARGO_PKG_AUTHORS"),
@@ -182,22 +179,24 @@ pub struct Cli {
     )]
     pub input: Framing,
 
-    /// Output format
-    #[arg(
-        short,
-        long,
-        value_enum,
-        value_name = "FORMAT",
-        default_value_t,
-        help_heading = HEADING_OUTPUT
-    )]
-    pub output: OutputFormat,
+    /// Output format (defaults to `agent` inside agent harnesses, `pretty` otherwise)
+    #[arg(short, long, value_enum, value_name = "FORMAT", help_heading = HEADING_OUTPUT)]
+    pub output: Option<OutputFormat>,
+
+    /// Force ANSI-free structured output for AI agents
+    #[arg(long, conflicts_with = "no_agent", help_heading = HEADING_OUTPUT)]
+    pub agent: bool,
+
+    /// Disable automatic agent-harness detection and use human pretty output
+    #[arg(long, help_heading = HEADING_OUTPUT)]
+    pub no_agent: bool,
 
     /// What the pretty format shows.
     #[command(flatten)]
     pub pretty: PrettyOptions,
 
-    /// Mark the stretches of text that read as AI or human (pretty, json and jsonl output)
+    /// Mark the stretches of text that read as AI, AI-assisted, or human (pretty, agent, json,
+    /// jsonl)
     #[arg(long, help_heading = HEADING_OUTPUT)]
     pub spans: bool,
 
@@ -231,8 +230,13 @@ pub struct Cli {
 
 /// The flags that only the pretty format honours.
 #[derive(Args, Debug, Clone, Copy, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent clap pretty-output flags"
+)]
 pub struct PrettyOptions {
-    /// Pretty output only: also show the chunk analysis
+    /// Pretty output only: show the 2D grid, chunk analysis, token count, and top AI-leaning
+    /// sentences
     #[arg(
         short = 'v',
         long,
@@ -241,9 +245,13 @@ pub struct PrettyOptions {
     )]
     pub verbose: bool,
 
-    /// Pretty output only: show the classification bar and nothing else
+    /// Pretty output only: show the verdict and calibrated spectrum bar only
     #[arg(short = 'q', long, help_heading = HEADING_OUTPUT)]
     pub quiet: bool,
+
+    /// Pretty output only: show the 2D Branch Map (Structure x Word Choice)
+    #[arg(long, conflicts_with = "quiet", help_heading = HEADING_OUTPUT)]
+    pub grid: bool,
 
     /// Pretty output only: list every 256-token chunk with its own score and text
     #[arg(long, conflicts_with = "quiet", help_heading = HEADING_OUTPUT)]
@@ -252,7 +260,7 @@ pub struct PrettyOptions {
 
 impl PrettyOptions {
     const fn any(self) -> bool {
-        self.verbose || self.quiet || self.chunks
+        self.verbose || self.quiet || self.grid || self.chunks
     }
 
     /// Resolve the mutually exclusive `--verbose` and `--quiet` flags.
@@ -271,6 +279,40 @@ impl PrettyOptions {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CallerEnv {
+    Human,
+    Agent,
+}
+
+impl Cli {
+    /// Resolve the effective output format from `--output`, `--agent`/`--no-agent`, and the
+    /// process environment. Explicit `--output` always wins.
+    #[must_use]
+    pub fn resolve_output(&self) -> OutputFormat {
+        let env = if agent::is_agent_env() {
+            CallerEnv::Agent
+        } else {
+            CallerEnv::Human
+        };
+        self.resolve_output_with(env)
+    }
+
+    const fn resolve_output_with(&self, env: CallerEnv) -> OutputFormat {
+        if let Some(format) = self.output {
+            format
+        } else if self.agent {
+            OutputFormat::Agent
+        } else if self.no_agent {
+            OutputFormat::Pretty
+        } else if matches!(env, CallerEnv::Agent) && !self.pretty.any() {
+            OutputFormat::Agent
+        } else {
+            OutputFormat::Pretty
+        }
+    }
+}
+
 const HEADING_INPUT: &str = "Input";
 const HEADING_OUTPUT: &str = "Output";
 const HEADING_CLASSIFICATION: &str = "Classification";
@@ -284,16 +326,17 @@ const HEADING_CLASSIFICATION: &str = "Classification";
 ///
 /// Returns an error if the output options are inconsistent or setting up the run fails.
 pub fn run(cli: &Cli) -> Result<u8> {
-    if cli.output != OutputFormat::Pretty && cli.pretty.any() {
-        anyhow::bail!("--verbose, --quiet and --chunks only apply to --output pretty");
+    let format = cli.resolve_output();
+    if format != OutputFormat::Pretty && cli.pretty.any() {
+        anyhow::bail!("--verbose, --quiet, --grid and --chunks only apply to --output pretty");
     }
     if cli.spans
         && !matches!(
-            cli.output,
-            OutputFormat::Pretty | OutputFormat::Json | OutputFormat::Jsonl
+            format,
+            OutputFormat::Pretty | OutputFormat::Agent | OutputFormat::Json | OutputFormat::Jsonl
         )
     {
-        anyhow::bail!("--spans only applies to --output pretty, json and jsonl");
+        anyhow::bail!("--spans only applies to --output pretty, agent, json and jsonl");
     }
     if cli.spans && cli.pretty.quiet {
         anyhow::bail!("--spans cannot be combined with --quiet");
@@ -304,10 +347,11 @@ pub fn run(cli: &Cli) -> Result<u8> {
         return Ok(0);
     };
     let color = cli.color.enabled();
-    let mut sink = cli.output.sink(SinkOptions {
+    let mut sink = format.sink(SinkOptions {
         labelled: input.is_multi(),
         color,
         detail: cli.pretty.detail(),
+        grid: cli.pretty.grid || cli.pretty.verbose,
         chunks: cli.pretty.chunks,
         spans: cli.spans,
     });
@@ -422,5 +466,47 @@ impl Run<'_> {
         }
         self.summary.record(item);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_output_honours_explicit_flags_and_agent_env() {
+        let plain = Cli::parse_from(["is-it-slop", "hello"]);
+        assert_eq!(
+            plain.resolve_output_with(CallerEnv::Human),
+            OutputFormat::Pretty
+        );
+        assert_eq!(
+            plain.resolve_output_with(CallerEnv::Agent),
+            OutputFormat::Agent
+        );
+
+        let no_agent = Cli::parse_from(["is-it-slop", "--no-agent", "hello"]);
+        assert_eq!(
+            no_agent.resolve_output_with(CallerEnv::Agent),
+            OutputFormat::Pretty
+        );
+
+        let forced = Cli::parse_from(["is-it-slop", "--agent", "hello"]);
+        assert_eq!(
+            forced.resolve_output_with(CallerEnv::Human),
+            OutputFormat::Agent
+        );
+
+        let explicit = Cli::parse_from(["is-it-slop", "-o", "json", "hello"]);
+        assert_eq!(
+            explicit.resolve_output_with(CallerEnv::Agent),
+            OutputFormat::Json
+        );
+
+        let pretty_flag = Cli::parse_from(["is-it-slop", "--grid", "hello"]);
+        assert_eq!(
+            pretty_flag.resolve_output_with(CallerEnv::Agent),
+            OutputFormat::Pretty
+        );
     }
 }

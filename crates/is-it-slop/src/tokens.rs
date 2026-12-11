@@ -109,11 +109,48 @@ impl fmt::Display for Verdict {
     }
 }
 
-/// Decoded 3-state token sequence and Forward-Backward marginal AI probabilities.
+/// A sentence from the input scored by its mean pre-CRF per-token AI probability.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SentenceScore<'t> {
+    text: &'t str,
+    range: Range<usize>,
+    tokens: usize,
+    ai_probability: f32,
+}
+
+impl<'t> SentenceScore<'t> {
+    /// The sentence text slice.
+    #[must_use]
+    pub const fn text(&self) -> &'t str {
+        self.text
+    }
+
+    /// Byte range into the original input text.
+    #[must_use]
+    pub const fn range(&self) -> &Range<usize> {
+        &self.range
+    }
+
+    /// Number of tokens in the sentence.
+    #[must_use]
+    pub const fn tokens(&self) -> usize {
+        self.tokens
+    }
+
+    /// Mean pre-CRF per-token AI probability (`0.5 * P(ai_assisted) + P(ai)`) across the sentence.
+    #[must_use]
+    pub const fn ai_probability(&self) -> f32 {
+        self.ai_probability
+    }
+}
+
+/// Decoded 3-state token sequence, Forward-Backward marginals, and pre-CRF raw token AI scores.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TokenScores {
-    /// Continuous marginal expected AI fraction `0.5 * P(ai_assisted) + P(ai)` per token.
+    /// Continuous CRF marginal expected AI fraction `0.5 * P(ai_assisted) + P(ai)` per token.
     probabilities: Vec<f32>,
+    /// Pre-CRF per-token expected AI fraction `0.5 * P_raw(ai_assisted) + P_raw(ai)` per token.
+    raw_probabilities: Vec<f32>,
     /// Final decoded 3-state sequence (`0 = Human`, `1 = AiAssisted`, `2 = Ai`).
     states: Vec<u8>,
 }
@@ -134,6 +171,7 @@ impl TokenScores {
         if n == 0 {
             return Self {
                 probabilities: Vec::new(),
+                raw_probabilities: Vec::new(),
                 states: Vec::new(),
             };
         }
@@ -198,8 +236,26 @@ impl TokenScores {
             })
             .collect();
 
+        let raw_probabilities = token_logits
+            .iter()
+            .map(|tok| {
+                let m = tok[0].max(tok[1]).max(tok[2]);
+                let e0 = f64::from(tok[0] - m).exp();
+                let e1 = f64::from(tok[1] - m).exp();
+                let e2 = f64::from(tok[2] - m).exp();
+                let inv = 1.0 / (e0 + e1 + e2).max(1e-12);
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "probability in [0, 1] fits f32"
+                )]
+                let p = ((0.5 * e1 + e2) * inv).clamp(0.0, 1.0) as f32;
+                p
+            })
+            .collect();
+
         Self {
             probabilities,
+            raw_probabilities,
             states: path,
         }
     }
@@ -208,6 +264,56 @@ impl TokenScores {
     #[must_use]
     pub(crate) fn probabilities(&self) -> &[f32] {
         &self.probabilities
+    }
+
+    /// Pre-CRF mean expected AI fraction across all real tokens, or `0.5` when empty.
+    #[must_use]
+    pub(crate) fn raw_mean_probability(&self) -> f32 {
+        if self.raw_probabilities.is_empty() {
+            return 0.5;
+        }
+        self.raw_probabilities.iter().sum::<f32>() / to_f32(self.raw_probabilities.len())
+    }
+
+    /// Top `limit` highest raw AI-scoring sentences (skipping fragments shorter than 4 tokens).
+    #[must_use]
+    pub(crate) fn top_ai_sentences<'t>(
+        &self,
+        text: &'t str,
+        spans: &[TokenSpan],
+        limit: usize,
+    ) -> Vec<SentenceScore<'t>> {
+        let len = spans.len().min(self.raw_probabilities.len());
+        if len == 0 || text.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let ranges = sentence_ranges(text, &spans[..len]);
+        let mut out: Vec<SentenceScore<'t>> = ranges
+            .into_iter()
+            .filter(|r| r.len() >= 4)
+            .filter_map(|r| {
+                let from = spans[r.start].span.start;
+                let to = spans[r.end - 1].span.end;
+                let slice = text.get(from..to)?;
+                let trimmed_start = slice.trim_start();
+                let start = from + (slice.len() - trimmed_start.len());
+                let trimmed = trimmed_start.trim_end();
+                if trimmed.is_empty() {
+                    return None;
+                }
+                let end = start + trimmed.len();
+                let mean = self.raw_probabilities[r.clone()].iter().sum::<f32>() / to_f32(r.len());
+                Some(SentenceScore {
+                    text: trimmed,
+                    range: start..end,
+                    tokens: r.len(),
+                    ai_probability: mean,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| b.ai_probability.total_cmp(&a.ai_probability));
+        out.truncate(limit);
+        out
     }
 
     /// Number of tokens.
@@ -731,6 +837,7 @@ mod tests {
     fn shares_and_hotspots_cover_three_classes() {
         let scores = TokenScores {
             probabilities: [vec![0.05; 30], vec![0.5; 30], vec![0.95; 30]].concat(),
+            raw_probabilities: [vec![0.05; 30], vec![0.5; 30], vec![0.95; 30]].concat(),
             states: [vec![0u8; 30], vec![1u8; 30], vec![2u8; 30]].concat(),
         };
         let shares = scores.shares();
@@ -744,6 +851,63 @@ mod tests {
         assert_eq!(spots[0].verdict(), Verdict::Human);
         assert_eq!(spots[1].verdict(), Verdict::AiAssisted);
         assert_eq!(spots[2].verdict(), Verdict::Ai);
+    }
+
+    #[test]
+    fn top_ai_sentences_sorts_filters_and_keeps_exact_ranges() {
+        let text = "Short. First real sentence here.  Second stronger sentence here.";
+        let tid = TokenId::new(0).unwrap();
+        let tok_spans = vec![
+            TokenSpan {
+                id: tid,
+                span: 0..6,
+            }, // Short. (1 tok -> filtered < 4)
+            TokenSpan {
+                id: tid,
+                span: 6..12,
+            }, //  First
+            TokenSpan {
+                id: tid,
+                span: 12..17,
+            }, //  real
+            TokenSpan {
+                id: tid,
+                span: 17..26,
+            }, //  sentence
+            TokenSpan {
+                id: tid,
+                span: 26..32,
+            }, //  here.
+            TokenSpan {
+                id: tid,
+                span: 32..40,
+            }, //   Second (leading double space!)
+            TokenSpan {
+                id: tid,
+                span: 40..49,
+            }, //  stronger
+            TokenSpan {
+                id: tid,
+                span: 49..58,
+            }, //  sentence
+            TokenSpan {
+                id: tid,
+                span: 58..64,
+            }, //  here.
+        ];
+        let scores = TokenScores {
+            probabilities: vec![0.9, 0.2, 0.2, 0.2, 0.2, 0.8, 0.8, 0.8, 0.8],
+            raw_probabilities: vec![0.9, 0.2, 0.2, 0.2, 0.2, 0.8, 0.8, 0.8, 0.8],
+            states: vec![0; 9],
+        };
+        let top = scores.top_ai_sentences(text, &tok_spans, 2);
+        assert_eq!(top.len(), 2);
+        assert_eq!(top[0].text(), "Second stronger sentence here.");
+        assert_eq!(&text[top[0].range().clone()], top[0].text());
+        assert!((top[0].ai_probability() - 0.8).abs() < 1e-6);
+        assert_eq!(top[1].text(), "First real sentence here.");
+        assert_eq!(&text[top[1].range().clone()], top[1].text());
+        assert_eq!(scores.top_ai_sentences(text, &tok_spans, 1).len(), 1);
     }
 
     #[test]

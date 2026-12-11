@@ -62,6 +62,9 @@ class TestPrediction:
 
         assert 0.0 <= result.human_probability <= 1.0
         assert 0.0 <= result.ai_probability <= 1.0
+        assert 0.0 <= result.syntactic_ai_probability <= 1.0
+        assert 0.0 <= result.lexical_ai_probability <= 1.0
+        assert 0.0 <= result.raw_token_ai_mean <= 1.0
 
     def test_prediction_classification_values(self) -> None:
         """Classification should be one of the four verdicts."""

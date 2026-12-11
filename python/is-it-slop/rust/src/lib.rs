@@ -40,7 +40,9 @@ use pyo3::{exceptions::PyValueError, prelude::*};
 /// Attributes:
 ///     `human_probability` (float): Probability that the text is human-written (0.0 to 1.0)
 ///     `ai_probability` (float): Probability that the text is AI-generated (0.0 to 1.0)
-///     classification (str): Classification label ("Human" or "AI")
+///     `syntactic_ai_probability` (float): Calibrated AI probability of the syntactic branch
+///     `lexical_ai_probability` (float): Calibrated AI probability of the lexical branch
+///     classification (str): Classification label ("Human", "AI", "Mixed", or "Uncertain")
 ///     confidence (float): Calibrated margin from the coin-flip point (0.0 to 1.0)
 ///     `num_chunks` (int): Number of 256-token chunks the document produced
 ///     `chunk_dispersion` (float | None): Std dev of chunk AI probabilities; high values
@@ -53,8 +55,9 @@ use pyo3::{exceptions::PyValueError, prelude::*};
 ///         first part
 ///     `ai_share` / `ai_assisted_share` / `human_share` (float): Fractions of the tokens decoded
 ///         as AI-generated, AI-assisted, or human-written; they add up to 1.0
-///     hotspots (list[Hotspot] | None): Stretches of the text that read as AI or human; None
-///         unless requested with `spans=True`
+///     `raw_token_ai_mean` (float): Mean pre-CRF per-token AI probability across all tokens
+///     hotspots (list[Hotspot] | None): Stretches of the text that read as AI, AI-assisted, or
+///         human; None unless requested with `spans=True`
 #[pyclass(from_py_object)]
 #[derive(Debug, Clone)]
 struct PredictionResult {
@@ -62,6 +65,10 @@ struct PredictionResult {
     human_probability: f32,
     #[pyo3(get)]
     ai_probability: f32,
+    #[pyo3(get)]
+    syntactic_ai_probability: f32,
+    #[pyo3(get)]
+    lexical_ai_probability: f32,
     #[pyo3(get)]
     classification: String,
     #[pyo3(get)]
@@ -84,6 +91,8 @@ struct PredictionResult {
     ai_assisted_share: f32,
     #[pyo3(get)]
     human_share: f32,
+    #[pyo3(get)]
+    raw_token_ai_mean: f32,
     #[pyo3(get)]
     chunks: Vec<Chunk>,
     #[pyo3(get)]
@@ -224,10 +233,13 @@ impl PredictionResult {
 impl PredictionResult {
     fn new(analysis: &Analysis<'_>, hotspots: Option<Vec<Hotspot>>) -> Self {
         let shares = analysis.shares();
+        let branches = analysis.branch_scores();
         let warnings = analysis.warnings();
         Self {
             human_probability: analysis.human_probability(),
             ai_probability: analysis.ai_probability(),
+            syntactic_ai_probability: branches.syntactic_ai_probability(),
+            lexical_ai_probability: branches.lexical_ai_probability(),
             classification: analysis.classification().to_string(),
             confidence: analysis.confidence(),
             num_chunks: analysis.num_chunks(),
@@ -239,6 +251,7 @@ impl PredictionResult {
             ai_share: shares.ai(),
             ai_assisted_share: shares.ai_assisted(),
             human_share: shares.human(),
+            raw_token_ai_mean: analysis.raw_token_ai_mean(),
             chunks: Chunk::all(analysis),
             hotspots,
         }

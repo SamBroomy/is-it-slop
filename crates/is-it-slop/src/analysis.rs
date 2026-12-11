@@ -28,9 +28,10 @@ use is_it_slop_preprocessing::encoder::TokenSpan;
 
 use crate::{
     Classification, Threshold,
+    calibration::BranchScores,
     model::{DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, SHORT_TEXT_WARNING_TOKENS},
     pipeline::Scored,
-    tokens::{Hotspot, TokenScores, TokenShares},
+    tokens::{Hotspot, SentenceScore, TokenScores, TokenShares},
 };
 
 /// Documents at least this long, with at least [`MIXED_MIN_SHARE`] of tokens in both the AI and
@@ -118,6 +119,7 @@ pub struct Analysis<'t> {
     text: &'t str,
     threshold: Option<Threshold>,
     ai_probability: f32,
+    branches: BranchScores,
     chunk_probabilities: Vec<f32>,
     tokens: TokenScores,
     spans: Vec<TokenSpan>,
@@ -150,6 +152,7 @@ impl<'t> Analysis<'t> {
             text,
             threshold,
             ai_probability: calibrated.doc,
+            branches: calibrated.branches,
             chunk_probabilities: calibrated.chunks,
             tokens: calibrated.tokens,
             spans: scored.encoded.spans,
@@ -174,6 +177,12 @@ impl<'t> Analysis<'t> {
     #[must_use]
     pub fn human_probability(&self) -> f32 {
         1.0 - self.ai_probability
+    }
+
+    /// Separate calibrated AI probabilities from the syntactic and lexical branches.
+    #[must_use]
+    pub const fn branch_scores(&self) -> BranchScores {
+        self.branches
     }
 
     /// Explicit binary threshold override, if the detector was configured with one.
@@ -260,6 +269,21 @@ impl<'t> Analysis<'t> {
     #[must_use]
     pub fn token_probabilities(&self) -> &[f32] {
         self.tokens.probabilities()
+    }
+
+    /// Mean pre-CRF per-token AI probability (`0.5 * P_raw(ai_assisted) + P_raw(ai)`).
+    ///
+    /// Unlike [`Self::shares`], this reflects scattered AI-leaning phrases before the CRF removes
+    /// short runs.
+    #[must_use]
+    pub fn raw_token_ai_mean(&self) -> f32 {
+        self.tokens.raw_mean_probability()
+    }
+
+    /// Up to `limit` highest AI-scoring sentences from the pre-CRF token head, sorted descending.
+    #[must_use]
+    pub fn top_ai_sentences(&self, limit: usize) -> Vec<SentenceScore<'t>> {
+        self.tokens.top_ai_sentences(self.text, &self.spans, limit)
     }
 
     /// Runs of consecutive tokens sharing a decoded class (`AI`, `AI-assisted`, or `Human`), with
@@ -400,6 +424,8 @@ mod tests {
                 },
                 raw: RawScores {
                     doc_logit: doc,
+                    syn_logit: doc,
+                    lex_logit: doc,
                     chunk_bucket_logits: buckets.iter().map(|&b| bucket_at(b)).collect(),
                     chunk_mixed_logits: vec![0.0; buckets.len()],
                     token_logits: tokens.to_vec(),

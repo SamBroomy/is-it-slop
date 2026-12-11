@@ -1,12 +1,16 @@
-//! The human-readable sink: a probability bar, the calibrated confidence, the token shares and
+//! The human-readable sink: calibrated spectrum bar with band markers, optional 2D Branch Map
+//! (`Structure × Word Choice`), cleanly separated signal rows, deterministic explanations, and
 //! warnings.
 
 use std::io::{self, Write};
 
-use is_it_slop::{Analysis, Chunk, Classification, SHORT_TEXT_WARNING_TOKENS, Verdict};
+use is_it_slop::{
+    Analysis, Chunk, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
+    SHORT_TEXT_WARNING_TOKENS, Verdict,
+};
 use owo_colors::{OwoColorize, Style};
 
-use super::{Detail, RunSummary, Sink, SinkOptions, report_error};
+use super::{Detail, RunSummary, Sink, SinkOptions, explain, preview, report_error};
 use crate::input::DocumentId;
 
 const STYLE_HEADER: Style = Style::new().bold();
@@ -21,11 +25,15 @@ const STYLE_HUMAN_BAR: Style = Style::new().truecolor(0xFF, 0x8C, 0x00);
 const STYLE_MIXED_BAR: Style = Style::new().magenta();
 const STYLE_UNCERTAIN_BAR: Style = Style::new().yellow();
 
-// "Human" (5 chars) is the widest label; BAR_WIDTH matches render_bar's visual width.
-const LABEL_WIDTH: usize = 5;
 const BAR_WIDTH: usize = 20;
-/// Characters of each chunk's text shown in the chunk list.
+const SPECTRUM_WIDTH: usize = 28;
+const GRID_HALF_W: usize = 13;
+const GRID_WIDTH: usize = GRID_HALF_W * 2 + 1; // 27 cols: 13 left + 1 center divider + 13 right
+const GRID_HEIGHT: usize = 5; // 2 top + 1 center divider + 2 bottom
+const GRID_Y_PAD: usize = 14;
 const CHUNK_PREVIEW_CHARS: usize = 60;
+const SENTENCE_PREVIEW_CHARS: usize = 88;
+const TOP_SENTENCES: usize = 3;
 
 #[expect(
     clippy::struct_excessive_bools,
@@ -35,6 +43,7 @@ pub(crate) struct Pretty {
     labelled: bool,
     color: bool,
     detail: Detail,
+    grid: bool,
     chunks: bool,
     spans: bool,
 }
@@ -45,6 +54,7 @@ impl Pretty {
             labelled: options.labelled,
             color: options.color,
             detail: options.detail,
+            grid: options.grid,
             chunks: options.chunks,
             spans: options.spans,
         }
@@ -68,91 +78,92 @@ impl Pretty {
 
     fn write_block(&self, out: &mut dyn Write, analysis: &Analysis<'_>) -> io::Result<()> {
         let class = analysis.classification();
-        let human_prob = analysis.human_probability();
         let ai_prob = analysis.ai_probability();
+        let human_prob = analysis.human_probability();
         let margin = analysis.confidence();
         let warnings = analysis.warnings();
-
-        let ai_dominant = match class {
-            Classification::AI => true,
-            Classification::Human => false,
-            _ => ai_prob >= 0.5,
-        };
-        let (bar_value, left_class, right_class) = if ai_dominant {
-            (ai_prob, Classification::AI, Classification::Human)
-        } else {
-            (human_prob, Classification::Human, Classification::AI)
-        };
-        let bar_style = match class {
-            Classification::Human => STYLE_HUMAN_BAR,
-            Classification::AI => STYLE_AI_BAR,
-            Classification::Mixed => STYLE_MIXED_BAR,
-            _ => STYLE_UNCERTAIN_BAR,
-        };
-        let bar = self.paint(&render_bar(bar_value), bar_style);
-
-        // Left = stronger pole probability, right = other pole probability.
-        let left_pct = format!("{:.1}%", bar_value * 100.0);
-        let right_pct = format!("{:.1}%", (1.0 - bar_value) * 100.0);
-        let left_label = self.class_label(left_class, &format!("{left_class:>LABEL_WIDTH$}"));
-        let right_label = self.class_label(right_class, &format!("{right_class:<LABEL_WIDTH$}"));
 
         writeln!(out)?;
         writeln!(
             out,
-            "  {} {}",
+            "  {}  {}  {}",
             self.paint(&format!("{:<12}", "Verdict"), STYLE_HEADER),
             self.class_label(class, &class.to_string()),
+            self.paint(
+                &format!(
+                    "({:.1}% AI · {:.1}% Human · {:.0}% certainty)",
+                    ai_prob * 100.0,
+                    human_prob * 100.0,
+                    margin * 100.0,
+                ),
+                STYLE_DIM,
+            ),
         )?;
-        writeln!(out, "  {left_label}  [{bar}]  {right_label}")?;
 
-        // Indent to align percentages inside the [ ]: 2sp + LABEL_WIDTH + 2sp + "["
-        let pct_indent = " ".repeat(LABEL_WIDTH + 5);
-        let pct_right_width = BAR_WIDTH - left_pct.len();
-        writeln!(out, "{pct_indent}{left_pct}{right_pct:>pct_right_width$}")?;
+        self.write_spectrum(out, analysis)?;
 
         if self.detail == Detail::Quiet {
             return Ok(());
         }
 
-        if self.detail == Detail::Verbose && analysis.num_chunks() > 1 {
-            let num_chunks = analysis.num_chunks();
-            let chunk_dispersion = analysis.chunk_dispersion();
-            writeln!(out)?;
-            writeln!(out, "{}", self.paint("Chunk Analysis", STYLE_HEADER))?;
-            let chunks_f = f32::from(u16::try_from(num_chunks).expect("chunk count fits u16"));
-            let chunks_t = ((chunks_f - 4.0) / 6.0).clamp(0.0, 1.0);
-            writeln!(
-                out,
-                "  {:<12} {}",
-                "Chunks",
-                self.truecolor(&num_chunks.to_string(), rose_rgb(chunks_t))
-            )?;
-            if let Some(dispersion) = chunk_dispersion {
-                writeln!(
-                    out,
-                    "  {:<12} {}",
-                    "Dispersion",
-                    self.truecolor(
-                        &format!("{dispersion:.3}"),
-                        rose_rgb(1.0 - (dispersion * 3.0).min(1.0))
-                    )
-                )?;
-            }
+        if self.grid {
+            self.write_branch_grid(out, analysis)?;
         }
 
+        // Cleanly separated Signals block so every diagnostic has breathing room.
+        let branches = analysis.branch_scores();
+        let syn = branches.syntactic_ai_probability();
+        let lex = branches.lexical_ai_probability();
+        let gap_note = if branches.disagreement() >= explain::BRANCH_DISAGREE_GAP {
+            self.paint(
+                &format!(
+                    "  ({:.1}pp gap — branches disagree)",
+                    branches.disagreement() * 100.0
+                ),
+                STYLE_WARN,
+            )
+        } else {
+            String::new()
+        };
+
         writeln!(out)?;
-        let confidence_label = self.paint(&format!("{:<12}", "Confidence"), STYLE_HEADER);
-        let confidence =
-            self.truecolor(&format!("{:>5.1}%", margin * 100.0), confidence_rgb(margin));
-        writeln!(out, "  {confidence_label} {confidence}")?;
+        writeln!(out, "  {}", self.paint("Signals", STYLE_HEADER))?;
+        writeln!(
+            out,
+            "    {:<13} {}",
+            "Structure",
+            self.paint(
+                &format!("{:.1}% AI", syn * 100.0),
+                if syn >= 0.5 {
+                    STYLE_AI_BAR
+                } else {
+                    STYLE_HUMAN_BAR
+                },
+            ),
+        )?;
+        writeln!(
+            out,
+            "    {:<13} {}{}",
+            "Word choice",
+            self.paint(
+                &format!("{:.1}% AI", lex * 100.0),
+                if lex >= 0.5 {
+                    STYLE_AI_BAR
+                } else {
+                    STYLE_HUMAN_BAR
+                },
+            ),
+            gap_note,
+        )?;
 
         if analysis.token_count() > 0 {
             let shares = analysis.shares();
-            let label = self.paint(&format!("{:<12}", "Token shares"), STYLE_HEADER);
+            let raw_mean = analysis.raw_token_ai_mean();
+            let crf_ai_any = shares.ai() + shares.ai_assisted();
             writeln!(
                 out,
-                "  {label} {} {} {}",
+                "    {:<13} {} · {} · {}",
+                "Spans (CRF)",
                 self.paint(&format!("AI {:.1}%", shares.ai() * 100.0), STYLE_AI_BAR),
                 self.paint(
                     &format!("AI-assisted {:.1}%", shares.ai_assisted() * 100.0),
@@ -163,9 +174,79 @@ impl Pretty {
                     STYLE_HUMAN_BAR
                 ),
             )?;
-            if self.detail == Detail::Verbose {
-                let label = self.paint(&format!("{:<12}", "Tokens"), STYLE_HEADER);
-                writeln!(out, "  {label} {}", analysis.token_count())?;
+            if self.detail == Detail::Verbose || (raw_mean - crf_ai_any).abs() >= 0.12 {
+                let tok_note = if self.detail == Detail::Verbose {
+                    format!("  ({} tokens)", analysis.token_count())
+                } else {
+                    String::new()
+                };
+                writeln!(
+                    out,
+                    "    {:<13} {}{}",
+                    "Raw tokens",
+                    self.paint(&format!("{:.1}% AI", raw_mean * 100.0), STYLE_DIM),
+                    self.paint(&tok_note, STYLE_DIM),
+                )?;
+            }
+        }
+
+        let reasons = explain::reasons(analysis);
+        if !reasons.is_empty() {
+            writeln!(out)?;
+            writeln!(out, "  {}", self.paint("Why", STYLE_HEADER))?;
+            for reason in reasons {
+                writeln!(out, "    • {reason}")?;
+            }
+        }
+
+        if self.detail == Detail::Verbose {
+            if analysis.num_chunks() > 1 {
+                let num_chunks = analysis.num_chunks();
+                writeln!(out)?;
+                writeln!(out, "  {}", self.paint("Chunk Analysis", STYLE_HEADER))?;
+                let chunks_f = f32::from(u16::try_from(num_chunks).expect("chunk count fits u16"));
+                let chunks_t = ((chunks_f - 4.0) / 6.0).clamp(0.0, 1.0);
+                writeln!(
+                    out,
+                    "    {:<13} {}",
+                    "Chunks",
+                    self.truecolor(&num_chunks.to_string(), rose_rgb(chunks_t))
+                )?;
+                if let Some(dispersion) = analysis.chunk_dispersion() {
+                    writeln!(
+                        out,
+                        "    {:<13} {}",
+                        "Dispersion",
+                        self.truecolor(
+                            &format!("{dispersion:.3}"),
+                            rose_rgb(1.0 - (dispersion * 3.0).min(1.0))
+                        )
+                    )?;
+                }
+            }
+
+            let top_sents = analysis.top_ai_sentences(TOP_SENTENCES);
+            if !top_sents.is_empty() {
+                writeln!(out)?;
+                writeln!(
+                    out,
+                    "  {}",
+                    self.paint("Top AI-Leaning Sentences", STYLE_HEADER)
+                )?;
+                for (i, sent) in top_sents.iter().enumerate() {
+                    let style = if sent.ai_probability() >= 0.5 {
+                        STYLE_AI_BAR
+                    } else {
+                        STYLE_DIM
+                    };
+                    writeln!(
+                        out,
+                        "    {}  {}  {}",
+                        i + 1,
+                        self.paint(&format!("{:>5.1}%", sent.ai_probability() * 100.0), style),
+                        self.paint(&preview(sent.text(), SENTENCE_PREVIEW_CHARS), STYLE_DIM),
+                    )?;
+                }
             }
         }
 
@@ -173,10 +254,10 @@ impl Pretty {
             writeln!(out)?;
             writeln!(
                 out,
-                "{}",
+                "  {}",
                 self.paint(
                     &format!(
-                        "Short input (under {SHORT_TEXT_WARNING_TOKENS} tokens) — lower reliability"
+                        "Warning: short input (under {SHORT_TEXT_WARNING_TOKENS} tokens) — lower reliability"
                     ),
                     STYLE_WARN
                 )
@@ -186,27 +267,23 @@ impl Pretty {
             writeln!(out)?;
             writeln!(
                 out,
-                "{}",
-                self.paint("Long input — only the first part was read", STYLE_WARN)
+                "  {}",
+                self.paint(
+                    "Warning: long input — only the first part was read",
+                    STYLE_WARN
+                )
             )?;
         }
         if warnings.mixed_content && !class.is_mixed() {
             writeln!(out)?;
             writeln!(
                 out,
-                "{}",
-                self.paint("Possible mixed human/AI content", STYLE_WARN)
-            )?;
-        } else if margin < 0.3 && !class.is_uncertain() && !class.is_mixed() {
-            writeln!(out)?;
-            writeln!(
-                out,
-                "{}",
-                self.paint("Low confidence — prediction uncertain", STYLE_WARN)
+                "  {}",
+                self.paint("Warning: possible mixed human/AI content", STYLE_WARN)
             )?;
         }
 
-        // Last: the text and the list can be long, and the summary above should not scroll away.
+        // Last: marked text and chunk list can be long, so the summary stays at the top.
         if self.spans {
             self.write_marked(out, analysis)?;
         }
@@ -216,8 +293,173 @@ impl Pretty {
         Ok(())
     }
 
-    /// The input text with the stretches that read as AI or human marked: coloured, or in
-    /// `[[ai: ...]]` brackets without colour.
+    /// Fixed-direction `Human -> AI` spectrum bar with calibrated band markers and a `▲` pointer.
+    fn write_spectrum(&self, out: &mut dyn Write, analysis: &Analysis<'_>) -> io::Result<()> {
+        let ai_prob = analysis.ai_probability();
+        let class = analysis.classification();
+        let bar_style = match class {
+            Classification::Human => STYLE_HUMAN_BAR,
+            Classification::AI => STYLE_AI_BAR,
+            Classification::Mixed => STYLE_MIXED_BAR,
+            _ => STYLE_UNCERTAIN_BAR,
+        };
+        let marker = scale_col(ai_prob, SPECTRUM_WIDTH);
+        let ticks: Vec<usize> = analysis.threshold().map_or_else(
+            || {
+                vec![
+                    scale_col(DOC_HUMAN_THRESHOLD, SPECTRUM_WIDTH),
+                    scale_col(DOC_AI_THRESHOLD, SPECTRUM_WIDTH),
+                ]
+            },
+            |thr| vec![scale_col(thr.value(), SPECTRUM_WIDTH)],
+        );
+
+        let mut bar = String::with_capacity(SPECTRUM_WIDTH * 3);
+        for col in 0..SPECTRUM_WIDTH {
+            if col == marker {
+                bar.push('◆');
+            } else if ticks.contains(&col) {
+                bar.push('│');
+            } else if col < marker {
+                bar.push('━');
+            } else {
+                bar.push('─');
+            }
+        }
+        writeln!(
+            out,
+            "  {}  {} [{}] {}",
+            self.paint(&format!("{:<12}", "Spectrum"), STYLE_HEADER),
+            self.paint("Human", STYLE_HUMAN_LABEL),
+            self.paint(&bar, bar_style),
+            self.paint("AI", STYLE_AI_LABEL),
+        )?;
+
+        // Align under spectrum interior: "  " + 12 + "  " + "Human [" = 23 chars.
+        // Omit a band tick label if the pointer label would collide with it.
+        let mut legend = vec![' '; SPECTRUM_WIDTH + 6];
+        let ptr_label = format!("▲{:.0}%", ai_prob * 100.0);
+        let ptr_end = marker + ptr_label.chars().count();
+        let mut place_tick = |col: usize, text: &str| {
+            let tick_end = col + text.chars().count();
+            if tick_end < marker || ptr_end < col {
+                place_str(&mut legend, col, text);
+            }
+        };
+        if let Some(thr) = analysis.threshold() {
+            place_tick(
+                scale_col(thr.value(), SPECTRUM_WIDTH),
+                &format!("{:.0}%", thr.value() * 100.0),
+            );
+        } else {
+            place_tick(
+                scale_col(DOC_HUMAN_THRESHOLD, SPECTRUM_WIDTH),
+                &format!("{:.0}%", DOC_HUMAN_THRESHOLD * 100.0),
+            );
+            place_tick(
+                scale_col(DOC_AI_THRESHOLD, SPECTRUM_WIDTH),
+                &format!("{:.0}%", DOC_AI_THRESHOLD * 100.0),
+            );
+        }
+        place_str(&mut legend, marker, &ptr_label);
+        let legend_s: String = legend.into_iter().collect();
+        writeln!(
+            out,
+            "{}{}",
+            " ".repeat(23),
+            self.paint(legend_s.trim_end(), STYLE_DIM),
+        )
+    }
+
+    /// 2D Branch Map plotting the two independent document branches:
+    /// X = Structure (syntactic AI %, left=Human, right=AI)
+    /// Y = Word choice (lexical AI %, bottom=Human, top=AI).
+    fn write_branch_grid(&self, out: &mut dyn Write, analysis: &Analysis<'_>) -> io::Result<()> {
+        let branches = analysis.branch_scores();
+        let syn = branches.syntactic_ai_probability();
+        let lex = branches.lexical_ai_probability();
+        let class = analysis.classification();
+        let dot_col = scale_col(syn, GRID_WIDTH);
+        let dot_row = GRID_HEIGHT - 1 - scale_col(lex, GRID_HEIGHT);
+        let dot_char = if class.is_mixed() { '◆' } else { '●' };
+        let dot_style = match class {
+            Classification::Human => STYLE_HUMAN_LABEL,
+            Classification::AI => STYLE_AI_LABEL,
+            Classification::Mixed => STYLE_MIXED_LABEL,
+            _ => STYLE_UNCERTAIN_LABEL,
+        };
+
+        writeln!(out)?;
+        writeln!(
+            out,
+            "  {}",
+            self.paint("Branch Map (Structure × Word Choice)", STYLE_HEADER)
+        )?;
+        let border = format!("┌{}┬{}┐", "─".repeat(GRID_HALF_W), "─".repeat(GRID_HALF_W));
+        writeln!(
+            out,
+            "  {}{}",
+            " ".repeat(GRID_Y_PAD),
+            self.paint(&border, STYLE_DIM)
+        )?;
+
+        for row in 0..GRID_HEIGHT {
+            let y_lbl = match row {
+                0 => "          AI  ",
+                2 => " Word choice  ",
+                4 => "       Human  ",
+                _ => "              ",
+            };
+            let mut inner = String::new();
+            for col in 0..GRID_WIDTH {
+                if row == dot_row && col == dot_col {
+                    inner.push_str(&self.paint(&dot_char.to_string(), dot_style));
+                } else if row == GRID_HEIGHT / 2 && col == GRID_HALF_W {
+                    inner.push_str(&self.paint("┼", STYLE_DIM));
+                } else if row == GRID_HEIGHT / 2 {
+                    inner.push_str(&self.paint("─", STYLE_DIM));
+                } else if col == GRID_HALF_W {
+                    inner.push_str(&self.paint("│", STYLE_DIM));
+                } else {
+                    inner.push(' ');
+                }
+            }
+            let right_note = match row {
+                0 => self.paint("  top-right: Both AI", STYLE_DIM),
+                1 => self.paint("  top-left:  Word-choice AI only", STYLE_DIM),
+                3 => self.paint("  bot-right: Structure AI only", STYLE_DIM),
+                4 => self.paint("  bot-left:  Both Human", STYLE_DIM),
+                _ => String::new(),
+            };
+            let left_edge = if row == GRID_HEIGHT / 2 { "├" } else { "│" };
+            let right_edge = if row == GRID_HEIGHT / 2 { "┤" } else { "│" };
+            writeln!(
+                out,
+                "  {}{}{}{}{}",
+                self.paint(y_lbl, STYLE_DIM),
+                self.paint(left_edge, STYLE_DIM),
+                inner,
+                self.paint(right_edge, STYLE_DIM),
+                right_note,
+            )?;
+        }
+
+        let bottom = format!("└{}┴{}┘", "─".repeat(GRID_HALF_W), "─".repeat(GRID_HALF_W));
+        writeln!(
+            out,
+            "  {}{}",
+            " ".repeat(GRID_Y_PAD),
+            self.paint(&bottom, STYLE_DIM)
+        )?;
+        writeln!(
+            out,
+            "  {}{}",
+            " ".repeat(GRID_Y_PAD),
+            self.paint("Human     Structure        AI", STYLE_DIM),
+        )
+    }
+
+    /// The input text with the stretches that read as AI, AI-assisted, or human marked.
     fn write_marked(&self, out: &mut dyn Write, analysis: &Analysis<'_>) -> io::Result<()> {
         let text = analysis.text();
         writeln!(out)?;
@@ -244,7 +486,6 @@ impl Pretty {
         let mut rendered = String::with_capacity(text.len());
         let mut at = 0;
         for spot in analysis.hotspots() {
-            // Two tokens that split one character share its range, so neighbours can touch.
             let start = spot.range().start.max(at);
             let end = spot.range().end.max(start);
             rendered.push_str(&text[at..start]);
@@ -269,9 +510,7 @@ impl Pretty {
         }
     }
 
-    /// One line per chunk: its AI score as a bar and the start of its text. The bar is always
-    /// AI-oriented and coloured by which side of 0.5 the chunk score falls, not by the run's
-    /// threshold.
+    /// One line per chunk: its AI score as a bar and the start of its text.
     fn write_chunks(&self, out: &mut dyn Write, chunks: &[Chunk<'_>]) -> io::Result<()> {
         writeln!(out)?;
         writeln!(out, "{}", self.paint("Chunks", STYLE_HEADER))?;
@@ -285,7 +524,7 @@ impl Pretty {
             };
             let bar = self.paint(&render_bar(ai), style);
             let pct = format!("{:>5.1}% AI", ai * 100.0);
-            let preview = self.paint(&preview(chunk.text()), STYLE_DIM);
+            let preview = self.paint(&preview(chunk.text(), CHUNK_PREVIEW_CHARS), STYLE_DIM);
             writeln!(out, "  {:>index_width$}  [{bar}]  {pct}  {preview}", i + 1)?;
         }
         Ok(())
@@ -302,24 +541,25 @@ impl Pretty {
     }
 }
 
-/// The start of a chunk on one line: whitespace collapsed, cut at [`CHUNK_PREVIEW_CHARS`].
-fn preview(text: &str) -> String {
-    let mut out: String = text
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(CHUNK_PREVIEW_CHARS + 1)
-        .collect();
-    if out.chars().count() > CHUNK_PREVIEW_CHARS {
-        out.truncate(
-            out.char_indices()
-                .nth(CHUNK_PREVIEW_CHARS)
-                .map_or(out.len(), |(i, _)| i),
-        );
-        out.push('…');
+fn place_str(buf: &mut [char], col: usize, text: &str) {
+    for (offset, ch) in text.chars().enumerate() {
+        if let Some(slot) = buf.get_mut(col + offset) {
+            *slot = ch;
+        }
     }
-    out
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "clamped [0, 1] scaled into small terminal width"
+)]
+fn scale_col(value: f32, width: usize) -> usize {
+    if width <= 1 {
+        return 0;
+    }
+    (value.clamp(0.0, 1.0) * (width - 1) as f32).round() as usize
 }
 
 impl Sink for Pretty {
@@ -375,7 +615,6 @@ impl Sink for Pretty {
     }
 }
 
-/// Round an interpolated channel value and clamp it to a byte.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -385,18 +624,8 @@ const fn channel(value: f32) -> u8 {
     value.round().clamp(0.0, 255.0) as u8
 }
 
-/// Linear interpolation between two channel endpoints.
 fn mix(from: f32, to: f32, t: f32) -> f32 {
     from + t * (to - from)
-}
-
-fn confidence_rgb(value: f32) -> (u8, u8, u8) {
-    let t = value.clamp(0.0, 1.0);
-    (
-        channel(mix(130.0, 204.0, t)),
-        channel(mix(55.0, 153.0, t)),
-        channel(mix(185.0, 255.0, t)),
-    )
 }
 
 fn rose_rgb(t: f32) -> (u8, u8, u8) {
@@ -440,10 +669,7 @@ mod tests {
     fn options(labelled: bool) -> SinkOptions {
         SinkOptions {
             labelled,
-            color: false,
-            detail: Detail::Normal,
-            chunks: false,
-            spans: false,
+            ..SinkOptions::default()
         }
     }
 
@@ -454,10 +680,10 @@ mod tests {
     #[test]
     fn preview_collapses_whitespace_and_cuts_long_text() {
         assert_eq!(
-            preview("First   chunk\nof the document."),
+            preview("First   chunk\nof the document.", CHUNK_PREVIEW_CHARS),
             "First chunk of the document."
         );
-        let long = preview(&"x".repeat(200));
+        let long = preview(&"x".repeat(200), CHUNK_PREVIEW_CHARS);
         assert!(long.ends_with('…'));
         assert_eq!(
             long.chars().filter(|&c| c == 'x').count(),
@@ -484,7 +710,7 @@ mod tests {
                 i + 1,
                 render_bar(chunk.ai_probability()),
                 chunk.ai_probability() * 100.0,
-                preview(chunk.text())
+                preview(chunk.text(), CHUNK_PREVIEW_CHARS)
             );
             assert!(out.contains(&line), "missing {line:?} in {out}");
         }
@@ -494,17 +720,40 @@ mod tests {
     }
 
     #[test]
-    fn token_shares_are_listed_when_there_are_tokens() {
+    fn signals_and_spans_are_listed_when_there_are_tokens() {
         let analysis = analyzed("Some text with a few tokens in it.");
         let shares = analysis.shares();
         let out = render(&mut Pretty::new(options(false)), &one(analysis));
-        let line = format!(
-            "Token shares AI {:.1}% AI-assisted {:.1}% human {:.1}%",
-            shares.ai() * 100.0,
-            shares.ai_assisted() * 100.0,
-            shares.human() * 100.0
+        assert!(out.contains("Signals"), "{out}");
+        assert!(out.contains("Structure"), "{out}");
+        assert!(out.contains("Word choice"), "{out}");
+        assert!(out.contains("Spans (CRF)"), "{out}");
+        assert!(out.contains("Why"), "{out}");
+        assert!(
+            out.contains(&format!("AI {:.1}%", shares.ai() * 100.0)),
+            "{out}"
         );
-        assert!(out.contains(&line), "{out}");
+    }
+
+    #[test]
+    fn grid_renders_closed_branch_map_when_enabled() {
+        let analysis = analyzed("This is a sample paragraph to render on the 2D branch map.");
+        let out = render(
+            &mut Pretty::new(SinkOptions {
+                grid: true,
+                ..options(false)
+            }),
+            &one(analysis),
+        );
+        assert!(
+            out.contains("Branch Map (Structure × Word Choice)"),
+            "{out}"
+        );
+        assert!(
+            out.contains('┌') && out.contains('┐') && out.contains('└') && out.contains('┘'),
+            "{out}"
+        );
+        assert!(out.contains('●') || out.contains('◆'), "{out}");
     }
 
     #[test]
@@ -539,18 +788,13 @@ mod tests {
     }
 
     #[test]
-    fn single_document_has_bar_and_confidence_and_no_summary() {
+    fn single_document_has_spectrum_and_no_summary() {
         let analysis = analyzed("Some text to look at.");
         let class = analysis.classification();
-        let confidence = format!(
-            "{:<12} {:>5.1}%",
-            "Confidence",
-            analysis.confidence() * 100.0
-        );
         let out = render(&mut Pretty::new(options(false)), &one(analysis));
         assert!(out.contains(&class.to_string()), "{out}");
-        assert!(out.contains("Human") && out.contains("AI"), "{out}");
-        assert!(out.contains(&confidence), "{out}");
+        assert!(out.contains("Spectrum"), "{out}");
+        assert!(out.contains("certainty"), "{out}");
         assert!(!out.contains("documents:"), "{out}");
         assert!(!out.contains("---"), "{out}");
     }
@@ -587,18 +831,21 @@ mod tests {
             }),
             &one(analysis.clone()),
         );
-        assert!(!quiet.contains("Confidence"), "{quiet}");
+        assert!(!quiet.contains("Signals"), "{quiet}");
+        assert!(!quiet.contains("Why"), "{quiet}");
 
         let verbose = render(
             &mut Pretty::new(SinkOptions {
                 detail: Detail::Verbose,
+                grid: true,
                 ..options(false)
             }),
             &one(analysis),
         );
         assert!(verbose.contains("Chunk Analysis"), "{verbose}");
+        assert!(verbose.contains("Branch Map"), "{verbose}");
         assert!(
-            verbose.contains(&format!("Chunks       {chunks}")),
+            verbose.contains(&format!("Chunks        {chunks}")),
             "{verbose}"
         );
     }
@@ -609,13 +856,13 @@ mod tests {
             &mut Pretty::new(options(false)),
             &one(analyzed("Hi there.")),
         );
-        assert!(short.contains("Short input"), "{short}");
+        assert!(short.contains("short input"), "{short}");
         let text = LONG.repeat(40);
         let long = render(
             &mut Pretty::new(options(false)),
             &one(Detector::new().analyze(&text).unwrap()),
         );
-        assert!(!long.contains("Short input"), "{long}");
+        assert!(!long.contains("short input"), "{long}");
     }
 
     #[test]

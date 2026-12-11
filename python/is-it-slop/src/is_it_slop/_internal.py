@@ -146,8 +146,11 @@ class Prediction:
         ai_share: Fraction of tokens decoded as AI-generated.
         ai_assisted_share: Fraction of tokens decoded as AI-assisted.
         human_share: Fraction of tokens decoded as human-written. The three shares add up to 1.0.
-        hotspots: The stretches of the text that read as AI or human, in order. None unless
-            requested with `spans=True`.
+        syntactic_ai_probability: Calibrated AI probability from the syntactic/structural branch.
+        lexical_ai_probability: Calibrated AI probability from the lexical/word-choice branch.
+        raw_token_ai_mean: Mean pre-CRF per-token AI probability across all tokens.
+        hotspots: The stretches of the text that read as AI, AI-assisted, or human, in order. None
+            unless requested with `spans=True`.
 
     Examples:
         >>> result = is_this_slop("Some text")
@@ -171,6 +174,9 @@ class Prediction:
     ai_share: float
     ai_assisted_share: float
     human_share: float
+    syntactic_ai_probability: float = 0.5
+    lexical_ai_probability: float = 0.5
+    raw_token_ai_mean: float = 0.5
     chunks: tuple[Chunk, ...] = ()
     hotspots: tuple[Hotspot, ...] | None = None
 
@@ -213,6 +219,9 @@ def _to_prediction(inner: _PredictionResult) -> Prediction:
         ai_share=inner.ai_share,
         ai_assisted_share=inner.ai_assisted_share,
         human_share=inner.human_share,
+        syntactic_ai_probability=inner.syntactic_ai_probability,
+        lexical_ai_probability=inner.lexical_ai_probability,
+        raw_token_ai_mean=inner.raw_token_ai_mean,
         chunks=tuple(_to_chunk(c) for c in inner.chunks),
         hotspots=None if inner.hotspots is None else tuple(_to_hotspot(h) for h in inner.hotspots),
     )

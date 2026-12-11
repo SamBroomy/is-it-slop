@@ -144,6 +144,10 @@ pub struct ConvLex {
 pub struct ConvLexOutput {
     /// Document logits, `[batch]`: the mean of the two branch logits.
     pub doc_logits: Tensor<1>,
+    /// Syntactic-branch document logits, `[batch]`.
+    pub syn_logits: Tensor<1>,
+    /// Lexical-branch document logits, `[batch]`.
+    pub lex_logits: Tensor<1>,
     /// Per-chunk ordered AI-fraction bucket logits, `[batch, chunks, n_buckets]`.
     pub chunk_bucket_logits: Tensor<3>,
     /// Per-chunk mixed-authorship logits, `[batch, chunks]`.
@@ -214,7 +218,9 @@ impl ConvLex {
             .reshape([b]);
 
         ConvLexOutput {
-            doc_logits: (syn_logit + lex_logit) * 0.5,
+            doc_logits: (syn_logit.clone() + lex_logit.clone()) * 0.5,
+            syn_logits: syn_logit,
+            lex_logits: lex_logit,
             chunk_bucket_logits,
             chunk_mixed_logits,
             chunk_mask,
@@ -354,7 +360,7 @@ mod tests {
 
     #[test]
     fn parameter_count_matches_pytorch() {
-        // Wave 10 ConvLexV2 (trunk width 192, 4 dilated blocks, 15 buckets, 3-class pos head).
+        // ConvLexV2 (trunk width 192, 4 dilated blocks, 15 buckets, 3-class pos head).
         let model = ConvLexConfig::new().with_trunk_dim(192).init(&flex());
         assert_eq!(model.num_params(), 3_115_735);
     }

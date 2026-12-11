@@ -4,6 +4,8 @@
 //! is chosen once from `--output`. Human-readable sinks report failed documents on stderr so
 //! stdout stays parseable; the JSON sinks carry them inline as `status: "error"` rows.
 
+mod agent;
+mod explain;
 mod json;
 mod jsonl;
 mod label;
@@ -72,7 +74,7 @@ pub trait Sink {
 }
 
 /// Per-run settings a sink may need.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent display switches, one per command line flag"
@@ -84,9 +86,11 @@ pub struct SinkOptions {
     pub color: bool,
     /// How much the pretty format shows per document.
     pub detail: Detail,
+    /// Whether the pretty format renders the 2D Branch Map (Structure × Word Choice).
+    pub grid: bool,
     /// Whether the pretty format lists every chunk with its score and text.
     pub chunks: bool,
-    /// Whether results carry the stretches of text that read as AI or human.
+    /// Whether results carry the stretches of text that read as AI, AI-assisted, or human.
     pub spans: bool,
 }
 
@@ -105,10 +109,12 @@ pub enum Detail {
 /// The output formats `--output` offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
 pub enum OutputFormat {
-    /// Probability bar, confidence and warnings.
+    /// Calibrated spectrum bar, branch/span signals, explanations and warnings.
     #[default]
     Pretty,
-    /// `Human` or `AI`, one per line.
+    /// ANSI-free structured diagnostics tailored for AI coding agents.
+    Agent,
+    /// `Human`, `AI`, `Mixed`, or `Uncertain`, one per line.
     Label,
     /// The AI probability, one per line.
     Score,
@@ -126,6 +132,7 @@ impl OutputFormat {
     pub fn sink(self, options: SinkOptions) -> Box<dyn Sink> {
         match self {
             Self::Pretty => Box::new(pretty::Pretty::new(options)),
+            Self::Agent => Box::new(agent::Agent::new(options)),
             Self::Label => Box::new(label::Label::new(options)),
             Self::Score => Box::new(score::Score::new(options)),
             Self::Tsv => Box::new(tsv::Tsv),
@@ -264,6 +271,7 @@ fn char_spans<'a>(
 fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> serde_json::Value {
     let text = analysis.text();
     let shares = analysis.shares();
+    let branches = analysis.branch_scores();
     let warnings = analysis.warnings();
     let chunks = analysis.chunks();
     let chunk_spans = char_spans(text, chunks.iter().map(Chunk::range));
@@ -274,6 +282,11 @@ fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> serde_json::
         "probabilities": {
             "human": analysis.human_probability(),
             "ai": analysis.ai_probability(),
+        },
+        "branches": {
+            "syntactic": branches.syntactic_ai_probability(),
+            "lexical": branches.lexical_ai_probability(),
+            "disagreement": branches.disagreement(),
         },
         "confidence": analysis.confidence(),
         "warnings": {
@@ -294,6 +307,7 @@ fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> serde_json::
         },
         "tokens": {
             "count": analysis.token_count(),
+            "raw_ai_mean": analysis.raw_token_ai_mean(),
             "shares": {
                 "ai": shares.ai(),
                 "ai_assisted": shares.ai_assisted(),
@@ -341,6 +355,26 @@ fn report_error(labelled: bool, id: &DocumentId, error: &anyhow::Error) {
     } else {
         eprintln!("Error: {error:#}");
     }
+}
+
+/// Collapse whitespace and truncate to `max_chars` characters with an ellipsis.
+pub(super) fn preview(text: &str, max_chars: usize) -> String {
+    let mut out: String = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(max_chars + 1)
+        .collect();
+    if out.chars().count() > max_chars {
+        out.truncate(
+            out.char_indices()
+                .nth(max_chars)
+                .map_or(out.len(), |(i, _)| i),
+        );
+        out.push('…');
+    }
+    out
 }
 
 /// `"{id}: "` when results need their id, otherwise nothing.
