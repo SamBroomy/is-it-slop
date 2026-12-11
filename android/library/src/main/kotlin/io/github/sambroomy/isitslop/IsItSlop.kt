@@ -98,11 +98,25 @@ object IsItSlop {
 /** Four-way authorship verdict for a text. */
 enum class Classification { Human, Ai, Mixed, Uncertain }
 
+/** The rule that produced a [Classification]. */
+enum class Basis {
+    /** The calibrated score against the Human and AI bands: Human, Ai or Uncertain. */
+    Score,
+
+    /** The sentence-level shares: substantial human and AI writing, or substantial AI-assisted
+     * rewriting. Always Mixed, whatever the score. */
+    Spans,
+
+    /** The score reached the AI band but the sentences read strongly human. Always Uncertain. */
+    Contradiction,
+}
+
 /**
  * Result of analysing one text.
  *
  * @property aiProbability Calibrated probability the text is AI-generated, in `0.0..1.0`.
  * @property classification Calibrated four-way verdict computed by the model.
+ * @property basis The rule that produced [classification].
  * @property confidence Margin from the 50% coin-flip point, in `0.0..1.0`: 0 means the model is
  *   guessing, 1 means it is certain either way.
  * @property numChunks Number of 256-token chunks the text produced (1 for short texts).
@@ -119,6 +133,7 @@ enum class Classification { Human, Ai, Mixed, Uncertain }
 data class Prediction(
     val aiProbability: Float,
     val classification: Classification,
+    val basis: Basis,
     val confidence: Float,
     val numChunks: Int,
     val chunkDispersion: Float?,
@@ -161,9 +176,16 @@ data class Prediction(
                         2 -> Classification.Mixed
                         else -> Classification.Uncertain
                     }
+                    val basis = when ((packed shr 5) and 0x3) {
+                        0 -> Basis.Score
+                        1 -> Basis.Spans
+                        2 -> Basis.Contradiction
+                        else -> error("native result has an unknown basis in $packed")
+                    }
                     Prediction(
                         aiProbability = rows[o],
                         classification = classification,
+                        basis = basis,
                         confidence = rows[o + 1],
                         numChunks = rows[o + 2].toInt(),
                         chunkDispersion = rows[o + 3].takeUnless { it.isNaN() },

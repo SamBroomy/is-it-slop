@@ -11,6 +11,7 @@ class PredictionTest {
         Prediction(
             aiProbability = ai,
             classification = Classification.Uncertain,
+            basis = Basis.Score,
             confidence = 0f,
             numChunks = 1,
             chunkDispersion = null,
@@ -36,7 +37,7 @@ class PredictionTest {
     fun nanRowsDecodeToNullAndRowsToPredictions() {
         val nan = Float.NaN
         val rows = floatArrayOf(
-            0.9f, 0.8f, 2f, 0.1f, 300f, 0.5f, 0.3f, 0.2f, 10f, // Mixed (2) + mixed_content (8)
+            0.9f, 0.8f, 2f, 0.1f, 300f, 0.5f, 0.3f, 0.2f, 42f, // Mixed (2) + mixed_content (8) + spans (32)
             nan, nan, nan, nan, nan, nan, nan, nan, nan,
             0.2f, 0.6f, 1f, nan, 40f, 0f, 0.75f, 0.25f, 4f, // Human (0) + short_text (4)
         )
@@ -45,12 +46,12 @@ class PredictionTest {
 
         assertEquals(3, decoded.size)
         assertEquals(
-            Prediction(0.9f, Classification.Mixed, 0.8f, 2, 0.1f, 300, 0.5f, 0.3f, 0.2f, isMixedContent = true),
+            Prediction(0.9f, Classification.Mixed, Basis.Spans, 0.8f, 2, 0.1f, 300, 0.5f, 0.3f, 0.2f, isMixedContent = true),
             decoded[0],
         )
         assertNull(decoded[1])
         assertEquals(
-            Prediction(0.2f, Classification.Human, 0.6f, 1, null, 40, 0f, 0.75f, 0.25f, isShortText = true),
+            Prediction(0.2f, Classification.Human, Basis.Score, 0.6f, 1, null, 40, 0f, 0.75f, 0.25f, isShortText = true),
             decoded[2],
         )
     }

@@ -12,7 +12,8 @@ Everything Android-specific (Gradle, Kotlin, the JNI glue crate) lives in this f
 val prediction = IsItSlop.predict("Some text to check")
 println("${prediction.classification}: ${prediction.aiProbability}")
 
-// `classification` is the calibrated four-way verdict (Human, Ai, Mixed, Uncertain).
+// `classification` is the calibrated four-way verdict (Human, Ai, Mixed, Uncertain), and
+// `basis` names the rule behind it (Score, Spans, Contradiction).
 // Use `classify(threshold)` only for an explicit binary override.
 prediction.classify(threshold = 0.7f)
 

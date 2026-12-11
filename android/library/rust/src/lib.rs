@@ -8,8 +8,9 @@
 //! Row layout per text: `[ai_probability, confidence, num_chunks, chunk_dispersion, token_count,
 //! ai_share, human_share, ai_assisted_share, verdict_and_flags]`. `chunk_dispersion` is `NaN` for
 //! single-chunk texts. `verdict_and_flags` packs the 2-bit verdict (`0=Human, 1=AI, 2=Mixed,
-//! 3=Uncertain`) in bits 0..2 and warning flags (`short_text=4, mixed_content=8, truncated=16`) in
-//! bits 2..5. A blank text yields a row of all `NaN`.
+//! 3=Uncertain`) in bits 0..2, warning flags (`short_text=4, mixed_content=8, truncated=16`) in
+//! bits 2..5, and the 2-bit basis (`0=score, 1=spans, 2=contradiction`) in bits 5..7. A blank
+//! text yields a row of all `NaN`.
 
 #![expect(
     clippy::missing_const_for_fn,
@@ -19,7 +20,8 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use is_it_slop::{
-    Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error, MODEL_VERSION, Warnings,
+    Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error, MODEL_VERSION,
+    Warnings,
 };
 use jni::{
     Env, EnvUnowned,
@@ -33,17 +35,24 @@ use jni::{
 /// Floats per text in the array returned by `predictEach`.
 pub const STRIDE: usize = 9;
 
-fn pack_verdict_and_flags(class: Classification, warnings: Warnings) -> f32 {
+fn pack_verdict_and_flags(class: Classification, basis: Basis, warnings: Warnings) -> f32 {
     let verdict: u8 = match class {
         Classification::Human => 0,
         Classification::AI => 1,
         Classification::Mixed => 2,
         _ => 3,
     };
+    let basis: u8 = match basis {
+        Basis::Score => 0,
+        Basis::Spans => 1,
+        Basis::Contradiction => 2,
+        // Thresholds are applied on the Kotlin side; the native detector never has one.
+        _ => unreachable!("the Android detector has no custom threshold"),
+    };
     let flags = (u8::from(warnings.short_text) << 2)
         | (u8::from(warnings.mixed_content) << 3)
         | (u8::from(warnings.truncated) << 4);
-    f32::from(verdict | flags)
+    f32::from(verdict | flags | (basis << 5))
 }
 
 /// Predict every text (concurrently, one result per text) into the flat row layout above.
@@ -60,7 +69,7 @@ pub fn predict_rows<T: AsRef<str>>(texts: &[T]) -> Result<Vec<f32>, Error> {
         match result {
             Ok(p) => {
                 let shares = p.shares();
-                let packed = pack_verdict_and_flags(p.classification(), p.warnings());
+                let packed = pack_verdict_and_flags(p.classification(), p.basis(), p.warnings());
                 rows.extend_from_slice(&[
                     p.ai_probability(),
                     p.confidence(),
@@ -192,6 +201,25 @@ mod tests {
         assert!(first[2] >= 1.0, "at least one chunk");
         assert!(blank.iter().all(|v| v.is_nan()));
         assert!((0.0..=1.0).contains(&last[0]));
+    }
+
+    #[test]
+    fn verdict_flags_and_basis_pack_into_their_bits() {
+        let text = "See you at 3pm by the station.";
+        let analysis = Detector::new().analyze(text).expect("analysis succeeds");
+        let rows = predict_rows(&[text]).expect("predict_rows succeeds");
+        let expected = pack_verdict_and_flags(
+            analysis.classification(),
+            analysis.basis(),
+            analysis.warnings(),
+        );
+        assert!((rows[STRIDE - 1] - expected).abs() < f32::EPSILON);
+        // A short Uncertain text: Uncertain (3) + short_text (4) + score (0 << 5).
+        assert!(
+            (rows[STRIDE - 1] - 7.0).abs() < f32::EPSILON,
+            "{}",
+            rows[STRIDE - 1]
+        );
     }
 
     #[test]
