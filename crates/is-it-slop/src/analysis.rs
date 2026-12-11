@@ -197,7 +197,8 @@ impl<'t> Analysis<'t> {
     /// Verdict for this text.
     ///
     /// With the default detector this returns one of four states:
-    /// - [`Classification::Mixed`] when both AI and human token shares are substantial.
+    /// - [`Classification::Mixed`] when both AI and human token shares are substantial, or the
+    ///   AI-assisted share is substantial on its own.
     /// - [`Classification::AI`] when `ai_probability >= DOC_AI_THRESHOLD` and the token head does
     ///   not strongly contradict it.
     /// - [`Classification::Human`] when `ai_probability <= DOC_HUMAN_THRESHOLD`.

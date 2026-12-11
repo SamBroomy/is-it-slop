@@ -97,8 +97,9 @@ pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
 fn mixed_summary(analysis: &Analysis<'_>) -> String {
     let ai = analysis.ai_probability();
     let shares = analysis.shares();
-    // Substantial AI-assisted rewriting is Mixed on its own, with or without human passages.
-    if shares.human() < 0.05 {
+    // Mixed with a human share under 20% can only come from the AI-assisted rule, since the
+    // human-and-AI rule needs 20% of each.
+    if shares.human() < 0.20 {
         return format!(
             "{} reads as AI-assisted: human writing rewritten by AI.",
             pct(shares.ai_assisted())

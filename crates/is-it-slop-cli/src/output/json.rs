@@ -86,6 +86,7 @@ mod tests {
         assert_eq!(rows[0]["decision"]["kind"], "threshold");
         assert!(rows[0]["summary"].is_string());
         assert!(rows[0]["reasons"].is_array());
+        assert!(rows[0]["warning_messages"].is_array());
         assert!(rows[0]["ai_probability"].is_f64());
         for branch in ["structure", "word_choice", "gap"] {
             assert!(rows[0]["branches"][branch].is_f64(), "{branch}");
