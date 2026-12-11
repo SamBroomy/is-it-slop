@@ -39,6 +39,8 @@ const LABEL: usize = 12;
 /// Width of the longest verdict, `Uncertain`, so the text after it never moves.
 const VERDICT: usize = 9;
 const INDENT: &str = "  ";
+/// The terminal width a block fits in.
+const WIDTH: usize = 80;
 /// Column where an axis starts; captions and tick labels line up with it.
 const AXIS_COLUMN: usize = INDENT.len() + LABEL + 1;
 
@@ -77,9 +79,10 @@ impl Pretty {
         }
     }
 
-    /// Several documents without `--verbose` get one row each.
+    /// Several documents get one row each, unless `--verbose`, `--spans` or `--chunks` asks for
+    /// per-document detail.
     fn compact(&self) -> bool {
-        self.labelled && self.detail != Detail::Verbose
+        self.labelled && self.detail != Detail::Verbose && !self.spans && !self.chunks
     }
 
     fn verdict(&self, class: Classification) -> String {
@@ -117,9 +120,7 @@ impl Pretty {
         writeln!(out, "{}", self.ticks(Decision::of(analysis)))?;
         if verbose {
             let caption = match Decision::of(analysis) {
-                Decision::Bands { .. } => {
-                    "The whole text's score. The dotted middle band is too close to call."
-                }
+                Decision::Bands { .. } => "Whole-text score. The dotted band is too close to call.",
                 Decision::Threshold { .. } => "The whole text's score against your threshold.",
             };
             self.caption(out, caption)?;
@@ -131,13 +132,23 @@ impl Pretty {
 
         if analysis.token_count() > 0 {
             let shares = analysis.shares();
-            writeln!(
-                out,
-                "{INDENT}{:<LABEL$} {}  {}",
+            let bar = format!(
+                "{INDENT}{:<LABEL$} {}",
                 "Sentences",
-                self.sentence_bar(shares),
-                self.share_list(shares)
-            )?;
+                self.sentence_bar(shares)
+            );
+            // Three shares do not fit beside the bar in 80 columns; they go underneath.
+            if AXIS_COLUMN + TRACK + 2 + share_list_width(shares) <= WIDTH {
+                writeln!(out, "{bar}  {}", self.share_list(shares))?;
+            } else {
+                writeln!(out, "{bar}")?;
+                writeln!(
+                    out,
+                    "{}{}",
+                    " ".repeat(AXIS_COLUMN),
+                    self.share_list(shares)
+                )?;
+            }
             if verbose {
                 self.caption(out, "Each sentence read as human, AI-assisted or AI.")?;
             }
@@ -181,7 +192,7 @@ impl Pretty {
         if verbose {
             self.caption(
                 out,
-                "Vocabulary and phrasing. Far from Structure means the two disagree.",
+                "Vocabulary and phrasing. Far from Structure: they disagree.",
             )?;
             if analysis.token_count() > 0 {
                 let raw = analysis.raw_token_ai_mean();
@@ -378,18 +389,11 @@ impl Pretty {
 
     /// The non-empty shares, largest first, each in its colour.
     fn share_list(&self, shares: TokenShares) -> String {
-        let mut parts = [
-            (shares.human(), "human", STYLE_HUMAN),
-            (shares.ai_assisted(), "AI-assisted", STYLE_MIXED),
-            (shares.ai(), "AI", STYLE_AI),
-        ];
-        parts.sort_by(|a, b| b.0.total_cmp(&a.0));
-        parts
+        share_parts(shares)
             .into_iter()
-            .filter(|&(share, ..)| share >= 0.005)
-            .map(|(share, name, style)| self.paint(&format!("{} {name}", pct(share)), style))
+            .map(|(text, style)| self.paint(&text, style))
             .collect::<Vec<_>>()
-            .join(&self.paint(" · ", STYLE_DIM))
+            .join(&self.paint(SHARE_SEPARATOR, STYLE_DIM))
     }
 
     fn write_bullets(
@@ -518,6 +522,30 @@ impl Pretty {
         }
         Ok(())
     }
+}
+
+const SHARE_SEPARATOR: &str = " · ";
+
+/// The non-empty sentence shares, largest first, as `NN% name` with each one's colour.
+fn share_parts(shares: TokenShares) -> Vec<(String, Style)> {
+    let mut parts = [
+        (shares.human(), "human", STYLE_HUMAN),
+        (shares.ai_assisted(), "AI-assisted", STYLE_MIXED),
+        (shares.ai(), "AI", STYLE_AI),
+    ];
+    parts.sort_by(|a, b| b.0.total_cmp(&a.0));
+    parts
+        .into_iter()
+        .filter(|&(share, ..)| share >= 0.005)
+        .map(|(share, name, style)| (format!("{} {name}", pct(share)), style))
+        .collect()
+}
+
+/// Printed width of [`Pretty::share_list`], without colour codes.
+fn share_list_width(shares: TokenShares) -> usize {
+    let parts = share_parts(shares);
+    let text: usize = parts.iter().map(|(text, _)| text.chars().count()).sum();
+    text + SHARE_SEPARATOR.chars().count() * parts.len().saturating_sub(1)
 }
 
 /// A labelled axis row with a right-aligned value and an optional note.
@@ -790,6 +818,18 @@ mod tests {
         );
         assert!(verbose.contains("--- texts.txt:1 ---"), "{verbose}");
         assert!(verbose.contains("Overall"), "{verbose}");
+
+        let chunks = render(
+            &mut Pretty::new(SinkOptions {
+                chunks: true,
+                ..options(true)
+            }),
+            &items,
+        );
+        assert!(
+            chunks.contains("--- texts.txt:1 ---") && chunks.contains("\nChunks\n"),
+            "--chunks needs full blocks: {chunks}"
+        );
     }
 
     #[test]

@@ -35,10 +35,11 @@ impl Agent {
         }
     }
 
+    /// `--spans` and `--chunks` ask for per-document detail, so they need a full block.
     const fn one_line(&self) -> bool {
         match self.detail {
             Detail::Quiet => true,
-            Detail::Normal => self.labelled,
+            Detail::Normal => self.labelled && !self.spans && !self.chunks,
             Detail::Verbose => false,
         }
     }
@@ -309,6 +310,18 @@ mod tests {
         );
         assert!(verbose.contains("--- texts.txt:1 ---"), "{verbose}");
         assert!(verbose.contains("chunk_texts:"), "{verbose}");
+
+        let spans = render(
+            &mut Agent::new(SinkOptions {
+                spans: true,
+                ..labelled
+            }),
+            &items,
+        );
+        assert!(
+            spans.contains("spans:"),
+            "--spans needs full blocks: {spans}"
+        );
     }
 
     #[test]

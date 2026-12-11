@@ -68,8 +68,8 @@ pub enum Basis {
     /// The calibrated document score against the Human and AI bands: `Human`, `AI`, or
     /// `Uncertain` when it falls between them.
     Score,
-    /// The sentence-level shares show substantial human and AI or AI-assisted writing. Always
-    /// `Mixed`, whatever the document score.
+    /// The sentence-level shares show substantial human and AI or AI-assisted writing, or
+    /// substantial AI-assisted rewriting on its own. Always `Mixed`, whatever the document score.
     Spans,
     /// The document score reached the AI band, but the sentences read strongly human. Always
     /// `Uncertain`.

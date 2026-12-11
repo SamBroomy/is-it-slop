@@ -307,6 +307,7 @@ fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> serde_json::
         "basis": analysis.basis(),
         "summary": explain::summary(analysis),
         "reasons": explain::reasons(analysis),
+        "warning_messages": explain::warnings(analysis),
         "ai_probability": analysis.ai_probability(),
         "decision": decision,
         "branches": {

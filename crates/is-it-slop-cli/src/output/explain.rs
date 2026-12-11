@@ -17,6 +17,12 @@ pub(crate) fn pct(value: f32) -> String {
     format!("{:.0}%", value * 100.0)
 }
 
+/// A probability to one decimal place, e.g. `85.7%`, for comparisons against a cut-off, where
+/// whole percentages could read as "86% is above 86%".
+fn pct1(value: f32) -> String {
+    format!("{:.1}%", value * 100.0)
+}
+
 /// How the verdict was decided: the calibrated bands, or a custom binary threshold.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Decision {
@@ -79,8 +85,8 @@ pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
             let threshold = analysis.threshold().map_or(0.0, Threshold::value);
             format!(
                 "{} AI is {side} your threshold ({}).",
-                pct(ai),
-                pct(threshold)
+                pct1(ai),
+                pct1(threshold)
             )
         }
         (class, _) => format!("{class}."),
@@ -91,6 +97,13 @@ pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
 fn mixed_summary(analysis: &Analysis<'_>) -> String {
     let ai = analysis.ai_probability();
     let shares = analysis.shares();
+    // Substantial AI-assisted rewriting is Mixed on its own, with or without human passages.
+    if shares.human() < 0.05 {
+        return format!(
+            "{} reads as AI-assisted: human writing rewritten by AI.",
+            pct(shares.ai_assisted())
+        );
+    }
     if ai < 0.5 {
         let (share, kind) = if shares.ai() >= 0.05 && shares.ai_assisted() >= 0.05 {
             (shares.ai() + shares.ai_assisted(), "AI or AI-assisted")
@@ -124,14 +137,14 @@ pub(crate) fn reasons(analysis: &Analysis<'_>) -> Vec<String> {
 
     match (analysis.classification(), analysis.basis()) {
         (Classification::Human, Basis::Score) => out.push(format!(
-            "The score ({} AI) is below the Human cutoff ({}).",
-            pct(analysis.ai_probability()),
-            pct(DOC_HUMAN_THRESHOLD)
+            "The score ({} AI) is at or below the Human cutoff ({}).",
+            pct1(analysis.ai_probability()),
+            pct1(DOC_HUMAN_THRESHOLD)
         )),
         (Classification::AI, Basis::Score) => out.push(format!(
-            "The score ({} AI) is above the AI cutoff ({}).",
-            pct(analysis.ai_probability()),
-            pct(DOC_AI_THRESHOLD)
+            "The score ({} AI) is at or above the AI cutoff ({}).",
+            pct1(analysis.ai_probability()),
+            pct1(DOC_AI_THRESHOLD)
         )),
         (_, Basis::Score) => out.push(format!(
             "Scores between {} and {} AI are too close to call.",
@@ -232,11 +245,32 @@ mod tests {
             .analyze("Short sample text.")
             .unwrap();
         assert!(
-            summary(&analysis).contains("your threshold (50%)"),
+            summary(&analysis).contains("your threshold (50.0%)"),
             "{}",
             summary(&analysis)
         );
         assert!(warnings(&analysis)[0].starts_with("Short text"));
+    }
+
+    #[test]
+    fn mixed_from_ai_assisted_rewriting_alone_does_not_claim_human_passages() {
+        // Reads almost entirely AI-assisted with no human share: Mixed through the AI-assisted
+        // rule, which needs no human passages.
+        let text = "On May 14th, JrockRevolution.com and Anime Network launched Bento BeatBox, which \
+                    became available On Demand across the United States. For viewers who couldn't \
+                    catch it on television, a ten-minute onsite preview was also offered. Hosted by \
+                    Xion of VAEIDOS, the premiere showcased five artists, both longtime favorites and \
+                    rising talents: Gackt, VAMPS, LUNA SEA, Angelo, and DELUHI. The episode also \
+                    featured a convention segment and a live news update, courtesy of Ai Aota. While \
+                    strong interest was anticipated, the response exceeded expectations: Bento \
+                    BeatBox drew over 40,000 views and claimed the #6 spot in Anime Network's \
+                    rankings.";
+        let analysis = Detector::new().analyze(text).unwrap();
+        assert_eq!(analysis.classification(), Classification::Mixed);
+        assert!(analysis.shares().human() < 0.05);
+        let line = summary(&analysis);
+        assert!(line.contains("reads as AI-assisted"), "{line}");
+        assert!(!line.contains("human."), "{line}");
     }
 
     #[test]

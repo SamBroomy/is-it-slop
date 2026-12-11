@@ -52,8 +52,9 @@ const AFTER_LONG_HELP: &str = "\
 \u{1b}[1;33mVerdicts:\u{1b}[0m
     \u{1b}[1mHuman\u{1b}[0m      The overall score is at or below 16.3% AI.
     \u{1b}[1mAI\u{1b}[0m         The overall score is at or above 85.7% AI (fitted at 1% false positives).
-    \u{1b}[1mMixed\u{1b}[0m      Substantial parts read human and substantial parts read AI or AI-assisted.
-               Decided sentence by sentence, whatever the overall score.
+    \u{1b}[1mMixed\u{1b}[0m      Substantial parts read human and others AI, or much of the text is
+               AI-assisted (human writing rewritten by AI). Decided sentence by sentence,
+               whatever the overall score.
     \u{1b}[1mUncertain\u{1b}[0m  The score is between the bands, or it reads AI while the sentences read
                human.
   --threshold replaces this with a binary AI/Human decision at that cut-off.
@@ -164,7 +165,7 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Commands>,
 
-    /// Text to analyze
+    /// Text to analyze ("-" reads stdin)
     #[arg(value_name = "TEXT", conflicts_with = "file")]
     pub text: Option<String>,
 
