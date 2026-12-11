@@ -9,6 +9,7 @@ from is_it_slop import (
     DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD,
     MODEL_VERSION,
+    Basis,
     Chunk,
     Classification,
     Hotspot,
@@ -330,6 +331,14 @@ class TestApiShape:
         assert result.classification == result.classification.value
         assert str(Classification.AI) == "AI"
         assert Classification.HUMAN == "Human"
+
+    def test_basis_names_the_rule_behind_the_classification(self) -> None:
+        """Bands give a score basis; a custom threshold gives a threshold basis."""
+        text = "Basis check text with a handful of ordinary words."
+
+        assert isinstance(is_this_slop(text).basis, Basis)
+        assert is_this_slop(text, threshold=0.5).basis is Basis.THRESHOLD
+        assert str(Basis.SPANS) == "spans"
 
     def test_prediction_is_frozen_and_comparable(self) -> None:
         """Prediction is immutable, hashable and has value equality."""

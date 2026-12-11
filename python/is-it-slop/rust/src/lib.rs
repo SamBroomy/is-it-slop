@@ -25,7 +25,8 @@
 //! `PredictionResult` contains:
 //! - `human_probability`: P(Human) in [0.0, 1.0]
 //! - `ai_probability`: P(AI) in [0.0, 1.0]
-//! - `classification`: "Human" or "AI"
+//! - `classification`: "Human", "AI", "Mixed" or "Uncertain"
+//! - `basis`: the rule that produced it: "score", "spans", "contradiction" or "threshold"
 //! - `confidence`: calibrated margin in [0.0, 1.0]
 //! - `num_chunks` / `chunk_dispersion`: per-chunk analysis
 //! - `is_short_text` / `is_mixed_content` / `is_truncated`: how far to trust the result
@@ -43,6 +44,9 @@ use pyo3::{exceptions::PyValueError, prelude::*};
 ///     `syntactic_ai_probability` (float): Calibrated AI probability of the syntactic branch
 ///     `lexical_ai_probability` (float): Calibrated AI probability of the lexical branch
 ///     classification (str): Classification label ("Human", "AI", "Mixed", or "Uncertain")
+///     basis (str): The rule that produced the classification: "score" (the calibrated bands),
+///         "spans" (sentence-level shares, always Mixed), "contradiction" (an AI score the
+///         sentences contradict, always Uncertain) or "threshold" (a custom binary threshold)
 ///     confidence (float): Calibrated margin from the coin-flip point (0.0 to 1.0)
 ///     `num_chunks` (int): Number of 256-token chunks the document produced
 ///     `chunk_dispersion` (float | None): Std dev of chunk AI probabilities; high values
@@ -71,6 +75,8 @@ struct PredictionResult {
     lexical_ai_probability: f32,
     #[pyo3(get)]
     classification: String,
+    #[pyo3(get)]
+    basis: String,
     #[pyo3(get)]
     confidence: f32,
     #[pyo3(get)]
@@ -241,6 +247,7 @@ impl PredictionResult {
             syntactic_ai_probability: branches.syntactic_ai_probability(),
             lexical_ai_probability: branches.lexical_ai_probability(),
             classification: analysis.classification().to_string(),
+            basis: analysis.basis().to_string(),
             confidence: analysis.confidence(),
             num_chunks: analysis.num_chunks(),
             chunk_dispersion: analysis.chunk_dispersion(),
@@ -415,7 +422,9 @@ fn cli_main(py: Python<'_>) -> PyResult<()> {
         ))),
         Err(e) => {
             eprintln!("Error: {e:#}");
-            Err(PyErr::new::<pyo3::exceptions::PySystemExit, _>(1))
+            // Under --exit-status, 1 means "Human only"; a run that never started is an error.
+            let code = if cli.exit_status { 2 } else { 1 };
+            Err(PyErr::new::<pyo3::exceptions::PySystemExit, _>(code))
         }
     }
 }

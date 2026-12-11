@@ -38,6 +38,7 @@ __all__ = [
     "DOC_AI_THRESHOLD",
     "DOC_HUMAN_THRESHOLD",
     "MODEL_VERSION",
+    "Basis",
     "Chunk",
     "Classification",
     "Hotspot",
@@ -67,6 +68,29 @@ class Classification(StrEnum):
 
         Returns:
             str: "Human", "AI", "Mixed" or "Uncertain".
+
+        """
+        return self.value
+
+
+class Basis(StrEnum):
+    """The rule that produced a `Classification`."""
+
+    SCORE = "score"
+    """The calibrated document score against the Human and AI bands: Human, AI or Uncertain."""
+    SPANS = "spans"
+    """The sentence-level shares: substantial human and AI writing, or substantial AI-assisted
+    rewriting. Always Mixed, whatever the document score."""
+    CONTRADICTION = "contradiction"
+    """The score reached the AI band but the sentences read strongly human. Always Uncertain."""
+    THRESHOLD = "threshold"
+    """A custom binary threshold. Always Human or AI."""
+
+    def __str__(self) -> str:
+        """Return the label.
+
+        Returns:
+            str: "score", "spans", "contradiction" or "threshold".
 
         """
         return self.value
@@ -132,7 +156,9 @@ class Prediction:
     Attributes:
         human_probability: Probability that the text is human-written (0.0 to 1.0).
         ai_probability: Probability that the text is AI-generated (0.0 to 1.0).
-        classification: Human or AI, from `ai_probability >= threshold`.
+        classification: Human, AI, Mixed or Uncertain from the calibrated bands, or Human or AI
+            from `ai_probability >= threshold` when a threshold is given.
+        basis: The rule that produced `classification`.
         confidence: Calibrated margin from the 50% coin-flip point (0.0 to 1.0):
             0.0 means the model is guessing, 1.0 means it is certain either way.
         num_chunks: Number of 256-token chunks the document produced (1 for short texts).
@@ -164,6 +190,7 @@ class Prediction:
     human_probability: float
     ai_probability: float
     classification: Classification
+    basis: Basis
     confidence: float
     num_chunks: int
     chunk_dispersion: float | None
@@ -209,6 +236,7 @@ def _to_prediction(inner: _PredictionResult) -> Prediction:
         human_probability=inner.human_probability,
         ai_probability=inner.ai_probability,
         classification=Classification(inner.classification),
+        basis=Basis(inner.basis),
         confidence=inner.confidence,
         num_chunks=inner.num_chunks,
         chunk_dispersion=inner.chunk_dispersion,

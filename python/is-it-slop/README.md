@@ -43,7 +43,8 @@ from is_it_slop import is_this_slop
 
 # Predict on single text
 result = is_this_slop("Your text here")
-print(result.classification)  # "Human" or "AI"
+print(result.classification)  # Human, AI, Mixed or Uncertain
+print(result.basis)  # the rule behind it: score, spans, contradiction or threshold
 print(f"AI probability: {result.ai_probability:.2%}")
 
 # Use custom threshold
@@ -64,7 +65,7 @@ for text, result in zip(texts, results):
 The package includes a CLI that can be used after installation:
 
 ```bash
-# Default: classification bar with confidence metrics
+# Default: verdict, score bars on one Human -> AI axis, and reasons
 is-it-slop "Your text here"
 
 # Classification label only
@@ -75,10 +76,10 @@ is-it-slop "Text" -o label
 is-it-slop "Text" -o score
 # Output: 0.2340
 
-# Tab-separated id, label and score
+# Tab-separated, with a header row: id, classification, basis, ai_probability
 is-it-slop "Text" -o tsv
 
-# Exit status: 0 if AI, 1 if Human, 2 on error (works with any output format)
+# Exit status: 0 = AI, 1 = Human only, 2 = error, 3 = Mixed, 4 = Uncertain
 is-it-slop "Text" -e -o label
 
 # JSON array of results, or one JSON object per line
@@ -94,10 +95,10 @@ is-it-slop -f texts.txt --input lines
 # Custom threshold
 is-it-slop "Text" --threshold 0.7
 
-# Verbose: show model internals
+# Verbose: explain each row and add diagnostics
 is-it-slop "Text" --verbose
 
-# Quiet: bar only, no metrics
+# Quiet: verdict, overall score and warnings only
 is-it-slop "Text" --quiet
 
 # Chunks: every 256-token chunk with its own score and text
@@ -174,6 +175,7 @@ Predict multiple texts with one entry per input in order. Blank texts yield `Non
 `Prediction` is a frozen dataclass with:
 
 - `classification` (`Classification`, a `StrEnum` with `HUMAN == "Human"`, `AI == "AI"`, `MIXED == "Mixed"`, and `UNCERTAIN == "Uncertain"`)
+- `basis` (`Basis`, a `StrEnum`): the rule that produced `classification`. `SCORE` is the calibrated bands (Human, AI or Uncertain); `SPANS` is the sentence-level shares (always Mixed, whatever the score); `CONTRADICTION` is an AI score the sentences contradict (always Uncertain); `THRESHOLD` is a custom binary threshold (Human or AI)
 - `human_probability` (float): Probability of human-written text (`0.0` to `1.0`)
 - `ai_probability` (float): Probability of AI-generated text (`0.0` to `1.0`)
 - `confidence` (float): Calibrated margin from 0.5 (`0.0` to `1.0`)
