@@ -27,7 +27,7 @@ use core::ops::Range;
 use is_it_slop_preprocessing::encoder::TokenSpan;
 
 use crate::{
-    Classification, Threshold,
+    Basis, Classification, Threshold,
     calibration::BranchScores,
     model::{DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, SHORT_TEXT_WARNING_TOKENS},
     pipeline::Scored,
@@ -207,22 +207,37 @@ impl<'t> Analysis<'t> {
     /// [`Classification::AI`] or [`Classification::Human`] at that threshold.
     #[must_use]
     pub fn classification(&self) -> Classification {
+        self.decide().0
+    }
+
+    /// Which rule produced [`Self::classification`].
+    #[must_use]
+    pub fn basis(&self) -> Basis {
+        self.decide().1
+    }
+
+    fn decide(&self) -> (Classification, Basis) {
         if let Some(threshold) = self.threshold {
-            return self.classification_at(threshold);
+            return (self.classification_at(threshold), Basis::Threshold);
         }
-        let shares = self.shares();
         if self.is_mixed_content() {
-            Classification::Mixed
-        } else if self.ai_probability >= DOC_AI_THRESHOLD
-            && !(shares.human() >= CONTRADICTION_HUMAN_SHARE
-                && self.tokens.mean_probability() <= CONTRADICTION_MAX_MEAN_TOKEN_PROB)
-        {
-            Classification::AI
-        } else if self.ai_probability <= DOC_HUMAN_THRESHOLD {
+            return (Classification::Mixed, Basis::Spans);
+        }
+        if self.ai_probability >= DOC_AI_THRESHOLD {
+            let contradicted = self.shares().human() >= CONTRADICTION_HUMAN_SHARE
+                && self.tokens.mean_probability() <= CONTRADICTION_MAX_MEAN_TOKEN_PROB;
+            return if contradicted {
+                (Classification::Uncertain, Basis::Contradiction)
+            } else {
+                (Classification::AI, Basis::Score)
+            };
+        }
+        let class = if self.ai_probability <= DOC_HUMAN_THRESHOLD {
             Classification::Human
         } else {
             Classification::Uncertain
-        }
+        };
+        (class, Basis::Score)
     }
 
     /// Binary classification under an explicit threshold (`AI` if `>= threshold`, else `Human`).
@@ -437,39 +452,39 @@ mod tests {
 
     #[test]
     fn four_way_classification_covers_all_states() {
+        let decided = |a: Analysis<'_>| (a.classification(), a.basis());
         assert_eq!(
-            fake("", 8.0, &[14], &vec![tok_ai(); 100]).classification(),
-            Classification::AI
+            decided(fake("", 8.0, &[14], &vec![tok_ai(); 100])),
+            (Classification::AI, Basis::Score)
         );
         assert_eq!(
-            fake("", -8.0, &[0], &vec![tok_hu(); 100]).classification(),
-            Classification::Human
+            decided(fake("", -8.0, &[0], &vec![tok_hu(); 100])),
+            (Classification::Human, Basis::Score)
         );
         assert_eq!(
-            fake("", 0.0, &[0], &vec![tok_hu(); 100]).classification(),
-            Classification::Uncertain
+            decided(fake("", 0.0, &[0], &vec![tok_hu(); 100])),
+            (Classification::Uncertain, Basis::Score)
         );
         let half_and_half: Vec<[f32; 3]> = [vec![tok_ai(); 60], vec![tok_hu(); 60]].concat();
         assert_eq!(
-            fake("", 0.0, &[7], &half_and_half).classification(),
-            Classification::Mixed
+            decided(fake("", 8.0, &[7], &half_and_half)),
+            (Classification::Mixed, Basis::Spans),
+            "spans override even a confident AI score"
         );
-        // Contradiction guard: high doc logit with strongly human tokens demotes AI to Uncertain.
         assert_eq!(
-            fake("", 8.0, &[0], &vec![tok_hu(); 100]).classification(),
-            Classification::Uncertain
+            decided(fake("", 8.0, &[0], &vec![tok_hu(); 100])),
+            (Classification::Uncertain, Basis::Contradiction)
         );
-        // Explicit binary threshold override collapses to AI or Human.
         assert_eq!(
-            fake_with(
+            decided(fake_with(
                 "",
                 Some(Threshold::new(0.4)),
                 0.0,
                 &[7],
-                &vec![tok_neutral(); 100]
-            )
-            .classification(),
-            Classification::AI
+                &half_and_half
+            )),
+            (Classification::AI, Basis::Threshold),
+            "a binary threshold ignores the spans"
         );
         assert_eq!(
             fake("", 8.0, &[14], &vec![tok_ai(); 100]).classification_at(Threshold::new(1.0)),

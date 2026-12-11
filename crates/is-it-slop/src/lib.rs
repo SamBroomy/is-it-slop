@@ -66,7 +66,7 @@ mod tokens;
 
 pub use analysis::{Analysis, Chunk, Warnings};
 pub use calibration::BranchScores;
-pub use classification::Classification;
+pub use classification::{Basis, Classification};
 pub use error::{Error, Result};
 use is_it_slop_preprocessing::as_strs;
 pub use model::{

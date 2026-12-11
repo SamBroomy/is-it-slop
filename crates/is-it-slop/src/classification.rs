@@ -58,6 +58,37 @@ impl Classification {
     }
 }
 
+/// Which rule produced a [`Classification`], so callers can explain a verdict without
+/// re-deriving the decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
+pub enum Basis {
+    /// The calibrated document score against the Human and AI bands: `Human`, `AI`, or
+    /// `Uncertain` when it falls between them.
+    Score,
+    /// The sentence-level shares show substantial human and AI or AI-assisted writing. Always
+    /// `Mixed`, whatever the document score.
+    Spans,
+    /// The document score reached the AI band, but the sentences read strongly human. Always
+    /// `Uncertain`.
+    Contradiction,
+    /// A custom binary threshold. Always `Human` or `AI`.
+    Threshold,
+}
+
+impl fmt::Display for Basis {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(match self {
+            Self::Score => "score",
+            Self::Spans => "spans",
+            Self::Contradiction => "contradiction",
+            Self::Threshold => "threshold",
+        })
+    }
+}
+
 impl fmt::Display for Classification {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
