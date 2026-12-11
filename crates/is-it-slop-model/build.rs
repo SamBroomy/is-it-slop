@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 /// The version of the embedded model. Bump it whenever `model/model.f16.safetensors` changes: the
 /// crate version moves on its own schedule, and this is what a caller can use to tell models apart.
-const MODEL_VERSION: &str = "5.6.0";
+const MODEL_VERSION: &str = "6.0.0";
 
 /// `model/calibration.json`, written by `training export`.
 #[derive(Deserialize)]
@@ -19,11 +19,11 @@ struct Calibration {
     length_temperature_coeff: f32,
     doc_ai_threshold: f32,
     doc_human_threshold: f32,
-    temperature_chunk: f32,
-    temperature_pos: f32,
-    token_ai_threshold: f32,
-    token_human_threshold: f32,
-    smoothing_window: usize,
+    crf_unary_weight: [[f32; 6]; 3],
+    crf_unary_bias: [f32; 3],
+    crf_lambda: f32,
+    crf_gamma: f32,
+    crf_min_run: usize,
     short_text_warning_tokens: usize,
 }
 
@@ -60,20 +60,23 @@ pub const CALIBRATION_TEMPERATURE: f32 = {temperature:?};
 /// is `CALIBRATION_TEMPERATURE + LENGTH_TEMPERATURE_COEFF / sqrt(tokens)`.
 pub const LENGTH_TEMPERATURE_COEFF: f32 = {coeff:?};
 
-/// Temperature the chunk logits are divided by before the sigmoid.
-pub const CHUNK_TEMPERATURE: f32 = {temperature_chunk:?};
+/// Multinomial logistic weights `[3, 6]` mapping `[tok_logits(3), chunk_log_priors(3)]` to
+/// calibrated 3-state CRF unary potentials (`human`, `ai-assisted`, `ai-generated`).
+pub const CRF_UNARY_WEIGHT: [[f32; 6]; 3] = {unary_w:?};
 
-/// Temperature the per-token logits are divided by before the sigmoid.
-pub const POSITION_TEMPERATURE: f32 = {temperature_pos:?};
+/// Multinomial logistic biases `[3]` for the 3-state CRF unary potentials.
+pub const CRF_UNARY_BIAS: [f32; 3] = {unary_b:?};
 
-/// A token counts toward the AI share when its smoothed probability is at least this.
-pub const AI_SHARE_THRESHOLD: f32 = {token_ai:?};
+/// Base transition penalty `lambda` for switching states in the 3-state Potts CRF.
+pub const CRF_LAMBDA: f32 = {crf_lam:?};
 
-/// A token counts toward the human share when its smoothed probability is at most this.
-pub const HUMAN_SHARE_THRESHOLD: f32 = {token_human:?};
+/// Mixed-authorship relaxation slope `gamma`: transition cost at token `t` is
+/// `min(0.0, -CRF_LAMBDA + CRF_GAMMA * chunk_mixed_logit)`.
+pub const CRF_GAMMA: f32 = {crf_gam:?};
 
-/// Tokens each per-token probability is averaged over before it is cut into shares.
-pub const SMOOTHING_WINDOW: usize = {window};
+/// Minimum contiguous run length (in tokens) kept after sentence-aligned CRF decoding; shorter
+/// runs merge into their longer neighbour.
+pub const CRF_MIN_RUN: usize = {crf_min_run};
 
 /// Documents shorter than this many tokens calibrate markedly worse; callers should warn.
 pub const SHORT_TEXT_WARNING_TOKENS: usize = {short};\n",
@@ -81,12 +84,12 @@ pub const SHORT_TEXT_WARNING_TOKENS: usize = {short};\n",
         doc_human = c.doc_human_threshold,
         temperature = c.temperature,
         coeff = c.length_temperature_coeff,
-        temperature_chunk = c.temperature_chunk,
+        unary_w = c.crf_unary_weight,
+        unary_b = c.crf_unary_bias,
+        crf_lam = c.crf_lambda,
+        crf_gam = c.crf_gamma,
+        crf_min_run = c.crf_min_run,
         short = c.short_text_warning_tokens,
-        temperature_pos = c.temperature_pos,
-        token_ai = c.token_ai_threshold,
-        token_human = c.token_human_threshold,
-        window = c.smoothing_window,
     );
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets this"));
     fs::write(out.join("calibration.rs"), constants).expect("OUT_DIR is writable");

@@ -67,20 +67,27 @@ fn assert_matches_pytorch(model: &ConvLex, parity: &[u8], device: &Device, what:
         Tensor::<1, Int>::from_ints(ids.as_slice(), device).reshape([shape[0], shape[1], shape[2]]);
     let ConvLexOutput {
         doc_logits,
-        chunk_logits,
+        chunk_bucket_logits,
+        chunk_mixed_logits,
         chunk_mask,
         pos_logits,
     } = model.forward(ids);
 
     let (_, want_doc) = floats(&parity, "doc_logits");
-    let (_, want_chunk) = floats(&parity, "chunk_logits");
+    let (_, want_buckets) = floats(&parity, "chunk_bucket_logits");
+    let (_, want_mixed) = floats(&parity, "chunk_mixed_logits");
     let (_, want_mask) = ints(&parity, "chunk_mask");
 
     let doc = max_abs_diff(&to_vec(doc_logits), &want_doc, "doc logits");
-    let chunk = max_abs_diff(
-        &to_vec(chunk_logits.flatten(0, 1)),
-        &want_chunk,
-        "chunk logits",
+    let buckets = max_abs_diff(
+        &to_vec(chunk_bucket_logits.flatten(0, 2)),
+        &want_buckets,
+        "chunk bucket logits",
+    );
+    let mixed = max_abs_diff(
+        &to_vec(chunk_mixed_logits.flatten(0, 1)),
+        &want_mixed,
+        "chunk mixed logits",
     );
     let mask: Vec<i64> = chunk_mask
         .into_data()
@@ -92,9 +99,11 @@ fn assert_matches_pytorch(model: &ConvLex, parity: &[u8], device: &Device, what:
     assert_eq!(mask, want_mask, "{what}: chunk mask");
 
     let (_, want_pos) = floats(&parity, "pos_logits");
-    let pos = max_abs_diff(&to_vec(pos_logits.flatten(0, 2)), &want_pos, "pos logits");
-    let worst = doc.max(chunk).max(pos);
-    println!("{what}: max |burn - pytorch| = {worst:e} (doc {doc:e})");
+    let pos = max_abs_diff(&to_vec(pos_logits.flatten(0, 3)), &want_pos, "pos logits");
+    let worst = doc.max(buckets).max(mixed).max(pos);
+    println!(
+        "{what}: max |burn - pytorch| = {worst:e} (doc {doc:e}, buckets {buckets:e}, mixed {mixed:e}, pos {pos:e})"
+    );
     assert!(worst < TOLERANCE, "{what}: max difference {worst}");
     worst
 }
@@ -205,10 +214,10 @@ fn matches_pytorch_on_real_holdout_documents() {
     let device = Device::flex();
     let weights = fs::read(dir.join("conv_lex_real.weights.safetensors")).unwrap();
     let parity = fs::read(dir.join("conv_lex_real.parity.safetensors")).unwrap();
-    // Run 36's trunk width; `training parity real --trunk-dim` must agree.
+    // Wave 10 ConvLexV2 trunk width.
     let model = ConvLexConfig::new()
         .with_trunk_dim(192)
         .load_pytorch(&weights, &device)
         .unwrap();
-    assert_matches_pytorch(&model, &parity, &device, "run 36");
+    assert_matches_pytorch(&model, &parity, &device, "wave 10");
 }

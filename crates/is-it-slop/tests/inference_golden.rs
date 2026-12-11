@@ -37,8 +37,8 @@ struct Case {
     chunk_ai_probabilities: Vec<f32>,
     token_count: usize,
     ai_share: f32,
+    ai_assisted_share: f32,
     human_share: f32,
-    neutral_share: f32,
 }
 
 #[derive(serde::Deserialize)]
@@ -94,7 +94,8 @@ fn select_texts(predictor: &Detector) -> Vec<(String, String)> {
             let mut joins: Vec<(usize, String)> = Vec::new();
             for (n, &a) in live.iter().enumerate() {
                 for &b in &live[n + 1..] {
-                    if docs[a].0 + docs[b].0 > target + 1 {
+                    let sum = docs[a].0 + docs[b].0;
+                    if sum < target.saturating_sub(1) || sum > target + 1 {
                         continue;
                     }
                     let text = format!("{}\n\n{}", corpus[a], corpus[b]);
@@ -153,8 +154,8 @@ fn record(predictor: &Detector) -> Golden {
                 name,
                 token_count: prediction.token_count(),
                 ai_share: shares.ai(),
+                ai_assisted_share: shares.ai_assisted(),
                 human_share: shares.human(),
-                neutral_share: shares.neutral(),
                 doc_ai_probability: prediction.ai_probability(),
                 chunk_ai_probabilities: prediction
                     .chunks()
@@ -202,8 +203,8 @@ fn assert_matches(case: &Case, got: &Analysis<'_>, how: &str) {
     let shares = got.shares();
     for (name, got, want) in [
         ("ai", shares.ai(), case.ai_share),
+        ("ai_assisted", shares.ai_assisted(), case.ai_assisted_share),
         ("human", shares.human(), case.human_share),
-        ("neutral", shares.neutral(), case.neutral_share),
     ] {
         assert!(
             (got - want).abs() <= 2.0 * step + TOLERANCE,

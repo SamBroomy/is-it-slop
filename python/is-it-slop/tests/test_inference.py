@@ -13,6 +13,7 @@ from is_it_slop import (
     Classification,
     Hotspot,
     Prediction,
+    Verdict,
     is_this_slop,
     is_this_slop_batch,
     is_this_slop_each,
@@ -381,9 +382,9 @@ class TestTokenAnalysis:
         result = is_this_slop(self.TEXT)
 
         assert result.token_count > 0
-        total = result.ai_share + result.human_share + result.neutral_share
+        total = result.ai_share + result.ai_assisted_share + result.human_share
         assert abs(total - 1.0) < 1e-5
-        assert all(0.0 <= share <= 1.0 for share in (result.ai_share, result.human_share, result.neutral_share))
+        assert all(0.0 <= share <= 1.0 for share in (result.ai_share, result.ai_assisted_share, result.human_share))
 
     def test_hotspots_only_on_request(self) -> None:
         """Hotspots cost a second tokenization, so they are opt in."""
@@ -400,7 +401,7 @@ class TestTokenAnalysis:
         for spot in spots:
             assert isinstance(spot, Hotspot)
             assert previous_end <= spot.start < spot.end <= len(text)
-            assert spot.classification in {Classification.AI, Classification.HUMAN}
+            assert spot.verdict in {Verdict.AI, Verdict.AI_ASSISTED, Verdict.HUMAN}
             previous_end = spot.end
 
     def test_batch_and_each_hotspots_match_single(self) -> None:

@@ -296,8 +296,8 @@ fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> serde_json::
             "count": analysis.token_count(),
             "shares": {
                 "ai": shares.ai(),
+                "ai_assisted": shares.ai_assisted(),
                 "human": shares.human(),
-                "neutral": shares.neutral(),
             },
         },
     });

@@ -42,6 +42,7 @@ __all__ = [
     "Classification",
     "Hotspot",
     "Prediction",
+    "Verdict",
     "__version__",
     "is_this_slop",
     "is_this_slop_batch",
@@ -87,22 +88,39 @@ class Chunk:
     ai_probability: float
 
 
+class Verdict(StrEnum):
+    """Three-class token/span provenance verdict from the 3-state CRF decoder."""
+
+    HUMAN = "Human"
+    AI_ASSISTED = "AI-assisted"
+    AI = "AI"
+
+    def __str__(self) -> str:
+        """Return the label.
+
+        Returns:
+            str: "Human", "AI-assisted", or "AI".
+
+        """
+        return self.value
+
+
 @dataclass(frozen=True, slots=True)
 class Hotspot:
-    """A stretch of the text that reads as AI-written or human-written.
+    """A sentence-aligned stretch of the text with a single provenance verdict.
 
     Attributes:
         start: Start of the stretch, as a character offset into the text.
         end: End of the stretch (exclusive), as a character offset, so `text[start:end]` is the stretch.
-        classification: Whether the stretch reads as AI or human.
+        verdict: Whether the stretch reads as AI, AI-assisted, or Human.
         tokens: Number of tokens in the stretch.
-        ai_probability: Mean smoothed AI probability over the stretch.
+        ai_probability: Mean marginal AI probability over the stretch.
 
     """
 
     start: int
     end: int
-    classification: Classification
+    verdict: Verdict
     tokens: int
     ai_probability: float
 
@@ -125,9 +143,9 @@ class Prediction:
         is_short_text: The text is short enough that `ai_probability` is less reliable.
         is_mixed_content: The chunks or the token shares suggest a mix of human and AI writing.
         is_truncated: The text was longer than the model reads; the result covers its first part.
-        ai_share: Fraction of tokens that read as AI-written.
-        human_share: Fraction of tokens that read as human-written.
-        neutral_share: Fraction of tokens that read as neither. The three shares add up to 1.0.
+        ai_share: Fraction of tokens decoded as AI-generated.
+        ai_assisted_share: Fraction of tokens decoded as AI-assisted.
+        human_share: Fraction of tokens decoded as human-written. The three shares add up to 1.0.
         hotspots: The stretches of the text that read as AI or human, in order. None unless
             requested with `spans=True`.
 
@@ -151,8 +169,8 @@ class Prediction:
     is_mixed_content: bool
     is_truncated: bool
     ai_share: float
+    ai_assisted_share: float
     human_share: float
-    neutral_share: float
     chunks: tuple[Chunk, ...] = ()
     hotspots: tuple[Hotspot, ...] | None = None
 
@@ -174,7 +192,7 @@ def _to_hotspot(inner: _Hotspot) -> Hotspot:
     return Hotspot(
         start=inner.start,
         end=inner.end,
-        classification=Classification(inner.verdict),
+        verdict=Verdict(inner.verdict),
         tokens=inner.tokens,
         ai_probability=inner.ai_probability,
     )
@@ -193,8 +211,8 @@ def _to_prediction(inner: _PredictionResult) -> Prediction:
         is_mixed_content=inner.is_mixed_content,
         is_truncated=inner.is_truncated,
         ai_share=inner.ai_share,
+        ai_assisted_share=inner.ai_assisted_share,
         human_share=inner.human_share,
-        neutral_share=inner.neutral_share,
         chunks=tuple(_to_chunk(c) for c in inner.chunks),
         hotspots=None if inner.hotspots is None else tuple(_to_hotspot(h) for h in inner.hotspots),
     )

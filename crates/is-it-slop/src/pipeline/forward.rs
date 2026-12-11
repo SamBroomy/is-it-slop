@@ -58,11 +58,21 @@ fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<RawScores>
         .into_data()
         .try_to_vec()
         .expect("document logits");
-    let chunk_logits: Vec<f32> = output
-        .chunk_logits
+    let [_, _, n_buckets] = output.chunk_bucket_logits.dims();
+    debug_assert_eq!(
+        n_buckets, 15,
+        "Wave 10 emits 15 ordered AI-fraction buckets"
+    );
+    let chunk_bucket_logits: Vec<f32> = output
+        .chunk_bucket_logits
         .into_data()
         .try_to_vec()
-        .expect("chunk logits");
+        .expect("chunk bucket logits");
+    let chunk_mixed_logits: Vec<f32> = output
+        .chunk_mixed_logits
+        .into_data()
+        .try_to_vec()
+        .expect("chunk mixed logits");
     let token_logits: Vec<f32> = output
         .pos_logits
         .into_data()
@@ -100,14 +110,23 @@ fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<RawScores>
         .enumerate()
         .map(|(row, (&doc_logit, doc))| {
             let real_chunks = (doc.len() / chunk_size).max(1);
-            let start = row * max_chunks;
+            let chunk_start = row * max_chunks;
+            let bucket_slice =
+                &chunk_bucket_logits[chunk_start * 15..(chunk_start + real_chunks) * 15];
+            let buckets: Vec<[f32; 15]> = bucket_slice.as_chunks::<15>().0.to_vec();
+            let mixed = chunk_mixed_logits[chunk_start..chunk_start + real_chunks].to_vec();
+
             // Padding only fills the end of the last chunk, so the real tokens are a prefix.
             let real_tokens = doc.iter().filter(|&&id| id != pad).count();
             let first_token = row * max_chunks * chunk_size;
+            let tok_slice = &token_logits[first_token * 3..(first_token + real_tokens) * 3];
+            let tokens: Vec<[f32; 3]> = tok_slice.as_chunks::<3>().0.to_vec();
+
             RawScores {
                 doc_logit,
-                chunk_logits: chunk_logits[start..start + real_chunks].to_vec(),
-                token_logits: token_logits[first_token..first_token + real_tokens].to_vec(),
+                chunk_bucket_logits: buckets,
+                chunk_mixed_logits: mixed,
+                token_logits: tokens,
             }
         })
         .collect()

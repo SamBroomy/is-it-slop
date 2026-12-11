@@ -1,48 +1,67 @@
-//! The per-token view of a document: smoothed AI probabilities, the shares they add up to, and
-//! the spans they mark.
+//! The per-token provenance view: 3-state Potts CRF decoding, sentence-aligned snapping,
+//! continuous marginal AI probabilities, provenance shares, and span hotspots.
 //!
-//! The network scores every token. A token's logit is divided by [`POSITION_TEMPERATURE`] and
-//! passed through a sigmoid, then averaged with its neighbours over [`SMOOTHING_WINDOW`] tokens
-//! (a single token says little on its own). A smoothed probability at or above
-//! [`AI_SHARE_THRESHOLD`] marks the token as AI, one at or below [`HUMAN_SHARE_THRESHOLD`] as
-//! human, and anything between as neutral. The thresholds were fitted so that a pure human or pure
-//! AI document puts about 5% of its tokens in the wrong share.
+//! Each token receives a 3-class provenance state: [`Verdict::Human`] (0),
+//! [`Verdict::AiAssisted`] (1), or [`Verdict::Ai`] (2, AI-generated). Per-token logits and
+//! triangular-projected 15-bucket chunk log-priors feed a calibrated multinomial unary score,
+//! decoded with an exact 3-state linear-chain Potts CRF whose transition penalty is relaxed by
+//! the chunk mixed-authorship head, snapped to sentence boundaries by majority vote, and cleaned
+//! with a minimum-run merge.
 
 use core::{fmt, ops::Range};
 
 use is_it_slop_preprocessing::encoder::TokenSpan;
 
-use crate::model::{
-    AI_SHARE_THRESHOLD, HUMAN_SHARE_THRESHOLD, POSITION_TEMPERATURE, SMOOTHING_WINDOW,
+use crate::{
+    calibration::softmax15,
+    model::{CRF_GAMMA, CRF_LAMBDA, CRF_MIN_RUN, CRF_UNARY_BIAS, CRF_UNARY_WEIGHT},
 };
 
-/// The fraction of a document's tokens that look AI-written, human-written, or neither.
+/// Exact triangular basis projecting 15 ordered AI-fraction buckets onto `[human, ai_assisted,
+/// ai]`.
+const PHI_15X3: [[f64; 3]; 15] = {
+    let mut out = [[0.0; 3]; 15];
+    let mut b = 0;
+    while b < 15 {
+        let x = (b as f64) / 14.0;
+        let p0 = 1.0 - 2.0 * x;
+        let p1 = 1.0 - 2.0 * (x - 0.5).abs();
+        let p2 = 2.0 * x - 1.0;
+        out[b][0] = if p0 > 0.0 { p0 } else { 0.0 };
+        out[b][1] = if p1 > 0.0 { p1 } else { 0.0 };
+        out[b][2] = if p2 > 0.0 { p2 } else { 0.0 };
+        b += 1;
+    }
+    out
+};
+
+/// The fraction of a document's tokens decoded as AI-generated, AI-assisted, or human-written.
 ///
-/// The three add up to 1.0 (up to rounding); a document with no tokens is all neutral.
+/// The three shares add up to 1.0 (up to rounding); a document with no tokens is all human (0 AI).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TokenShares {
     ai: f32,
+    ai_assisted: f32,
     human: f32,
-    neutral: f32,
 }
 
 impl TokenShares {
-    /// Fraction of tokens whose smoothed probability is at least [`AI_SHARE_THRESHOLD`].
+    /// Fraction of tokens decoded as AI-generated.
     #[must_use]
     pub const fn ai(&self) -> f32 {
         self.ai
     }
 
-    /// Fraction of tokens whose smoothed probability is at most [`HUMAN_SHARE_THRESHOLD`].
+    /// Fraction of tokens decoded as AI-assisted (lightly to moderately rewritten).
+    #[must_use]
+    pub const fn ai_assisted(&self) -> f32 {
+        self.ai_assisted
+    }
+
+    /// Fraction of tokens decoded as human-written.
     #[must_use]
     pub const fn human(&self) -> f32 {
         self.human
-    }
-
-    /// Fraction of tokens in between.
-    #[must_use]
-    pub const fn neutral(&self) -> f32 {
-        self.neutral
     }
 }
 
@@ -50,68 +69,142 @@ impl fmt::Display for TokenShares {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "AI {:.1}%, human {:.1}%, neutral {:.1}%",
+            "AI {:.1}%, AI-assisted {:.1}%, human {:.1}%",
             self.ai * 100.0,
-            self.human * 100.0,
-            self.neutral * 100.0
+            self.ai_assisted * 100.0,
+            self.human * 100.0
         )
     }
 }
 
-/// How a token's smoothed probability reads.
+/// Decoded provenance class for a token or span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Verdict {
-    /// At or above [`AI_SHARE_THRESHOLD`].
+    /// AI-generated prose (state 2).
     Ai,
-    /// At or below [`HUMAN_SHARE_THRESHOLD`].
+    /// Human writing substantially rewritten or polished by AI (state 1).
+    AiAssisted,
+    /// Human-written prose, including light grammar or spelling edits (state 0).
     Human,
-    /// Neither.
-    Neutral,
+}
+
+impl Verdict {
+    const fn from_state(state: u8) -> Self {
+        match state {
+            2 => Self::Ai,
+            1 => Self::AiAssisted,
+            _ => Self::Human,
+        }
+    }
 }
 
 impl fmt::Display for Verdict {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Ai => "ai",
+            Self::AiAssisted => "ai-assisted",
             Self::Human => "human",
-            Self::Neutral => "neutral",
         })
     }
 }
 
-impl Verdict {
-    fn of(probability: f32) -> Self {
-        if probability >= AI_SHARE_THRESHOLD {
-            Self::Ai
-        } else if probability <= HUMAN_SHARE_THRESHOLD {
-            Self::Human
-        } else {
-            Self::Neutral
-        }
-    }
-}
-
-/// Smoothed, calibrated AI probabilities, one per token of the document the model read.
+/// Decoded 3-state token sequence and Forward-Backward marginal AI probabilities.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TokenScores {
+    /// Continuous marginal expected AI fraction `0.5 * P(ai_assisted) + P(ai)` per token.
     probabilities: Vec<f32>,
+    /// Final decoded 3-state sequence (`0 = Human`, `1 = AiAssisted`, `2 = Ai`).
+    states: Vec<u8>,
 }
 
 impl TokenScores {
-    /// Scores from the network's per-token logits for the document's real tokens, in order.
+    /// Decode 3-class per-token logits fused with 15-bucket chunk log-priors via the 3-state
+    /// Potts CRF, sentence-boundary majority snapping, and minimum-run merging.
     #[must_use]
-    pub(crate) fn from_logits(logits: &[f32]) -> Self {
-        let probabilities: Vec<f32> = logits
+    pub(crate) fn decode_crf(
+        token_logits: &[[f32; 3]],
+        chunk_bucket_logits: &[[f32; 15]],
+        chunk_mixed_logits: &[f32],
+        chunk_size: usize,
+        text: &str,
+        spans: &[TokenSpan],
+    ) -> Self {
+        let n = token_logits.len();
+        if n == 0 {
+            return Self {
+                probabilities: Vec::new(),
+                states: Vec::new(),
+            };
+        }
+        let chunk_size = chunk_size.max(1);
+        let log_priors: Vec<[f64; 3]> = if chunk_bucket_logits.is_empty() {
+            vec![[-(3.0_f64.ln()); 3]]
+        } else {
+            chunk_bucket_logits
+                .iter()
+                .map(project_buckets_to_log_priors)
+                .collect()
+        };
+        let n_chunks = log_priors.len();
+
+        let mut unary = Vec::with_capacity(n);
+        let mut taus = Vec::with_capacity(n);
+        for (t, tok) in token_logits.iter().enumerate() {
+            let c = (t / chunk_size).min(n_chunks - 1);
+            let lp = log_priors[c];
+            let feat = [
+                f64::from(tok[0]),
+                f64::from(tok[1]),
+                f64::from(tok[2]),
+                lp[0],
+                lp[1],
+                lp[2],
+            ];
+            let mut u = [0.0_f64; 3];
+            for s in 0..3 {
+                let mut acc = f64::from(CRF_UNARY_BIAS[s]);
+                for j in 0..6 {
+                    acc += f64::from(CRF_UNARY_WEIGHT[s][j]) * feat[j];
+                }
+                u[s] = acc;
+            }
+            unary.push(u);
+
+            let mixed = chunk_mixed_logits
+                .get(c.min(chunk_mixed_logits.len().saturating_sub(1)))
+                .copied()
+                .unwrap_or(0.0);
+            let tau = (-f64::from(CRF_LAMBDA) + f64::from(CRF_GAMMA) * f64::from(mixed)).min(0.0);
+            taus.push(tau);
+        }
+
+        let (mut path, marginals) = crf_viterbi_and_marginals(&unary, &taus);
+        if !text.is_empty() && !spans.is_empty() {
+            let sent_ranges = sentence_ranges(text, &spans[..spans.len().min(n)]);
+            snap_to_sentences(&mut path, &marginals, &sent_ranges);
+        }
+        merge_short_runs(&mut path, CRF_MIN_RUN);
+
+        let probabilities = marginals
             .iter()
-            .map(|&logit| sigmoid(logit / POSITION_TEMPERATURE))
+            .map(|m| {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "probability in [0, 1] fits f32"
+                )]
+                let p = (0.5 * m[1] + m[2]).clamp(0.0, 1.0) as f32;
+                p
+            })
             .collect();
+
         Self {
-            probabilities: smooth(&probabilities, SMOOTHING_WINDOW),
+            probabilities,
+            states: path,
         }
     }
 
-    /// The smoothed AI probability of each token.
+    /// Continuous marginal AI probability (`0.5 * P(ai_assisted) + P(ai)`) of each token.
     #[must_use]
     pub(crate) fn probabilities(&self) -> &[f32] {
         &self.probabilities
@@ -120,16 +213,16 @@ impl TokenScores {
     /// Number of tokens.
     #[must_use]
     pub(crate) const fn len(&self) -> usize {
-        self.probabilities.len()
+        self.states.len()
     }
 
     /// Whether the document had no tokens.
     #[must_use]
     pub(crate) const fn is_empty(&self) -> bool {
-        self.probabilities.is_empty()
+        self.states.is_empty()
     }
 
-    /// Mean smoothed AI probability across all real tokens, or `0.5` when empty.
+    /// Mean marginal AI probability across all real tokens, or `0.5` when empty.
     #[must_use]
     pub(crate) fn mean_probability(&self) -> f32 {
         if self.is_empty() {
@@ -138,118 +231,292 @@ impl TokenScores {
         self.probabilities.iter().sum::<f32>() / to_f32(self.len())
     }
 
-    /// The AI, human and neutral shares of the tokens.
+    /// Decoded 3-class provenance shares (`ai`, `ai_assisted`, `human`).
     #[must_use]
     pub(crate) fn shares(&self) -> TokenShares {
         if self.is_empty() {
             return TokenShares {
                 ai: 0.0,
-                human: 0.0,
-                neutral: 1.0,
+                ai_assisted: 0.0,
+                human: 1.0,
             };
         }
-        let count = |wanted: Verdict| {
-            self.probabilities
-                .iter()
-                .filter(|&&p| Verdict::of(p) == wanted)
-                .count()
-        };
+        let mut c0 = 0usize;
+        let mut c1 = 0usize;
+        let mut c2 = 0usize;
+        for &s in &self.states {
+            match s {
+                2 => c2 += 1,
+                1 => c1 += 1,
+                _ => c0 += 1,
+            }
+        }
         let total = to_f32(self.len());
-        let (ai, human) = (to_f32(count(Verdict::Ai)), to_f32(count(Verdict::Human)));
         TokenShares {
-            ai: ai / total,
-            human: human / total,
-            neutral: (total - ai - human) / total,
+            ai: to_f32(c2) / total,
+            ai_assisted: to_f32(c1) / total,
+            human: to_f32(c0) / total,
         }
     }
 
-    /// Runs of consecutive tokens that all read AI or all read human, as byte ranges of the raw
-    /// input. `tokens` are the document's [`TokenSpan`]s (see
-    /// [`DocumentEncoder::encode_with_spans`](is_it_slop_preprocessing::encoder::DocumentEncoder::encode_with_spans)).
-    ///
-    /// `text` is the raw input the `tokens` were encoded from.
-    ///
-    /// Runs shorter than [`SMOOTHING_WINDOW`] tokens are dropped: smoothing cannot resolve
-    /// anything finer. Neutral tokens break a run and belong to no span, except a gap of at most
-    /// [`MAX_BRIDGED_GAP`] of them between two runs with the same verdict, which is part of one
-    /// span.
+    /// Contiguous sentence-aligned runs from the decoded 3-state CRF sequence, mapped to byte
+    /// ranges of the raw input.
     #[must_use]
     pub(crate) fn hotspots<'t>(&self, text: &'t str, tokens: &[TokenSpan]) -> Vec<Hotspot<'t>> {
-        let tokens = &tokens[..tokens.len().min(self.len())];
-        let probabilities = &self.probabilities[..tokens.len()];
+        let len = tokens.len().min(self.states.len());
+        if len == 0 {
+            return Vec::new();
+        }
         let mut spots = Vec::new();
-        for Run {
-            verdict,
-            start,
-            end,
-        } in verdict_runs(probabilities)
-        {
-            if verdict != Verdict::Neutral && end - start >= SMOOTHING_WINDOW {
-                let run = &tokens[start..end];
-                // Two tokens that split one character share its range; keep the spans apart.
-                let from = run[0]
-                    .span
-                    .start
-                    .max(spots.last().map_or(0, |s: &Hotspot<'_>| s.range.end));
-                let to = run[run.len() - 1].span.end.max(from);
-                spots.push(Hotspot {
-                    verdict,
-                    text: &text[from..to],
-                    range: from..to,
-                    tokens: end - start,
-                    probability: probabilities[start..end].iter().sum::<f32>()
-                        / to_f32(end - start),
-                });
+        let mut start = 0;
+        while start < len {
+            let state = self.states[start];
+            let mut end = start + 1;
+            while end < len && self.states[end] == state {
+                end += 1;
             }
+            let run = &tokens[start..end];
+            let from = run[0]
+                .span
+                .start
+                .max(spots.last().map_or(0, |s: &Hotspot<'_>| s.range.end));
+            let to = run[run.len() - 1].span.end.max(from);
+            spots.push(Hotspot {
+                verdict: Verdict::from_state(state),
+                text: &text[from..to],
+                range: from..to,
+                tokens: end - start,
+                probability: self.probabilities[start..end].iter().sum::<f32>()
+                    / to_f32(end - start),
+            });
+            start = end;
         }
         spots
     }
 }
 
-/// Neutral tokens between two runs of the same verdict that [`TokenScores::hotspots`] reads
-/// through, so one stray token does not split a passage.
-const MAX_BRIDGED_GAP: usize = 4;
-
-/// A stretch of tokens, `start..end`, that all read as `verdict`.
-struct Run {
-    verdict: Verdict,
-    start: usize,
-    end: usize,
-}
-
-/// The document as runs of one verdict, with short neutral gaps inside a verdict absorbed.
-fn verdict_runs(probabilities: &[f32]) -> Vec<Run> {
-    let mut runs: Vec<Run> = Vec::new();
-    let mut start = 0;
-    while start < probabilities.len() {
-        let verdict = Verdict::of(probabilities[start]);
-        let end = start
-            + probabilities[start..]
-                .iter()
-                .take_while(|&&p| Verdict::of(p) == verdict)
-                .count();
-        // A short neutral gap sits between `before` and this run; fold all three into one.
-        if let [.., before, gap] = runs.as_mut_slice()
-            && verdict != Verdict::Neutral
-            && verdict == before.verdict
-            && gap.verdict == Verdict::Neutral
-            && gap.end - gap.start <= MAX_BRIDGED_GAP
-        {
-            before.end = end;
-            runs.pop();
-        } else {
-            runs.push(Run {
-                verdict,
-                start,
-                end,
-            });
-        }
-        start = end;
+fn project_buckets_to_log_priors(bucket_logits: &[f32; 15]) -> [f64; 3] {
+    let probs = softmax15(bucket_logits);
+    let mut q = [0.0_f64; 3];
+    for (b, &p) in probs.iter().enumerate() {
+        q[0] += p * PHI_15X3[b][0];
+        q[1] += p * PHI_15X3[b][1];
+        q[2] += p * PHI_15X3[b][2];
     }
-    runs
+    [
+        q[0].clamp(1e-6, 1.0).ln(),
+        q[1].clamp(1e-6, 1.0).ln(),
+        q[2].clamp(1e-6, 1.0).ln(),
+    ]
 }
 
-/// A stretch of the input that reads as AI-written or human-written.
+fn lse3(a: f64, b: f64, c: f64) -> f64 {
+    let m = a.max(b).max(c);
+    m + ((a - m).exp() + (b - m).exp() + (c - m).exp()).ln()
+}
+
+fn argmax3(a: f64, b: f64, c: f64) -> u8 {
+    if a >= b && a >= c {
+        0
+    } else if b >= c {
+        1
+    } else {
+        2
+    }
+}
+
+/// Exact 3-state linear-chain Potts CRF Viterbi decode and Forward-Backward marginals.
+fn crf_viterbi_and_marginals(unary: &[[f64; 3]], taus: &[f64]) -> (Vec<u8>, Vec<[f64; 3]>) {
+    let n = unary.len();
+    let mut bp = vec![[0u8; 3]; n];
+    let mut dp = unary[0];
+
+    for t in 1..n {
+        let tau = taus[t];
+        let u = unary[t];
+        let mut next = [0.0_f64; 3];
+        for c in 0..3 {
+            let s0 = if c == 0 { dp[0] } else { dp[0] + tau };
+            let s1 = if c == 1 { dp[1] } else { dp[1] + tau };
+            let s2 = if c == 2 { dp[2] } else { dp[2] + tau };
+            let best_prev = argmax3(s0, s1, s2);
+            let best_score = match best_prev {
+                0 => s0,
+                1 => s1,
+                _ => s2,
+            };
+            next[c] = best_score + u[c];
+            bp[t][c] = best_prev;
+        }
+        dp = next;
+    }
+
+    let mut path = vec![0u8; n];
+    let mut last = argmax3(dp[0], dp[1], dp[2]);
+    path[n - 1] = last;
+    for t in (0..n - 1).rev() {
+        last = bp[t + 1][usize::from(last)];
+        path[t] = last;
+    }
+
+    // Forward pass
+    let mut alpha = vec![[0.0_f64; 3]; n];
+    alpha[0] = unary[0];
+    for t in 1..n {
+        let tau = taus[t];
+        let p = alpha[t - 1];
+        let u = unary[t];
+        alpha[t] = [
+            lse3(p[0], p[1] + tau, p[2] + tau) + u[0],
+            lse3(p[0] + tau, p[1], p[2] + tau) + u[1],
+            lse3(p[0] + tau, p[1] + tau, p[2]) + u[2],
+        ];
+    }
+    let log_z = lse3(alpha[n - 1][0], alpha[n - 1][1], alpha[n - 1][2]);
+
+    // Backward pass + normalized marginals
+    let mut marginals = vec![[0.0_f64; 3]; n];
+    let mut beta = [0.0_f64; 3];
+    for t in (0..n).rev() {
+        let a = alpha[t];
+        let l0 = a[0] + beta[0] - log_z;
+        let l1 = a[1] + beta[1] - log_z;
+        let l2 = a[2] + beta[2] - log_z;
+        let norm = lse3(l0, l1, l2);
+        marginals[t] = [(l0 - norm).exp(), (l1 - norm).exp(), (l2 - norm).exp()];
+
+        if t > 0 {
+            let tau = taus[t];
+            let x0 = beta[0] + unary[t][0];
+            let x1 = beta[1] + unary[t][1];
+            let x2 = beta[2] + unary[t][2];
+            beta = [
+                lse3(x0, x1 + tau, x2 + tau),
+                lse3(x0 + tau, x1, x2 + tau),
+                lse3(x0 + tau, x1 + tau, x2),
+            ];
+        }
+    }
+
+    (path, marginals)
+}
+
+/// Partition token indices into sentence ranges using newlines and terminal punctuation followed
+/// by whitespace or end-of-text.
+fn sentence_ranges(text: &str, spans: &[TokenSpan]) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    for (i, tok) in spans.iter().enumerate() {
+        let seg = text.get(tok.span.clone()).unwrap_or("");
+        let is_break = if seg.contains('\n') {
+            true
+        } else {
+            let trimmed = seg.trim_end();
+            if matches!(trimmed.as_bytes().last(), Some(b'.' | b'!' | b'?')) {
+                let tail = text.get(tok.span.end..).unwrap_or("");
+                let mut chars = tail.chars();
+                match chars.next() {
+                    None => true,
+                    Some(c) if c.is_whitespace() => true,
+                    Some('"' | '\'' | ')' | ']') => chars.next().is_none_or(char::is_whitespace),
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        };
+        if is_break {
+            ranges.push(start..i + 1);
+            start = i + 1;
+        }
+    }
+    if start < spans.len() {
+        ranges.push(start..spans.len());
+    }
+    ranges
+}
+
+/// Snap each sentence to its majority decoded state, breaking ties by summed marginals.
+fn snap_to_sentences(path: &mut [u8], marginals: &[[f64; 3]], ranges: &[Range<usize>]) {
+    for range in ranges {
+        if range.len() <= 1 {
+            continue;
+        }
+        let mut counts = [0usize; 3];
+        for &s in &path[range.clone()] {
+            counts[usize::from(s.min(2))] += 1;
+        }
+        let max_c = counts[0].max(counts[1]).max(counts[2]);
+        let mut best_state = 0u8;
+        let mut best_marg = f64::NEG_INFINITY;
+        for (s, &cnt) in counts.iter().enumerate() {
+            if cnt == max_c {
+                let m_sum: f64 = marginals[range.clone()].iter().map(|m| m[s]).sum();
+                if m_sum > best_marg {
+                    best_marg = m_sum;
+                    #[expect(clippy::cast_possible_truncation, reason = "state index is 0..3")]
+                    let st = s as u8;
+                    best_state = st;
+                }
+            }
+        }
+        path[range.clone()].fill(best_state);
+    }
+}
+
+/// Merge contiguous runs shorter than `min_run` tokens into their longer neighbour.
+fn merge_short_runs(path: &mut [u8], min_run: usize) {
+    if path.is_empty() || min_run <= 1 {
+        return;
+    }
+    if path.len() < min_run * 2 {
+        let mut counts = [0usize; 3];
+        for &s in path.iter() {
+            counts[usize::from(s.min(2))] += 1;
+        }
+        let winner = if counts[0] >= counts[1] && counts[0] >= counts[2] {
+            0
+        } else if counts[1] >= counts[2] {
+            1
+        } else {
+            2
+        };
+        path.fill(winner);
+        return;
+    }
+
+    loop {
+        let mut runs: Vec<(usize, usize, u8)> = Vec::new();
+        let mut s = 0;
+        for i in 1..path.len() {
+            if path[i] != path[s] {
+                runs.push((s, i, path[s]));
+                s = i;
+            }
+        }
+        runs.push((s, path.len(), path[s]));
+        if runs.len() <= 1 {
+            break;
+        }
+        let Some((idx, &(rs, re, _))) = runs.iter().enumerate().min_by_key(|(_, (a, b, _))| b - a)
+        else {
+            break;
+        };
+        if re - rs >= min_run {
+            break;
+        }
+        let left_len = idx.checked_sub(1).map_or(0, |k| runs[k].1 - runs[k].0);
+        let right_len = runs.get(idx + 1).map_or(0, |r| r.1 - r.0);
+        let fill = if left_len >= right_len && idx > 0 {
+            runs[idx - 1].2
+        } else {
+            runs[idx + 1].2
+        };
+        path[rs..re].fill(fill);
+    }
+}
+
+/// A contiguous sentence-aligned stretch of the input with a single provenance verdict.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hotspot<'t> {
     verdict: Verdict,
@@ -260,7 +527,7 @@ pub struct Hotspot<'t> {
 }
 
 impl<'t> Hotspot<'t> {
-    /// Whether the stretch reads AI or human (never neutral).
+    /// Decoded provenance verdict for this stretch (`Ai`, `AiAssisted`, or `Human`).
     #[must_use]
     pub const fn verdict(&self) -> Verdict {
         self.verdict
@@ -284,15 +551,11 @@ impl<'t> Hotspot<'t> {
         self.tokens
     }
 
-    /// Mean smoothed AI probability over the run.
+    /// Mean marginal AI probability over the run.
     #[must_use]
     pub const fn probability(&self) -> f32 {
         self.probability
     }
-}
-
-fn sigmoid(x: f32) -> f32 {
-    1.0 / (1.0 + (-x.clamp(-40.0, 40.0)).exp())
 }
 
 /// A count as `f32`; document lengths are far below the 2^24 where that stops being exact.
@@ -304,112 +567,11 @@ const fn to_f32(count: usize) -> f32 {
     count as f32
 }
 
-/// Centered moving average with `window` tokens, repeating the edge value past the ends.
-///
-/// Matches the evaluation in `python/training`: the window shrinks to the document's length and
-/// is made odd, and a sequence of one token or a window of one is returned unchanged.
-fn smooth(values: &[f32], window: usize) -> Vec<f32> {
-    let n = values.len();
-    if n <= 1 || window <= 1 {
-        return values.to_vec();
-    }
-    let mut k = window.min(n);
-    if k.is_multiple_of(2) {
-        k = (k - 1).max(1);
-    }
-    let pad = k / 2;
-    let padded: Vec<f64> = (0..n + 2 * pad)
-        .map(|i| f64::from(values[i.saturating_sub(pad).min(n - 1)]))
-        .collect();
-    let mut sum: f64 = padded[..k].iter().sum();
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        #[expect(clippy::cast_possible_truncation, reason = "a probability fits f32")]
-        out.push((sum / to_f64(k)) as f32);
-        if i + k < padded.len() {
-            sum += padded[i + k] - padded[i];
-        }
-    }
-    out
-}
-
-#[expect(clippy::cast_precision_loss, reason = "a window is far below 2^52")]
-const fn to_f64(count: usize) -> f64 {
-    count as f64
-}
-
 #[cfg(test)]
 mod tests {
     use is_it_slop_preprocessing::pre_processor::TokenId;
 
     use super::*;
-
-    fn close(a: &[f32], b: &[f32]) {
-        assert_eq!(a.len(), b.len());
-        for (x, y) in a.iter().zip(b) {
-            assert!((x - y).abs() < 1e-6, "{a:?} vs {b:?}");
-        }
-    }
-
-    #[test]
-    fn smoothing_averages_with_edge_padding() {
-        // Window 3 over [0, 0, 3, 0, 0]: the middle three become 1, the ends see their own edge.
-        close(
-            &smooth(&[0.0, 0.0, 3.0, 0.0, 0.0], 3),
-            &[0.0, 1.0, 1.0, 1.0, 0.0],
-        );
-        // The ends repeat: [1, 0, 0] with window 3 gives (1+1+0)/3 first.
-        close(&smooth(&[1.0, 0.0, 0.0], 3), &[2.0 / 3.0, 1.0 / 3.0, 0.0]);
-    }
-
-    #[test]
-    fn smoothing_shrinks_to_short_inputs_and_keeps_degenerate_ones() {
-        assert_eq!(smooth(&[0.7], 15), vec![0.7]);
-        assert_eq!(smooth(&[], 15), Vec::<f32>::new());
-        assert_eq!(smooth(&[0.1, 0.9], 1), vec![0.1, 0.9]);
-        // Two tokens: the window is clamped to 2, made odd (1), so nothing changes.
-        close(&smooth(&[0.1, 0.9], 15), &[0.1, 0.9]);
-        // Four tokens, window 4 -> 3.
-        close(
-            &smooth(&[0.0, 0.0, 4.0, 4.0], 15),
-            &smooth(&[0.0, 0.0, 4.0, 4.0], 3),
-        );
-    }
-
-    #[test]
-    fn a_constant_sequence_is_unchanged_by_smoothing() {
-        close(&smooth(&[0.3; 40], SMOOTHING_WINDOW), &[0.3; 40]);
-    }
-
-    fn scores(probabilities: Vec<f32>) -> TokenScores {
-        TokenScores { probabilities }
-    }
-
-    #[test]
-    fn shares_split_tokens_by_threshold() {
-        let mut p = vec![0.99; 6];
-        p.extend([0.01; 3]);
-        p.push(0.5);
-        let shares = scores(p).shares();
-        assert!((shares.ai() - 0.6).abs() < 1e-6);
-        assert!((shares.human() - 0.3).abs() < 1e-6);
-        assert!((shares.neutral() - 0.1).abs() < 1e-6);
-        assert!((shares.ai() + shares.human() + shares.neutral() - 1.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn no_tokens_is_all_neutral() {
-        let shares = scores(Vec::new()).shares();
-        assert_eq!(
-            (shares.ai(), shares.human(), shares.neutral()),
-            (0.0, 0.0, 1.0)
-        );
-    }
-
-    /// ASCII text whose byte `2i..2i+2` is token `i` of [`spans`].
-    fn text(n: usize) -> String {
-        "ab".repeat(n)
-    }
 
     fn spans(n: usize) -> Vec<TokenSpan> {
         (0..n)
@@ -421,90 +583,105 @@ mod tests {
     }
 
     #[test]
-    fn hotspots_join_runs_and_skip_short_or_neutral_ones() {
-        let w = SMOOTHING_WINDOW;
-        // AI run, a neutral gap, a run of human, then an AI run too short to keep.
-        let mut p = vec![0.99; w + 2];
-        p.extend(vec![0.5; 3]);
-        p.extend(vec![0.01; w]);
-        p.extend(vec![0.99; w - 1]);
-        let scores = scores(p);
-        let tokens = spans(scores.len());
-        let body = text(scores.len());
-        let spots = scores.hotspots(&body, &tokens);
-        assert_eq!(spots.len(), 2, "{spots:?}");
-        assert_eq!(spots[0].verdict(), Verdict::Ai);
-        assert_eq!(spots[0].range(), &(0..(w + 2) * 2));
-        assert_eq!(spots[0].tokens(), w + 2);
-        assert_eq!(spots[1].verdict(), Verdict::Human);
-        assert_eq!(spots[1].range().start, (w + 5) * 2);
-        assert_eq!(spots[1].range().end, (2 * w + 5) * 2);
+    fn triangular_basis_sums_to_one_everywhere() {
+        for row in PHI_15X3 {
+            let s = row[0] + row[1] + row[2];
+            assert!((s - 1.0).abs() < 1e-12, "{row:?}");
+        }
+        assert!((PHI_15X3[0][0] - 1.0).abs() < 1e-12);
+        assert!((PHI_15X3[7][1] - 1.0).abs() < 1e-12);
+        assert!((PHI_15X3[14][2] - 1.0).abs() < 1e-12);
     }
 
     #[test]
-    fn hotspots_read_through_short_neutral_gaps_inside_a_verdict() {
-        let w = SMOOTHING_WINDOW;
-        let mut p = vec![0.99; w];
-        p.extend(vec![0.5; MAX_BRIDGED_GAP]);
-        p.extend(vec![0.99; w]);
-        let joined = scores(p);
-        let body = text(joined.len());
-        let spots = joined.hotspots(&body, &spans(joined.len()));
-        assert_eq!(spots.len(), 1, "{spots:?}");
-        assert_eq!(spots[0].tokens(), 2 * w + MAX_BRIDGED_GAP);
+    fn crf_prefers_smooth_runs_and_marginals_sum_to_one() {
+        let mut unary = vec![[4.0, -2.0, -4.0]; 40];
+        // One noisy outlier token in the middle should be suppressed by transition penalty.
+        unary[20] = [-1.0, -1.0, 2.0];
+        let taus = vec![-5.0; 40];
+        let (path, marg) = crf_viterbi_and_marginals(&unary, &taus);
+        assert!(path.iter().all(|&s| s == 0), "{path:?}");
+        for m in &marg {
+            let s = m[0] + m[1] + m[2];
+            assert!((s - 1.0).abs() < 1e-9, "{m:?}");
+        }
+    }
 
-        // Each side is shorter than the window, but together they make one kept span.
-        let mut p = vec![0.01; w - 3];
-        p.push(0.5);
-        p.extend(vec![0.01; w - 3]);
-        let split = scores(p);
+    #[test]
+    fn merge_short_runs_absorbs_glitches_into_longer_neighbour() {
+        let mut path = vec![0u8; 30];
+        path.extend(vec![2u8; 5]);
+        path.extend(vec![0u8; 30]);
+        merge_short_runs(&mut path, 10);
+        assert!(path.iter().all(|&s| s == 0));
+    }
+
+    #[test]
+    fn sentence_snapping_aligns_runs_to_sentence_boundaries() {
+        let text = "Hello world. Second sentence here.";
+        // Pretend each byte-range token covers one word + punctuation
+        let tok_spans = vec![
+            TokenSpan {
+                id: TokenId::new(0).unwrap(),
+                span: 0..5,
+            },
+            TokenSpan {
+                id: TokenId::new(0).unwrap(),
+                span: 5..12,
+            }, // " world."
+            TokenSpan {
+                id: TokenId::new(0).unwrap(),
+                span: 12..19,
+            },
+            TokenSpan {
+                id: TokenId::new(0).unwrap(),
+                span: 19..28,
+            },
+            TokenSpan {
+                id: TokenId::new(0).unwrap(),
+                span: 28..34,
+            }, // " here."
+        ];
+        let ranges = sentence_ranges(text, &tok_spans);
+        assert_eq!(ranges, vec![0..2, 2..5]);
+        let mut path = vec![0, 2, 2, 2, 0];
+        let marg = vec![
+            [0.9, 0.05, 0.05],
+            [0.4, 0.1, 0.5],
+            [0.1, 0.1, 0.8],
+            [0.1, 0.1, 0.8],
+            [0.6, 0.2, 0.2],
+        ];
+        snap_to_sentences(&mut path, &marg, &ranges);
+        assert_eq!(path, vec![0, 0, 2, 2, 2]);
+    }
+
+    #[test]
+    fn shares_and_hotspots_cover_three_classes() {
+        let scores = TokenScores {
+            probabilities: [vec![0.05; 30], vec![0.5; 30], vec![0.95; 30]].concat(),
+            states: [vec![0u8; 30], vec![1u8; 30], vec![2u8; 30]].concat(),
+        };
+        let shares = scores.shares();
+        assert!((shares.human() - 1.0 / 3.0).abs() < 1e-6);
+        assert!((shares.ai_assisted() - 1.0 / 3.0).abs() < 1e-6);
+        assert!((shares.ai() - 1.0 / 3.0).abs() < 1e-6);
+
+        let body = "ab".repeat(90);
+        let spots = scores.hotspots(&body, &spans(90));
+        assert_eq!(spots.len(), 3);
+        assert_eq!(spots[0].verdict(), Verdict::Human);
+        assert_eq!(spots[1].verdict(), Verdict::AiAssisted);
+        assert_eq!(spots[2].verdict(), Verdict::Ai);
+    }
+
+    #[test]
+    fn no_tokens_is_all_human() {
+        let scores = TokenScores::decode_crf(&[], &[], &[], 256, "", &[]);
+        let shares = scores.shares();
         assert_eq!(
-            split
-                .hotspots(&text(split.len()), &spans(split.len()))
-                .len(),
-            1
+            (shares.ai(), shares.ai_assisted(), shares.human()),
+            (0.0, 0.0, 1.0)
         );
-    }
-
-    #[test]
-    fn hotspots_do_not_bridge_long_gaps_or_different_verdicts() {
-        let w = SMOOTHING_WINDOW;
-        let mut long_gap = vec![0.99; w];
-        long_gap.extend(vec![0.5; MAX_BRIDGED_GAP + 1]);
-        long_gap.extend(vec![0.99; w]);
-        let long_gap = scores(long_gap);
-        assert_eq!(
-            long_gap
-                .hotspots(&text(long_gap.len()), &spans(long_gap.len()))
-                .len(),
-            2
-        );
-
-        let mut flip = vec![0.99; w];
-        flip.extend(vec![0.5; 3]);
-        flip.extend(vec![0.01; w]);
-        let flip = scores(flip);
-        assert_eq!(
-            flip.hotspots(&text(flip.len()), &spans(flip.len())).len(),
-            2
-        );
-    }
-
-    #[test]
-    fn hotspots_only_cover_tokens_the_model_scored() {
-        let scores = scores(vec![0.99; SMOOTHING_WINDOW]);
-        // More spans than scores (the document was capped): only the scored prefix is used.
-        let body = text(SMOOTHING_WINDOW + 10);
-        let spots = scores.hotspots(&body, &spans(SMOOTHING_WINDOW + 10));
-        assert_eq!(spots.len(), 1);
-        assert_eq!(spots[0].tokens(), SMOOTHING_WINDOW);
-    }
-
-    #[test]
-    fn logits_become_smoothed_probabilities() {
-        let scores = TokenScores::from_logits(&[40.0; 20]);
-        assert_eq!(scores.len(), 20);
-        assert!(scores.probabilities().iter().all(|&p| p > 0.999));
-        assert_eq!(scores.shares().ai(), 1.0);
     }
 }

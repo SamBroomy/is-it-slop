@@ -75,11 +75,12 @@ mod tests {
     #[test]
     fn embedded_model_loads_with_the_expected_size() {
         let model = load(&Device::flex());
-        // Run 36: trunk width 192.
-        assert_eq!(model.num_params(), 2_961_926);
+        // Wave 10 ConvLexV2: trunk width 192, 4 dilated conv blocks, 15 chunk buckets, 3-class pos
+        // head.
+        assert_eq!(model.num_params(), 3_115_735);
         assert!(
-            WEIGHTS.len() < 6_000_000,
-            "the weights must stay under 6 MB"
+            WEIGHTS.len() < 7_000_000,
+            "the weights must stay comfortably under the crates.io 10 MB limit"
         );
     }
 
@@ -88,10 +89,8 @@ mod tests {
         const {
             assert!(DOC_HUMAN_THRESHOLD > 0.0 && DOC_HUMAN_THRESHOLD < DOC_AI_THRESHOLD);
             assert!(DOC_AI_THRESHOLD < 1.0);
-            assert!(CALIBRATION_TEMPERATURE >= 1.0 && POSITION_TEMPERATURE > 0.0);
-            assert!(LENGTH_TEMPERATURE_COEFF >= 0.0 && CHUNK_TEMPERATURE >= 1.0);
-            assert!(HUMAN_SHARE_THRESHOLD < AI_SHARE_THRESHOLD);
-            assert!(SMOOTHING_WINDOW % 2 == 1);
+            assert!(CALIBRATION_TEMPERATURE > 0.0 && LENGTH_TEMPERATURE_COEFF >= 0.0);
+            assert!(CRF_LAMBDA >= 0.0 && CRF_GAMMA >= 0.0 && CRF_MIN_RUN > 0);
         }
     }
 
