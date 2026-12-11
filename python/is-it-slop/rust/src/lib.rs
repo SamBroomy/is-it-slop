@@ -138,14 +138,14 @@ impl Chunk {
     }
 }
 
-/// A stretch of the text that reads as AI-written or human-written.
+/// A stretch of the text decoded as AI-written, AI-assisted, or human-written.
 ///
 /// Attributes:
 ///     start (int): Start of the stretch, as a character offset into the text
 ///     end (int): End of the stretch (exclusive), as a character offset
-///     verdict (str): "AI" or "Human"
+///     verdict (str): "AI", "AI-assisted", or "Human"
 ///     tokens (int): Number of tokens in the stretch
-///     `ai_probability` (float): Mean smoothed AI probability over the stretch
+///     `ai_probability` (float): Mean CRF AI probability over the stretch
 #[pyclass(from_py_object)]
 #[derive(Debug, Clone)]
 struct Hotspot {

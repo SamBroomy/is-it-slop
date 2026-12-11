@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from is_it_slop_preprocessing import __version__, clean_for_training, count_tokens
+from is_it_slop_preprocessing import __version__, clean_for_inference, clean_for_training, count_tokens
 
 
 def test_clean_keeps_order_and_length() -> None:
@@ -19,6 +19,11 @@ def test_clean_accepts_any_iterable() -> None:
 
 def test_count_tokens_is_positive_for_text_and_zero_for_empty() -> None:
     assert count_tokens(["The quick brown fox", ""]) == [4, 0]
+
+
+def test_clean_for_inference_normalizes_quotes_and_newlines() -> None:
+    cleaned = clean_for_inference(["He said “Hello”\n\n\nworld\u2011test"])
+    assert cleaned == ['He said "Hello"\nworld-test']
 
 
 def test_version_is_exposed() -> None:

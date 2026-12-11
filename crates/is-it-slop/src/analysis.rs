@@ -13,13 +13,14 @@
 //! probabilities. The network's document head *is* the chunk aggregation: it was trained end to
 //! end to combine chunk representations, so nothing outside the model recombines chunk scores.
 //!
-//! Per-chunk probabilities (`sigmoid(chunk_logit / T_chunk)`) show which parts of a document look
-//! AI-written and how much the chunks disagree ([`Analysis::chunk_dispersion`]).
-//! [`Analysis::is_mixed_content`] combines that with the token shares, which also cover documents
-//! of a single chunk.
+//! Per-chunk probabilities (expected value over the 15-bucket chunk head) show which parts of a
+//! document look AI-written and how much the chunks disagree ([`Analysis::chunk_dispersion`]).
+//! [`Analysis::is_mixed_content`] inspects the decoded token shares, which also cover documents of
+//! a single chunk.
 //!
-//! The network also scores every token. [`Analysis::shares`] says what fraction of the document
-//! reads as AI, human or neither, and [`Analysis::hotspots`] marks where.
+//! The network also scores every token into three classes via a Potts CRF snapped to sentence
+//! boundaries. [`Analysis::shares`] says what fraction of the document reads as AI, AI-assisted or
+//! human, and [`Analysis::hotspots`] marks where.
 
 use core::ops::Range;
 
@@ -40,8 +41,8 @@ const MIXED_MIN_TOKENS: usize = SHORT_TEXT_WARNING_TOKENS;
 const MIXED_MIN_SHARE: f32 = 0.20;
 
 /// Guard against document-head false positives where the token head strongly reads the text as
-/// human: if at least this share of tokens read human and the mean smoothed token AI probability
-/// is at most [`CONTRADICTION_MAX_MEAN_TOKEN_PROB`], demote `AI` to `Uncertain`.
+/// human: if at least this share of tokens read human and the mean CRF token AI probability is at
+/// most [`CONTRADICTION_MAX_MEAN_TOKEN_PROB`], demote `AI` to `Uncertain`.
 const CONTRADICTION_HUMAN_SHARE: f32 = 0.60;
 
 /// See [`CONTRADICTION_HUMAN_SHARE`].
@@ -248,20 +249,22 @@ impl<'t> Analysis<'t> {
         self.tokens.len()
     }
 
-    /// The fraction of tokens that read as AI-written, human-written or neither.
+    /// The fraction of tokens decoded as AI-written, AI-assisted, or human-written.
     #[must_use]
     pub fn shares(&self) -> TokenShares {
         self.tokens.shares()
     }
 
-    /// The smoothed AI probability of each token the model read.
+    /// The CRF marginal AI probability (`0.5 * P(ai_assisted) + P(ai)`) of each token the model
+    /// read.
     #[must_use]
     pub fn token_probabilities(&self) -> &[f32] {
         self.tokens.probabilities()
     }
 
-    /// Runs of consecutive tokens that all read AI or all read human, with the stretch of the
-    /// text each covers. Runs shorter than the smoothing window are dropped.
+    /// Runs of consecutive tokens sharing a decoded class (`AI`, `AI-assisted`, or `Human`), with
+    /// the stretch of the text each covers. Runs shorter than `crf_min_run` are absorbed into
+    /// their longest neighbour before building hotspots.
     #[must_use]
     pub fn hotspots(&self) -> Vec<Hotspot<'t>> {
         self.tokens.hotspots(self.text, &self.spans)
@@ -486,6 +489,13 @@ mod tests {
             !fake("", 0.0, &[0, 14], &vec![tok_hu(); 120])
                 .warnings()
                 .mixed_content
+        );
+        // Substantial AI-assisted share (< 50% pure AI) also marks mixed/edited content.
+        let assisted: Vec<[f32; 3]> = [vec![tok_neutral(); 70], vec![tok_hu(); 50]].concat();
+        assert!(fake("", 0.0, &[7], &assisted).warnings().mixed_content);
+        assert_eq!(
+            fake("", 0.0, &[7], &assisted).classification(),
+            Classification::Mixed
         );
         // Too short for the shares to count.
         let short: Vec<[f32; 3]> = [vec![tok_ai(); 20], vec![tok_hu(); 20]].concat();

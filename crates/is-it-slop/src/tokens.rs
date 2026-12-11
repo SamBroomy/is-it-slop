@@ -402,24 +402,44 @@ fn crf_viterbi_and_marginals(unary: &[[f64; 3]], taus: &[f64]) -> (Vec<u8>, Vec<
 }
 
 /// Partition token indices into sentence ranges using newlines and terminal punctuation followed
-/// by whitespace or end-of-text.
+/// Split token indices into sentence ranges at newlines or terminal punctuation (`.`, `!`, `?`,
+/// optionally followed by closing quotes or brackets) followed by whitespace or end-of-text.
 fn sentence_ranges(text: &str, spans: &[TokenSpan]) -> Vec<Range<usize>> {
+    const fn is_closing(c: char) -> bool {
+        matches!(c, '"' | '\'' | ')' | ']' | '\u{201d}' | '\u{2019}')
+    }
+
     let mut ranges = Vec::new();
     let mut start = 0;
+    let mut pending_close = false;
     for (i, tok) in spans.iter().enumerate() {
         let seg = text.get(tok.span.clone()).unwrap_or("");
+        let tail = text.get(tok.span.end..).unwrap_or("");
+        let next_ch = tail.chars().next();
+        let trimmed = seg.trim_end();
+
         let is_break = if seg.contains('\n') {
+            pending_close = false;
             true
+        } else if pending_close && !trimmed.is_empty() && trimmed.chars().all(is_closing) {
+            if next_ch.is_none_or(char::is_whitespace) {
+                pending_close = false;
+                true
+            } else {
+                pending_close = next_ch.is_some_and(is_closing);
+                false
+            }
         } else {
-            let trimmed = seg.trim_end();
-            if matches!(trimmed.as_bytes().last(), Some(b'.' | b'!' | b'?')) {
-                let tail = text.get(tok.span.end..).unwrap_or("");
-                let mut chars = tail.chars();
-                match chars.next() {
-                    None => true,
-                    Some(c) if c.is_whitespace() => true,
-                    Some('"' | '\'' | ')' | ']') => chars.next().is_none_or(char::is_whitespace),
-                    _ => false,
+            pending_close = false;
+            let core = trimmed.trim_end_matches(is_closing);
+            if matches!(core.as_bytes().last(), Some(b'.' | b'!' | b'?')) {
+                if next_ch.is_none_or(char::is_whitespace) {
+                    true
+                } else if next_ch.is_some_and(is_closing) {
+                    pending_close = true;
+                    false
+                } else {
+                    false
                 }
             } else {
                 false
@@ -654,6 +674,57 @@ mod tests {
         ];
         snap_to_sentences(&mut path, &marg, &ranges);
         assert_eq!(path, vec![0, 0, 2, 2, 2]);
+    }
+
+    #[test]
+    fn sentence_ranges_handle_closing_quotes_both_merged_and_split() {
+        let text = "He said \"Hi.\" Next.";
+        let tid = TokenId::new(0).unwrap();
+        // Merged `."` BPE token (as joint-32k-v2 emits for `."`).
+        let merged = vec![
+            TokenSpan {
+                id: tid,
+                span: 0..9,
+            }, // He said "
+            TokenSpan {
+                id: tid,
+                span: 9..11,
+            }, // Hi
+            TokenSpan {
+                id: tid,
+                span: 11..13,
+            }, // ."
+            TokenSpan {
+                id: tid,
+                span: 13..19,
+            }, //  Next.
+        ];
+        assert_eq!(sentence_ranges(text, &merged), vec![0..3, 3..4]);
+
+        // Split `.` and `"` tokens keep the closing quote in the first sentence.
+        let split = vec![
+            TokenSpan {
+                id: tid,
+                span: 0..9,
+            },
+            TokenSpan {
+                id: tid,
+                span: 9..11,
+            },
+            TokenSpan {
+                id: tid,
+                span: 11..12,
+            }, // .
+            TokenSpan {
+                id: tid,
+                span: 12..13,
+            }, // "
+            TokenSpan {
+                id: tid,
+                span: 13..19,
+            },
+        ];
+        assert_eq!(sentence_ranges(text, &split), vec![0..4, 4..5]);
     }
 
     #[test]

@@ -183,9 +183,9 @@ Predict multiple texts with one entry per input in order. Blank texts yield `Non
 - `is_short_text` (bool): The text is under 64 tokens, where `ai_probability` is noticeably less reliable
 - `is_mixed_content` (bool): Both the AI and human token shares are substantial, which suggests a mix of human and AI writing
 - `is_truncated` (bool): The text was longer than the model reads (about 65k tokens); the result covers its first part
-- `ai_share`, `human_share`, `neutral_share` (float): Fractions of the tokens that read as AI-written, human-written or neither; they add up to `1.0`
+- `ai_share`, `ai_assisted_share`, `human_share` (float): Fractions of the tokens decoded as AI-written, AI-assisted, or human-written; they add up to `1.0`
 - `chunks` (tuple[`Chunk`, ...]): Per-chunk character ranges and calibrated AI probabilities (`text[c.start:c.end]` is the chunk)
-- `hotspots` (tuple[`Hotspot`, ...] | None): With `is_this_slop(text, spans=True)`, the stretches of the text that read as AI or human. `text[h.start:h.end]` is the stretch, `h.classification` says which side, and `h.ai_probability` is its mean score
+- `hotspots` (tuple[`Hotspot`, ...] | None): With `is_this_slop(text, spans=True)`, the stretches of the text decoded as AI, AI-assisted, or human. `text[h.start:h.end]` is the stretch, `h.verdict` (`Verdict`) says which class, and `h.ai_probability` is its mean CRF AI score
 
 **Note:** `human_probability + ai_probability == 1.0`
 
@@ -222,9 +222,9 @@ print(f"Model version: {MODEL_VERSION}")
 ## How It Works
 
 1. **Text Cleaning**: Normalizes HTML entities, encoding artifacts, and whitespace
-2. **Tokenization**: A 32k-token byte-level BPE (`joint-32k`)
+2. **Tokenization**: A 32k-token byte-level BPE (`joint-32k-v2`)
 3. **Encoding**: Tiles the token ids into 256-token chunks — no truncation, however long the document
-4. **Inference**: One forward pass of the ConvLex network (Burn, CPU); its document head aggregates the chunks itself, and a per-token head gives the AI, human and neutral shares
+4. **Inference**: One forward pass of the ConvLexV2 network (Burn, CPU); its document head aggregates the chunks itself, and a 3-class per-token head decoded through a Potts CRF with sentence-boundary snapping gives the AI, AI-assisted, and human shares
 5. **Calibration**: The document logit is temperature-scaled, with a higher temperature for short texts, so the reported probability — and the `confidence` derived from it — is meaningful
 
 The same Rust encoding runs at training and inference time, so the two can never drift.
