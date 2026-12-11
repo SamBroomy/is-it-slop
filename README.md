@@ -105,37 +105,48 @@ cargo add is-it-slop
 ## Usage
 
 ```bash
-$ is-it-slop "Your text here"
+$ is-it-slop -f gettysburg.txt
 
-  Human  [████████████████████]  AI
-          97.9%           2.1%
+  Human       Reads as human-written.
 
-  Confidence    95.8%
+  Overall      ◆━━━━━━━━━━━━━━━━━━············─────    2% AI
+                   16%                      86%
+  Sentences    ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  100% human
+
+  Structure    ──●─────────────────────────────────    6% AI
+  Word choice  ●───────────────────────────────────    0% AI
+               Human                             AI
+
+  • The score (2% AI) is below the Human cutoff (16%).
+  • Structure and word choice both read human.
 ```
 
-The probability is calibrated, so the confidence is its distance from the 50% coin-flip point. Texts under 64 tokens calibrate much worse, and the output warns when the input is that short.
+Every row shares one axis, Human on the left and AI on the right. `Overall` is the calibrated score; the dotted middle band is too close to call. `Sentences` is how much of the text reads human, AI-assisted or AI. `Structure` and `Word choice` are the two signals behind the score; when their dots are far apart they disagree. `--verbose` explains each row in place, `--quiet` keeps only the verdict, the score and warnings. Texts under 64 tokens calibrate much worse, and the output warns when the input is that short.
 
-Output formats, selected with `-o`:
+With several documents, the pretty output gives one row each and a summary (`--verbose` for full blocks). Inside a coding-agent harness the default switches to `-o agent`, ANSI-free `key: value` text for the agent to read.
+
+Output formats for scripts, selected with `-o`:
 
 ```bash
-# Classification label only
-$ is-it-slop "Your text" -o label
+# Verdict only: Human, AI, Mixed or Uncertain
+$ is-it-slop -f gettysburg.txt -o label
 Human
 
 # Bare AI probability for shell scripting
-$ is-it-slop "Your text" -o score
-0.0060
+$ is-it-slop -f gettysburg.txt -o score
+0.0179
 
-# Tab-separated id, label and AI probability
-$ is-it-slop "Your text" -o tsv
-argument	Human	0.0060
+# Tab-separated, with a header row
+$ is-it-slop -f gettysburg.txt -o tsv
+id	classification	basis	ai_probability
+gettysburg.txt	Human	score	0.0179
 
-# JSON array of results, or one JSON object per line
-$ is-it-slop "Your text" -o json
-$ is-it-slop "Your text" -o jsonl
+# JSON array of results, or one JSON object per line; rows carry a schema_version
+$ is-it-slop -f gettysburg.txt -o json
+$ is-it-slop -f gettysburg.txt -o jsonl
 
-# Exit status instead of reading output: 0 if AI, 1 if Human, 2 on error
-$ is-it-slop "Your text" -e -o label
+# Exit status instead of reading output: 0 = AI, 1 = Human only, 2 = error, 3 = Mixed, 4 = Uncertain
+$ is-it-slop -f gettysburg.txt -e -o label
 ```
 
 Inputs, with `-i` choosing how each splits into documents:
@@ -161,14 +172,10 @@ human-readable formats, as `{"status": "error", ...}` rows for `json` and `jsonl
 # Custom classification threshold
 $ is-it-slop "Your text" --threshold 0.7
 
-# Pretty output only: chunk analysis for long documents, or just the bar
-$ is-it-slop "Your text" --verbose
-$ is-it-slop "Your text" --quiet
-
-# Pretty output only: every 256-token chunk with its AI score and text
+# Pretty and agent output: every 256-token chunk with its AI score and text
 $ is-it-slop -f essay.txt --chunks
 
-# Mark the stretches of text that read as AI or human (also adds hotspots to json and jsonl)
+# Mark the stretches of text that read as AI, AI-assisted or human (also adds sentences.spans to json and jsonl)
 $ is-it-slop -f essay.txt --spans
 
 # Colour: auto (default, honours NO_COLOR), always, never
