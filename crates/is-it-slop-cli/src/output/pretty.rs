@@ -248,31 +248,47 @@ impl Pretty {
         id: &DocumentId,
         analysis: &Analysis<'_>,
     ) -> io::Result<()> {
-        let mut notes = Vec::new();
+        // (painted text, printed width)
+        let mut notes: Vec<(String, usize)> = Vec::new();
+        let shares = analysis.shares();
         match analysis.basis() {
-            Basis::Spans => notes.push(self.share_list(analysis.shares())),
-            Basis::Contradiction => notes.push("sentences read human".to_owned()),
+            Basis::Spans => notes.push((self.share_list(shares), share_list_width(shares))),
+            Basis::Contradiction => notes.push(self.plain_note("sentences read human", STYLE_DIM)),
             _ => {}
         }
         let flags = analysis.warnings();
         if flags.short_text {
-            notes.push(self.paint("short text", STYLE_WARN));
+            notes.push(self.plain_note("short text", STYLE_WARN));
         }
         if flags.truncated {
-            notes.push(self.paint("truncated", STYLE_WARN));
+            notes.push(self.plain_note("truncated", STYLE_WARN));
         }
-        let note = if notes.is_empty() {
-            String::new()
+        let (note, note_width) = if notes.is_empty() {
+            (String::new(), 0)
         } else {
-            format!("  {}", notes.join(&self.paint(" · ", STYLE_DIM)))
+            let separator = SHARE_SEPARATOR.chars().count() * (notes.len() - 1);
+            let painted: Vec<String> = notes.iter().map(|(text, _)| text.clone()).collect();
+            (
+                format!(
+                    "  {}",
+                    painted.join(&self.paint(SHARE_SEPARATOR, STYLE_DIM))
+                ),
+                2 + separator + notes.iter().map(|&(_, width)| width).sum::<usize>(),
+            )
         };
+        let room = WIDTH.saturating_sub(COMPACT_PREFIX + note_width);
         writeln!(
             out,
-            "{INDENT}{}  {}  {:>4} AI  {id}{note}",
+            "{INDENT}{}  {}  {:>4} AI  {}{note}",
             self.verdict(analysis.classification()),
             self.overall_track(analysis, COMPACT_TRACK),
             pct(analysis.ai_probability()),
+            truncate_left(&id.to_string(), room.max(COMPACT_MIN_ID)),
         )
+    }
+
+    fn plain_note(&self, text: &str, style: Style) -> (String, usize) {
+        (self.paint(text, style), text.chars().count())
     }
 
     fn caption(&self, out: &mut dyn Write, text: &str) -> io::Result<()> {
@@ -477,31 +493,41 @@ impl Pretty {
                 self.paint("human", STYLE_HUMAN)
             )?;
         }
-        let mut rendered = String::with_capacity(text.len());
+        // The text cut into stretches, each with the verdict of the span it falls in.
+        let mut stretches: Vec<(&str, Option<Verdict>)> = Vec::new();
         let mut at = 0;
         for spot in analysis.hotspots() {
             let start = spot.range().start.max(at);
             let end = spot.range().end.max(start);
-            rendered.push_str(&text[at..start]);
-            rendered.push_str(&self.mark(spot.verdict(), &text[start..end]));
+            stretches.push((&text[at..start], None));
+            stretches.push((&text[start..end], Some(spot.verdict())));
             at = end;
         }
-        rendered.push_str(&text[at..]);
-        writeln!(out, "{}", rendered.trim_end())
-    }
+        stretches.push((&text[at..], None));
 
-    fn mark(&self, verdict: Verdict, text: &str) -> String {
-        let (style, name) = match verdict {
-            Verdict::Ai => (STYLE_AI, "ai"),
-            Verdict::AiAssisted => (STYLE_MIXED, "ai-assisted"),
-            Verdict::Human => (STYLE_HUMAN, "human"),
-            _ => return text.to_owned(),
-        };
-        if self.color {
-            self.paint(text, style)
-        } else {
-            format!("[[{name}: {text}]]")
+        let mut wrap = Wrap::new(WIDTH);
+        for (stretch, verdict) in stretches {
+            let mark = verdict.and_then(mark_style);
+            if let (Some((_, name)), false) = (mark, self.color) {
+                let open = format!("[[{name}:");
+                wrap.word(&open, &open);
+            }
+            for (i, line) in stretch.split('\n').enumerate() {
+                if i > 0 {
+                    wrap.break_line();
+                }
+                for word in line.split_whitespace() {
+                    match mark {
+                        Some((style, _)) => wrap.word(word, &self.paint(word, style)),
+                        None => wrap.word(word, word),
+                    }
+                }
+            }
+            if let (Some(_), false) = (mark, self.color) {
+                wrap.attach("]]");
+            }
         }
+        writeln!(out, "{}", wrap.finish())
     }
 
     /// One line per chunk: its AI score as a dot and the start of its text.
@@ -526,6 +552,21 @@ impl Pretty {
 
 const SHARE_SEPARATOR: &str = " · ";
 
+/// Printed width of a compact row before its id: indent, verdict, axis and score.
+const COMPACT_PREFIX: usize = INDENT.len() + VERDICT + 2 + COMPACT_TRACK + 2 + 4 + " AI  ".len();
+/// A compact row keeps at least this much of the id, even if the row then runs past [`WIDTH`].
+const COMPACT_MIN_ID: usize = 16;
+
+/// `text` cut to `max` characters by dropping its start, so a path keeps its file name and line.
+fn truncate_left(text: &str, max: usize) -> String {
+    let len = text.chars().count();
+    if len <= max {
+        return text.to_owned();
+    }
+    let tail: String = text.chars().skip(len - max + 1).collect();
+    format!("…{tail}")
+}
+
 /// The non-empty sentence shares, largest first, as `NN% name` with each one's colour.
 fn share_parts(shares: TokenShares) -> Vec<(String, Style)> {
     let mut parts = [
@@ -546,6 +587,63 @@ fn share_list_width(shares: TokenShares) -> usize {
     let parts = share_parts(shares);
     let text: usize = parts.iter().map(|(text, _)| text.chars().count()).sum();
     text + SHARE_SEPARATOR.chars().count() * parts.len().saturating_sub(1)
+}
+
+/// The colour and plain-text marker name for a span's verdict.
+const fn mark_style(verdict: Verdict) -> Option<(Style, &'static str)> {
+    match verdict {
+        Verdict::Ai => Some((STYLE_AI, "ai")),
+        Verdict::AiAssisted => Some((STYLE_MIXED, "ai-assisted")),
+        Verdict::Human => Some((STYLE_HUMAN, "human")),
+        _ => None,
+    }
+}
+
+/// Greedy word wrap that measures words by their printed width, so colour codes do not count.
+struct Wrap {
+    width: usize,
+    out: String,
+    line: usize,
+}
+
+impl Wrap {
+    const fn new(width: usize) -> Self {
+        Self {
+            width,
+            out: String::new(),
+            line: 0,
+        }
+    }
+
+    /// Add a word that prints as `plain` and is written as `rendered` (`plain` with any colour),
+    /// starting a new line if it would not fit.
+    fn word(&mut self, plain: &str, rendered: &str) {
+        let len = plain.chars().count();
+        if self.line > 0 && self.line + 1 + len > self.width {
+            self.break_line();
+        }
+        if self.line > 0 {
+            self.out.push(' ');
+            self.line += 1;
+        }
+        self.out.push_str(rendered);
+        self.line += len;
+    }
+
+    /// Append `text` to the last word, with no space before it.
+    fn attach(&mut self, text: &str) {
+        self.out.push_str(text);
+        self.line += text.chars().count();
+    }
+
+    fn break_line(&mut self) {
+        self.out.push('\n');
+        self.line = 0;
+    }
+
+    fn finish(self) -> String {
+        self.out.trim_end().to_owned()
+    }
 }
 
 /// A labelled axis row with a right-aligned value and an optional note.
@@ -644,6 +742,8 @@ impl Sink for Pretty {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use is_it_slop::Detector;
 
     use super::{super::tests::*, *};
@@ -744,6 +844,24 @@ mod tests {
     }
 
     #[test]
+    fn compact_rows_cut_long_ids_from_the_left_to_fit() {
+        let long = DocumentId::Record {
+            source: Source::File(PathBuf::from(format!("{}/essay.txt", "deep/".repeat(20)))),
+            index: 7,
+            id: None,
+        };
+        let out = render(
+            &mut Pretty::new(options(true)),
+            &[(long, Ok(analyzed("Hi there.")))],
+        );
+        let row = out.lines().next().unwrap();
+        assert_eq!(row.chars().count(), WIDTH, "{row}");
+        assert!(row.contains("…") && row.contains("/essay.txt:7"), "{row}");
+        assert_eq!(truncate_left("short", 10), "short");
+        assert_eq!(truncate_left("abcdefghij", 5), "…ghij");
+    }
+
+    #[test]
     fn sentence_bar_fills_the_axis_without_stray_cells() {
         let analysis = analyzed("Some text with a few tokens in it.");
         let bar = Pretty::new(options(false)).sentence_bar(analysis.shares());
@@ -766,17 +884,22 @@ mod tests {
             out.contains("Text ([[ai: ...]], [[ai-assisted: ...]] and [[human: ...]])"),
             "{out}"
         );
+        // Wrapping turns spaces into line breaks, so compare with whitespace collapsed.
+        let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let flat_out = flat(&out);
         for spot in &hotspots {
             let name = match spot.verdict() {
                 Verdict::Ai => "ai",
                 Verdict::AiAssisted => "ai-assisted",
                 _ => "human",
             };
-            assert!(
-                out.contains(&format!("[[{name}: {}]]", spot.text())),
-                "{out}"
-            );
+            let marked = format!("[[{name}: {}]]", flat(spot.text()));
+            assert!(flat_out.contains(&marked), "missing {marked:?} in {out}");
         }
+        assert!(
+            out.lines().all(|l| l.chars().count() <= WIDTH),
+            "marked text wraps at {WIDTH} columns: {out}"
+        );
         let without = render(&mut Pretty::new(options(false)), &one(analysis));
         assert!(!without.contains("[["), "{without}");
     }
