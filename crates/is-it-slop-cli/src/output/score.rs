@@ -48,17 +48,11 @@ impl Sink for Score {
 #[cfg(test)]
 mod tests {
     use super::{super::tests::*, *};
-    use crate::{input::Source, output::Detail};
+    use crate::input::Source;
 
     #[test]
     fn four_decimal_scores() {
-        let options = SinkOptions {
-            labelled: false,
-            color: false,
-            detail: Detail::Normal,
-            chunks: false,
-            spans: false,
-        };
+        let options = SinkOptions::default();
         let text = render(
             &mut Score::new(options),
             &[(DocumentId::Whole(Source::Argument), Ok(ai()))],

@@ -61,19 +61,10 @@ impl Sink for Json {
 #[cfg(test)]
 mod tests {
     use super::{super::tests::*, *};
-    use crate::{
-        input::{DocumentId, Source},
-        output::Detail,
-    };
+    use crate::input::{DocumentId, Source};
 
     fn plain() -> SinkOptions {
-        SinkOptions {
-            labelled: false,
-            color: false,
-            detail: Detail::Normal,
-            chunks: false,
-            spans: false,
-        }
+        SinkOptions::default()
     }
 
     #[test]
