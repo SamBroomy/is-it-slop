@@ -4,17 +4,18 @@
 //! Input is `[batch, chunks, chunk_size]` token ids where [`ConvLexConfig::pad_id`] marks padding.
 //! Both branches read the same embeddings:
 //!
-//! - **Syntactic**: three residual dilated depthwise convolutions (29-token receptive field), then
-//!   a per-chunk pool of attention, mean and max views.
+//! - **Syntactic**: four residual dilated depthwise convolutions (61-token receptive field), then a
+//!   per-chunk pool of attention, mean and max views.
 //! - **Lexical**: a width-2 convolution over overlapping token pairs, then a per-chunk mean and
 //!   max.
 //!
-//! Each branch pools its chunk vectors into a document logit; the document logit is their mean.
-//! The chunk axis is dynamic, and padding is masked out of every reduction.
+//! Each branch pools its chunk vectors with tamed reductions (bounded soft attention, mean, and
+//! standard deviation — no hard max OR-gate) into a document logit; the document logit is their
+//! mean. The chunk axis is dynamic, and padding is masked out of every reduction.
 //!
-//! A per-token head also scores every token, for locating the spans that drive a verdict. It sees
-//! each token's syntactic features, their 31- and 63-token local means, and the lexical features'
-//! 31-token mean and max (about 91 tokens of context).
+//! Auxiliary heads produce per-chunk 15-bucket AI-fraction distributions, per-chunk mixed
+//! authorship logits, and 3-class per-token provenance logits (`human`, `ai-assisted`,
+//! `ai-generated`) for calibrated CRF decoding.
 //!
 //! The network is inference-only: there is no dropout, and training happens in `PyTorch`. Weights
 //! come from a `PyTorch` state dict via [`ConvLexConfig::load_pytorch`].
@@ -24,8 +25,8 @@ mod load;
 
 use blocks::{
     DILATIONS, DistributionalChunkPool, DsConvBlock, MASK_FILL, POOL_LONG, POOL_SHORT,
-    TokenEmbedder, i64_dim, masked_max, masked_mean, masked_window_max, masked_window_mean,
-    with_first_on,
+    TokenEmbedder, i64_dim, masked_max, masked_mean, masked_std, masked_window_max,
+    masked_window_mean, with_first_on,
 };
 use burn::{
     config::Config,
@@ -53,6 +54,9 @@ pub struct ConvLexConfig {
     /// Width of a chunk vector.
     #[config(default = 256)]
     pub hidden: usize,
+    /// Ordered AI-fraction buckets emitted per chunk.
+    #[config(default = 15)]
+    pub n_buckets: usize,
 }
 
 impl ConvLexConfig {
@@ -87,7 +91,8 @@ impl ConvLexConfig {
                 .map(|&dilation| DsConvBlock::new(trunk, dilation, device))
                 .collect(),
             chunk_pool: DistributionalChunkPool::new(trunk, hidden, device),
-            chunk_head: LinearConfig::new(hidden, 1).init(device),
+            chunk_bucket_head: LinearConfig::new(hidden, self.n_buckets).init(device),
+            chunk_mixed_head: LinearConfig::new(hidden, 1).init(device),
             doc_attend: LinearConfig::new(hidden, 1).init(device),
             doc_norm: LayerNormConfig::new(3 * hidden).init(device),
             doc_head: LinearConfig::new(3 * hidden, 1).init(device),
@@ -101,7 +106,7 @@ impl ConvLexConfig {
             lex_head: LinearConfig::new(4 * trunk, 1).init(device),
             pos_norm: LayerNormConfig::new(5 * trunk).init(device),
             pos_fc: LinearConfig::new(5 * trunk, trunk).init(device),
-            pos_head: LinearConfig::new(trunk, 1).init(device),
+            pos_head: LinearConfig::new(trunk, 3).init(device),
             gelu: Gelu::new(),
             pad_id: self.pad_id(),
         }
@@ -116,7 +121,8 @@ pub struct ConvLex {
     in_norm: LayerNorm,
     blocks: Vec<DsConvBlock>,
     chunk_pool: DistributionalChunkPool,
-    chunk_head: Linear,
+    chunk_bucket_head: Linear,
+    chunk_mixed_head: Linear,
     doc_attend: Linear,
     doc_norm: LayerNorm,
     doc_head: Linear,
@@ -138,15 +144,18 @@ pub struct ConvLex {
 pub struct ConvLexOutput {
     /// Document logits, `[batch]`: the mean of the two branch logits.
     pub doc_logits: Tensor<1>,
-    /// Per-chunk logits, `[batch, chunks]`, from the syntactic branch.
-    pub chunk_logits: Tensor<2>,
+    /// Per-chunk ordered AI-fraction bucket logits, `[batch, chunks, n_buckets]`.
+    pub chunk_bucket_logits: Tensor<3>,
+    /// Per-chunk mixed-authorship logits, `[batch, chunks]`.
+    pub chunk_mixed_logits: Tensor<2>,
     /// Which chunk slots are real (slot 0 always counts), `[batch, chunks]`.
     pub chunk_mask: Tensor<2, Bool>,
-    /// Per-token logits, `[batch, chunks, chunk_size]`, zero on padding.
-    pub pos_logits: Tensor<3>,
+    /// 3-class per-token provenance logits `[batch, chunks, chunk_size, 3]` (`human`,
+    /// `ai-assisted`, `ai-generated`), zero on padding.
+    pub pos_logits: Tensor<4>,
 }
 
-/// One chunk's pooled vectors from each branch, plus its token-level features.
+/// One chunk's pooled vectors from each branch, plus its 3-class token-level logits.
 struct ChunkEncoding {
     /// Syntactic chunk vectors, `[n, hidden]`.
     syn: Tensor<2>,
@@ -154,8 +163,8 @@ struct ChunkEncoding {
     lex: Tensor<2>,
     /// Whether each chunk holds any real token, `[n, 1]`.
     chunk_real: Tensor<2>,
-    /// Per-token logits, `[n, len]`.
-    pos: Tensor<2>,
+    /// 3-class per-token provenance logits, `[n, len, 3]`.
+    pos: Tensor<3>,
 }
 
 impl ConvLex {
@@ -177,37 +186,28 @@ impl ConvLex {
         let lex = encoded.lex.reshape([b, c, self.lex_width()]);
         let keep_f = chunk_mask.clone().float().reshape([b, c, 1]);
 
-        let chunk_logits = self.chunk_head.forward(syn.clone()).reshape([b, c]);
+        let chunk_bucket_logits = self.chunk_bucket_head.forward(syn.clone());
+        let chunk_mixed_logits = self.chunk_mixed_head.forward(syn.clone()).reshape([b, c]);
 
-        let weights = self
-            .doc_attend
-            .forward(syn.clone())
-            .reshape([b, c])
-            .mask_fill(chunk_mask.clone().bool_not(), MASK_FILL);
+        // Bounded soft attention (`2 * tanh(0.5 * x)`) + mean + std prevent one noisy chunk
+        // from hijacking the document logit.
+        let raw_w = (self.doc_attend.forward(syn.clone()).reshape([b, c]) * 0.5).tanh() * 2.0;
+        let weights = raw_w.mask_fill(chunk_mask.clone().bool_not(), MASK_FILL);
         let weights = softmax(weights, 1).reshape([b, c, 1]);
         let attended = (syn.clone() * weights)
             .sum_dim(1)
             .reshape([b, self.hidden()]);
-        let doc = Tensor::cat(
-            vec![
-                attended,
-                masked_max(syn.clone(), chunk_mask.clone()),
-                masked_mean(syn, keep_f.clone()),
-            ],
-            1,
-        );
+        let doc_mean = masked_mean(syn.clone(), keep_f.clone());
+        let doc_std = masked_std(syn, doc_mean.clone(), keep_f.clone());
+        let doc = Tensor::cat(vec![attended, doc_mean, doc_std], 1);
         let syn_logit = self
             .doc_head
             .forward(self.doc_norm.forward(doc))
             .reshape([b]);
 
-        let lex_doc = Tensor::cat(
-            vec![
-                masked_mean(lex.clone(), keep_f),
-                masked_max(lex, chunk_mask.clone()),
-            ],
-            1,
-        );
+        let lex_mean = masked_mean(lex.clone(), keep_f.clone());
+        let lex_std = masked_std(lex, lex_mean.clone(), keep_f);
+        let lex_doc = Tensor::cat(vec![lex_mean, lex_std], 1);
         let lex_logit = self
             .lex_head
             .forward(self.lex_doc_norm.forward(lex_doc))
@@ -215,9 +215,10 @@ impl ConvLex {
 
         ConvLexOutput {
             doc_logits: (syn_logit + lex_logit) * 0.5,
-            chunk_logits,
+            chunk_bucket_logits,
+            chunk_mixed_logits,
             chunk_mask,
-            pos_logits: encoded.pos.reshape([b, c, len]),
+            pos_logits: encoded.pos.reshape([b, c, len, 3]),
         }
     }
 
@@ -256,7 +257,7 @@ impl ConvLex {
         let features = self
             .gelu
             .forward(self.pos_fc.forward(self.pos_norm.forward(features)));
-        let pos = self.pos_head.forward(features).reshape([n, len]) * real.float();
+        let pos = self.pos_head.forward(features) * real_f;
         ChunkEncoding {
             syn,
             lex,
@@ -300,7 +301,7 @@ impl ConvLex {
     }
 
     fn hidden(&self) -> usize {
-        self.chunk_head.weight.dims()[0]
+        self.chunk_mixed_head.weight.dims()[0]
     }
 
     fn lex_width(&self) -> usize {
@@ -353,9 +354,9 @@ mod tests {
 
     #[test]
     fn parameter_count_matches_pytorch() {
-        // The `summary.json` of run 29 (trunk width 160) reports 2,726,246 parameters.
-        let model = ConvLexConfig::new().with_trunk_dim(160).init(&flex());
-        assert_eq!(model.num_params(), 2_726_246);
+        // Wave 10 ConvLexV2 (trunk width 192, 4 dilated blocks, 15 buckets, 3-class pos head).
+        let model = ConvLexConfig::new().with_trunk_dim(192).init(&flex());
+        assert_eq!(model.num_params(), 3_115_735);
     }
 
     #[test]
@@ -365,21 +366,23 @@ mod tests {
         // Doc 0: 1.5 chunks of real tokens. Doc 1: nothing real (the slot-0 clamp case).
         let out = model.forward(ids(&cfg, &[12, 0], 3, 8));
         assert_eq!(out.doc_logits.dims(), [2]);
-        assert_eq!(out.chunk_logits.dims(), [2, 3]);
-        assert_eq!(out.pos_logits.dims(), [2, 3, 8]);
+        assert_eq!(out.chunk_bucket_logits.dims(), [2, 3, 15]);
+        assert_eq!(out.chunk_mixed_logits.dims(), [2, 3]);
+        assert_eq!(out.pos_logits.dims(), [2, 3, 8, 3]);
 
         let mask: Vec<bool> = out.chunk_mask.into_data().try_to_vec().unwrap();
         assert_eq!(mask, vec![true, true, false, true, false, false]);
 
         let doc: Vec<f32> = out.doc_logits.into_data().try_to_vec().unwrap();
-        let chunks: Vec<f32> = out.chunk_logits.into_data().try_to_vec().unwrap();
+        let buckets: Vec<f32> = out.chunk_bucket_logits.into_data().try_to_vec().unwrap();
+        let mixed: Vec<f32> = out.chunk_mixed_logits.into_data().try_to_vec().unwrap();
         let pos: Vec<f32> = out.pos_logits.into_data().try_to_vec().unwrap();
-        for values in [&doc, &chunks, &pos] {
+        for values in [&doc, &buckets, &mixed, &pos] {
             assert!(values.iter().all(|v| v.is_finite()), "{values:?}");
         }
         // Padding is never scored: the whole empty document and the pad tail of doc 0.
-        assert!(pos[3 * 8..].iter().all(|&v| v == 0.0));
-        assert!(pos[12..3 * 8].iter().all(|&v| v == 0.0));
+        assert!(pos[3 * 8 * 3..].iter().all(|&v| v == 0.0));
+        assert!(pos[12 * 3..3 * 8 * 3].iter().all(|&v| v == 0.0));
     }
 
     #[test]
@@ -422,9 +425,10 @@ mod tests {
                 Tensor::<1, Int>::from_ints(data.as_slice(), &flex()).reshape([1, chunks, len]);
             let out = model.forward(ids);
             let doc: Vec<f32> = out.doc_logits.into_data().try_to_vec().unwrap();
-            let chunk: Vec<f32> = out.chunk_logits.into_data().try_to_vec().unwrap();
+            let buckets: Vec<f32> = out.chunk_bucket_logits.into_data().try_to_vec().unwrap();
+            let mixed: Vec<f32> = out.chunk_mixed_logits.into_data().try_to_vec().unwrap();
             let pos: Vec<f32> = out.pos_logits.into_data().try_to_vec().unwrap();
-            for values in [&doc, &chunk, &pos] {
+            for values in [&doc, &buckets, &mixed, &pos] {
                 assert!(values.iter().all(|v| v.is_finite()), "{what}: {values:?}");
             }
         }

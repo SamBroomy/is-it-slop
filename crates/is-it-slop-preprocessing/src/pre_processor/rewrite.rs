@@ -19,8 +19,8 @@ pub(super) trait Rewrite: Sized {
     /// Replace every match of `regex`; `$n` in `replacement` expands to capture groups.
     fn replace_regex(self, regex: &Regex, replacement: &str) -> Self;
 
-    /// Keep only the characters `keep` accepts.
-    fn retain_chars(self, keep: impl Fn(char) -> bool) -> Self;
+    /// Replace every character for which `map` returns `Some(replacement)` in one pass.
+    fn map_chars(self, map: impl Fn(char) -> Option<&'static str>) -> Self;
 
     /// Keep at most `max_run` consecutive occurrences of `run_char`.
     fn collapse_runs(self, run_char: char, max_run: usize) -> Self;
@@ -49,8 +49,19 @@ impl Rewrite for Cow<'_, str> {
         }
     }
 
-    fn retain_chars(self, keep: impl Fn(char) -> bool) -> Self {
-        Cow::Owned(self.chars().filter(|&c| keep(c)).collect())
+    fn map_chars(self, map: impl Fn(char) -> Option<&'static str>) -> Self {
+        if !self.chars().any(|c| map(c).is_some()) {
+            return self;
+        }
+        let mut out = String::with_capacity(self.len());
+        for ch in self.chars() {
+            if let Some(replacement) = map(ch) {
+                out.push_str(replacement);
+            } else {
+                out.push(ch);
+            }
+        }
+        Cow::Owned(out)
     }
 
     fn collapse_runs(self, run_char: char, max_run: usize) -> Self {
@@ -179,12 +190,13 @@ impl Rewrite for Tracked {
         self.splice(&edits)
     }
 
-    fn retain_chars(self, keep: impl Fn(char) -> bool) -> Self {
+    fn map_chars(self, map: impl Fn(char) -> Option<&'static str>) -> Self {
         let edits: Vec<_> = self
             .text
             .char_indices()
-            .filter(|&(_, c)| !keep(c))
-            .map(|(at, c)| (at..at + c.len_utf8(), String::new()))
+            .filter_map(|(at, c)| {
+                map(c).map(|replacement| (at..at + c.len_utf8(), replacement.to_owned()))
+            })
             .collect();
         self.splice(&edits)
     }

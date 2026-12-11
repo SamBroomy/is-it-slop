@@ -140,10 +140,14 @@ mod tests {
     fn zeros(docs: &[&[u16]]) -> Vec<RawScores> {
         let pad = ENCODER.pad_id();
         docs.iter()
-            .map(|doc| RawScores {
-                doc_logit: 0.0,
-                chunk_logits: vec![0.0; (doc.len() / ENCODER.chunk_size()).max(1)],
-                token_logits: vec![0.0; doc.iter().filter(|&&id| id != pad).count()],
+            .map(|doc| {
+                let n_chunks = (doc.len() / ENCODER.chunk_size()).max(1);
+                RawScores {
+                    doc_logit: 0.0,
+                    chunk_bucket_logits: vec![[0.0; 15]; n_chunks],
+                    chunk_mixed_logits: vec![0.0; n_chunks],
+                    token_logits: vec![[0.0; 3]; doc.iter().filter(|&&id| id != pad).count()],
+                }
             })
             .collect()
     }

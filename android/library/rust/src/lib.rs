@@ -6,7 +6,7 @@
 //! because unwinding across the JNI boundary would abort the app.
 //!
 //! Row layout per text: `[ai_probability, confidence, num_chunks, chunk_dispersion, token_count,
-//! ai_share, human_share, neutral_share, verdict_and_flags]`. `chunk_dispersion` is `NaN` for
+//! ai_share, human_share, ai_assisted_share, verdict_and_flags]`. `chunk_dispersion` is `NaN` for
 //! single-chunk texts. `verdict_and_flags` packs the 2-bit verdict (`0=Human, 1=AI, 2=Mixed,
 //! 3=Uncertain`) in bits 0..2 and warning flags (`short_text=4, mixed_content=8, truncated=16`) in
 //! bits 2..5. A blank text yields a row of all `NaN`.
@@ -70,7 +70,7 @@ pub fn predict_rows<T: AsRef<str>>(texts: &[T]) -> Result<Vec<f32>, Error> {
                     f32::from(u16::try_from(p.token_count()).unwrap_or(u16::MAX)),
                     shares.ai(),
                     shares.human(),
-                    shares.neutral(),
+                    shares.ai_assisted(),
                     packed,
                 ]);
             }

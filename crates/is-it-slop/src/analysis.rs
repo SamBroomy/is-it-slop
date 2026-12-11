@@ -13,13 +13,14 @@
 //! probabilities. The network's document head *is* the chunk aggregation: it was trained end to
 //! end to combine chunk representations, so nothing outside the model recombines chunk scores.
 //!
-//! Per-chunk probabilities (`sigmoid(chunk_logit / T_chunk)`) show which parts of a document look
-//! AI-written and how much the chunks disagree ([`Analysis::chunk_dispersion`]).
-//! [`Analysis::is_mixed_content`] combines that with the token shares, which also cover documents
-//! of a single chunk.
+//! Per-chunk probabilities (expected value over the 15-bucket chunk head) show which parts of a
+//! document look AI-written and how much the chunks disagree ([`Analysis::chunk_dispersion`]).
+//! [`Analysis::is_mixed_content`] inspects the decoded token shares, which also cover documents of
+//! a single chunk.
 //!
-//! The network also scores every token. [`Analysis::shares`] says what fraction of the document
-//! reads as AI, human or neither, and [`Analysis::hotspots`] marks where.
+//! The network also scores every token into three classes via a Potts CRF snapped to sentence
+//! boundaries. [`Analysis::shares`] says what fraction of the document reads as AI, AI-assisted or
+//! human, and [`Analysis::hotspots`] marks where.
 
 use core::ops::Range;
 
@@ -40,8 +41,8 @@ const MIXED_MIN_TOKENS: usize = SHORT_TEXT_WARNING_TOKENS;
 const MIXED_MIN_SHARE: f32 = 0.20;
 
 /// Guard against document-head false positives where the token head strongly reads the text as
-/// human: if at least this share of tokens read human and the mean smoothed token AI probability
-/// is at most [`CONTRADICTION_MAX_MEAN_TOKEN_PROB`], demote `AI` to `Uncertain`.
+/// human: if at least this share of tokens read human and the mean CRF token AI probability is at
+/// most [`CONTRADICTION_MAX_MEAN_TOKEN_PROB`], demote `AI` to `Uncertain`.
 const CONTRADICTION_HUMAN_SHARE: f32 = 0.60;
 
 /// See [`CONTRADICTION_HUMAN_SHARE`].
@@ -140,7 +141,11 @@ impl core::fmt::Debug for Analysis<'_> {
 impl<'t> Analysis<'t> {
     /// Calibrate a scored document.
     pub(crate) fn new(text: &'t str, threshold: Option<Threshold>, scored: Scored) -> Self {
-        let calibrated = scored.raw.calibrate();
+        let calibrated = scored.raw.calibrate(
+            text,
+            &scored.encoded.spans,
+            crate::model::ENCODER.chunk_size(),
+        );
         Self {
             text,
             threshold,
@@ -244,20 +249,22 @@ impl<'t> Analysis<'t> {
         self.tokens.len()
     }
 
-    /// The fraction of tokens that read as AI-written, human-written or neither.
+    /// The fraction of tokens decoded as AI-written, AI-assisted, or human-written.
     #[must_use]
     pub fn shares(&self) -> TokenShares {
         self.tokens.shares()
     }
 
-    /// The smoothed AI probability of each token the model read.
+    /// The CRF marginal AI probability (`0.5 * P(ai_assisted) + P(ai)`) of each token the model
+    /// read.
     #[must_use]
     pub fn token_probabilities(&self) -> &[f32] {
         self.tokens.probabilities()
     }
 
-    /// Runs of consecutive tokens that all read AI or all read human, with the stretch of the
-    /// text each covers. Runs shorter than the smoothing window are dropped.
+    /// Runs of consecutive tokens sharing a decoded class (`AI`, `AI-assisted`, or `Human`), with
+    /// the stretch of the text each covers. Runs shorter than `crf_min_run` are absorbed into
+    /// their longest neighbour before building hotspots.
     #[must_use]
     pub fn hotspots(&self) -> Vec<Hotspot<'t>> {
         self.tokens.hotspots(self.text, &self.spans)
@@ -332,10 +339,14 @@ impl<'t> Analysis<'t> {
         }
     }
 
-    /// Whether the text shows active evidence of both human and AI passages.
+    /// Whether the text shows active evidence of both human and AI passages, or substantial
+    /// AI-assisted rewriting.
     fn is_mixed_content(&self) -> bool {
         let shares = self.shares();
-        self.token_count() >= MIXED_MIN_TOKENS && shares.ai().min(shares.human()) >= MIXED_MIN_SHARE
+        let ai_any = shares.ai() + shares.ai_assisted();
+        self.token_count() >= MIXED_MIN_TOKENS
+            && (ai_any.min(shares.human()) >= MIXED_MIN_SHARE
+                || (shares.ai_assisted() >= 0.35 && shares.ai() < 0.50))
     }
 }
 
@@ -346,18 +357,37 @@ mod tests {
     use super::*;
     use crate::calibration::RawScores;
 
-    /// An analysis of `text` with the given document logit, chunk logits and token logits, and no
-    /// spans.
-    fn fake<'t>(text: &'t str, doc: f32, chunks: &[f32], tokens: &[f32]) -> Analysis<'t> {
-        fake_with(text, None, doc, chunks, tokens)
+    /// Build a 15-bucket logit vector concentrated at bucket `b`.
+    fn bucket_at(b: usize) -> [f32; 15] {
+        let mut arr = [-10.0_f32; 15];
+        arr[b] = 10.0;
+        arr
+    }
+
+    fn tok_ai() -> [f32; 3] {
+        [-8.0, -8.0, 12.0]
+    }
+
+    fn tok_hu() -> [f32; 3] {
+        [12.0, -8.0, -8.0]
+    }
+
+    fn tok_neutral() -> [f32; 3] {
+        [0.0, 0.0, 0.0]
+    }
+
+    /// An analysis of `text` with the given document logit, chunk bucket indices, and 3-class
+    /// token logits, and no spans.
+    fn fake<'t>(text: &'t str, doc: f32, buckets: &[usize], tokens: &[[f32; 3]]) -> Analysis<'t> {
+        fake_with(text, None, doc, buckets, tokens)
     }
 
     fn fake_with<'t>(
         text: &'t str,
         threshold: Option<Threshold>,
         doc: f32,
-        chunks: &[f32],
-        tokens: &[f32],
+        buckets: &[usize],
+        tokens: &[[f32; 3]],
     ) -> Analysis<'t> {
         Analysis::new(
             text,
@@ -366,11 +396,12 @@ mod tests {
                 encoded: EncodedText {
                     ids: Vec::new(),
                     spans: Vec::new(),
-                    chunks: vec![0..0; chunks.len()],
+                    chunks: vec![0..0; buckets.len()],
                 },
                 raw: RawScores {
                     doc_logit: doc,
-                    chunk_logits: chunks.to_vec(),
+                    chunk_bucket_logits: buckets.iter().map(|&b| bucket_at(b)).collect(),
+                    chunk_mixed_logits: vec![0.0; buckets.len()],
                     token_logits: tokens.to_vec(),
                 },
                 truncated: false,
@@ -381,57 +412,64 @@ mod tests {
     #[test]
     fn four_way_classification_covers_all_states() {
         assert_eq!(
-            fake("", 8.0, &[8.0], &[8.0; 100]).classification(),
+            fake("", 8.0, &[14], &vec![tok_ai(); 100]).classification(),
             Classification::AI
         );
         assert_eq!(
-            fake("", -8.0, &[-8.0], &[-8.0; 100]).classification(),
+            fake("", -8.0, &[0], &vec![tok_hu(); 100]).classification(),
             Classification::Human
         );
         assert_eq!(
-            fake("", 0.0, &[0.0], &[0.0; 100]).classification(),
+            fake("", 0.0, &[0], &vec![tok_hu(); 100]).classification(),
             Classification::Uncertain
         );
-        let half_and_half: Vec<f32> = [[8.0; 60], [-8.0; 60]].concat();
+        let half_and_half: Vec<[f32; 3]> = [vec![tok_ai(); 60], vec![tok_hu(); 60]].concat();
         assert_eq!(
-            fake("", 0.0, &[0.0], &half_and_half).classification(),
+            fake("", 0.0, &[7], &half_and_half).classification(),
             Classification::Mixed
         );
         // Contradiction guard: high doc logit with strongly human tokens demotes AI to Uncertain.
         assert_eq!(
-            fake("", 8.0, &[8.0], &[-8.0; 100]).classification(),
+            fake("", 8.0, &[0], &vec![tok_hu(); 100]).classification(),
             Classification::Uncertain
         );
         // Explicit binary threshold override collapses to AI or Human.
         assert_eq!(
-            fake_with("", Some(Threshold::new(0.4)), 0.0, &[0.0], &[0.0; 100]).classification(),
+            fake_with(
+                "",
+                Some(Threshold::new(0.4)),
+                0.0,
+                &[7],
+                &vec![tok_neutral(); 100]
+            )
+            .classification(),
             Classification::AI
         );
         assert_eq!(
-            fake("", 8.0, &[8.0], &[8.0; 100]).classification_at(Threshold::new(1.0)),
+            fake("", 8.0, &[14], &vec![tok_ai(); 100]).classification_at(Threshold::new(1.0)),
             Classification::Human
         );
-        assert!(fake("", 8.0, &[8.0], &[8.0; 100]).is_ai_at(Threshold::new(0.5)));
+        assert!(fake("", 8.0, &[14], &vec![tok_ai(); 100]).is_ai_at(Threshold::new(0.5)));
     }
 
     #[test]
     fn confidence_is_the_calibrated_margin() {
-        assert!(fake("", 0.0, &[0.0], &[]).confidence() < 1e-6);
-        let sure = fake("", 12.0, &[12.0], &[0.0; 500]);
+        assert!(fake("", 0.0, &[7], &[]).confidence() < 1e-6);
+        let sure = fake("", 12.0, &[14], &vec![tok_ai(); 500]);
         assert!(sure.confidence() > 0.99);
         assert!((sure.ai_probability() + sure.human_probability() - 1.0).abs() < 1e-6);
     }
 
     #[test]
     fn short_text_flag_follows_length() {
-        let tokens = |n| vec![0.0; n];
+        let tokens = |n| vec![tok_hu(); n];
         assert!(
-            fake("", 0.0, &[0.0], &tokens(SHORT_TEXT_WARNING_TOKENS - 1))
+            fake("", 0.0, &[0], &tokens(SHORT_TEXT_WARNING_TOKENS - 1))
                 .warnings()
                 .short_text
         );
         assert!(
-            !fake("", 0.0, &[0.0], &tokens(SHORT_TEXT_WARNING_TOKENS))
+            !fake("", 0.0, &[0], &tokens(SHORT_TEXT_WARNING_TOKENS))
                 .warnings()
                 .short_text
         );
@@ -439,30 +477,37 @@ mod tests {
 
     #[test]
     fn mixed_content_requires_substantial_opposing_token_shares() {
-        let half_and_half: Vec<f32> = [[8.0; 60], [-8.0; 60]].concat();
+        let half_and_half: Vec<[f32; 3]> = [vec![tok_ai(); 60], vec![tok_hu(); 60]].concat();
+        assert!(fake("", 0.0, &[7], &half_and_half).warnings().mixed_content);
         assert!(
-            fake("", 0.0, &[0.0], &half_and_half)
+            !fake("", 0.0, &[14], &vec![tok_ai(); 120])
                 .warnings()
                 .mixed_content
         );
-        assert!(!fake("", 0.0, &[0.0], &[8.0; 120]).warnings().mixed_content);
         // High chunk dispersion alone without opposing token shares does not trigger Mixed.
         assert!(
-            !fake("", 0.0, &[-6.0, 6.0], &[-8.0; 120])
+            !fake("", 0.0, &[0, 14], &vec![tok_hu(); 120])
                 .warnings()
                 .mixed_content
         );
+        // Substantial AI-assisted share (< 50% pure AI) also marks mixed/edited content.
+        let assisted: Vec<[f32; 3]> = [vec![tok_neutral(); 70], vec![tok_hu(); 50]].concat();
+        assert!(fake("", 0.0, &[7], &assisted).warnings().mixed_content);
+        assert_eq!(
+            fake("", 0.0, &[7], &assisted).classification(),
+            Classification::Mixed
+        );
         // Too short for the shares to count.
-        let short: Vec<f32> = [[8.0; 20], [-8.0; 20]].concat();
-        assert!(!fake("", 0.0, &[0.0], &short).warnings().mixed_content);
+        let short: Vec<[f32; 3]> = [vec![tok_ai(); 20], vec![tok_hu(); 20]].concat();
+        assert!(!fake("", 0.0, &[7], &short).warnings().mixed_content);
     }
 
     #[test]
     fn chunk_dispersion_is_none_for_one_chunk_and_small_for_agreeing_ones() {
-        assert!(fake("", 0.0, &[3.0], &[]).chunk_dispersion().is_none());
-        let agree = fake("", 0.0, &[3.0, 3.0, 3.0], &[]);
+        assert!(fake("", 0.0, &[14], &[]).chunk_dispersion().is_none());
+        let agree = fake("", 0.0, &[14, 14, 14], &[]);
         assert!(agree.chunk_dispersion().unwrap() < 1e-6);
-        let split = fake("", 0.0, &[-6.0, 6.0, -6.0, 6.0], &[]);
+        let split = fake("", 0.0, &[0, 14, 0, 14], &[]);
         assert!(split.chunk_dispersion().unwrap() > 0.4);
     }
 }

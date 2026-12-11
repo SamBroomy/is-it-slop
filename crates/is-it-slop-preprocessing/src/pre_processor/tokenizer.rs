@@ -24,7 +24,7 @@ use tracing::{debug, instrument};
 use super::{TokenId, VOCAB_SIZE};
 
 /// The serialized automaton `build.rs` writes.
-const AUTOMATON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/joint-32k.bpe"));
+const AUTOMATON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/joint-32k-v2.bpe"));
 
 /// The `o200k` pre-tokenization pattern. The look-ahead `\s+(?!\S)` is rewritten as `\s+\s`
 /// (marked by [`LOOKAHEAD_PATTERN`], so [`Pieces`] drops its last character) plus `\s+$` for the

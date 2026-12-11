@@ -1,6 +1,6 @@
 {
   "preprocessing_version": "0.7.0-alpha.1",
-  "tokenizer": "joint-32k",
+  "tokenizer": "joint-32k-v2",
   "chunk_size": 256,
   "max_chunks_seen_in_training": 8,
   "min_fill": 0.1,

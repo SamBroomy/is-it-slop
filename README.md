@@ -239,28 +239,15 @@ cargo install is-it-slop --locked --force --features cli  # Cargo
 ## How It Works
 
 ```text
-Text → Clean → Tokenize (joint-32k BPE) → 256-token chunks → ConvLex → document probability
-                                                                     └→ per-token scores → shares, spans
+Text → Clean → Tokenize (joint-32k-v2 BPE) → 256-token chunks → ConvLexV2 → document probability
+                                                                          └→ 3-state CRF → shares, spans
 ```
 
-- **Tokenizer.** A byte-level BPE with 32,768 tokens (`joint-32k`), trained on the training split and
-  embedded in `is-it-slop-preprocessing`. Every byte is representable, so there are no unknown
-  tokens, and token ids are the embedding rows directly. The training code (Python) tokenizes with
-  the same Rust code that inference runs.
-- **Chunks.** A document is cut into 256-token chunks and the network reads all of them, with no
-  truncation up to 256 chunks (about 65k tokens). Padding is masked out of every reduction, so a
-  document's result does not depend on what it is batched with.
-- **ConvLex.** Two branches over the same token embeddings: a syntactic branch (three dilated
-  depthwise convolutions, 29 tokens of context) and a lexical branch (a width-2 convolution over
-  token pairs). Each pools its chunks into a document logit and the document logit is their mean.
-  About 3.0M parameters, 5.9 MB in half precision.
-- **Calibration.** `sigmoid(logit / T)` with `T` fitted on the validation split, and a
-  classification threshold fitted on those calibrated probabilities. Confidence is the distance of
-  the calibrated probability from 0.5.
-- **Token scores.** A head scores every token from about 91 tokens of local context. The scores are
-  smoothed over 15 tokens and cut into three shares: AI, human and neutral. The cut offs are fitted
-  so a pure human or pure AI document puts about 5% of its tokens in the wrong share. Runs of
-  tokens in one share become the spans `--spans` shows.
+- **Tokenizer.** A byte-level BPE with 32,768 tokens (`joint-32k-v2`), trained on the cleaned training split and embedded in `is-it-slop-preprocessing`. Every byte is representable, so there are no unknown tokens, and token ids are the embedding rows directly. The training code (Python) tokenizes with the same Rust code that inference runs.
+- **Chunks.** A document is cut into 256-token chunks and the network reads all of them, with no truncation up to 256 chunks (about 65k tokens). Padding is masked out of every reduction, so a document's result does not depend on what it is batched with.
+- **ConvLexV2.** Two branches over the same token embeddings: a syntactic branch (four dilated depthwise convolutions with dilations 1, 2, 4, 8 — 61 tokens of context) and a lexical branch (a width-2 convolution over token pairs). Each pools its chunks into a document logit and the document logit is their mean. About 3.1M parameters, 6.2 MB in half precision.
+- **Calibration.** Length-aware temperature scaling `sigmoid(logit / (T0 + Tc / sqrt(L)))` fitted on the validation split, with calibrated four-way thresholds (`Human`, `Uncertain`, `Mixed`, `AI`) chosen by FPR/FNR budgets. Confidence is the distance of the calibrated probability from 0.5.
+- **Token scores.** A 3-class token head (`human`, `ai_assisted`, `ai`) combined with a 15-bucket chunk head is decoded with a pure-Rust 3-state Potts CRF, snapped to sentence boundaries, and cleaned by absorbing short glitches into their longest neighbour. Runs of tokens in one class become the spans `--spans` shows.
 
 ### Training
 

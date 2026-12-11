@@ -24,8 +24,8 @@ pub(super) const MASK_FILL: f64 = -1e4;
 /// Convolution width of the syntactic branch's depthwise convolutions.
 const KERNEL: usize = 5;
 
-/// Dilations of the three syntactic blocks; together they see 29 tokens.
-pub(super) const DILATIONS: [usize; 3] = [1, 2, 4];
+/// Dilations of the four syntactic blocks; together they see 61 tokens.
+pub(super) const DILATIONS: [usize; 4] = [1, 2, 4, 8];
 
 pub(super) fn i64_dim(value: usize) -> i64 {
     i64::try_from(value).expect("model dimensions fit in i64")
@@ -47,6 +47,16 @@ pub(super) fn masked_mean(x: Tensor<3>, keep_f: Tensor<3>) -> Tensor<2> {
     let total = (x * keep_f.clone()).sum_dim(1);
     let count = keep_f.sum_dim(1).clamp_min(1.0);
     (total / count).reshape([n, d])
+}
+
+/// Population standard deviation of `x` `[n, len, d]` around `mean` `[n, d]` over `keep_f`
+/// `[n, len, 1]`, floored at `sqrt(1e-6)` so single-slot documents stay smooth and finite; `[n,
+/// d]`.
+pub(super) fn masked_std(x: Tensor<3>, mean: Tensor<2>, keep_f: Tensor<3>) -> Tensor<2> {
+    let [n, _, d] = x.dims();
+    let diff = x - mean.reshape([n, 1, d]);
+    let var = (diff.clone() * diff * keep_f.clone()).sum_dim(1) / keep_f.sum_dim(1).clamp_min(1.0);
+    var.clamp_min(1e-6).sqrt().reshape([n, d])
 }
 
 /// Max of `x` `[n, len, d]` over the positions `keep` `[n, len]` marks; `[n, d]`.

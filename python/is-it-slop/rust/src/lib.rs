@@ -29,7 +29,7 @@
 //! - `confidence`: calibrated margin in [0.0, 1.0]
 //! - `num_chunks` / `chunk_dispersion`: per-chunk analysis
 //! - `is_short_text` / `is_mixed_content` / `is_truncated`: how far to trust the result
-//! - `token_count` / `ai_share` / `human_share` / `neutral_share`: per-token analysis
+//! - `token_count` / `ai_share` / `ai_assisted_share` / `human_share`: per-token analysis
 //! - `hotspots`: stretches of the text that read as AI or human, with `spans=True`
 
 use is_it_slop::{Analysis, Detector, Error, Threshold, Verdict};
@@ -51,8 +51,8 @@ use pyo3::{exceptions::PyValueError, prelude::*};
 ///         writing
 ///     `is_truncated` (bool): The text was longer than the model reads; the result covers its
 ///         first part
-///     `ai_share` / `human_share` / `neutral_share` (float): Fractions of the tokens that read as
-///         AI-written, human-written or neither; they add up to 1.0
+///     `ai_share` / `ai_assisted_share` / `human_share` (float): Fractions of the tokens decoded
+///         as AI-generated, AI-assisted, or human-written; they add up to 1.0
 ///     hotspots (list[Hotspot] | None): Stretches of the text that read as AI or human; None
 ///         unless requested with `spans=True`
 #[pyclass(from_py_object)]
@@ -81,9 +81,9 @@ struct PredictionResult {
     #[pyo3(get)]
     ai_share: f32,
     #[pyo3(get)]
-    human_share: f32,
+    ai_assisted_share: f32,
     #[pyo3(get)]
-    neutral_share: f32,
+    human_share: f32,
     #[pyo3(get)]
     chunks: Vec<Chunk>,
     #[pyo3(get)]
@@ -138,14 +138,14 @@ impl Chunk {
     }
 }
 
-/// A stretch of the text that reads as AI-written or human-written.
+/// A stretch of the text decoded as AI-written, AI-assisted, or human-written.
 ///
 /// Attributes:
 ///     start (int): Start of the stretch, as a character offset into the text
 ///     end (int): End of the stretch (exclusive), as a character offset
-///     verdict (str): "AI" or "Human"
+///     verdict (str): "AI", "AI-assisted", or "Human"
 ///     tokens (int): Number of tokens in the stretch
-///     `ai_probability` (float): Mean smoothed AI probability over the stretch
+///     `ai_probability` (float): Mean CRF AI probability over the stretch
 #[pyclass(from_py_object)]
 #[derive(Debug, Clone)]
 struct Hotspot {
@@ -192,6 +192,7 @@ impl Hotspot {
                 end: chars_at(spot.range().end),
                 verdict: match spot.verdict() {
                     Verdict::Ai => "AI",
+                    Verdict::AiAssisted => "AI-assisted",
                     _ => "Human",
                 }
                 .to_owned(),
@@ -236,8 +237,8 @@ impl PredictionResult {
             is_mixed_content: warnings.mixed_content,
             is_truncated: warnings.truncated,
             ai_share: shares.ai(),
+            ai_assisted_share: shares.ai_assisted(),
             human_share: shares.human(),
-            neutral_share: shares.neutral(),
             chunks: Chunk::all(analysis),
             hotspots,
         }

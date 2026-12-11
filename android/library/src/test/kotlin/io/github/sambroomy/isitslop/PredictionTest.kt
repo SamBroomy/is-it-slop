@@ -17,7 +17,7 @@ class PredictionTest {
             tokenCount = 0,
             aiShare = 0f,
             humanShare = 0f,
-            neutralShare = 1f,
+            aiAssistedShare = 0f,
         )
 
     @Test

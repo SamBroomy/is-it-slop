@@ -65,10 +65,9 @@ const AFTER_LONG_HELP: &str = "\
   Use --verbose to also show:
 
 \u{1b}[1mToken Shares\u{1b}[0m
-    The model also scores every token. Each score is averaged with its neighbours, then the
-    token counts as AI, human or neither (neutral). The three shares add up to 100%. The cut
-    offs were fitted so that a document written entirely by one side puts about 5% of its tokens
-    in the wrong share. Use --spans to see which text each share covers.
+    The model scores every token across three provenance classes (AI, AI-assisted, human)
+    using a calibrated 3-state CRF aligned to sentence boundaries. The three shares add up to
+    100%. Use --spans to see which sentences each share covers.
 
 \u{1b}[1mChunk Analysis\u{1b}[0m (multi-chunk documents, >256 tokens):
     \u{1b}[1mChunks\u{1b}[0m       Number of 256-token chunks analyzed.

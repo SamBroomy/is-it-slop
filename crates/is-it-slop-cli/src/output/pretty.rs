@@ -155,12 +155,12 @@ impl Pretty {
                 "  {label} {} {} {}",
                 self.paint(&format!("AI {:.1}%", shares.ai() * 100.0), STYLE_AI_BAR),
                 self.paint(
-                    &format!("human {:.1}%", shares.human() * 100.0),
-                    STYLE_HUMAN_BAR
+                    &format!("AI-assisted {:.1}%", shares.ai_assisted() * 100.0),
+                    STYLE_MIXED_BAR
                 ),
                 self.paint(
-                    &format!("neutral {:.1}%", shares.neutral() * 100.0),
-                    STYLE_DIM
+                    &format!("human {:.1}%", shares.human() * 100.0),
+                    STYLE_HUMAN_BAR
                 ),
             )?;
             if self.detail == Detail::Verbose {
@@ -224,7 +224,7 @@ impl Pretty {
         let legend = if self.color {
             String::new()
         } else {
-            " ([[ai: ...]] and [[human: ...]])".to_owned()
+            " ([[ai: ...]], [[ai-assisted: ...]] and [[human: ...]])".to_owned()
         };
         writeln!(
             out,
@@ -235,8 +235,9 @@ impl Pretty {
         if self.color {
             writeln!(
                 out,
-                "{} {}",
+                "{} {} {}",
                 self.paint("AI", STYLE_AI_BAR),
+                self.paint("AI-assisted", STYLE_MIXED_BAR),
                 self.paint("human", STYLE_HUMAN_BAR)
             )?;
         }
@@ -257,6 +258,7 @@ impl Pretty {
     fn mark(&self, verdict: Verdict, text: &str) -> String {
         let (style, name) = match verdict {
             Verdict::Ai => (STYLE_AI_BAR, "ai"),
+            Verdict::AiAssisted => (STYLE_MIXED_BAR, "ai-assisted"),
             Verdict::Human => (STYLE_HUMAN_BAR, "human"),
             _ => return text.to_owned(),
         };
@@ -497,10 +499,10 @@ mod tests {
         let shares = analysis.shares();
         let out = render(&mut Pretty::new(options(false)), &one(analysis));
         let line = format!(
-            "Token shares AI {:.1}% human {:.1}% neutral {:.1}%",
+            "Token shares AI {:.1}% AI-assisted {:.1}% human {:.1}%",
             shares.ai() * 100.0,
-            shares.human() * 100.0,
-            shares.neutral() * 100.0
+            shares.ai_assisted() * 100.0,
+            shares.human() * 100.0
         );
         assert!(out.contains(&line), "{out}");
     }
@@ -518,12 +520,13 @@ mod tests {
         });
         let out = render(&mut sink, &one(analysis.clone()));
         assert!(
-            out.contains("Text ([[ai: ...]] and [[human: ...]])"),
+            out.contains("Text ([[ai: ...]], [[ai-assisted: ...]] and [[human: ...]])"),
             "{out}"
         );
         for spot in &hotspots {
             let name = match spot.verdict() {
                 Verdict::Ai => "ai",
+                Verdict::AiAssisted => "ai-assisted",
                 _ => "human",
             };
             assert!(

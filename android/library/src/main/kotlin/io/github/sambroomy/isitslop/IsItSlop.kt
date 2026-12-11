@@ -111,7 +111,7 @@ enum class Classification { Human, Ai, Mixed, Uncertain }
  * @property tokenCount Number of tokens the model read.
  * @property aiShare Fraction of tokens that read as AI-written, in `0.0..1.0`.
  * @property humanShare Fraction of tokens that read as human-written.
- * @property neutralShare Fraction of tokens that read as neither; the three shares add up to 1.
+ * @property aiAssistedShare Fraction of tokens decoded as AI-assisted; the three shares add up to 1.
  * @property isShortText Whether the text is short enough that its probability is less reliable.
  * @property isMixedContent Whether opposing token shares suggest a mix of human and AI writing.
  * @property isTruncated Whether the text exceeded the model's maximum chunk cap.
@@ -125,7 +125,7 @@ data class Prediction(
     val tokenCount: Int,
     val aiShare: Float,
     val humanShare: Float,
-    val neutralShare: Float,
+    val aiAssistedShare: Float,
     val isShortText: Boolean = false,
     val isMixedContent: Boolean = false,
     val isTruncated: Boolean = false,
@@ -170,7 +170,7 @@ data class Prediction(
                         tokenCount = rows[o + 4].toInt(),
                         aiShare = rows[o + 5],
                         humanShare = rows[o + 6],
-                        neutralShare = rows[o + 7],
+                        aiAssistedShare = rows[o + 7],
                         isShortText = (packed and 4) != 0,
                         isMixedContent = (packed and 8) != 0,
                         isTruncated = (packed and 16) != 0,

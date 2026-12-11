@@ -82,35 +82,60 @@ const MARKDOWN_STEPS: [(&str, &str); 12] = [
     (r"(?:^|[ \t(])\*([^*\t\n\r ][^*\n]*?)\*", " ${1}"), // italics
 ];
 
-const fn is_invisible(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200D}' | '\u{FEFF}')
+const fn map_non_ascii_char(c: char) -> Option<&'static str> {
+    match c {
+        // Invisible characters (soft hyphen, zero-width spaces/joiners, BOM)
+        '\u{00AD}' | '\u{200B}'..='\u{200D}' | '\u{FEFF}' => Some(""),
+        // Unicode spaces -> ASCII space
+        '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}' => Some(" "),
+        // Curly / typographic double quotes -> ASCII "
+        '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{201F}' | '\u{00AB}' | '\u{00BB}' => Some("\""),
+        // Curly / typographic single quotes and prime -> ASCII '
+        '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' | '\u{2032}' => Some("'"),
+        // Ellipsis -> three dots
+        '\u{2026}' => Some("..."),
+        // Hyphen variants, en-dash, figure dash, horizontal bar, minus sign -> ASCII hyphen
+        // (em-dash '—' is kept as stylistic signal).
+        '\u{2010}'..='\u{2013}' | '\u{2015}' | '\u{2212}' => Some("-"),
+        _ => None,
+    }
 }
 
 fn clean_non_ascii<T: Rewrite>(mut text: T) -> T {
     if text.as_str().is_ascii() {
         return text;
     }
-    if text.as_str().chars().any(is_invisible) {
-        text = text.retain_chars(|c| !is_invisible(c));
+    // Fix UTF-8 punctuation decoded as Windows-1252 before mapping typographic characters,
+    // because cp1252 en-dash/em-dash mojibake end in U+201C/U+201D.
+    if text.as_str().contains("â€") {
+        text = text.replace_literal("â€™", "'");
+        text = text.replace_literal("â€˜", "'");
+        text = text.replace_literal("â€œ", "\"");
+        text = text.replace_literal("â€\u{009D}", "\"");
+        text = text.replace_literal("â€¦", "...");
+        text = text.replace_literal("â€\u{201C}", "-");
+        text = text.replace_literal("â€\u{201D}", "—");
+        text = text.replace_literal("â€\"", "—");
     }
-    text = text.replace_literal("\u{00A0}", " ");
-    // Malformed UTF-8 quotes/dashes (matches legacy cleaner behavior exactly; mojibake en-dash
-    // fix is deferred to the next retrain so inference and trained weights stay aligned).
-    text = text.replace_literal("â€™", "'");
-    text = text.replace_literal("â€œ", "\"");
-    text = text.replace_literal("â€\u{009D}", "\"");
-    text.replace_literal("â€\"", "—")
+    text.map_chars(map_non_ascii_char)
 }
 
 fn normalize_whitespace<T: Rewrite>(mut text: T) -> T {
+    if text.as_str().contains('\r') {
+        text = text
+            .replace_literal("\r\n", "\n")
+            .replace_literal("\r", "\n");
+    }
     if text.as_str().contains("  ") {
         text = text.collapse_runs(' ', 1);
     }
-    if text.as_str().contains("\n\n\n") {
-        text = text.collapse_runs('\n', 2);
+    text = text
+        .replace_literal(" \n", "\n")
+        .replace_literal("\n ", "\n");
+    if text.as_str().contains("\n\n") {
+        text = text.collapse_runs('\n', 1);
     }
-    text.replace_literal(" \n", "\n")
-        .replace_literal("\n ", "\n")
+    text
 }
 
 impl UniversalCleaner {
@@ -547,7 +572,7 @@ mod tests {
         fn markdown_markers_go_and_words_stay() {
             assert_eq!(
                 strip("## Heading\n\nSome **bold** and *italic* text."),
-                "Heading\n\nSome bold and italic text."
+                "Heading\nSome bold and italic text."
             );
             assert_eq!(
                 strip("- one\n- two\n1. three\n2) four"),
@@ -613,7 +638,34 @@ mod tests {
         fn test_malformed_utf8_dashes() {
             let cleaner = UniversalCleaner::new();
             assert_eq!(cleaner.clean(Cow::from("em dashâ€\"here")), "em dash—here");
-            assert_eq!(cleaner.clean(Cow::from("en dashâ€\"here")), "en dash—here");
+            assert_eq!(
+                cleaner.clean(Cow::from("em dashâ€\u{201D}here")),
+                "em dash—here"
+            );
+            assert_eq!(
+                cleaner.clean(Cow::from("en dashâ€\u{201C}here")),
+                "en dash-here"
+            );
+            assert_eq!(cleaner.clean(Cow::from("waitâ€¦")), "wait...");
+        }
+
+        #[test]
+        fn test_unicode_punctuation_and_spaces_normalized() {
+            let cleaner = UniversalCleaner::new();
+            assert_eq!(
+                cleaner.clean(Cow::from("“Hello,” she said — ‘it’s 2020–2024…’")),
+                "\"Hello,\" she said — 'it's 2020-2024...'"
+            );
+            assert_eq!(
+                cleaner.clean(Cow::from("«guillemets» and\u{2009}thin\u{202F}space")),
+                "\"guillemets\" and thin space"
+            );
+            assert_eq!(
+                cleaner.clean(Cow::from(
+                    "soft\u{00AD}hyphen and non\u{2011}breaking\u{2010}dash 3\u{2212}1"
+                )),
+                "softhyphen and non-breaking-dash 3-1"
+            );
         }
 
         #[test]
@@ -664,7 +716,15 @@ mod tests {
             );
             assert_eq!(
                 cleaner.clean(Cow::from("too\n\n\n\nmany\nlines")),
-                "too\n\nmany\nlines"
+                "too\nmany\nlines"
+            );
+            assert_eq!(
+                cleaner.clean(Cow::from("crlf\r\n\r\npara\rsingle")),
+                "crlf\npara\nsingle"
+            );
+            assert_eq!(
+                cleaner.clean(Cow::from("para1\n   \npara2")),
+                "para1\npara2"
             );
             assert_eq!(
                 cleaner.clean(Cow::from("space before \nnewline")),
@@ -1069,7 +1129,7 @@ mod tests {
             // (the model must not learn "uses bold" as "is AI"); the words stay.
             assert_eq!(
                 cleaner.clean("## Introduction\n\nThis is **important** text."),
-                "Introduction\n\nThis is important text."
+                "Introduction\nThis is important text."
             );
             assert_eq!(
                 cleaner.clean("- First point\n- Second point"),
@@ -1176,11 +1236,11 @@ mod tests {
         }
 
         #[test]
-        fn test_newlines_preserved_correctly() {
+        fn test_newlines_collapsed_to_single() {
             let cleaner = text_cleaner_for_inference();
             assert_eq!(
                 cleaner.clean("Line1\nLine2\n\nLine3"),
-                "Line1\nLine2\n\nLine3"
+                "Line1\nLine2\nLine3"
             );
         }
 
@@ -1235,6 +1295,7 @@ mod tests {
             "```rust\nlet x = 1;\n```\nafter fence",
             "zero\u{200B}width\u{200D}joiner\u{FEFF}bom and\u{a0}nbsp\u{a0}\u{a0}runs",
             "Itâ€™s â€œquotedâ€\u{9d} and dashâ€\"here",
+            "“Smart” ‘quotes’ and 2020–2024… plus — em-dash\r\n\r\nnext",
             "too   many    spaces\n\n\n\nand newlines \n with \n padding",
             "日本語 &amp; 🎉 emoji &quot;mixed&quot; ünïcödé\u{200B}!",
             "he said *this* and   **that**  with \u{a0}\u{a0} 日本語",
@@ -1338,11 +1399,24 @@ mod tests {
         fn collapsed_runs_keep_the_first_character_of_the_run() {
             let raw = "one     two\n\n\n\nthree";
             let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
-            assert_eq!(text, "one two\n\nthree");
+            assert_eq!(text, "one two\nthree");
             let two = text.find("two").unwrap();
             assert_eq!(&raw[origin[two].start..origin[two + 2].end], "two");
             let three = text.find("three").unwrap();
             assert_eq!(&raw[origin[three].start..origin[three + 4].end], "three");
+        }
+
+        #[test]
+        fn multibyte_punctuation_maps_back_to_source_character() {
+            let raw = "“hi” … 2020–2024";
+            let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
+            assert_eq!(text, "hi\" ... 2020-2024");
+            let dots = text.find("...").unwrap();
+            for offset in dots..dots + 3 {
+                assert_eq!(&raw[origin[offset].clone()], "…");
+            }
+            let dash = text.find('-').unwrap();
+            assert_eq!(&raw[origin[dash].clone()], "–");
         }
 
         #[test]
