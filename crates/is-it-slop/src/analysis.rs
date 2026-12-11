@@ -38,8 +38,9 @@ use crate::{
 /// the human share, read as mixed. Shorter ones have too few tokens for the shares to be stable.
 const MIXED_MIN_TOKENS: usize = SHORT_TEXT_WARNING_TOKENS;
 
-/// See [`MIXED_MIN_TOKENS`].
-const MIXED_MIN_SHARE: f32 = 0.20;
+/// The share of tokens both the AI side and the human side need for a text to read as mixed; see
+/// [`Analysis::classification`].
+pub const MIXED_MIN_SHARE: f32 = 0.20;
 
 /// Guard against document-head false positives where the token head strongly reads the text as
 /// human: if at least this share of tokens read human and the mean CRF token AI probability is at

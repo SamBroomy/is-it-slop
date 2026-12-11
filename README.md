@@ -117,7 +117,7 @@ $ is-it-slop -f gettysburg.txt
   Word choice  ●───────────────────────────────────    0% AI
                Human                             AI
 
-  • The score (2% AI) is below the Human cutoff (16%).
+  • The score (1.8% AI) is at or below the Human cutoff (16.3%).
   • Structure and word choice both read human.
 ```
 

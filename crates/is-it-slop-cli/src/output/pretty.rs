@@ -403,7 +403,7 @@ impl Pretty {
             .collect()
     }
 
-    /// The non-empty shares, largest first, each in its colour.
+    /// The non-empty shares in the Sentences bar's order, each in its colour.
     fn share_list(&self, shares: TokenShares) -> String {
         share_parts(shares)
             .into_iter()
@@ -567,19 +567,18 @@ fn truncate_left(text: &str, max: usize) -> String {
     format!("…{tail}")
 }
 
-/// The non-empty sentence shares, largest first, as `NN% name` with each one's colour.
+/// The non-empty sentence shares in the Sentences bar's order (human, AI-assisted, AI), as
+/// `NN% name` with each one's colour.
 fn share_parts(shares: TokenShares) -> Vec<(String, Style)> {
-    let mut parts = [
+    [
         (shares.human(), "human", STYLE_HUMAN),
         (shares.ai_assisted(), "AI-assisted", STYLE_MIXED),
         (shares.ai(), "AI", STYLE_AI),
-    ];
-    parts.sort_by(|a, b| b.0.total_cmp(&a.0));
-    parts
-        .into_iter()
-        .filter(|&(share, ..)| share >= 0.005)
-        .map(|(share, name, style)| (format!("{} {name}", pct(share)), style))
-        .collect()
+    ]
+    .into_iter()
+    .filter(|&(share, ..)| share >= 0.005)
+    .map(|(share, name, style)| (format!("{} {name}", pct(share)), style))
+    .collect()
 }
 
 /// Printed width of [`Pretty::share_list`], without colour codes.

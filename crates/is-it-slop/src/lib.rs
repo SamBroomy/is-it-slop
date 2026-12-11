@@ -64,7 +64,7 @@ mod pipeline;
 mod threshold;
 mod tokens;
 
-pub use analysis::{Analysis, Chunk, Warnings};
+pub use analysis::{Analysis, Chunk, MIXED_MIN_SHARE, Warnings};
 pub use calibration::BranchScores;
 pub use classification::{Basis, Classification};
 pub use error::{Error, Result};

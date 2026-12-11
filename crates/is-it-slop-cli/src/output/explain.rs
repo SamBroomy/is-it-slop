@@ -2,7 +2,7 @@
 //! same thing: a one-line summary of the verdict, the reasons behind it, and reliability warnings.
 
 use is_it_slop::{
-    Analysis, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
+    Analysis, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MIXED_MIN_SHARE,
     SHORT_TEXT_WARNING_TOKENS, Threshold,
 };
 
@@ -97,9 +97,8 @@ pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
 fn mixed_summary(analysis: &Analysis<'_>) -> String {
     let ai = analysis.ai_probability();
     let shares = analysis.shares();
-    // Mixed with a human share under 20% can only come from the AI-assisted rule, since the
-    // human-and-AI rule needs 20% of each.
-    if shares.human() < 0.20 {
+    // Below the minimum human share, Mixed can only come from the AI-assisted rule.
+    if shares.human() < MIXED_MIN_SHARE {
         return format!(
             "{} reads as AI-assisted: human writing rewritten by AI.",
             pct(shares.ai_assisted())
