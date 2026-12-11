@@ -185,10 +185,10 @@ class SpanCutMixTrainDataset(Dataset):
             self._rng = np.random.default_rng(self.seed + 1009 * wid + int(time.time_ns() & 0xFFFF))
         return self._rng
 
-    def __getitem__(self, idx: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.float32, np.float32, np.bool_]:
-        """Return window `idx` as chunk ids, token labels, token weights and the document targets."""
-        doc = int(self.win_doc[idx])
-        w = int(self.win_idx[idx])
+    def __getitem__(self, index: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.float32, np.float32, np.bool_]:
+        """Return window `index` as chunk ids, token labels, token weights and the document targets."""
+        doc = int(self.win_doc[index])
+        w = int(self.win_idx[index])
         s0 = int(self.offsets[doc])
         s1 = int(self.offsets[doc + 1])
         span = self.max_chunks * self.chunk_size
