@@ -249,7 +249,7 @@ pub struct PrettyOptions {
     #[arg(short = 'q', long, help_heading = HEADING_OUTPUT)]
     pub quiet: bool,
 
-    /// Pretty output only: show the 2D Lean x Certainty decision map
+    /// Pretty output only: show the 2D Branch Map (Structure x Word Choice)
     #[arg(long, conflicts_with = "quiet", help_heading = HEADING_OUTPUT)]
     pub grid: bool,
 
@@ -466,5 +466,47 @@ impl Run<'_> {
         }
         self.summary.record(item);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_output_honours_explicit_flags_and_agent_env() {
+        let plain = Cli::parse_from(["is-it-slop", "hello"]);
+        assert_eq!(
+            plain.resolve_output_with(CallerEnv::Human),
+            OutputFormat::Pretty
+        );
+        assert_eq!(
+            plain.resolve_output_with(CallerEnv::Agent),
+            OutputFormat::Agent
+        );
+
+        let no_agent = Cli::parse_from(["is-it-slop", "--no-agent", "hello"]);
+        assert_eq!(
+            no_agent.resolve_output_with(CallerEnv::Agent),
+            OutputFormat::Pretty
+        );
+
+        let forced = Cli::parse_from(["is-it-slop", "--agent", "hello"]);
+        assert_eq!(
+            forced.resolve_output_with(CallerEnv::Human),
+            OutputFormat::Agent
+        );
+
+        let explicit = Cli::parse_from(["is-it-slop", "-o", "json", "hello"]);
+        assert_eq!(
+            explicit.resolve_output_with(CallerEnv::Agent),
+            OutputFormat::Json
+        );
+
+        let pretty_flag = Cli::parse_from(["is-it-slop", "--grid", "hello"]);
+        assert_eq!(
+            pretty_flag.resolve_output_with(CallerEnv::Agent),
+            OutputFormat::Pretty
+        );
     }
 }

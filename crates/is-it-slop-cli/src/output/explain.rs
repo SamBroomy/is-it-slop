@@ -116,3 +116,36 @@ pub(crate) fn reasons(analysis: &Analysis<'_>) -> Vec<String> {
 
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use is_it_slop::{Detector, Threshold};
+
+    use super::*;
+
+    #[test]
+    fn reasons_reflect_custom_threshold_and_short_text() {
+        let analysis = Detector::new()
+            .with_threshold(Threshold::new(0.5))
+            .analyze("Short sample text.")
+            .unwrap();
+        let list = reasons(&analysis);
+        assert!(
+            list.iter().any(|r| r.contains("custom threshold (50.0%)")),
+            "{list:?}"
+        );
+        assert!(list.iter().any(|r| r.contains("Short text")), "{list:?}");
+    }
+
+    #[test]
+    fn reasons_explain_calibrated_uncertain_band() {
+        let analysis = Detector::new()
+            .analyze("See you at 3pm by the station.")
+            .unwrap();
+        let list = reasons(&analysis);
+        assert!(
+            list.iter().any(|r| r.contains("Uncertain band")),
+            "{list:?}"
+        );
+    }
+}

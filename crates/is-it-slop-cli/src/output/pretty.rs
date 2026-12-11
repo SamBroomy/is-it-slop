@@ -1,5 +1,5 @@
-//! The human-readable sink: calibrated spectrum bar with band markers, certainty bar, optional 2D
-//! Lean x Certainty decision map, branch/span diagnostics, deterministic explanations, and
+//! The human-readable sink: calibrated spectrum bar with band markers, optional 2D Branch Map
+//! (`Structure × Word Choice`), cleanly separated signal rows, deterministic explanations, and
 //! warnings.
 
 use std::io::{self, Write};
@@ -10,7 +10,7 @@ use is_it_slop::{
 };
 use owo_colors::{OwoColorize, Style};
 
-use super::{Detail, RunSummary, Sink, SinkOptions, explain, report_error};
+use super::{Detail, RunSummary, Sink, SinkOptions, explain, preview, report_error};
 use crate::input::DocumentId;
 
 const STYLE_HEADER: Style = Style::new().bold();
@@ -27,8 +27,10 @@ const STYLE_UNCERTAIN_BAR: Style = Style::new().yellow();
 
 const BAR_WIDTH: usize = 20;
 const SPECTRUM_WIDTH: usize = 28;
-const GRID_WIDTH: usize = 28;
-const GRID_HEIGHT: usize = 5;
+const GRID_HALF_W: usize = 13;
+const GRID_WIDTH: usize = GRID_HALF_W * 2 + 1; // 27 cols: 13 left + 1 center divider + 13 right
+const GRID_HEIGHT: usize = 5; // 2 top + 1 center divider + 2 bottom
+const GRID_Y_PAD: usize = 14;
 const CHUNK_PREVIEW_CHARS: usize = 60;
 const SENTENCE_PREVIEW_CHARS: usize = 88;
 const TOP_SENTENCES: usize = 3;
@@ -84,16 +86,17 @@ impl Pretty {
         writeln!(out)?;
         writeln!(
             out,
-            "  {} {}  {}",
+            "  {}  {}  {}",
             self.paint(&format!("{:<12}", "Verdict"), STYLE_HEADER),
             self.class_label(class, &class.to_string()),
             self.paint(
                 &format!(
-                    "({:.1}% AI · {:.1}% Human)",
+                    "({:.1}% AI · {:.1}% Human · {:.0}% certainty)",
                     ai_prob * 100.0,
-                    human_prob * 100.0
+                    human_prob * 100.0,
+                    margin * 100.0,
                 ),
-                STYLE_DIM
+                STYLE_DIM,
             ),
         )?;
 
@@ -103,42 +106,32 @@ impl Pretty {
             return Ok(());
         }
 
-        let certainty_bar = self.truecolor(&render_bar(margin), confidence_rgb(margin));
-        let certainty_tag = if margin >= 0.70 {
-            "high"
-        } else if margin >= 0.30 {
-            "moderate"
-        } else {
-            "low"
-        };
-        writeln!(
-            out,
-            "  {} [{}] {:>5.1}%  {}",
-            self.paint(&format!("{:<12}", "Certainty"), STYLE_HEADER),
-            certainty_bar,
-            margin * 100.0,
-            self.paint(&format!("({certainty_tag})"), STYLE_DIM),
-        )?;
-
         if self.grid {
-            self.write_grid(out, analysis)?;
+            self.write_branch_grid(out, analysis)?;
         }
 
-        // Model-grounded signals: branch split, CRF span coverage (+ raw lean when helpful), and
-        // deterministic "Why" bullets.
+        // Cleanly separated Signals block so every diagnostic has breathing room.
         let branches = analysis.branch_scores();
         let syn = branches.syntactic_ai_probability();
         let lex = branches.lexical_ai_probability();
-        let branch_note = if branches.disagreement() >= explain::BRANCH_DISAGREE_GAP {
-            self.paint(" (disagree)", STYLE_WARN)
+        let gap_note = if branches.disagreement() >= explain::BRANCH_DISAGREE_GAP {
+            self.paint(
+                &format!(
+                    "  ({:.1}pp gap — branches disagree)",
+                    branches.disagreement() * 100.0
+                ),
+                STYLE_WARN,
+            )
         } else {
             String::new()
         };
+
         writeln!(out)?;
+        writeln!(out, "  {}", self.paint("Signals", STYLE_HEADER))?;
         writeln!(
             out,
-            "  {} Structure {} · Word choice {}{}",
-            self.paint(&format!("{:<12}", "Branches"), STYLE_HEADER),
+            "    {:<13} {}",
+            "Structure",
             self.paint(
                 &format!("{:.1}% AI", syn * 100.0),
                 if syn >= 0.5 {
@@ -147,6 +140,11 @@ impl Pretty {
                     STYLE_HUMAN_BAR
                 },
             ),
+        )?;
+        writeln!(
+            out,
+            "    {:<13} {}{}",
+            "Word choice",
             self.paint(
                 &format!("{:.1}% AI", lex * 100.0),
                 if lex >= 0.5 {
@@ -155,26 +153,17 @@ impl Pretty {
                     STYLE_HUMAN_BAR
                 },
             ),
-            branch_note,
+            gap_note,
         )?;
 
         if analysis.token_count() > 0 {
             let shares = analysis.shares();
             let raw_mean = analysis.raw_token_ai_mean();
             let crf_ai_any = shares.ai() + shares.ai_assisted();
-            let raw_note =
-                if self.detail == Detail::Verbose || (raw_mean - crf_ai_any).abs() >= 0.12 {
-                    self.paint(
-                        &format!("  (raw token lean {:.1}% AI)", raw_mean * 100.0),
-                        STYLE_DIM,
-                    )
-                } else {
-                    String::new()
-                };
             writeln!(
                 out,
-                "  {} {} · {} · {}{}",
-                self.paint(&format!("{:<12}", "Spans (CRF)"), STYLE_HEADER),
+                "    {:<13} {} · {} · {}",
+                "Spans (CRF)",
                 self.paint(&format!("AI {:.1}%", shares.ai() * 100.0), STYLE_AI_BAR),
                 self.paint(
                     &format!("AI-assisted {:.1}%", shares.ai_assisted() * 100.0),
@@ -184,14 +173,19 @@ impl Pretty {
                     &format!("human {:.1}%", shares.human() * 100.0),
                     STYLE_HUMAN_BAR
                 ),
-                raw_note,
             )?;
-            if self.detail == Detail::Verbose {
+            if self.detail == Detail::Verbose || (raw_mean - crf_ai_any).abs() >= 0.12 {
+                let tok_note = if self.detail == Detail::Verbose {
+                    format!("  ({} tokens)", analysis.token_count())
+                } else {
+                    String::new()
+                };
                 writeln!(
                     out,
-                    "  {} {}",
-                    self.paint(&format!("{:<12}", "Tokens"), STYLE_HEADER),
-                    analysis.token_count(),
+                    "    {:<13} {}{}",
+                    "Raw tokens",
+                    self.paint(&format!("{:.1}% AI", raw_mean * 100.0), STYLE_DIM),
+                    self.paint(&tok_note, STYLE_DIM),
                 )?;
             }
         }
@@ -209,19 +203,19 @@ impl Pretty {
             if analysis.num_chunks() > 1 {
                 let num_chunks = analysis.num_chunks();
                 writeln!(out)?;
-                writeln!(out, "{}", self.paint("Chunk Analysis", STYLE_HEADER))?;
+                writeln!(out, "  {}", self.paint("Chunk Analysis", STYLE_HEADER))?;
                 let chunks_f = f32::from(u16::try_from(num_chunks).expect("chunk count fits u16"));
                 let chunks_t = ((chunks_f - 4.0) / 6.0).clamp(0.0, 1.0);
                 writeln!(
                     out,
-                    "  {:<12} {}",
+                    "    {:<13} {}",
                     "Chunks",
                     self.truecolor(&num_chunks.to_string(), rose_rgb(chunks_t))
                 )?;
                 if let Some(dispersion) = analysis.chunk_dispersion() {
                     writeln!(
                         out,
-                        "  {:<12} {}",
+                        "    {:<13} {}",
                         "Dispersion",
                         self.truecolor(
                             &format!("{dispersion:.3}"),
@@ -236,7 +230,7 @@ impl Pretty {
                 writeln!(out)?;
                 writeln!(
                     out,
-                    "{}",
+                    "  {}",
                     self.paint("Top AI-Leaning Sentences", STYLE_HEADER)
                 )?;
                 for (i, sent) in top_sents.iter().enumerate() {
@@ -247,7 +241,7 @@ impl Pretty {
                     };
                     writeln!(
                         out,
-                        "  {}  {}  {}",
+                        "    {}  {}  {}",
                         i + 1,
                         self.paint(&format!("{:>5.1}%", sent.ai_probability() * 100.0), style),
                         self.paint(&preview(sent.text(), SENTENCE_PREVIEW_CHARS), STYLE_DIM),
@@ -260,10 +254,10 @@ impl Pretty {
             writeln!(out)?;
             writeln!(
                 out,
-                "{}",
+                "  {}",
                 self.paint(
                     &format!(
-                        "Short input (under {SHORT_TEXT_WARNING_TOKENS} tokens) — lower reliability"
+                        "Warning: short input (under {SHORT_TEXT_WARNING_TOKENS} tokens) — lower reliability"
                     ),
                     STYLE_WARN
                 )
@@ -273,16 +267,19 @@ impl Pretty {
             writeln!(out)?;
             writeln!(
                 out,
-                "{}",
-                self.paint("Long input — only the first part was read", STYLE_WARN)
+                "  {}",
+                self.paint(
+                    "Warning: long input — only the first part was read",
+                    STYLE_WARN
+                )
             )?;
         }
         if warnings.mixed_content && !class.is_mixed() {
             writeln!(out)?;
             writeln!(
                 out,
-                "{}",
-                self.paint("Possible mixed human/AI content", STYLE_WARN)
+                "  {}",
+                self.paint("Warning: possible mixed human/AI content", STYLE_WARN)
             )?;
         }
 
@@ -331,14 +328,14 @@ impl Pretty {
         }
         writeln!(
             out,
-            "  {} {} [{}] {}",
+            "  {}  {} [{}] {}",
             self.paint(&format!("{:<12}", "Spectrum"), STYLE_HEADER),
             self.paint("Human", STYLE_HUMAN_LABEL),
             self.paint(&bar, bar_style),
             self.paint("AI", STYLE_AI_LABEL),
         )?;
 
-        // Align band labels under the spectrum interior: "  " + 12 + " " + "Human [" = 22 chars.
+        // Align under spectrum interior: "  " + 12 + "  " + "Human [" = 23 chars.
         // Omit a band tick label if the pointer label would collide with it.
         let mut legend = vec![' '; SPECTRUM_WIDTH + 6];
         let ptr_label = format!("▲{:.0}%", ai_prob * 100.0);
@@ -369,20 +366,21 @@ impl Pretty {
         writeln!(
             out,
             "{}{}",
-            " ".repeat(22),
+            " ".repeat(23),
             self.paint(legend_s.trim_end(), STYLE_DIM),
         )
     }
 
-    /// 2D Lean (Human <-> AI) x Certainty (Low <-> High) decision map.
-    fn write_grid(&self, out: &mut dyn Write, analysis: &Analysis<'_>) -> io::Result<()> {
-        let ai_prob = analysis.ai_probability();
-        let conf = analysis.confidence();
+    /// 2D Branch Map plotting the two independent document branches:
+    /// X = Structure (syntactic AI %, left=Human, right=AI)
+    /// Y = Word choice (lexical AI %, bottom=Human, top=AI).
+    fn write_branch_grid(&self, out: &mut dyn Write, analysis: &Analysis<'_>) -> io::Result<()> {
+        let branches = analysis.branch_scores();
+        let syn = branches.syntactic_ai_probability();
+        let lex = branches.lexical_ai_probability();
         let class = analysis.classification();
-        let dot_col = scale_col(ai_prob, GRID_WIDTH);
-        let dot_row = GRID_HEIGHT - 1 - scale_col(conf, GRID_HEIGHT);
-        let lo_col = scale_col(DOC_HUMAN_THRESHOLD, GRID_WIDTH);
-        let hi_col = scale_col(DOC_AI_THRESHOLD, GRID_WIDTH);
+        let dot_col = scale_col(syn, GRID_WIDTH);
+        let dot_row = GRID_HEIGHT - 1 - scale_col(lex, GRID_HEIGHT);
         let dot_char = if class.is_mixed() { '◆' } else { '●' };
         let dot_style = match class {
             Classification::Human => STYLE_HUMAN_LABEL,
@@ -395,46 +393,69 @@ impl Pretty {
         writeln!(
             out,
             "  {}",
-            self.paint("Decision Map (Lean × Certainty)", STYLE_HEADER)
+            self.paint("Branch Map (Structure × Word Choice)", STYLE_HEADER)
         )?;
-        for row in 0..GRID_HEIGHT {
-            let y_lbl = match row {
-                0 => "High ",
-                2 => "Cert ",
-                4 => "Low  ",
-                _ => "     ",
-            };
-            let mut line = String::new();
-            for col in 0..GRID_WIDTH {
-                if row == dot_row && col == dot_col {
-                    line.push_str(&self.paint(&dot_char.to_string(), dot_style));
-                } else if col == lo_col || col == hi_col {
-                    line.push_str(&self.paint("┆", STYLE_DIM));
-                } else if row == GRID_HEIGHT / 2 {
-                    line.push_str(&self.paint("·", STYLE_DIM));
-                } else {
-                    line.push(' ');
-                }
-            }
-            let right_tag = match row {
-                0 => self.paint(" Human │ Uncertain │ AI", STYLE_DIM),
-                4 if class.is_mixed() => self.paint(" ◆ = Mixed spans", STYLE_MIXED_BAR),
-                _ => String::new(),
-            };
-            writeln!(
-                out,
-                "  {}│{}{}",
-                self.paint(y_lbl, STYLE_DIM),
-                line,
-                right_tag
-            )?;
-        }
-        writeln!(out, "  {}└{}┘", " ".repeat(5), "─".repeat(GRID_WIDTH))?;
+        let border = format!("┌{}┬{}┐", "─".repeat(GRID_HALF_W), "─".repeat(GRID_HALF_W));
         writeln!(
             out,
-            "  {} {}",
-            " ".repeat(5),
-            self.paint("0% Human     50%     100% AI", STYLE_DIM),
+            "  {}{}",
+            " ".repeat(GRID_Y_PAD),
+            self.paint(&border, STYLE_DIM)
+        )?;
+
+        for row in 0..GRID_HEIGHT {
+            let y_lbl = match row {
+                0 => "          AI  ",
+                2 => " Word choice  ",
+                4 => "       Human  ",
+                _ => "              ",
+            };
+            let mut inner = String::new();
+            for col in 0..GRID_WIDTH {
+                if row == dot_row && col == dot_col {
+                    inner.push_str(&self.paint(&dot_char.to_string(), dot_style));
+                } else if row == GRID_HEIGHT / 2 && col == GRID_HALF_W {
+                    inner.push_str(&self.paint("┼", STYLE_DIM));
+                } else if row == GRID_HEIGHT / 2 {
+                    inner.push_str(&self.paint("─", STYLE_DIM));
+                } else if col == GRID_HALF_W {
+                    inner.push_str(&self.paint("│", STYLE_DIM));
+                } else {
+                    inner.push(' ');
+                }
+            }
+            let right_note = match row {
+                0 => self.paint("  top-right: Both AI", STYLE_DIM),
+                1 => self.paint("  top-left:  Word-choice AI only", STYLE_DIM),
+                3 => self.paint("  bot-right: Structure AI only", STYLE_DIM),
+                4 => self.paint("  bot-left:  Both Human", STYLE_DIM),
+                _ => String::new(),
+            };
+            let left_edge = if row == GRID_HEIGHT / 2 { "├" } else { "│" };
+            let right_edge = if row == GRID_HEIGHT / 2 { "┤" } else { "│" };
+            writeln!(
+                out,
+                "  {}{}{}{}{}",
+                self.paint(y_lbl, STYLE_DIM),
+                self.paint(left_edge, STYLE_DIM),
+                inner,
+                self.paint(right_edge, STYLE_DIM),
+                right_note,
+            )?;
+        }
+
+        let bottom = format!("└{}┴{}┘", "─".repeat(GRID_HALF_W), "─".repeat(GRID_HALF_W));
+        writeln!(
+            out,
+            "  {}{}",
+            " ".repeat(GRID_Y_PAD),
+            self.paint(&bottom, STYLE_DIM)
+        )?;
+        writeln!(
+            out,
+            "  {}{}",
+            " ".repeat(GRID_Y_PAD),
+            self.paint("Human     Structure        AI", STYLE_DIM),
         )
     }
 
@@ -541,26 +562,6 @@ fn scale_col(value: f32, width: usize) -> usize {
     (value.clamp(0.0, 1.0) * (width - 1) as f32).round() as usize
 }
 
-/// Collapse whitespace and truncate to `max_chars` characters with an ellipsis.
-fn preview(text: &str, max_chars: usize) -> String {
-    let mut out: String = text
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(max_chars + 1)
-        .collect();
-    if out.chars().count() > max_chars {
-        out.truncate(
-            out.char_indices()
-                .nth(max_chars)
-                .map_or(out.len(), |(i, _)| i),
-        );
-        out.push('…');
-    }
-    out
-}
-
 impl Sink for Pretty {
     fn emit(
         &mut self,
@@ -625,15 +626,6 @@ const fn channel(value: f32) -> u8 {
 
 fn mix(from: f32, to: f32, t: f32) -> f32 {
     from + t * (to - from)
-}
-
-fn confidence_rgb(value: f32) -> (u8, u8, u8) {
-    let t = value.clamp(0.0, 1.0);
-    (
-        channel(mix(130.0, 204.0, t)),
-        channel(mix(55.0, 153.0, t)),
-        channel(mix(185.0, 255.0, t)),
-    )
 }
 
 fn rose_rgb(t: f32) -> (u8, u8, u8) {
@@ -728,11 +720,13 @@ mod tests {
     }
 
     #[test]
-    fn span_coverage_and_branches_are_listed_when_there_are_tokens() {
+    fn signals_and_spans_are_listed_when_there_are_tokens() {
         let analysis = analyzed("Some text with a few tokens in it.");
         let shares = analysis.shares();
         let out = render(&mut Pretty::new(options(false)), &one(analysis));
-        assert!(out.contains("Branches"), "{out}");
+        assert!(out.contains("Signals"), "{out}");
+        assert!(out.contains("Structure"), "{out}");
+        assert!(out.contains("Word choice"), "{out}");
         assert!(out.contains("Spans (CRF)"), "{out}");
         assert!(out.contains("Why"), "{out}");
         assert!(
@@ -742,8 +736,8 @@ mod tests {
     }
 
     #[test]
-    fn grid_renders_decision_map_when_enabled() {
-        let analysis = analyzed("This is a sample paragraph to render on the 2D grid.");
+    fn grid_renders_closed_branch_map_when_enabled() {
+        let analysis = analyzed("This is a sample paragraph to render on the 2D branch map.");
         let out = render(
             &mut Pretty::new(SinkOptions {
                 grid: true,
@@ -751,7 +745,14 @@ mod tests {
             }),
             &one(analysis),
         );
-        assert!(out.contains("Decision Map (Lean × Certainty)"), "{out}");
+        assert!(
+            out.contains("Branch Map (Structure × Word Choice)"),
+            "{out}"
+        );
+        assert!(
+            out.contains('┌') && out.contains('┐') && out.contains('└') && out.contains('┘'),
+            "{out}"
+        );
         assert!(out.contains('●') || out.contains('◆'), "{out}");
     }
 
@@ -787,13 +788,13 @@ mod tests {
     }
 
     #[test]
-    fn single_document_has_spectrum_certainty_and_no_summary() {
+    fn single_document_has_spectrum_and_no_summary() {
         let analysis = analyzed("Some text to look at.");
         let class = analysis.classification();
         let out = render(&mut Pretty::new(options(false)), &one(analysis));
         assert!(out.contains(&class.to_string()), "{out}");
         assert!(out.contains("Spectrum"), "{out}");
-        assert!(out.contains("Certainty"), "{out}");
+        assert!(out.contains("certainty"), "{out}");
         assert!(!out.contains("documents:"), "{out}");
         assert!(!out.contains("---"), "{out}");
     }
@@ -830,7 +831,7 @@ mod tests {
             }),
             &one(analysis.clone()),
         );
-        assert!(!quiet.contains("Certainty"), "{quiet}");
+        assert!(!quiet.contains("Signals"), "{quiet}");
         assert!(!quiet.contains("Why"), "{quiet}");
 
         let verbose = render(
@@ -842,9 +843,9 @@ mod tests {
             &one(analysis),
         );
         assert!(verbose.contains("Chunk Analysis"), "{verbose}");
-        assert!(verbose.contains("Decision Map"), "{verbose}");
+        assert!(verbose.contains("Branch Map"), "{verbose}");
         assert!(
-            verbose.contains(&format!("Chunks       {chunks}")),
+            verbose.contains(&format!("Chunks        {chunks}")),
             "{verbose}"
         );
     }
@@ -855,13 +856,13 @@ mod tests {
             &mut Pretty::new(options(false)),
             &one(analyzed("Hi there.")),
         );
-        assert!(short.contains("Short input"), "{short}");
+        assert!(short.contains("short input"), "{short}");
         let text = LONG.repeat(40);
         let long = render(
             &mut Pretty::new(options(false)),
             &one(Detector::new().analyze(&text).unwrap()),
         );
-        assert!(!long.contains("Short input"), "{long}");
+        assert!(!long.contains("short input"), "{long}");
     }
 
     #[test]

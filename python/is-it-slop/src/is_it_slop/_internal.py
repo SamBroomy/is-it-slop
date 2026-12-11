@@ -146,8 +146,11 @@ class Prediction:
         ai_share: Fraction of tokens decoded as AI-generated.
         ai_assisted_share: Fraction of tokens decoded as AI-assisted.
         human_share: Fraction of tokens decoded as human-written. The three shares add up to 1.0.
-        hotspots: The stretches of the text that read as AI or human, in order. None unless
-            requested with `spans=True`.
+        syntactic_ai_probability: Calibrated AI probability from the syntactic/structural branch.
+        lexical_ai_probability: Calibrated AI probability from the lexical/word-choice branch.
+        raw_token_ai_mean: Mean pre-CRF per-token AI probability across all tokens.
+        hotspots: The stretches of the text that read as AI, AI-assisted, or human, in order. None
+            unless requested with `spans=True`.
 
     Examples:
         >>> result = is_this_slop("Some text")

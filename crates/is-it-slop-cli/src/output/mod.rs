@@ -357,6 +357,26 @@ fn report_error(labelled: bool, id: &DocumentId, error: &anyhow::Error) {
     }
 }
 
+/// Collapse whitespace and truncate to `max_chars` characters with an ellipsis.
+pub(super) fn preview(text: &str, max_chars: usize) -> String {
+    let mut out: String = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(max_chars + 1)
+        .collect();
+    if out.chars().count() > max_chars {
+        out.truncate(
+            out.char_indices()
+                .nth(max_chars)
+                .map_or(out.len(), |(i, _)| i),
+        );
+        out.push('…');
+    }
+    out
+}
+
 /// `"{id}: "` when results need their id, otherwise nothing.
 #[expect(
     clippy::fn_params_excessive_bools,

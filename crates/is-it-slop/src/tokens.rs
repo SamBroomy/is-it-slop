@@ -295,14 +295,17 @@ impl TokenScores {
                 let from = spans[r.start].span.start;
                 let to = spans[r.end - 1].span.end;
                 let slice = text.get(from..to)?;
-                let trimmed = slice.trim();
+                let trimmed_start = slice.trim_start();
+                let start = from + (slice.len() - trimmed_start.len());
+                let trimmed = trimmed_start.trim_end();
                 if trimmed.is_empty() {
                     return None;
                 }
+                let end = start + trimmed.len();
                 let mean = self.raw_probabilities[r.clone()].iter().sum::<f32>() / to_f32(r.len());
                 Some(SentenceScore {
                     text: trimmed,
-                    range: from..to,
+                    range: start..end,
                     tokens: r.len(),
                     ai_probability: mean,
                 })
@@ -848,6 +851,63 @@ mod tests {
         assert_eq!(spots[0].verdict(), Verdict::Human);
         assert_eq!(spots[1].verdict(), Verdict::AiAssisted);
         assert_eq!(spots[2].verdict(), Verdict::Ai);
+    }
+
+    #[test]
+    fn top_ai_sentences_sorts_filters_and_keeps_exact_ranges() {
+        let text = "Short. First real sentence here.  Second stronger sentence here.";
+        let tid = TokenId::new(0).unwrap();
+        let tok_spans = vec![
+            TokenSpan {
+                id: tid,
+                span: 0..6,
+            }, // Short. (1 tok -> filtered < 4)
+            TokenSpan {
+                id: tid,
+                span: 6..12,
+            }, //  First
+            TokenSpan {
+                id: tid,
+                span: 12..17,
+            }, //  real
+            TokenSpan {
+                id: tid,
+                span: 17..26,
+            }, //  sentence
+            TokenSpan {
+                id: tid,
+                span: 26..32,
+            }, //  here.
+            TokenSpan {
+                id: tid,
+                span: 32..40,
+            }, //   Second (leading double space!)
+            TokenSpan {
+                id: tid,
+                span: 40..49,
+            }, //  stronger
+            TokenSpan {
+                id: tid,
+                span: 49..58,
+            }, //  sentence
+            TokenSpan {
+                id: tid,
+                span: 58..64,
+            }, //  here.
+        ];
+        let scores = TokenScores {
+            probabilities: vec![0.9, 0.2, 0.2, 0.2, 0.2, 0.8, 0.8, 0.8, 0.8],
+            raw_probabilities: vec![0.9, 0.2, 0.2, 0.2, 0.2, 0.8, 0.8, 0.8, 0.8],
+            states: vec![0; 9],
+        };
+        let top = scores.top_ai_sentences(text, &tok_spans, 2);
+        assert_eq!(top.len(), 2);
+        assert_eq!(top[0].text(), "Second stronger sentence here.");
+        assert_eq!(&text[top[0].range().clone()], top[0].text());
+        assert!((top[0].ai_probability() - 0.8).abs() < 1e-6);
+        assert_eq!(top[1].text(), "First real sentence here.");
+        assert_eq!(&text[top[1].range().clone()], top[1].text());
+        assert_eq!(scores.top_ai_sentences(text, &tok_spans, 1).len(), 1);
     }
 
     #[test]

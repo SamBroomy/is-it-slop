@@ -4,7 +4,7 @@ use std::io::{self, Write};
 
 use is_it_slop::{Analysis, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD};
 
-use super::{RunSummary, Sink, SinkOptions, explain, report_error};
+use super::{RunSummary, Sink, SinkOptions, explain, preview, report_error};
 use crate::input::DocumentId;
 
 const TOP_SENTENCES: usize = 3;
@@ -125,7 +125,7 @@ impl Sink for Agent {
                     i + 1,
                     sent.ai_probability(),
                     sent.tokens(),
-                    collapse(sent.text(), SENTENCE_PREVIEW_CHARS),
+                    preview(sent.text(), SENTENCE_PREVIEW_CHARS),
                 )?;
             }
         }
@@ -139,7 +139,7 @@ impl Sink for Agent {
                     spot.verdict(),
                     spot.tokens(),
                     spot.probability(),
-                    collapse(spot.text(), SENTENCE_PREVIEW_CHARS),
+                    preview(spot.text(), SENTENCE_PREVIEW_CHARS),
                 )?;
             }
         }
@@ -174,25 +174,6 @@ impl Sink for Agent {
             summary.errors,
         )
     }
-}
-
-fn collapse(text: &str, max_chars: usize) -> String {
-    let mut out: String = text
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(max_chars + 1)
-        .collect();
-    if out.chars().count() > max_chars {
-        out.truncate(
-            out.char_indices()
-                .nth(max_chars)
-                .map_or(out.len(), |(i, _)| i),
-        );
-        out.push('…');
-    }
-    out
 }
 
 #[cfg(test)]

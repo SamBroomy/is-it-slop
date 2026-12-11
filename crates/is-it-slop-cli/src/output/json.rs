@@ -79,6 +79,10 @@ mod tests {
         assert_eq!(rows[0]["id"], "texts.txt:1");
         assert_eq!(rows[0]["classification"], "AI");
         assert!(rows[0]["confidence"].is_f64());
+        assert!(rows[0]["branches"]["syntactic"].is_f64());
+        assert!(rows[0]["branches"]["lexical"].is_f64());
+        assert!(rows[0]["branches"]["disagreement"].is_f64());
+        assert!(rows[0]["tokens"]["raw_ai_mean"].is_f64());
         for flag in ["short_text", "mixed_content", "truncated"] {
             assert!(rows[0]["warnings"][flag].is_boolean(), "{flag}");
         }

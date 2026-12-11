@@ -176,6 +176,23 @@ mod tests {
     }
 
     #[test]
+    fn branch_scores_track_separate_logits_and_disagreement() {
+        let raw = RawScores {
+            doc_logit: 0.0,
+            syn_logit: 2.0,
+            lex_logit: -2.0,
+            chunk_bucket_logits: vec![[0.0; 15]],
+            chunk_mixed_logits: vec![0.0],
+            token_logits: vec![[0.0; 3]; 100],
+        };
+        let cal = raw.calibrate("", &[], 256);
+        assert!(cal.branches.syntactic_ai_probability() > 0.8);
+        assert!(cal.branches.lexical_ai_probability() < 0.2);
+        assert!(cal.branches.disagreement() > 0.6);
+        assert!((cal.tokens.raw_mean_probability() - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
     fn bucket_expectation_spans_zero_to_one() {
         let mut hu = [-20.0_f32; 15];
         hu[0] = 20.0;

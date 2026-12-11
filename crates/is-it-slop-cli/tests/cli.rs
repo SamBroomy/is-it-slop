@@ -204,7 +204,7 @@ fn agent_env_auto_switches_and_no_agent_overrides() {
     assert!(forced_human.status.success());
     let human_out = String::from_utf8_lossy(&forced_human.stdout);
     assert!(
-        human_out.contains("Spectrum") && human_out.contains("Certainty"),
+        human_out.contains("Spectrum") && human_out.contains("Signals"),
         "{human_out}"
     );
 }

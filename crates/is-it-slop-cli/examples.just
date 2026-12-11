@@ -2,7 +2,7 @@
 # Run from repo root as `just cli::examples::<recipe>`.
 
 default:
-    @just --list
+    @just --justfile {{ source_file() }} --list
 
 # Clear human-written prose (Human verdict)
 [no-cd]
@@ -18,6 +18,15 @@ ai:
 [no-cd]
 mixed:
     cargo run-cli -- --no-agent --grid --spans "Four score and seven years ago our fathers brought forth on this continent, a new nation, conceived in Liberty, and dedicated to the proposition that all men are created equal. Now we are engaged in a great civil war, testing whether that nation, or any nation so conceived and so dedicated, can long endure. We are met on a great battle-field of that war. We have come to dedicate a portion of that field, as a final resting place for those who here gave their lives that that nation might live. It is altogether fitting and proper that we should do this. But, in a larger sense, we can not dedicate, we can not consecrate, we can not hallow this ground. The brave men, living and dead, who struggled here, have consecrated it, far above our poor power to add or detract. The world will little note, nor long remember what we say here, but it can never forget what they did here. It is for us the living, rather, to be dedicated here to the unfinished work which they who fought here have thus far so nobly advanced. In today's rapidly evolving digital landscape, the intersection of artificial intelligence and modern education represents a transformative paradigm shift that offers unprecedented opportunities for personalized learning. By leveraging sophisticated algorithms and data-driven insights, educators can tailor instructional materials to meet the diverse needs of individual students, thereby fostering deeper engagement and cultivating essential critical-thinking skills. Furthermore, these innovative tools empower teachers to streamline administrative workflows, allowing them to dedicate more meaningful time to mentorship and holistic student development. Ultimately, embracing these technological advancements with thoughtful ethical frameworks will pave the way for a more equitable, dynamic, and future-ready educational ecosystem."
+
+# AI-polished human passage (Mixed verdict with AI-assisted spans)
+[no-cd]
+ai-assisted:
+    printf '%s\n%s\n%s\n' \
+        "About Bento BeatBox TV" \
+        "On May 14th, JrockRevolution.com and Anime Network launched Bento BeatBox, which became available On Demand across the United States. For viewers who couldn't catch it on television, a ten-minute onsite preview was also offered. Hosted by Xion of VAEIDOS, the premiere showcased five artists, both longtime favorites and rising talents: Gackt, VAMPS, LUNA SEA, Angelo, and DELUHI. The episode also featured a convention segment and a live news update, courtesy of Ai Aota. While strong interest was anticipated, the response exceeded expectations: Bento BeatBox drew over 40,000 views and claimed the #6 spot in Anime Network's rankings." \
+        "The next episode airs July 15th, once again hosted by Xion. This time, viewers can expect some familiar faces, along with fan-requested videos. Curious how long until the next show? Head over to JrockRevolution.com and check the countdown clock, which will be restarting soon!" \
+        | cargo run-cli -- --no-agent --grid --spans
 
 # Short ambiguous text (Uncertain verdict + short-text warning)
 [no-cd]
@@ -46,6 +55,6 @@ formats:
     cargo run-cli -- -o jsonl "This is a test text."
     cargo run-cli -- -o score "This is a test text."
 
-# Run all four verdict examples in sequence
+# Run all verdict examples in sequence
 [no-cd]
-all: human ai mixed uncertain
+all: human ai mixed ai-assisted uncertain
