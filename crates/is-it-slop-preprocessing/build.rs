@@ -11,11 +11,10 @@ use std::{
 use bpe::byte_pair_encoding::{BytePairEncoding, read_tiktoken};
 use serde::Serialize;
 
-const DICTIONARY_PATH: &str = "assets/joint-32k.tiktoken.gz";
+const DICTIONARY_PATH: &str = "assets/joint-32k-v2.tiktoken.gz";
 
-/// A hash factor under which no two `joint-32k` tokens collide, found once with
-/// `find_hash_factor_for_dictionary`. Pinned so the serialized automaton is reproducible; a
-/// different dictionary needs a new factor.
+/// A hash factor under which no two `joint-32k-v2` tokens collide. Pinned so the serialized
+/// automaton is reproducible; a different dictionary needs a verified factor.
 const HASH_FACTOR: u64 = 8_950_938_444_818_179_001;
 
 fn main() {
@@ -30,7 +29,8 @@ fn main() {
     let tokens = read_tiktoken(&dictionary).expect("the joint-32k dictionary is tiktoken");
 
     let bpe = BytePairEncoding::from_dictionary(tokens, Some(HASH_FACTOR));
-    let out = PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("joint-32k.bpe");
+    let out =
+        PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("joint-32k-v2.bpe");
     let mut writer = rmp_serde::Serializer::new(BufWriter::new(
         File::create(out).expect("OUT_DIR is writable"),
     ));
