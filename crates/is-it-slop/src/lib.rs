@@ -56,6 +56,7 @@
 #![warn(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 mod analysis;
+mod buckets;
 mod calibration;
 mod classification;
 mod error;

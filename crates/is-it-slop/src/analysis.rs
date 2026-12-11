@@ -396,11 +396,11 @@ mod tests {
     use is_it_slop_preprocessing::encoder::EncodedText;
 
     use super::*;
-    use crate::calibration::RawScores;
+    use crate::{buckets::BUCKETS, calibration::RawScores};
 
     /// Build a 15-bucket logit vector concentrated at bucket `b`.
-    fn bucket_at(b: usize) -> [f32; 15] {
-        let mut arr = [-10.0_f32; 15];
+    fn bucket_at(b: usize) -> [f32; BUCKETS] {
+        let mut arr = [-10.0_f32; BUCKETS];
         arr[b] = 10.0;
         arr
     }

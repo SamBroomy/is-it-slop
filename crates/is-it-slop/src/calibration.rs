@@ -10,7 +10,11 @@
 
 use is_it_slop_preprocessing::encoder::TokenSpan;
 
-use crate::{model::document_temperature, tokens::TokenScores};
+use crate::{
+    buckets::{self, BUCKETS},
+    model::document_temperature,
+    tokens::TokenScores,
+};
 
 /// What the network outputs for one document, before calibration.
 #[derive(Debug, Clone, PartialEq)]
@@ -22,7 +26,7 @@ pub(crate) struct RawScores {
     /// Lexical/word-choice branch document logit.
     pub lex_logit: f32,
     /// Per-chunk 15-bucket ordered AI-fraction logits, one per real chunk.
-    pub chunk_bucket_logits: Vec<[f32; 15]>,
+    pub chunk_bucket_logits: Vec<[f32; BUCKETS]>,
     /// Per-chunk mixed-authorship logits, one per real chunk.
     pub chunk_mixed_logits: Vec<f32>,
     /// Per-token 3-class provenance logits (`[human, ai-assisted, ai-generated]`), in order.
@@ -87,7 +91,7 @@ impl RawScores {
             chunks: self
                 .chunk_bucket_logits
                 .iter()
-                .map(expected_bucket_ai_fraction)
+                .map(buckets::expected_ai_fraction)
                 .collect(),
             tokens: TokenScores::decode_crf(
                 &self.token_logits,
@@ -99,42 +103,6 @@ impl RawScores {
             ),
         }
     }
-}
-
-/// Expected AI fraction `sum_{b=0..15} softmax(logits)[b] * (b / 14.0)`.
-pub(crate) fn expected_bucket_ai_fraction(logits: &[f32; 15]) -> f32 {
-    let probs = softmax15(logits);
-    let mut acc = 0.0_f64;
-    for (b, &p) in probs.iter().enumerate() {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "bucket index 0..15 fits f64 exactly"
-        )]
-        let center = (b as f64) / 14.0;
-        acc += p * center;
-    }
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "probability in [0, 1] fits f32"
-    )]
-    let out = acc.clamp(0.0, 1.0) as f32;
-    out
-}
-
-pub(crate) fn softmax15(logits: &[f32; 15]) -> [f64; 15] {
-    let max_l = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    let mut ex = [0.0_f64; 15];
-    let mut sum = 0.0_f64;
-    for (dst, &v) in ex.iter_mut().zip(logits) {
-        let e = f64::from(v - max_l).exp();
-        *dst = e;
-        sum += e;
-    }
-    let inv = 1.0 / sum.max(1e-12);
-    for v in &mut ex {
-        *v *= inv;
-    }
-    ex
 }
 
 fn sigmoid(x: f32) -> f32 {
@@ -190,15 +158,5 @@ mod tests {
         assert!(cal.branches.lexical_ai_probability() < 0.2);
         assert!(cal.branches.disagreement() > 0.6);
         assert!((cal.tokens.raw_mean_probability() - 0.5).abs() < 1e-6);
-    }
-
-    #[test]
-    fn bucket_expectation_spans_zero_to_one() {
-        let mut hu = [-20.0_f32; 15];
-        hu[0] = 20.0;
-        let mut ai = [-20.0_f32; 15];
-        ai[14] = 20.0;
-        assert!(expected_bucket_ai_fraction(&hu) < 1e-5);
-        assert!(expected_bucket_ai_fraction(&ai) > 1.0 - 1e-5);
     }
 }

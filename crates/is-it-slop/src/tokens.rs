@@ -13,7 +13,7 @@ use core::{fmt, ops::Range};
 use is_it_slop_preprocessing::encoder::TokenSpan;
 
 use crate::{
-    calibration::softmax15,
+    buckets::{self, BUCKETS},
     model::{CRF_GAMMA, CRF_LAMBDA, CRF_MIN_RUN, CRF_UNARY_BIAS, CRF_UNARY_WEIGHT},
 };
 
@@ -161,7 +161,7 @@ impl TokenScores {
     #[must_use]
     pub(crate) fn decode_crf(
         token_logits: &[[f32; 3]],
-        chunk_bucket_logits: &[[f32; 15]],
+        chunk_bucket_logits: &[[f32; BUCKETS]],
         chunk_mixed_logits: &[f32],
         chunk_size: usize,
         text: &str,
@@ -401,8 +401,8 @@ impl TokenScores {
     }
 }
 
-fn project_buckets_to_log_priors(bucket_logits: &[f32; 15]) -> [f64; 3] {
-    let probs = softmax15(bucket_logits);
+fn project_buckets_to_log_priors(bucket_logits: &[f32; BUCKETS]) -> [f64; 3] {
+    let probs = buckets::softmax(bucket_logits);
     let mut q = [0.0_f64; 3];
     for (b, &p) in probs.iter().enumerate() {
         q[0] += p * PHI_15X3[b][0];

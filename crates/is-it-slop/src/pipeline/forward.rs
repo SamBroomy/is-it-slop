@@ -4,6 +4,7 @@ use burn::tensor::{Device, Int, Tensor};
 use is_it_slop_model::ConvLex;
 
 use crate::{
+    buckets::BUCKETS,
     calibration::RawScores,
     model::{ENCODER, MODEL, device},
 };
@@ -123,7 +124,7 @@ fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<RawScores>
             let chunk_start = row * max_chunks;
             let bucket_slice =
                 &chunk_bucket_logits[chunk_start * 15..(chunk_start + real_chunks) * 15];
-            let buckets: Vec<[f32; 15]> = bucket_slice.as_chunks::<15>().0.to_vec();
+            let buckets: Vec<[f32; BUCKETS]> = bucket_slice.as_chunks::<BUCKETS>().0.to_vec();
             let mixed = chunk_mixed_logits[chunk_start..chunk_start + real_chunks].to_vec();
 
             // Padding only fills the end of the last chunk, so the real tokens are a prefix.
