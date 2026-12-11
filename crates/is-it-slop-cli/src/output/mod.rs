@@ -19,7 +19,8 @@ use std::{
 };
 
 use clap::ValueEnum;
-use is_it_slop::{Analysis, Chunk, Classification, Hotspot};
+use explain::Decision;
+use is_it_slop::{Analysis, Chunk, Classification, Hotspot, MODEL_VERSION, Verdict};
 
 use super::input::DocumentId;
 
@@ -84,32 +85,30 @@ pub struct SinkOptions {
     pub labelled: bool,
     /// Whether to emit ANSI colour.
     pub color: bool,
-    /// How much the pretty format shows per document.
+    /// How much the pretty and agent formats show per document.
     pub detail: Detail,
-    /// Whether the pretty format renders the 2D Branch Map (Structure × Word Choice).
-    pub grid: bool,
-    /// Whether the pretty format lists every chunk with its score and text.
+    /// Whether the pretty and agent formats list every chunk with its score and text.
     pub chunks: bool,
     /// Whether results carry the stretches of text that read as AI, AI-assisted, or human.
     pub spans: bool,
 }
 
-/// How much the pretty format shows per document.
+/// How much the pretty and agent formats show per document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Detail {
-    /// The classification bar and nothing else.
+    /// The verdict, the overall score and warnings.
     Quiet,
-    /// Bar, confidence and warnings.
+    /// The verdict with its evidence. Several documents get one line each.
     #[default]
     Normal,
-    /// Everything, plus the chunk analysis.
+    /// Normal plus explanations and extra diagnostics, and a full block for every document.
     Verbose,
 }
 
 /// The output formats `--output` offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
 pub enum OutputFormat {
-    /// Calibrated spectrum bar, branch/span signals, explanations and warnings.
+    /// Verdict, score bars on a shared Human -> AI axis, reasons and warnings.
     #[default]
     Pretty,
     /// ANSI-free structured diagnostics tailored for AI coding agents.
@@ -263,7 +262,20 @@ fn char_spans<'a>(
         .collect()
 }
 
-/// The JSON object for one scored document. Hotspots are included when `spans` is set.
+/// Version of the JSON row shape; bump it whenever a field is renamed, removed or changes
+/// meaning.
+pub(crate) const SCHEMA_VERSION: u32 = 1;
+
+/// The machine name of a span's class, shared by the agent and JSON formats.
+pub(crate) const fn span_class(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Ai => "ai",
+        Verdict::AiAssisted => "ai_assisted",
+        _ => "human",
+    }
+}
+
+/// The JSON object for one scored document. Spans are included when `spans` is set.
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "private helper; the flag is named at every call site"
@@ -275,24 +287,41 @@ fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> serde_json::
     let warnings = analysis.warnings();
     let chunks = analysis.chunks();
     let chunk_spans = char_spans(text, chunks.iter().map(Chunk::range));
+    let decision = match Decision::of(analysis) {
+        Decision::Bands { human_max, ai_min } => serde_json::json!({
+            "kind": "bands",
+            "human_max": human_max,
+            "ai_min": ai_min,
+        }),
+        Decision::Threshold { ai_min } => serde_json::json!({
+            "kind": "threshold",
+            "ai_min": ai_min,
+        }),
+    };
     let mut row = serde_json::json!({
+        "schema_version": SCHEMA_VERSION,
+        "model_version": MODEL_VERSION,
         "status": "ok",
         "id": id.to_json(),
         "classification": analysis.classification(),
-        "probabilities": {
-            "human": analysis.human_probability(),
-            "ai": analysis.ai_probability(),
-        },
+        "basis": analysis.basis(),
+        "summary": explain::summary(analysis),
+        "reasons": explain::reasons(analysis),
+        "ai_probability": analysis.ai_probability(),
+        "decision": decision,
         "branches": {
-            "syntactic": branches.syntactic_ai_probability(),
-            "lexical": branches.lexical_ai_probability(),
-            "disagreement": branches.disagreement(),
+            "structure": branches.syntactic_ai_probability(),
+            "word_choice": branches.lexical_ai_probability(),
+            "gap": branches.disagreement(),
         },
-        "confidence": analysis.confidence(),
-        "warnings": {
-            "short_text": warnings.short_text,
-            "mixed_content": warnings.mixed_content,
-            "truncated": warnings.truncated,
+        "sentences": {
+            "human": shares.human(),
+            "ai_assisted": shares.ai_assisted(),
+            "ai": shares.ai(),
+        },
+        "tokens": {
+            "count": analysis.token_count(),
+            "raw_ai_mean": analysis.raw_token_ai_mean(),
         },
         "chunks": {
             "count": analysis.num_chunks(),
@@ -305,25 +334,21 @@ fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> serde_json::
                 })
             }).collect::<Vec<_>>(),
         },
-        "tokens": {
-            "count": analysis.token_count(),
-            "raw_ai_mean": analysis.raw_token_ai_mean(),
-            "shares": {
-                "ai": shares.ai(),
-                "ai_assisted": shares.ai_assisted(),
-                "human": shares.human(),
-            },
+        "warnings": {
+            "short_text": warnings.short_text,
+            "truncated": warnings.truncated,
+            "mixed_content": warnings.mixed_content,
         },
     });
     if spans {
         let hotspots = analysis.hotspots();
         let hotspot_spans = char_spans(text, hotspots.iter().map(Hotspot::range));
-        row["tokens"]["hotspots"] = hotspot_spans
+        row["sentences"]["spans"] = hotspot_spans
             .iter()
             .zip(&hotspots)
             .map(|(&(start, end), spot)| {
                 serde_json::json!({
-                    "verdict": spot.verdict().to_string(),
+                    "class": span_class(spot.verdict()),
                     "start": start,
                     "end": end,
                     "tokens": spot.tokens(),
@@ -338,6 +363,7 @@ fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> serde_json::
 /// The JSON object for one failed document.
 fn error_row(id: &DocumentId, error: &anyhow::Error) -> serde_json::Value {
     serde_json::json!({
+        "schema_version": SCHEMA_VERSION,
         "status": "error",
         "id": id.to_json(),
         "error": format!("{error:#}"),

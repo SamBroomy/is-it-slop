@@ -1,4 +1,4 @@
-//! `Human` or `AI`, one per line.
+//! The verdict (`Human`, `AI`, `Mixed` or `Uncertain`), one per line.
 
 use std::io::{self, Write};
 

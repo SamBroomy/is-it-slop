@@ -50,26 +50,30 @@ use output::{ColorChoice, Detail, ExitPolicy, Item, OutputFormat, RunSummary, Si
 
 const AFTER_LONG_HELP: &str = "\
 \u{1b}[1;33mVerdicts:\u{1b}[0m
-  By default, classification uses the model's calibrated four-way bands:
-    \u{1b}[1mHuman\u{1b}[0m      Confident the text is human-written (<= 16.3% AI).
-    \u{1b}[1mAI\u{1b}[0m         Confident the text is AI-generated (>= 85.7% AI, fitted at 1% val FPR).
-    \u{1b}[1mMixed\u{1b}[0m      Substantial opposing human and AI/AI-assisted spans.
-    \u{1b}[1mUncertain\u{1b}[0m  Borderline or conflicting evidence between the two bands.
-  Passing --threshold overrides this with a binary AI/Human decision at that cutoff.
+    \u{1b}[1mHuman\u{1b}[0m      The overall score is at or below 16.3% AI.
+    \u{1b}[1mAI\u{1b}[0m         The overall score is at or above 85.7% AI (fitted at 1% false positives).
+    \u{1b}[1mMixed\u{1b}[0m      Substantial parts read human and substantial parts read AI or AI-assisted.
+               Decided sentence by sentence, whatever the overall score.
+    \u{1b}[1mUncertain\u{1b}[0m  The score is between the bands, or it reads AI while the sentences read
+               human.
+  --threshold replaces this with a binary AI/Human decision at that cut-off.
 
-\u{1b}[1;33mSignals & Explanations:\u{1b}[0m
-  \u{1b}[1mSpectrum\u{1b}[0m     Fixed Human -> AI bar with calibrated band markers.
-  \u{1b}[1mCertainty\u{1b}[0m    Distance from 50% (0% = coin flip, 100% = certain either way).
-  \u{1b}[1mBranches\u{1b}[0m     Separate syntactic (structure) vs lexical (word-choice) AI probabilities.
-  \u{1b}[1mSpans (CRF)\u{1b}[0m  Contiguous sentence-snapped span coverage (AI, AI-assisted, human),
-               paired with pre-CRF raw token lean when scattered phrases exist.
-  \u{1b}[1m--grid\u{1b}[0m       2D Branch Map (Structure x Word Choice) showing where the document lands.
-  \u{1b}[1m--verbose\u{1b}[0m    Adds the 2D grid, chunk analysis, token count, and top AI-leaning sentences.
+\u{1b}[1;33mReading the output:\u{1b}[0m
+  Every row is drawn on the same axis: Human on the left, AI on the right.
+    \u{1b}[1mOverall\u{1b}[0m      The whole text's score. The bar grows from the middle toward the side
+                 it leans to; the dotted middle band is too close to call.
+    \u{1b}[1mSentences\u{1b}[0m    How much of the text reads human, AI-assisted or AI, sentence by sentence.
+    \u{1b}[1mStructure\u{1b}[0m    Sentence rhythm, punctuation and flow.
+    \u{1b}[1mWord choice\u{1b}[0m  Vocabulary and phrasing. When its dot is far from Structure's, the two
+                 signals disagree and the verdict is less settled.
+  --verbose adds these explanations under each row, the word-level score, chunk spread and the
+  most AI-like sentences. With several documents, pretty and agent output give one line each;
+  --verbose gives each a full block.
 
 \u{1b}[1;33mAgent mode:\u{1b}[0m
   When invoked inside a coding agent harness (Claude Code, Codex, Pi, Gemini, Cursor, etc.),
-  default output switches to ANSI-free structured diagnostics (`-o agent`). Override with
-  --agent, --no-agent, or an explicit --output format.
+  default output switches to ANSI-free structured text (`-o agent`). --verbose and --quiet apply
+  to it as to pretty. Override with --agent, --no-agent, or an explicit --output format.
 
 \u{1b}[1;33mExit status:\u{1b}[0m
   0 on success, 1 if any document could not be scored. With --exit-status:
@@ -191,9 +195,9 @@ pub struct Cli {
     #[arg(long, help_heading = HEADING_OUTPUT)]
     pub no_agent: bool,
 
-    /// What the pretty format shows.
+    /// How much the pretty and agent formats show.
     #[command(flatten)]
-    pub pretty: PrettyOptions,
+    pub detail: DetailOptions,
 
     /// Mark the stretches of text that read as AI, AI-assisted, or human (pretty, agent, json,
     /// jsonl)
@@ -228,15 +232,10 @@ pub struct Cli {
     pub exit_status: bool,
 }
 
-/// The flags that only the pretty format honours.
+/// The flags that the pretty and agent formats honour.
 #[derive(Args, Debug, Clone, Copy, Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent clap pretty-output flags"
-)]
-pub struct PrettyOptions {
-    /// Pretty output only: show the 2D grid, chunk analysis, token count, and top AI-leaning
-    /// sentences
+pub struct DetailOptions {
+    /// Pretty and agent: explain each row and add diagnostics; a full block per document
     #[arg(
         short = 'v',
         long,
@@ -245,22 +244,18 @@ pub struct PrettyOptions {
     )]
     pub verbose: bool,
 
-    /// Pretty output only: show the verdict and calibrated spectrum bar only
+    /// Pretty and agent: show only the verdict, the overall score and warnings
     #[arg(short = 'q', long, help_heading = HEADING_OUTPUT)]
     pub quiet: bool,
 
-    /// Pretty output only: show the 2D Branch Map (Structure x Word Choice)
-    #[arg(long, conflicts_with = "quiet", help_heading = HEADING_OUTPUT)]
-    pub grid: bool,
-
-    /// Pretty output only: list every 256-token chunk with its own score and text
+    /// Pretty and agent: list every 256-token chunk with its own score and text
     #[arg(long, conflicts_with = "quiet", help_heading = HEADING_OUTPUT)]
     pub chunks: bool,
 }
 
-impl PrettyOptions {
+impl DetailOptions {
     const fn any(self) -> bool {
-        self.verbose || self.quiet || self.grid || self.chunks
+        self.verbose || self.quiet || self.chunks
     }
 
     /// Resolve the mutually exclusive `--verbose` and `--quiet` flags.
@@ -305,7 +300,7 @@ impl Cli {
             OutputFormat::Agent
         } else if self.no_agent {
             OutputFormat::Pretty
-        } else if matches!(env, CallerEnv::Agent) && !self.pretty.any() {
+        } else if matches!(env, CallerEnv::Agent) {
             OutputFormat::Agent
         } else {
             OutputFormat::Pretty
@@ -327,8 +322,8 @@ const HEADING_CLASSIFICATION: &str = "Classification";
 /// Returns an error if the output options are inconsistent or setting up the run fails.
 pub fn run(cli: &Cli) -> Result<u8> {
     let format = cli.resolve_output();
-    if format != OutputFormat::Pretty && cli.pretty.any() {
-        anyhow::bail!("--verbose, --quiet, --grid and --chunks only apply to --output pretty");
+    if !matches!(format, OutputFormat::Pretty | OutputFormat::Agent) && cli.detail.any() {
+        anyhow::bail!("--verbose, --quiet and --chunks only apply to --output pretty and agent");
     }
     if cli.spans
         && !matches!(
@@ -338,7 +333,7 @@ pub fn run(cli: &Cli) -> Result<u8> {
     {
         anyhow::bail!("--spans only applies to --output pretty, agent, json and jsonl");
     }
-    if cli.spans && cli.pretty.quiet {
+    if cli.spans && cli.detail.quiet {
         anyhow::bail!("--spans cannot be combined with --quiet");
     }
 
@@ -350,9 +345,8 @@ pub fn run(cli: &Cli) -> Result<u8> {
     let mut sink = format.sink(SinkOptions {
         labelled: input.is_multi(),
         color,
-        detail: cli.pretty.detail(),
-        grid: cli.pretty.grid || cli.pretty.verbose,
-        chunks: cli.pretty.chunks,
+        detail: cli.detail.detail(),
+        chunks: cli.detail.chunks,
         spans: cli.spans,
     });
     let mut detector = Detector::new();
@@ -503,10 +497,11 @@ mod tests {
             OutputFormat::Json
         );
 
-        let pretty_flag = Cli::parse_from(["is-it-slop", "--grid", "hello"]);
+        let verbose = Cli::parse_from(["is-it-slop", "--verbose", "hello"]);
         assert_eq!(
-            pretty_flag.resolve_output_with(CallerEnv::Agent),
-            OutputFormat::Pretty
+            verbose.resolve_output_with(CallerEnv::Agent),
+            OutputFormat::Agent,
+            "detail flags apply to agent output, so they keep agent mode"
         );
     }
 }

@@ -60,7 +60,10 @@ impl Sink for Json {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::tests::*, *};
+    use super::{
+        super::{SCHEMA_VERSION, tests::*},
+        *,
+    };
     use crate::input::{DocumentId, Source};
 
     fn plain() -> SinkOptions {
@@ -78,10 +81,18 @@ mod tests {
         assert_eq!(rows[0]["status"], "ok");
         assert_eq!(rows[0]["id"], "texts.txt:1");
         assert_eq!(rows[0]["classification"], "AI");
-        assert!(rows[0]["confidence"].is_f64());
-        assert!(rows[0]["branches"]["syntactic"].is_f64());
-        assert!(rows[0]["branches"]["lexical"].is_f64());
-        assert!(rows[0]["branches"]["disagreement"].is_f64());
+        assert_eq!(rows[0]["schema_version"], SCHEMA_VERSION);
+        assert_eq!(rows[0]["basis"], "threshold");
+        assert_eq!(rows[0]["decision"]["kind"], "threshold");
+        assert!(rows[0]["summary"].is_string());
+        assert!(rows[0]["reasons"].is_array());
+        assert!(rows[0]["ai_probability"].is_f64());
+        for branch in ["structure", "word_choice", "gap"] {
+            assert!(rows[0]["branches"][branch].is_f64(), "{branch}");
+        }
+        for share in ["human", "ai_assisted", "ai"] {
+            assert!(rows[0]["sentences"][share].is_f64(), "{share}");
+        }
         assert!(rows[0]["tokens"]["raw_ai_mean"].is_f64());
         for flag in ["short_text", "mixed_content", "truncated"] {
             assert!(rows[0]["warnings"][flag].is_boolean(), "{flag}");
@@ -89,8 +100,10 @@ mod tests {
         assert_eq!(rows[0]["chunks"]["count"], 1);
         assert!(rows[0]["chunks"]["dispersion"].is_null());
         assert_eq!(rows[0]["chunks"]["items"].as_array().unwrap().len(), 1);
-        assert!(rows[0]["tokens"]["hotspots"].is_null(), "only with spans");
+        assert!(rows[0]["sentences"]["spans"].is_null(), "only with spans");
+        assert!(rows[0].get("confidence").is_none());
         assert_eq!(rows[1]["status"], "error");
+        assert_eq!(rows[1]["schema_version"], SCHEMA_VERSION);
         assert_eq!(rows[1]["error"], "boom");
     }
 
@@ -130,7 +143,7 @@ mod tests {
         assert_eq!(chunk["start"], 0);
         assert_eq!(chunk["end"], chars.len());
 
-        let spots = rows[0]["tokens"]["hotspots"].as_array().unwrap();
+        let spots = rows[0]["sentences"]["spans"].as_array().unwrap();
         assert_eq!(spots.len(), expected_hotspots.len());
         for (row, spot) in spots.iter().zip(&expected_hotspots) {
             let start = usize::try_from(row["start"].as_u64().unwrap()).unwrap();

@@ -170,10 +170,11 @@ fn pretty_multi_document_run_ends_with_a_summary() {
         "a failed document fails the run"
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stdout.contains(&format!("--- {} ---", paths[0])),
-        "{stdout}"
-    );
+    let row = stdout
+        .lines()
+        .find(|l| l.contains(&paths[0]))
+        .unwrap_or_else(|| panic!("no row for {} in {stdout}", paths[0]));
+    assert!(row.contains("% AI"), "one compact row per document: {row}");
     let summary = stdout.trim_end().lines().last().unwrap_or("");
     assert!(
         summary.starts_with("2 documents: ") && summary.ends_with(", 1 failed"),
@@ -196,6 +197,17 @@ fn agent_env_auto_switches_and_no_agent_overrides() {
         "{auto_out}"
     );
 
+    let quiet = run_with_env(
+        &["--quiet", "A short text."],
+        "",
+        &[("CLAUDE_CODE_SESSION_ID", "sess-1")],
+    );
+    let quiet_out = String::from_utf8_lossy(&quiet.stdout);
+    assert!(
+        quiet_out.starts_with("verdict="),
+        "--quiet keeps agent mode: {quiet_out}"
+    );
+
     let forced_human = run_with_env(
         &["--no-agent", "A short text."],
         "",
@@ -204,7 +216,7 @@ fn agent_env_auto_switches_and_no_agent_overrides() {
     assert!(forced_human.status.success());
     let human_out = String::from_utf8_lossy(&forced_human.stdout);
     assert!(
-        human_out.contains("Spectrum") && human_out.contains("Signals"),
+        human_out.contains("Overall") && human_out.contains("Word choice"),
         "{human_out}"
     );
 }
@@ -280,11 +292,11 @@ fn dash_argument_reads_stdin() {
 }
 
 #[test]
-fn verbose_and_quiet_only_apply_to_pretty() {
+fn verbose_and_quiet_only_apply_to_pretty_and_agent() {
     let output = run(&["-o", "json", "-v", "some text"], "");
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        stderr(&output).contains("--output pretty"),
+        stderr(&output).contains("--output pretty and agent"),
         "{}",
         stderr(&output)
     );
@@ -372,15 +384,18 @@ fn chunks_lists_each_chunk_with_its_text() {
     let output = run(&["--chunks", "A short single-chunk document."], "");
     let lines = stdout_lines(&output);
     assert!(lines.iter().any(|l| l == "Chunks"), "{lines:?}");
-    let row = lines
+    let rows: Vec<&String> = lines
         .iter()
-        .find(|l| l.starts_with("  1  ["))
-        .expect("one chunk row");
+        .skip_while(|l| *l != "Chunks")
+        .skip(1)
+        .collect();
+    assert_eq!(rows.len(), 1, "one chunk row: {lines:?}");
+    assert!(rows[0].starts_with("  1  "), "{}", rows[0]);
     assert!(
-        row.contains("% AI  A short single-chunk document."),
-        "{row}"
+        rows[0].ends_with("% AI  A short single-chunk document."),
+        "{}",
+        rows[0]
     );
-    assert!(!lines.iter().any(|l| l.starts_with("  2  [")), "{lines:?}");
 
     let output = run(&["-o", "jsonl", "--chunks", "some text"], "");
     assert_eq!(output.status.code(), Some(1));

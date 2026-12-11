@@ -1,17 +1,27 @@
-//! Dense, ANSI-free structured plain-text sink built for AI agents to read and distill.
+//! Dense, ANSI-free `key: value` text for AI agents to read and distil for a person.
+//!
+//! One document gets a full block. Several get one `key=value` line each, so a batch stays
+//! readable; `--verbose` gives every document a full block, and `--quiet` gives one line even for
+//! a single document.
 
 use std::io::{self, Write};
 
-use is_it_slop::{Analysis, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD};
+use is_it_slop::Analysis;
 
-use super::{RunSummary, Sink, SinkOptions, explain, preview, report_error};
+use super::{
+    Detail, RunSummary, Sink, SinkOptions,
+    explain::{self, Decision, TOP_SENTENCE_MIN_AI},
+    preview, report_error, span_class,
+};
 use crate::input::DocumentId;
 
 const TOP_SENTENCES: usize = 3;
-const SENTENCE_PREVIEW_CHARS: usize = 120;
+const PREVIEW_CHARS: usize = 120;
 
 pub(crate) struct Agent {
     labelled: bool,
+    detail: Detail,
+    chunks: bool,
     spans: bool,
 }
 
@@ -19,8 +29,183 @@ impl Agent {
     pub(crate) const fn new(options: SinkOptions) -> Self {
         Self {
             labelled: options.labelled,
+            detail: options.detail,
+            chunks: options.chunks,
             spans: options.spans,
         }
+    }
+
+    const fn one_line(&self) -> bool {
+        match self.detail {
+            Detail::Quiet => true,
+            Detail::Normal => self.labelled,
+            Detail::Verbose => false,
+        }
+    }
+
+    fn write_line(
+        &self,
+        out: &mut dyn Write,
+        id: &DocumentId,
+        analysis: &Analysis<'_>,
+    ) -> io::Result<()> {
+        let branches = analysis.branch_scores();
+        let shares = analysis.shares();
+        let warnings = explain::warning_flags(analysis);
+        if self.labelled {
+            write!(out, "id={:?} ", id.to_string())?;
+        }
+        writeln!(
+            out,
+            "verdict={} basis={} ai_probability={:.3} structure={:.3} word_choice={:.3} \
+             sentences_human={:.3} sentences_ai_assisted={:.3} sentences_ai={:.3} warnings={}",
+            analysis.classification(),
+            analysis.basis(),
+            analysis.ai_probability(),
+            branches.syntactic_ai_probability(),
+            branches.lexical_ai_probability(),
+            shares.human(),
+            shares.ai_assisted(),
+            shares.ai(),
+            if warnings.is_empty() {
+                "none".to_owned()
+            } else {
+                warnings.join(",")
+            },
+        )
+    }
+
+    fn write_block(
+        &self,
+        out: &mut dyn Write,
+        id: &DocumentId,
+        analysis: &Analysis<'_>,
+    ) -> io::Result<()> {
+        if self.labelled {
+            writeln!(out, "--- {id} ---")?;
+        }
+        let branches = analysis.branch_scores();
+        let shares = analysis.shares();
+        let warnings = explain::warning_flags(analysis);
+        let decision = match Decision::of(analysis) {
+            Decision::Bands { human_max, ai_min } => {
+                format!("bands human<={human_max:.3} ai>={ai_min:.3}")
+            }
+            Decision::Threshold { ai_min } => format!("threshold ai>={ai_min:.3}"),
+        };
+        writeln!(
+            out,
+            "verdict: {} (basis={})",
+            analysis.classification(),
+            analysis.basis()
+        )?;
+        writeln!(out, "summary: {}", explain::summary(analysis))?;
+        writeln!(
+            out,
+            "ai_probability: {:.3} ({decision})",
+            analysis.ai_probability()
+        )?;
+        writeln!(
+            out,
+            "branches: structure={:.3} word_choice={:.3} gap={:.3}",
+            branches.syntactic_ai_probability(),
+            branches.lexical_ai_probability(),
+            branches.disagreement(),
+        )?;
+        writeln!(
+            out,
+            "sentences: human={:.3} ai_assisted={:.3} ai={:.3}",
+            shares.human(),
+            shares.ai_assisted(),
+            shares.ai(),
+        )?;
+        writeln!(
+            out,
+            "tokens: count={} raw_ai_mean={:.3}",
+            analysis.token_count(),
+            analysis.raw_token_ai_mean(),
+        )?;
+        let chunks = analysis.chunks();
+        let scores: Vec<String> = chunks
+            .iter()
+            .map(|c| format!("{:.3}", c.ai_probability()))
+            .collect();
+        let dispersion = analysis
+            .chunk_dispersion()
+            .map_or_else(String::new, |d| format!(" dispersion={d:.3}"));
+        writeln!(
+            out,
+            "chunks: count={}{dispersion} scores=[{}]",
+            chunks.len(),
+            scores.join(", "),
+        )?;
+        writeln!(
+            out,
+            "warnings: {}",
+            if warnings.is_empty() {
+                "none".to_owned()
+            } else {
+                warnings.join(", ")
+            }
+        )?;
+        let notes: Vec<String> = explain::reasons(analysis)
+            .into_iter()
+            .chain(explain::warnings(analysis))
+            .collect();
+        if !notes.is_empty() {
+            writeln!(out, "why:")?;
+            for note in notes {
+                writeln!(out, "  - {note}")?;
+            }
+        }
+
+        let top: Vec<_> = analysis
+            .top_ai_sentences(TOP_SENTENCES)
+            .into_iter()
+            .filter(|s| s.ai_probability() >= TOP_SENTENCE_MIN_AI)
+            .collect();
+        if !top.is_empty() {
+            writeln!(out, "top_ai_sentences:")?;
+            for (i, sentence) in top.iter().enumerate() {
+                writeln!(
+                    out,
+                    "  {}. [raw_ai={:.2}, tokens={}] {:?}",
+                    i + 1,
+                    sentence.ai_probability(),
+                    sentence.tokens(),
+                    preview(sentence.text(), PREVIEW_CHARS),
+                )?;
+            }
+        }
+        if self.chunks || self.detail == Detail::Verbose {
+            writeln!(out, "chunk_texts:")?;
+            for (i, chunk) in chunks.iter().enumerate() {
+                writeln!(
+                    out,
+                    "  {}. [ai={:.3}] {:?}",
+                    i + 1,
+                    chunk.ai_probability(),
+                    preview(chunk.text(), PREVIEW_CHARS),
+                )?;
+            }
+        }
+        if self.spans {
+            writeln!(out, "spans:")?;
+            for spot in analysis.hotspots() {
+                writeln!(
+                    out,
+                    "  - [{} tokens={} ai_probability={:.2}] {:?}",
+                    span_class(spot.verdict()),
+                    spot.tokens(),
+                    spot.probability(),
+                    preview(spot.text(), PREVIEW_CHARS),
+                )?;
+            }
+        }
+        if self.labelled {
+            writeln!(out)?;
+        }
+        Ok(())
     }
 }
 
@@ -31,122 +216,11 @@ impl Sink for Agent {
         id: &DocumentId,
         analysis: &Analysis<'_>,
     ) -> io::Result<()> {
-        if self.labelled {
-            writeln!(out, "--- {id} ---")?;
-        }
-        let class = analysis.classification();
-        let ai_p = analysis.ai_probability();
-        let hu_p = analysis.human_probability();
-        let conf = analysis.confidence();
-        let branches = analysis.branch_scores();
-        let shares = analysis.shares();
-        let warnings = analysis.warnings();
-        let chunks = analysis.chunks();
-
-        if let Some(thr) = analysis.threshold() {
-            writeln!(
-                out,
-                "verdict: {class} (ai={ai_p:.3}, human={hu_p:.3}, confidence={conf:.3}, custom_threshold={:.3})",
-                thr.value(),
-            )?;
+        if self.one_line() {
+            self.write_line(out, id, analysis)
         } else {
-            writeln!(
-                out,
-                "verdict: {class} (ai={ai_p:.3}, human={hu_p:.3}, confidence={conf:.3}, bands: human<={DOC_HUMAN_THRESHOLD:.3}, ai>={DOC_AI_THRESHOLD:.3})",
-            )?;
+            self.write_block(out, id, analysis)
         }
-        writeln!(
-            out,
-            "branches: syntactic_ai={:.3} lexical_ai={:.3} disagreement={:.3}",
-            branches.syntactic_ai_probability(),
-            branches.lexical_ai_probability(),
-            branches.disagreement(),
-        )?;
-        writeln!(
-            out,
-            "tokens: count={} raw_ai_mean={:.3} crf_spans=(ai={:.1}%, ai_assisted={:.1}%, human={:.1}%)",
-            analysis.token_count(),
-            analysis.raw_token_ai_mean(),
-            shares.ai() * 100.0,
-            shares.ai_assisted() * 100.0,
-            shares.human() * 100.0,
-        )?;
-        let chunk_scores: Vec<String> = chunks
-            .iter()
-            .map(|c| format!("{:.3}", c.ai_probability()))
-            .collect();
-        match analysis.chunk_dispersion() {
-            Some(disp) => writeln!(
-                out,
-                "chunks: count={} dispersion={disp:.3} scores=[{}]",
-                chunks.len(),
-                chunk_scores.join(", "),
-            )?,
-            None => writeln!(
-                out,
-                "chunks: count={} scores=[{}]",
-                chunks.len(),
-                chunk_scores.join(", "),
-            )?,
-        }
-
-        let mut warn_list = Vec::new();
-        if warnings.short_text {
-            warn_list.push("short_text");
-        }
-        if warnings.mixed_content {
-            warn_list.push("mixed_content");
-        }
-        if warnings.truncated {
-            warn_list.push("truncated");
-        }
-        writeln!(
-            out,
-            "warnings: {}",
-            if warn_list.is_empty() {
-                "none".to_owned()
-            } else {
-                warn_list.join(", ")
-            }
-        )?;
-
-        writeln!(out, "why:")?;
-        for reason in explain::reasons(analysis) {
-            writeln!(out, "  - {reason}")?;
-        }
-
-        let top = analysis.top_ai_sentences(TOP_SENTENCES);
-        if !top.is_empty() {
-            writeln!(out, "top_ai_sentences:")?;
-            for (i, sent) in top.iter().enumerate() {
-                writeln!(
-                    out,
-                    "  {}. [raw_ai={:.2}, tokens={}] {:?}",
-                    i + 1,
-                    sent.ai_probability(),
-                    sent.tokens(),
-                    preview(sent.text(), SENTENCE_PREVIEW_CHARS),
-                )?;
-            }
-        }
-
-        if self.spans {
-            writeln!(out, "spans:")?;
-            for spot in analysis.hotspots() {
-                writeln!(
-                    out,
-                    "  - [{} tokens={} crf_ai={:.2}] {:?}",
-                    spot.verdict(),
-                    spot.tokens(),
-                    spot.probability(),
-                    preview(spot.text(), SENTENCE_PREVIEW_CHARS),
-                )?;
-            }
-        }
-        if self.labelled {
-            writeln!(out)?;
-        }
-        Ok(())
     }
 
     fn emit_error(
@@ -179,33 +253,74 @@ impl Sink for Agent {
 #[cfg(test)]
 mod tests {
     use super::{super::tests::*, *};
+    use crate::input::Source;
+
+    const TEXT: &str =
+        "This is a sample sentence with enough words to score properly. Here is another sentence.";
 
     #[test]
-    fn agent_output_is_structured_and_ansi_free() {
+    fn single_document_gets_an_ansi_free_block() {
         let out = render(
             &mut Agent::new(SinkOptions {
                 spans: true,
                 ..SinkOptions::default()
             }),
-            &[(
-                file_id(1),
-                Ok(analyzed(
-                    "This is a sample sentence with enough words to score properly. Here is another sentence.",
-                )),
-            )],
+            &[(DocumentId::Whole(Source::Argument), Ok(analyzed(TEXT)))],
         );
         assert!(!out.contains('\u{1b}'), "agent output must not emit ANSI");
         for key in [
             "verdict:",
+            "summary:",
+            "ai_probability:",
             "branches:",
+            "sentences:",
             "tokens:",
             "chunks:",
             "warnings:",
-            "why:",
-            "top_ai_sentences:",
             "spans:",
         ] {
             assert!(out.contains(key), "missing {key} in:\n{out}");
         }
+        assert!(!out.contains("confidence"), "{out}");
+    }
+
+    #[test]
+    fn several_documents_get_one_line_each_unless_verbose() {
+        let items = [(file_id(1), Ok(ai())), (file_id(2), Ok(human()))];
+        let labelled = SinkOptions {
+            labelled: true,
+            ..SinkOptions::default()
+        };
+        let out = render(&mut Agent::new(labelled), &items);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 3, "{out}");
+        assert!(
+            lines[0].starts_with("id=\"texts.txt:1\" verdict=AI basis=threshold "),
+            "{out}"
+        );
+        assert!(lines[2].starts_with("summary: total=2"), "{out}");
+
+        let verbose = render(
+            &mut Agent::new(SinkOptions {
+                detail: Detail::Verbose,
+                ..labelled
+            }),
+            &items,
+        );
+        assert!(verbose.contains("--- texts.txt:1 ---"), "{verbose}");
+        assert!(verbose.contains("chunk_texts:"), "{verbose}");
+    }
+
+    #[test]
+    fn quiet_is_one_line_for_a_single_document() {
+        let out = render(
+            &mut Agent::new(SinkOptions {
+                detail: Detail::Quiet,
+                ..SinkOptions::default()
+            }),
+            &[(DocumentId::Whole(Source::Argument), Ok(analyzed(TEXT)))],
+        );
+        assert_eq!(out.lines().count(), 1, "{out}");
+        assert!(out.starts_with("verdict="), "{out}");
     }
 }
