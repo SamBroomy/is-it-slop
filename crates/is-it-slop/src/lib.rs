@@ -65,9 +65,11 @@ mod pipeline;
 mod threshold;
 mod tokens;
 
-pub use analysis::{Analysis, Chunk, MIXED_MIN_SHARE, Warnings};
-pub use calibration::BranchScores;
-pub use classification::{Basis, Classification};
+pub use analysis::{
+    Analysis, Chunk, MIXED_MIN_SHARE, STRENGTH_LOGIT_MARGIN, STRENGTH_SHARE_MARGIN, Warnings,
+};
+pub use calibration::{BRANCH_SPLIT_GAP, BranchScores};
+pub use classification::{Basis, Classification, Strength};
 pub use error::{Error, Result};
 use is_it_slop_preprocessing::as_strs;
 pub use model::{

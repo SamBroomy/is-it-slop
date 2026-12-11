@@ -13,7 +13,8 @@ val prediction = IsItSlop.predict("Some text to check")
 println("${prediction.classification}: ${prediction.aiProbability}")
 
 // `classification` is the calibrated four-way verdict (Human, Ai, Mixed, Uncertain), and
-// `basis` names the rule behind it (Score, Spans, Contradiction).
+// `basis` names the rule behind it (Score, Spans, Contradiction), and `strength` says whether
+// it is a Clear or a Close call.
 // Use `classify(threshold)` only for an explicit binary override.
 prediction.classify(threshold = 0.7f)
 

@@ -27,7 +27,7 @@ use core::ops::Range;
 use is_it_slop_preprocessing::encoder::TokenSpan;
 
 use crate::{
-    Basis, Classification, Threshold,
+    Basis, Classification, Strength, Threshold,
     calibration::BranchScores,
     model::{DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, SHORT_TEXT_WARNING_TOKENS},
     pipeline::Scored,
@@ -41,6 +41,22 @@ const MIXED_MIN_TOKENS: usize = SHORT_TEXT_WARNING_TOKENS;
 /// The share of tokens both the AI side and the human side need for a text to read as mixed; see
 /// [`Analysis::classification`].
 pub const MIXED_MIN_SHARE: f32 = 0.20;
+
+/// The AI-assisted share that alone makes a text mixed, while its AI share stays under
+/// [`MIXED_ASSISTED_MAX_AI`].
+const MIXED_ASSISTED_MIN_SHARE: f32 = 0.35;
+
+/// See [`MIXED_ASSISTED_MIN_SHARE`].
+const MIXED_ASSISTED_MAX_AI: f32 = 0.50;
+
+/// How far, in log-odds, a `Human` or `AI` score must sit past its cut-off to be
+/// [`Strength::Clear`]. One unit takes the AI cut-off of 85.7% to about 94%, and the Human cut-off
+/// of 16.3% to about 7%.
+pub const STRENGTH_LOGIT_MARGIN: f32 = 1.0;
+
+/// How far past their minimum the shares behind a `Mixed` verdict must be for it to be
+/// [`Strength::Clear`].
+pub const STRENGTH_SHARE_MARGIN: f32 = 0.10;
 
 /// Guard against document-head false positives where the token head strongly reads the text as
 /// human: if at least this share of tokens read human and the mean CRF token AI probability is at
@@ -258,15 +274,44 @@ impl<'t> Analysis<'t> {
         self.ai_probability >= threshold.value()
     }
 
-    /// The calibrated margin: distance of the probability from 0.5, scaled to 0.0-1.0. Near 0
-    /// means the model is guessing; near 1 means it is certain either way.
+    /// How firmly the evidence supports [`Self::classification`].
     ///
-    /// Length is already in it: the temperature grows for short texts, which pulls their
-    /// probability towards 0.5. Even so, texts under [`SHORT_TEXT_WARNING_TOKENS`] tokens
-    /// calibrate much worse than longer ones; see [`Warnings::short_text`].
+    /// - `Human` or `AI` from the score or a threshold is [`Strength::Clear`] when the score is at
+    ///   least [`STRENGTH_LOGIT_MARGIN`] past the line that decided it and the branches agree
+    ///   ([`BranchScores::is_split`]).
+    /// - `Mixed` is clear when the shares that made it mixed clear their minimum by
+    ///   [`STRENGTH_SHARE_MARGIN`].
+    /// - `Uncertain` and texts under [`SHORT_TEXT_WARNING_TOKENS`] tokens are always
+    ///   [`Strength::Close`].
     #[must_use]
-    pub fn confidence(&self) -> f32 {
-        (self.ai_probability - 0.5).abs() * 2.0
+    pub fn strength(&self) -> Strength {
+        let (class, basis) = self.decide();
+        let clear = !self.warnings().short_text
+            && match (class, basis) {
+                (Classification::Mixed, _) => {
+                    let shares = self.shares();
+                    let ai_any = shares.ai() + shares.ai_assisted();
+                    ai_any.min(shares.human()) >= MIXED_MIN_SHARE + STRENGTH_SHARE_MARGIN
+                        || (shares.ai_assisted()
+                            >= MIXED_ASSISTED_MIN_SHARE + STRENGTH_SHARE_MARGIN
+                            && shares.ai() < MIXED_ASSISTED_MAX_AI)
+                }
+                (Classification::Human | Classification::AI, _) => {
+                    let line = match (self.threshold, class) {
+                        (Some(threshold), _) => threshold.value(),
+                        (None, Classification::AI) => DOC_AI_THRESHOLD,
+                        (None, _) => DOC_HUMAN_THRESHOLD,
+                    };
+                    (logit(self.ai_probability) - logit(line)).abs() >= STRENGTH_LOGIT_MARGIN
+                        && !self.branches.is_split()
+                }
+                _ => false,
+            };
+        if clear {
+            Strength::Clear
+        } else {
+            Strength::Close
+        }
     }
 
     /// Number of tokens the model read, which is capped for very long texts.
@@ -387,8 +432,15 @@ impl<'t> Analysis<'t> {
         let ai_any = shares.ai() + shares.ai_assisted();
         self.token_count() >= MIXED_MIN_TOKENS
             && (ai_any.min(shares.human()) >= MIXED_MIN_SHARE
-                || (shares.ai_assisted() >= 0.35 && shares.ai() < 0.50))
+                || (shares.ai_assisted() >= MIXED_ASSISTED_MIN_SHARE
+                    && shares.ai() < MIXED_ASSISTED_MAX_AI))
     }
+}
+
+/// Log-odds of `p`, clamped so that 0 and 1 stay finite.
+fn logit(p: f32) -> f32 {
+    let p = p.clamp(1e-6, 1.0 - 1e-6);
+    (p / (1.0 - p)).ln()
 }
 
 #[cfg(test)]
@@ -496,11 +548,36 @@ mod tests {
     }
 
     #[test]
-    fn confidence_is_the_calibrated_margin() {
-        assert!(fake("", 0.0, &[7], &[]).confidence() < 1e-6);
-        let sure = fake("", 12.0, &[14], &vec![tok_ai(); 500]);
-        assert!(sure.confidence() > 0.99);
-        assert!((sure.ai_probability() + sure.human_probability() - 1.0).abs() < 1e-6);
+    fn strength_is_clear_only_well_past_the_deciding_line() {
+        let ai = |doc| fake("", doc, &[14], &vec![tok_ai(); 500]);
+        let sure = ai(12.0);
+        assert_eq!(
+            (sure.classification(), sure.strength()),
+            (Classification::AI, Strength::Clear)
+        );
+        // The first document logit that reaches the AI band is just past the cut-off.
+        let just_ai = (0..200)
+            .map(|step| ai(f32::from(u8::try_from(step).unwrap()) * 0.05))
+            .find(|a| a.classification() == Classification::AI)
+            .expect("some logit reaches the AI band");
+        assert_eq!(just_ai.strength(), Strength::Close);
+
+        let uncertain = fake("", 0.0, &[0], &vec![tok_hu(); 100]);
+        assert_eq!(uncertain.classification(), Classification::Uncertain);
+        assert_eq!(uncertain.strength(), Strength::Close);
+
+        let short = fake("", -12.0, &[0], &[tok_hu(); 10]);
+        assert_eq!(
+            (short.classification(), short.strength()),
+            (Classification::Human, Strength::Close)
+        );
+
+        let half_and_half: Vec<[f32; 3]> = [vec![tok_ai(); 60], vec![tok_hu(); 60]].concat();
+        let mixed = fake("", 0.0, &[7], &half_and_half);
+        assert_eq!(
+            (mixed.classification(), mixed.strength()),
+            (Classification::Mixed, Strength::Clear)
+        );
     }
 
     #[test]

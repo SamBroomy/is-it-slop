@@ -11,7 +11,7 @@ use owo_colors::Style;
 
 use super::{
     Detail, RunSummary, Sink, SinkOptions,
-    explain::{self, BRANCH_SPLIT_GAP, Decision, TOP_SENTENCE_MIN_AI, pct},
+    explain::{self, Decision, TOP_SENTENCE_MIN_AI, pct},
     preview, report_error,
 };
 use crate::input::DocumentId;
@@ -171,7 +171,7 @@ impl Pretty {
         if verbose {
             self.caption(out, "Sentence rhythm, punctuation and flow.")?;
         }
-        let split = if branches.disagreement() >= BRANCH_SPLIT_GAP {
+        let split = if branches.is_split() {
             self.paint(
                 &format!("{:.0} pts apart", branches.disagreement() * 100.0),
                 STYLE_WARN,

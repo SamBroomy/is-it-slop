@@ -5,11 +5,12 @@
 //! on the Kotlin side. Every entry point catches panics and turns them into a Java exception,
 //! because unwinding across the JNI boundary would abort the app.
 //!
-//! Row layout per text: `[ai_probability, confidence, num_chunks, chunk_dispersion, token_count,
+//! Row layout per text: `[ai_probability, num_chunks, chunk_dispersion, token_count,
 //! ai_share, human_share, ai_assisted_share, verdict_and_flags]`. `chunk_dispersion` is `NaN` for
 //! single-chunk texts. `verdict_and_flags` packs the 2-bit verdict (`0=Human, 1=AI, 2=Mixed,
 //! 3=Uncertain`) in bits 0..2, warning flags (`short_text=4, mixed_content=8, truncated=16`) in
-//! bits 2..5, and the 2-bit basis (`0=score, 1=spans, 2=contradiction`) in bits 5..7. A blank
+//! bits 2..5, the 2-bit basis (`0=score, 1=spans, 2=contradiction`) in bits 5..7, and the strength
+//! (`0=clear, 1=close`) in bit 7. A blank
 //! text yields a row of all `NaN`.
 
 #![expect(
@@ -21,7 +22,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use is_it_slop::{
     Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error, MODEL_VERSION,
-    Warnings,
+    Strength, Warnings,
 };
 use jni::{
     Env, EnvUnowned,
@@ -33,9 +34,14 @@ use jni::{
 };
 
 /// Floats per text in the array returned by `predictEach`.
-pub const STRIDE: usize = 9;
+pub const STRIDE: usize = 8;
 
-fn pack_verdict_and_flags(class: Classification, basis: Basis, warnings: Warnings) -> f32 {
+fn pack_verdict_and_flags(
+    class: Classification,
+    basis: Basis,
+    strength: Strength,
+    warnings: Warnings,
+) -> f32 {
     let verdict: u8 = match class {
         Classification::Human => 0,
         Classification::AI => 1,
@@ -52,7 +58,11 @@ fn pack_verdict_and_flags(class: Classification, basis: Basis, warnings: Warning
     let flags = (u8::from(warnings.short_text) << 2)
         | (u8::from(warnings.mixed_content) << 3)
         | (u8::from(warnings.truncated) << 4);
-    f32::from(verdict | flags | (basis << 5))
+    let strength: u8 = match strength {
+        Strength::Clear => 0,
+        _ => 1,
+    };
+    f32::from(verdict | flags | (basis << 5) | (strength << 7))
 }
 
 /// Predict every text (concurrently, one result per text) into the flat row layout above.
@@ -69,10 +79,14 @@ pub fn predict_rows<T: AsRef<str>>(texts: &[T]) -> Result<Vec<f32>, Error> {
         match result {
             Ok(p) => {
                 let shares = p.shares();
-                let packed = pack_verdict_and_flags(p.classification(), p.basis(), p.warnings());
+                let packed = pack_verdict_and_flags(
+                    p.classification(),
+                    p.basis(),
+                    p.strength(),
+                    p.warnings(),
+                );
                 rows.extend_from_slice(&[
                     p.ai_probability(),
-                    p.confidence(),
                     f32::from(u16::try_from(p.num_chunks()).expect("chunk count fits u16")),
                     p.chunk_dispersion().unwrap_or(f32::NAN),
                     // Clamped to 65,535: the encoder's cap is one token more.
@@ -198,25 +212,26 @@ mod tests {
         let (blank, last) = rest.split_at(STRIDE);
 
         assert!((0.0..=1.0).contains(&first[0]));
-        assert!(first[2] >= 1.0, "at least one chunk");
+        assert!(first[1] >= 1.0, "at least one chunk");
         assert!(blank.iter().all(|v| v.is_nan()));
         assert!((0.0..=1.0).contains(&last[0]));
     }
 
     #[test]
-    fn verdict_flags_and_basis_pack_into_their_bits() {
+    fn verdict_flags_basis_and_strength_pack_into_their_bits() {
         let text = "See you at 3pm by the station.";
         let analysis = Detector::new().analyze(text).expect("analysis succeeds");
         let rows = predict_rows(&[text]).expect("predict_rows succeeds");
         let expected = pack_verdict_and_flags(
             analysis.classification(),
             analysis.basis(),
+            analysis.strength(),
             analysis.warnings(),
         );
         assert!((rows[STRIDE - 1] - expected).abs() < f32::EPSILON);
-        // A short Uncertain text: Uncertain (3) + short_text (4) + score (0 << 5).
+        // A short Uncertain text: Uncertain (3) + short_text (4) + score (0 << 5) + close (1 << 7).
         assert!(
-            (rows[STRIDE - 1] - 7.0).abs() < f32::EPSILON,
+            (rows[STRIDE - 1] - 135.0).abs() < f32::EPSILON,
             "{}",
             rows[STRIDE - 1]
         );

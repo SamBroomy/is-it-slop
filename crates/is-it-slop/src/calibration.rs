@@ -33,6 +33,10 @@ pub(crate) struct RawScores {
     pub token_logits: Vec<[f32; 3]>,
 }
 
+/// Gap between the two branch probabilities at which they count as disagreeing; see
+/// [`BranchScores::is_split`].
+pub const BRANCH_SPLIT_GAP: f32 = 0.25;
+
 /// Calibrated AI probabilities of the two document branches (`syntactic` vs `lexical`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BranchScores {
@@ -57,6 +61,12 @@ impl BranchScores {
     #[must_use]
     pub fn disagreement(&self) -> f32 {
         (self.syntactic_ai_probability - self.lexical_ai_probability).abs()
+    }
+
+    /// Whether the branches disagree by at least [`BRANCH_SPLIT_GAP`].
+    #[must_use]
+    pub fn is_split(&self) -> bool {
+        self.disagreement() >= BRANCH_SPLIT_GAP
     }
 }
 

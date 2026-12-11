@@ -27,7 +27,7 @@
 //! - `ai_probability`: P(AI) in [0.0, 1.0]
 //! - `classification`: "Human", "AI", "Mixed" or "Uncertain"
 //! - `basis`: the rule that produced it: "score", "spans", "contradiction" or "threshold"
-//! - `confidence`: calibrated margin in [0.0, 1.0]
+//! - `strength`: how firmly the evidence supports it: "clear" or "close"
 //! - `num_chunks` / `chunk_dispersion`: per-chunk analysis
 //! - `is_short_text` / `is_mixed_content` / `is_truncated`: how far to trust the result
 //! - `token_count` / `ai_share` / `ai_assisted_share` / `human_share`: per-token analysis
@@ -47,7 +47,9 @@ use pyo3::{exceptions::PyValueError, prelude::*};
 ///     basis (str): The rule that produced the classification: "score" (the calibrated bands),
 ///         "spans" (sentence-level shares, always Mixed), "contradiction" (an AI score the
 ///         sentences contradict, always Uncertain) or "threshold" (a custom binary threshold)
-///     confidence (float): Calibrated margin from the coin-flip point (0.0 to 1.0)
+///     strength (str): How firmly the evidence supports the classification: "clear" (well past
+///         the line that decided it, signals agreeing) or "close" (near it, signals split, short
+///         text, or Uncertain)
 ///     `num_chunks` (int): Number of 256-token chunks the document produced
 ///     `chunk_dispersion` (float | None): Std dev of chunk AI probabilities; high values
 ///         suggest mixed human/AI content. None for single-chunk documents.
@@ -78,7 +80,7 @@ struct PredictionResult {
     #[pyo3(get)]
     basis: String,
     #[pyo3(get)]
-    confidence: f32,
+    strength: String,
     #[pyo3(get)]
     num_chunks: usize,
     #[pyo3(get)]
@@ -248,7 +250,7 @@ impl PredictionResult {
             lexical_ai_probability: branches.lexical_ai_probability(),
             classification: analysis.classification().to_string(),
             basis: analysis.basis().to_string(),
-            confidence: analysis.confidence(),
+            strength: analysis.strength().to_string(),
             num_chunks: analysis.num_chunks(),
             chunk_dispersion: analysis.chunk_dispersion(),
             token_count: analysis.token_count(),

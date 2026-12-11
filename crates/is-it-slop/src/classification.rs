@@ -78,6 +78,29 @@ pub enum Basis {
     Threshold,
 }
 
+/// How firmly the evidence supports a [`Classification`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
+pub enum Strength {
+    /// Well past the line that decided it, with the structure and word-choice signals agreeing
+    /// and enough text to score reliably.
+    Clear,
+    /// Near the line that decided it, the two signals disagree, or the text is short.
+    /// `Uncertain` is always close.
+    Close,
+}
+
+impl fmt::Display for Strength {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(match self {
+            Self::Clear => "clear",
+            Self::Close => "close",
+        })
+    }
+}
+
 impl fmt::Display for Basis {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.pad(match self {

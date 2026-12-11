@@ -14,6 +14,7 @@ from is_it_slop import (
     Classification,
     Hotspot,
     Prediction,
+    Strength,
     Verdict,
     is_this_slop,
     is_this_slop_batch,
@@ -339,6 +340,14 @@ class TestApiShape:
         assert isinstance(is_this_slop(text).basis, Basis)
         assert is_this_slop(text, threshold=0.5).basis is Basis.THRESHOLD
         assert str(Basis.SPANS) == "spans"
+
+    def test_short_text_is_a_close_call(self) -> None:
+        """Strength is an enum, and a short text is never a clear call."""
+        result = is_this_slop("A short note.")
+
+        assert result.is_short_text
+        assert result.strength is Strength.CLOSE
+        assert str(Strength.CLEAR) == "clear"
 
     def test_prediction_is_frozen_and_comparable(self) -> None:
         """Prediction is immutable, hashable and has value equality."""

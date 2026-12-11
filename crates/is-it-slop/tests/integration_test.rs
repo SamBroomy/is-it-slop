@@ -50,13 +50,6 @@ fn test_predict_single_text() {
         prediction.num_chunks() > 0,
         "Should have at least one chunk prediction"
     );
-
-    // Verify the calibrated confidence is in valid range
-    let confidence = prediction.confidence();
-    assert!(
-        (0.0..=1.0).contains(&confidence),
-        "Confidence should be in [0.0, 1.0], got {confidence}"
-    );
 }
 
 /// Test prediction with short text (single chunk)
@@ -330,18 +323,12 @@ fn test_model_version_available() {
     );
 }
 
-/// Test confidence metrics in predictions
+/// A short text is never a clear call, whatever its score.
 #[test]
-fn test_confidence_metrics() {
-    let text = "Test confidence metrics calculation.";
-    let predictor = Detector::new();
-    let result = predictor.analyze(text).unwrap();
-
-    let confidence = result.confidence();
-    assert!(
-        (0.0..=1.0).contains(&confidence),
-        "Confidence should be in [0.0, 1.0]"
-    );
+fn test_short_text_is_a_close_call() {
+    let result = Detector::new().analyze("A short note.").unwrap();
+    assert!(result.warnings().short_text);
+    assert_eq!(result.strength(), is_it_slop::Strength::Close);
 }
 
 /// Test chunking behavior with boundary cases

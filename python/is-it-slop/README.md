@@ -45,6 +45,7 @@ from is_it_slop import is_this_slop
 result = is_this_slop("Your text here")
 print(result.classification)  # Human, AI, Mixed or Uncertain
 print(result.basis)  # the rule behind it: score, spans, contradiction or threshold
+print(result.strength)  # clear, or close to the line that decided it
 print(f"AI probability: {result.ai_probability:.2%}")
 
 # Use custom threshold
@@ -76,7 +77,7 @@ is-it-slop "Text" -o label
 is-it-slop "Text" -o score
 # Output: 0.2340
 
-# Tab-separated, with a header row: id, classification, basis, ai_probability
+# Tab-separated, with a header row: id, classification, basis, strength, ai_probability
 is-it-slop "Text" -o tsv
 
 # Exit status: 0 = AI, 1 = Human only, 2 = error, 3 = Mixed, 4 = Uncertain
@@ -178,7 +179,7 @@ Predict multiple texts with one entry per input in order. Blank texts yield `Non
 - `basis` (`Basis`, a `StrEnum`): the rule that produced `classification`. `SCORE` is the calibrated bands (Human, AI or Uncertain); `SPANS` is the sentence-level shares (always Mixed, whatever the score); `CONTRADICTION` is an AI score the sentences contradict (always Uncertain); `THRESHOLD` is a custom binary threshold (Human or AI)
 - `human_probability` (float): Probability of human-written text (`0.0` to `1.0`)
 - `ai_probability` (float): Probability of AI-generated text (`0.0` to `1.0`)
-- `confidence` (float): Calibrated margin from 0.5 (`0.0` to `1.0`)
+- `strength` (`Strength`, a `StrEnum`): how firmly the evidence supports `classification`. `CLEAR` means well past the line that decided it, with the structure and word-choice signals agreeing; `CLOSE` means near that line, the signals disagree, or the text is short. `Uncertain` is always `CLOSE`
 - `num_chunks` (int): Number of 256-token chunks processed (1 for short texts, more for long)
 - `chunk_dispersion` (float | None): Std dev of per-chunk AI probabilities. `None` for single-chunk texts
 - `token_count` (int): Number of tokens the model read
@@ -229,7 +230,7 @@ print(f"Model version: {MODEL_VERSION}")
 2. **Tokenization**: A 32k-token byte-level BPE (`joint-32k-v2`)
 3. **Encoding**: Tiles the token ids into 256-token chunks — no truncation, however long the document
 4. **Inference**: One forward pass of the ConvLexV2 network (Burn, CPU); its document head aggregates the chunks itself, and a 3-class per-token head decoded through a Potts CRF with sentence-boundary snapping gives the AI, AI-assisted, and human shares
-5. **Calibration**: The document logit is temperature-scaled, with a higher temperature for short texts, so the reported probability — and the `confidence` derived from it — is meaningful
+5. **Calibration**: The document logit is temperature-scaled, with a higher temperature for short texts, so the reported probability is meaningful
 
 The same Rust encoding runs at training and inference time, so the two can never drift.
 

@@ -305,6 +305,7 @@ fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> serde_json::
         "id": id.to_json(),
         "classification": analysis.classification(),
         "basis": analysis.basis(),
+        "strength": analysis.strength(),
         "summary": explain::summary(analysis),
         "reasons": explain::reasons(analysis),
         "warning_messages": explain::warnings(analysis),

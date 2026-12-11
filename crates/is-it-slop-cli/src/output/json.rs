@@ -83,6 +83,7 @@ mod tests {
         assert_eq!(rows[0]["classification"], "AI");
         assert_eq!(rows[0]["schema_version"], SCHEMA_VERSION);
         assert_eq!(rows[0]["basis"], "threshold");
+        assert_eq!(rows[0]["strength"], "close");
         assert_eq!(rows[0]["decision"]["kind"], "threshold");
         assert!(rows[0]["summary"].is_string());
         assert!(rows[0]["reasons"].is_array());

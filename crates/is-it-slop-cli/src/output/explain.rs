@@ -3,11 +3,8 @@
 
 use is_it_slop::{
     Analysis, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MIXED_MIN_SHARE,
-    SHORT_TEXT_WARNING_TOKENS, Threshold,
+    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold,
 };
-
-/// Minimum gap between the structure and word-choice AI probabilities to call them split.
-pub(crate) const BRANCH_SPLIT_GAP: f32 = 0.25;
 
 /// Sentences scoring below this raw AI probability are not worth listing as AI-leaning.
 pub(crate) const TOP_SENTENCE_MIN_AI: f32 = 0.5;
@@ -57,15 +54,19 @@ pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
     let ai = analysis.ai_probability();
     let branches = analysis.branch_scores();
     match (analysis.classification(), analysis.basis()) {
-        (Classification::Human, Basis::Score) => "Reads as human-written.".to_owned(),
-        (Classification::AI, Basis::Score) => "Reads as AI-generated.".to_owned(),
+        (Classification::Human, Basis::Score) => match analysis.strength() {
+            Strength::Clear => "Clearly reads as human-written.".to_owned(),
+            _ => "Leans human-written, but it is a close call.".to_owned(),
+        },
+        (Classification::AI, Basis::Score) => match analysis.strength() {
+            Strength::Clear => "Clearly reads as AI-generated.".to_owned(),
+            _ => "Leans AI-generated, but it is a close call.".to_owned(),
+        },
         (Classification::Uncertain, Basis::Score) if analysis.warnings().short_text => format!(
             "Too short to judge reliably ({} tokens).",
             analysis.token_count()
         ),
-        (Classification::Uncertain, Basis::Score)
-            if branches.disagreement() >= BRANCH_SPLIT_GAP =>
-        {
+        (Classification::Uncertain, Basis::Score) if branches.is_split() => {
             "Too close to call: structure and word choice disagree.".to_owned()
         }
         (Classification::Uncertain, Basis::Score) => {
@@ -160,7 +161,27 @@ pub(crate) fn reasons(analysis: &Analysis<'_>) -> Vec<String> {
         _ => {}
     }
 
-    if branches.disagreement() >= BRANCH_SPLIT_GAP {
+    // A split or a short text is a close call too, but its own line already says so.
+    let class = analysis.classification();
+    if analysis.strength() == Strength::Close
+        && class != Classification::Uncertain
+        && !branches.is_split()
+        && !analysis.warnings().short_text
+    {
+        out.push(
+            match (class, analysis.basis()) {
+                (Classification::Mixed, _) => {
+                    "Close call: the shares are only just enough for Mixed."
+                }
+                (_, Basis::Threshold) => "Close call: the score is near your threshold.",
+                (Classification::AI, _) => "Close call: the score is near the AI cutoff.",
+                _ => "Close call: the score is near the Human cutoff.",
+            }
+            .to_owned(),
+        );
+    }
+
+    if branches.is_split() {
         out.push(format!(
             "Structure ({} AI) and word choice ({} AI) disagree.",
             pct(structure),

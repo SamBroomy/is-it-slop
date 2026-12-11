@@ -9,7 +9,7 @@ use is_it_slop::Analysis;
 use super::{Sink, report_error};
 use crate::input::DocumentId;
 
-const HEADER: &str = "id\tclassification\tbasis\tai_probability";
+const HEADER: &str = "id\tclassification\tbasis\tstrength\tai_probability";
 
 pub(crate) struct Tsv;
 
@@ -41,10 +41,11 @@ impl Sink for Tsv {
     ) -> io::Result<()> {
         writeln!(
             out,
-            "{}\t{}\t{}\t{:.4}",
+            "{}\t{}\t{}\t{}\t{:.4}",
             field(&id.to_string()),
             analysis.classification(),
             analysis.basis(),
+            analysis.strength(),
             analysis.ai_probability()
         )
     }
@@ -74,7 +75,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "{HEADER}\ntexts.txt:1\tAI\tthreshold\t{:.4}\n",
+                "{HEADER}\ntexts.txt:1\tAI\tthreshold\tclose\t{:.4}\n",
                 ai().ai_probability()
             )
         );
@@ -90,6 +91,6 @@ mod tests {
         let text = render(&mut Tsv, &[(id, Ok(ai()))]);
         let row = text.lines().nth(1).unwrap();
         assert!(row.starts_with("a\\tb\\nc\\\\d\t"), "{row}");
-        assert_eq!(row.split('\t').count(), 4, "{row}");
+        assert_eq!(row.split('\t').count(), HEADER.split('\t').count(), "{row}");
     }
 }

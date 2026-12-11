@@ -29,10 +29,8 @@ After installation, use the `is-it-slop` command:
 
     $ is-it-slop "Your text here"
 
-      AI  [██████████████░░░░░░]  Human
-           67.8%          32.2%
-
-      Confidence    35.6%
+      Human       Clearly reads as human-written.
+      ...
 
     $ is-it-slop "Your text" -o label
     AI
@@ -54,6 +52,7 @@ from ._internal import (
     Classification,
     Hotspot,
     Prediction,
+    Strength,
     Verdict,
     __version__,
     is_this_slop,
@@ -70,6 +69,7 @@ __all__ = [
     "Classification",
     "Hotspot",
     "Prediction",
+    "Strength",
     "Verdict",
     "__version__",
     "is_this_slop",

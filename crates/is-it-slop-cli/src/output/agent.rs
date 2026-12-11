@@ -58,10 +58,11 @@ impl Agent {
         }
         writeln!(
             out,
-            "verdict={} basis={} ai_probability={:.3} structure={:.3} word_choice={:.3} \
+            "verdict={} basis={} strength={} ai_probability={:.3} structure={:.3} word_choice={:.3} \
              sentences_human={:.3} sentences_ai_assisted={:.3} sentences_ai={:.3} warnings={}",
             analysis.classification(),
             analysis.basis(),
+            analysis.strength(),
             analysis.ai_probability(),
             branches.syntactic_ai_probability(),
             branches.lexical_ai_probability(),
@@ -96,9 +97,10 @@ impl Agent {
         };
         writeln!(
             out,
-            "verdict: {} (basis={})",
+            "verdict: {} (basis={}, strength={})",
             analysis.classification(),
-            analysis.basis()
+            analysis.basis(),
+            analysis.strength()
         )?;
         writeln!(out, "summary: {}", explain::summary(analysis))?;
         writeln!(
@@ -296,7 +298,7 @@ mod tests {
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines.len(), 3, "{out}");
         assert!(
-            lines[0].starts_with("id=\"texts.txt:1\" verdict=AI basis=threshold "),
+            lines[0].starts_with("id=\"texts.txt:1\" verdict=AI basis=threshold strength=close "),
             "{out}"
         );
         assert!(lines[2].starts_with("summary: total=2"), "{out}");

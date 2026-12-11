@@ -98,6 +98,17 @@ object IsItSlop {
 /** Four-way authorship verdict for a text. */
 enum class Classification { Human, Ai, Mixed, Uncertain }
 
+/** How firmly the evidence supports a [Classification]. */
+enum class Strength {
+    /** Well past the line that decided it, with the structure and word-choice signals agreeing
+     * and enough text to score reliably. */
+    Clear,
+
+    /** Near the line that decided it, the two signals disagree, or the text is short.
+     * Uncertain is always close. */
+    Close,
+}
+
 /** The rule that produced a [Classification]. */
 enum class Basis {
     /** The calibrated score against the Human and AI bands: Human, Ai or Uncertain. */
@@ -117,8 +128,7 @@ enum class Basis {
  * @property aiProbability Calibrated probability the text is AI-generated, in `0.0..1.0`.
  * @property classification Calibrated four-way verdict computed by the model.
  * @property basis The rule that produced [classification].
- * @property confidence Margin from the 50% coin-flip point, in `0.0..1.0`: 0 means the model is
- *   guessing, 1 means it is certain either way.
+ * @property strength How firmly the evidence supports [classification].
  * @property numChunks Number of 256-token chunks the text produced (1 for short texts).
  * @property chunkDispersion Standard deviation of per-chunk AI probabilities; high values suggest
  *   mixed human and AI content. `null` for single-chunk texts.
@@ -134,7 +144,7 @@ data class Prediction(
     val aiProbability: Float,
     val classification: Classification,
     val basis: Basis,
-    val confidence: Float,
+    val strength: Strength,
     val numChunks: Int,
     val chunkDispersion: Float?,
     val tokenCount: Int,
@@ -159,7 +169,7 @@ data class Prediction(
 
     internal companion object {
         /** Values per text in the native result; keep in sync with `STRIDE` in the Rust crate. */
-        const val STRIDE = 9
+        const val STRIDE = 8
 
         /** Decode the flat native result. A row of `NaN`s is a blank text. */
         fun fromRows(rows: FloatArray): List<Prediction?> {
@@ -169,7 +179,7 @@ data class Prediction(
                 if (rows[o].isNaN()) {
                     null
                 } else {
-                    val packed = rows[o + 8].toInt()
+                    val packed = rows[o + 7].toInt()
                     val classification = when (packed and 0x3) {
                         0 -> Classification.Human
                         1 -> Classification.Ai
@@ -186,13 +196,13 @@ data class Prediction(
                         aiProbability = rows[o],
                         classification = classification,
                         basis = basis,
-                        confidence = rows[o + 1],
-                        numChunks = rows[o + 2].toInt(),
-                        chunkDispersion = rows[o + 3].takeUnless { it.isNaN() },
-                        tokenCount = rows[o + 4].toInt(),
-                        aiShare = rows[o + 5],
-                        humanShare = rows[o + 6],
-                        aiAssistedShare = rows[o + 7],
+                        strength = if ((packed shr 7) and 0x1 == 0) Strength.Clear else Strength.Close,
+                        numChunks = rows[o + 1].toInt(),
+                        chunkDispersion = rows[o + 2].takeUnless { it.isNaN() },
+                        tokenCount = rows[o + 3].toInt(),
+                        aiShare = rows[o + 4],
+                        humanShare = rows[o + 5],
+                        aiAssistedShare = rows[o + 6],
                         isShortText = (packed and 4) != 0,
                         isMixedContent = (packed and 8) != 0,
                         isTruncated = (packed and 16) != 0,

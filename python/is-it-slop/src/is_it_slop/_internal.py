@@ -43,6 +43,7 @@ __all__ = [
     "Classification",
     "Hotspot",
     "Prediction",
+    "Strength",
     "Verdict",
     "__version__",
     "is_this_slop",
@@ -91,6 +92,26 @@ class Basis(StrEnum):
 
         Returns:
             str: "score", "spans", "contradiction" or "threshold".
+
+        """
+        return self.value
+
+
+class Strength(StrEnum):
+    """How firmly the evidence supports a `Classification`."""
+
+    CLEAR = "clear"
+    """Well past the line that decided it, with the structure and word-choice signals agreeing
+    and enough text to score reliably."""
+    CLOSE = "close"
+    """Near the line that decided it, the two signals disagree, or the text is short.
+    Uncertain is always close."""
+
+    def __str__(self) -> str:
+        """Return the label.
+
+        Returns:
+            str: "clear" or "close".
 
         """
         return self.value
@@ -159,8 +180,7 @@ class Prediction:
         classification: Human, AI, Mixed or Uncertain from the calibrated bands, or Human or AI
             from `ai_probability >= threshold` when a threshold is given.
         basis: The rule that produced `classification`.
-        confidence: Calibrated margin from the 50% coin-flip point (0.0 to 1.0):
-            0.0 means the model is guessing, 1.0 means it is certain either way.
+        strength: How firmly the evidence supports `classification`.
         num_chunks: Number of 256-token chunks the document produced (1 for short texts).
         chunk_dispersion: Standard deviation of per-chunk AI probabilities. High values
             mean chunks disagree, a possible sign of mixed human/AI content. None for
@@ -191,7 +211,7 @@ class Prediction:
     ai_probability: float
     classification: Classification
     basis: Basis
-    confidence: float
+    strength: Strength
     num_chunks: int
     chunk_dispersion: float | None
     token_count: int
@@ -237,7 +257,7 @@ def _to_prediction(inner: _PredictionResult) -> Prediction:
         ai_probability=inner.ai_probability,
         classification=Classification(inner.classification),
         basis=Basis(inner.basis),
-        confidence=inner.confidence,
+        strength=Strength(inner.strength),
         num_chunks=inner.num_chunks,
         chunk_dispersion=inner.chunk_dispersion,
         token_count=inner.token_count,
@@ -268,7 +288,7 @@ def is_this_slop(text: str, *, threshold: float | None = None, spans: bool = Fal
             `Prediction.hotspots`.
 
     Returns:
-        Prediction: Probabilities, classification, confidence and token shares.
+        Prediction: Probabilities, classification, strength and token shares.
 
     Raises:
         ValueError: If text is empty or whitespace-only, or threshold is not in [0, 1].

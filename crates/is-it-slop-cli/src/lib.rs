@@ -67,6 +67,8 @@ const AFTER_LONG_HELP: &str = "\
     \u{1b}[1mStructure\u{1b}[0m    Sentence rhythm, punctuation and flow.
     \u{1b}[1mWord choice\u{1b}[0m  Vocabulary and phrasing. When its dot is far from Structure's, the two
                  signals disagree and the verdict is less settled.
+  The summary says whether the verdict is clear or a close call (strength=clear|close in agent,
+  JSON and TSV output): a close call is near its cutoff, has split signals, or is a short text.
   --verbose adds these explanations under each row, the word-level score, chunk spread and the
   most AI-like sentences. With several documents, pretty and agent output give one line each;
   --verbose gives each a full block.
