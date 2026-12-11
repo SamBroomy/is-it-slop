@@ -21,7 +21,8 @@ fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprintln!("Error: {e:#}");
-            ExitCode::FAILURE
+            // Under --exit-status, 1 means "Human only"; a run that never started is an error.
+            ExitCode::from(if cli.exit_status { 2 } else { 1 })
         }
     }
 }

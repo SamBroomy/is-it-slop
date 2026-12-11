@@ -167,7 +167,11 @@ impl Input {
     #[must_use]
     pub fn from_cli(cli: &Cli) -> Option<Self> {
         let locations = if let Some(text) = &cli.text {
-            vec![Location::Argument(text.clone())]
+            if text == "-" {
+                vec![Location::Stdin]
+            } else {
+                vec![Location::Argument(text.clone())]
+            }
         } else if !cli.file.is_empty() {
             cli.file
                 .iter()

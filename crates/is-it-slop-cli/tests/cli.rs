@@ -262,6 +262,21 @@ fn exit_status_reports_whether_any_document_is_ai() {
         Some(2),
         "errors are 2 under --exit-status"
     );
+
+    let output = run(&["-e", "-o", "json", "--quiet", "some text"], "");
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "a run rejected before it starts is an error, not Human"
+    );
+}
+
+#[test]
+fn dash_argument_reads_stdin() {
+    let output = run(&["-o", "json", "-"], "Text that arrives on standard input.");
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(&stdout_lines(&output).concat()).unwrap();
+    assert_eq!(rows[0]["id"], "stdin");
 }
 
 #[test]
