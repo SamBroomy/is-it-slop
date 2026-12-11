@@ -1,14 +1,11 @@
-"""Train ConvLex with per-token supervision on same-domain CutMix.
+"""Train ConvLexV2 with 15-bucket chunk, mixed, and 3-class per-token supervision on same-domain CutMix.
 
 Losses, per batch:
 
 - document BCE on pure documents (plus each branch's own BCE), which keeps detection sharp;
-- chunk BCE against each chunk's fraction of AI tokens, on pure and spliced chunks alike;
-- per-token BCE against the splice's token labels, down-weighted around the seams;
-- Huber loss between the document's mean token probability and its true AI fraction.
-
-Each epoch is evaluated on the nine holdout benchmarks and the synthetic hybrid suite, and the
-weights are saved for the best validation AUC, for the last epoch and, with an EMA, for the average.
+- 15-bucket chunk soft-target CE against each chunk's fraction of AI tokens plus chunk mixed BCE;
+- 3-class per-token CE (`human`, `ai_assisted`, `ai`) against the splice's token labels, down-weighted around seams;
+- Huber loss between the document's mean expected token AI fraction and its true AI fraction.
 """
 
 from __future__ import annotations
@@ -189,7 +186,9 @@ def train(args: argparse.Namespace) -> None:
 
             opt.zero_grad(set_to_none=True)
             with torch.autocast(device.type, dtype=torch.bfloat16):
-                doc_logits, chunk_logits, branch_logits, flat_pos, chunk_mask = train_model(flat_ids, doc_idx, cm)
+                doc_logits, chunk_buckets, chunk_mixed, branch_logits, flat_pos, chunk_mask = train_model(
+                    flat_ids, doc_idx, cm
+                )
 
                 # 1) Pure doc classification loss (keeps binary detection razor-sharp)
                 pure_f = is_pure.to(doc_logits.dtype)
@@ -205,23 +204,33 @@ def train(args: argparse.Namespace) -> None:
                 ).sum() / pure_denom
                 doc_loss = 0.5 * l_doc + 0.35 * l_syn + 0.35 * l_lex
 
-                # 2) Chunk-level continuous fraction BCE (works on both pure and spliced chunks)
-                real_cf = chunk_mask.to(chunk_logits.dtype)
-                chunk_loss = (
-                    functional.binary_cross_entropy_with_logits(chunk_logits, chunk_y, reduction="none") * real_cf
-                ).sum() / real_cf.sum().clamp(min=1.0)
+                # 2) 15-bucket soft-target chunk CE + mixed-chunk BCE
+                real_cf = chunk_mask.to(chunk_buckets.dtype)
+                n_b = chunk_buckets.size(-1)
+                pos_b = chunk_y.clamp(0.0, 1.0) * (n_b - 1)
+                lo_b = pos_b.floor().long().clamp(0, n_b - 1)
+                hi_b = (lo_b + 1).clamp(0, n_b - 1)
+                w_hi = (pos_b - lo_b.to(pos_b.dtype)).to(chunk_buckets.dtype)
+                soft_b = torch.zeros_like(chunk_buckets)
+                soft_b.scatter_add_(-1, lo_b.unsqueeze(-1), (1.0 - w_hi).unsqueeze(-1))
+                soft_b.scatter_add_(-1, hi_b.unsqueeze(-1), w_hi.unsqueeze(-1))
+                l_buck = -(soft_b * functional.log_softmax(chunk_buckets, dim=-1)).sum(dim=-1)
+                is_mixed_c = ((chunk_y > 0.05) & (chunk_y < 0.95)).to(chunk_mixed.dtype)
+                l_mix = functional.binary_cross_entropy_with_logits(chunk_mixed, is_mixed_c, reduction="none")
+                chunk_loss = ((l_buck + 0.3 * l_mix) * real_cf).sum() / real_cf.sum().clamp(min=1.0)
 
-                # 3) Per-token hotspot BCE (weighted by seam mask, zero on pad)
+                # 3) 3-class per-token CE (CutMix binary {0, 1} maps to {0=human, 2=ai})
                 tok_real = flat_ids.ne(pad_id).to(flat_pos.dtype)
                 tok_w = flat_tw.to(flat_pos.dtype) * tok_real
-                pos_loss = (
-                    functional.binary_cross_entropy_with_logits(flat_pos, flat_ty, reduction="none") * tok_w
-                ).sum() / tok_w.sum().clamp(min=1.0)
+                tok_cls = torch.where(flat_ty >= 0.5, 2, 0).long()
+                pos_ce = functional.cross_entropy(flat_pos.reshape(-1, 3), tok_cls.reshape(-1), reduction="none")
+                pos_loss = (pos_ce.reshape_as(tok_w) * tok_w).sum() / tok_w.sum().clamp(min=1.0)
 
-                # 4) Document AI-fraction regression loss from mean(sigmoid(pos_logits))
-                tok_prob = torch.sigmoid(flat_pos) * tok_real  # [N_pad, L]
-                chunk_prob_sum = tok_prob.sum(dim=1)  # [N_pad]
-                chunk_tok_cnt = tok_real.sum(dim=1)  # [N_pad]
+                # 4) Document AI-fraction regression loss from 3-class expected AI share
+                tok_probs = functional.softmax(flat_pos, dim=-1)
+                tok_prob = (0.5 * tok_probs[..., 1] + tok_probs[..., 2]) * tok_real
+                chunk_prob_sum = tok_prob.sum(dim=1)
+                chunk_tok_cnt = tok_real.sum(dim=1)
                 doc_prob_sum = (chunk_prob_sum[doc_idx] * real_cf).sum(dim=1)
                 doc_tok_cnt = (chunk_tok_cnt[doc_idx] * real_cf).sum(dim=1).clamp(min=1.0)
                 pred_frac = doc_prob_sum / doc_tok_cnt
@@ -254,16 +263,13 @@ def train(args: argparse.Namespace) -> None:
         train_loss = running_loss / steps_per_epoch
         ep_s = time.perf_counter() - t_ep
 
-        va_doc, va_pm, _, _ = eval_docs_span(model, va_sub_ids, va_sub_off, args.chunk_size, pad_id, device)
+        va_doc, _, _, _, _, _ = eval_docs_span(model, va_sub_ids, va_sub_off, args.chunk_size, pad_id, device)
         val_auc = float(roc_auc_score(va_sub_y, va_doc))
         temp = fit_temperature(va_sub_y, va_doc)
-        temp_pos = fit_temperature(va_sub_y, va_pm)
 
-        ho_doc, ho_pm, _, _ = eval_docs_span(model, ho_ids, ho_off, args.chunk_size, pad_id, device)
+        ho_doc, _, _, _, _, _ = eval_docs_span(model, ho_ids, ho_off, args.chunk_size, pad_id, device)
         ho_m = holdout_breakdown(ho_doc, ho_meta, temp=temp)
-        hyb_m = eval_hybrid_suite(
-            model, syn_ids, syn_off, syn_lbls, syn_kinds, args.chunk_size, pad_id, device, temp_pos=temp_pos
-        )
+        hyb_m = eval_hybrid_suite(model, syn_ids, syn_off, syn_lbls, syn_kinds, args.chunk_size, pad_id, device)
 
         cur_lr = sched.get_last_lr()[0]
         rec = {
@@ -271,7 +277,6 @@ def train(args: argparse.Namespace) -> None:
             "train_loss": train_loss,
             "val_auc": val_auc,
             "temp": temp,
-            "temp_pos": temp_pos,
             "lr": cur_lr,
             "epoch_s": ep_s,
             **ho_m,
@@ -288,7 +293,7 @@ def train(args: argparse.Namespace) -> None:
         writer.add_scalar("auc/coai", ho_m["coai_auc"], epoch)
         writer.add_scalar("auc/textsight", ho_m["textsight_auc"], epoch)
         writer.add_scalar("wasit/esl_p_ai", ho_m["wasit_esl_p_ai"], epoch)
-        writer.add_scalar("hybrid/tok_auc_sm15", hyb_m["hybrid_tok_auc_sm15"], epoch)
+        writer.add_scalar("hybrid/tok_auc_raw", hyb_m["hybrid_tok_auc_raw"], epoch)
         writer.add_scalar("hybrid/span_f1", hyb_m["hybrid_span_f1"], epoch)
         writer.add_scalar("hybrid/frac_mae_cross", hyb_m["hybrid_frac_mae_cross"], epoch)
         writer.add_scalar("lr", cur_lr, epoch)
@@ -303,7 +308,7 @@ def train(args: argparse.Namespace) -> None:
             f"  ep {epoch:2d}/{args.epochs} ({ep_s:4.1f}s) | tr={train_loss:.4f} val={val_auc:.4f} | "
             f"ho={ho_m['holdout_auc']:.4f} wasit={ho_m['wasit_auc']:.4f} aita={ho_m['aita_auc']:.4f} "
             f"coai={ho_m['coai_auc']:.4f} ts={ho_m['textsight_auc']:.4f} esl={ho_m['wasit_esl_p_ai']:.3f} | "
-            f"tokAUC={hyb_m['hybrid_tok_auc_sm15']:.4f} f1={hyb_m['hybrid_span_f1']:.3f} mae={hyb_m['hybrid_frac_mae_cross']:.3f}{mark}"
+            f"tokAUC={hyb_m['hybrid_tok_auc_raw']:.4f} f1={hyb_m['hybrid_span_f1']:.3f} mae={hyb_m['hybrid_frac_mae_cross']:.3f}{mark}"
         )
 
     torch.save(model.state_dict(), run_dir / "final.pt")
@@ -331,15 +336,12 @@ def train(args: argparse.Namespace) -> None:
 
     for ckpt_name in ckpts_to_eval:
         model.load_state_dict(torch.load(run_dir / f"{ckpt_name}.pt", map_location=device, weights_only=True))
-        va_l, va_pm, _, _ = eval_docs_span(model, va_ids, va_off, args.chunk_size, pad_id, device)
-        te_l, _, _, _ = eval_docs_span(model, te_ids, te_off, args.chunk_size, pad_id, device)
-        ho_l, ho_pm, _, _ = eval_docs_span(model, ho_ids, ho_off, args.chunk_size, pad_id, device)
+        va_l, _, _, _, _, _ = eval_docs_span(model, va_ids, va_off, args.chunk_size, pad_id, device)
+        te_l, _, _, _, _, _ = eval_docs_span(model, te_ids, te_off, args.chunk_size, pad_id, device)
+        ho_l, ho_pm, _, _, _, _ = eval_docs_span(model, ho_ids, ho_off, args.chunk_size, pad_id, device)
         temp = fit_temperature(va_y, va_l)
-        temp_pos = fit_temperature(va_y, va_pm)
         ho_m = holdout_breakdown(ho_l, ho_meta, temp=temp)
-        hyb_m = eval_hybrid_suite(
-            model, syn_ids, syn_off, syn_lbls, syn_kinds, args.chunk_size, pad_id, device, temp_pos=temp_pos
-        )
+        hyb_m = eval_hybrid_suite(model, syn_ids, syn_off, syn_lbls, syn_kinds, args.chunk_size, pad_id, device)
 
         # Length-binned holdout AUC
         len_bins = {}
@@ -366,7 +368,6 @@ def train(args: argparse.Namespace) -> None:
             "test_auc": float(roc_auc_score(te_y, te_l)),
             "pos_mean_ho_auc": round(float(roc_auc_score(ho_y, ho_pm)), 4),
             "temp": round(temp, 4),
-            "temp_pos": round(temp_pos, 4),
             **{k: round(v, 4) for k, v in ho_m.items()},
             **hyb_m,
             "length_bins": len_bins,
@@ -385,5 +386,5 @@ def train(args: argparse.Namespace) -> None:
         print(
             f"  [{k:8s}] test={c['test_auc']:.4f} ho={c['holdout_auc']:.4f} wasit={c['wasit_auc']:.4f} "
             f"aita={c['aita_auc']:.4f} coai={c['coai_auc']:.4f} ts={c['textsight_auc']:.4f} esl={c['wasit_esl_p_ai']:.3f} | "
-            f"tokAUC={c['hybrid_tok_auc_sm15']:.4f} spanF1={c['hybrid_span_f1']:.4f} mae={c['hybrid_frac_mae_cross']:.4f}"
+            f"tokAUC={c['hybrid_tok_auc_raw']:.4f} spanF1={c['hybrid_span_f1']:.4f} mae={c['hybrid_frac_mae_cross']:.4f}"
         )

@@ -1,4 +1,4 @@
-"""Evaluation: calibration helpers, the nine-benchmark holdout breakdown and the hybrid splice suite."""
+"""Evaluation: calibration helpers, 3-state Potts CRF decoding, holdout breakdown and hybrid suite."""
 
 from __future__ import annotations
 
@@ -9,14 +9,25 @@ import numpy as np
 import torch
 from sklearn.metrics import roc_auc_score
 
+from .model import N_BUCKETS
+
 if TYPE_CHECKING:
     import polars as pl
 
     from .model import ConvLex
 
+BUCKET_CENTERS = np.linspace(0.0, 1.0, N_BUCKETS, dtype=np.float32)
+"""Centers of the 15 ordered per-chunk AI-fraction buckets."""
 
-SMOOTH_WINDOW = 15
-"""Tokens each per-token probability is averaged over before it is cut into shares."""
+PHI_15X3 = np.stack(
+    [
+        np.maximum(0.0, 1.0 - 2.0 * BUCKET_CENTERS),
+        np.maximum(0.0, 1.0 - 2.0 * np.abs(BUCKET_CENTERS - 0.5)),
+        np.maximum(0.0, 2.0 * BUCKET_CENTERS - 1.0),
+    ],
+    axis=-1,
+).astype(np.float64)
+"""Triangular projection mapping 15 chunk buckets onto `[human, ai_assisted, ai]`."""
 
 
 def fit_temperature(labels: np.ndarray, logits: np.ndarray) -> float:
@@ -46,6 +57,118 @@ def fit_temperature(labels: np.ndarray, logits: np.ndarray) -> float:
 def sigmoid(x: np.ndarray) -> np.ndarray:
     """Return the logistic function of `x`, clipped to stay finite."""
     return 1.0 / (1.0 + np.exp(-np.clip(x, -40.0, 40.0)))
+
+
+def softmax_last(x: np.ndarray) -> np.ndarray:
+    """Return numerically stable softmax along the last axis."""
+    shifted = x - x.max(axis=-1, keepdims=True)
+    ex = np.exp(shifted)
+    return ex / ex.sum(axis=-1, keepdims=True)
+
+
+def build_token_features(pos_logits: np.ndarray, bucket_logits: np.ndarray, chunk_size: int = 256) -> np.ndarray:
+    """Build the 6-feature per-token vector `[pos_3, chunk_prior_3]` matching Rust `crates/is-it-slop/src/tokens.rs`."""
+    n = len(pos_logits)
+    if n == 0:
+        return np.empty((0, 6), dtype=np.float64)
+    p_buck = softmax_last(bucket_logits.astype(np.float64))
+    chunk_prior = np.log(np.clip(p_buck @ PHI_15X3, 1e-6, 1.0))
+    chunk_idx = np.minimum(np.arange(n) // chunk_size, len(chunk_prior) - 1)
+    return np.concatenate([pos_logits.astype(np.float64), chunk_prior[chunk_idx]], axis=-1)
+
+
+def crf_viterbi_and_marginals(
+    unary: np.ndarray, mixed_tok: np.ndarray, lam: float, gamma: float, *, need_marginals: bool = True
+) -> tuple[np.ndarray, np.ndarray]:
+    """Run 3-state Potts Viterbi and Forward-Backward matching Rust `crates/is-it-slop/src/tokens.rs`."""
+    n = len(unary)
+    if n == 0:
+        return np.empty(0, dtype=np.int8), np.empty((0, 3), dtype=np.float64)
+    penalties = lam / (1.0 + gamma * sigmoid(mixed_tok.astype(np.float64)))
+
+    # Viterbi MAP path.
+    dp = np.empty((n, 3), dtype=np.float64)
+    back = np.empty((n, 3), dtype=np.int8)
+    dp[0] = unary[0]
+    for t in range(1, n):
+        pen = penalties[t]
+        for s in range(3):
+            scores = dp[t - 1].copy()
+            for prev in range(3):
+                if prev != s:
+                    scores[prev] -= pen
+            best = int(np.argmax(scores))
+            dp[t, s] = unary[t, s] + scores[best]
+            back[t, s] = best
+    path = np.empty(n, dtype=np.int8)
+    path[-1] = int(np.argmax(dp[-1]))
+    for t in range(n - 2, -1, -1):
+        path[t] = back[t + 1, path[t + 1]]
+
+    if not need_marginals:
+        return path, np.empty((0, 3), dtype=np.float64)
+
+    # Forward-Backward marginals in log space.
+    alpha = np.empty((n, 3), dtype=np.float64)
+    alpha[0] = unary[0]
+    for t in range(1, n):
+        pen = penalties[t]
+        for s in range(3):
+            vals = alpha[t - 1] - np.where(np.arange(3) == s, 0.0, pen)
+            m = vals.max()
+            alpha[t, s] = unary[t, s] + m + math.log(float(np.exp(vals - m).sum()))
+
+    beta = np.zeros((n, 3), dtype=np.float64)
+    for t in range(n - 2, -1, -1):
+        pen = penalties[t + 1]
+        for s in range(3):
+            vals = unary[t + 1] + beta[t + 1] - np.where(np.arange(3) == s, 0.0, pen)
+            m = vals.max()
+            beta[t, s] = m + math.log(float(np.exp(vals - m).sum()))
+
+    log_m = alpha + beta
+    log_m -= log_m.max(axis=-1, keepdims=True)
+    marg = np.exp(log_m)
+    marg /= marg.sum(axis=-1, keepdims=True)
+    return path, marg
+
+
+def merge_short_runs(path: np.ndarray, min_run: int = 24) -> np.ndarray:
+    """Absorb runs shorter than `min_run` tokens into their longer neighbour, matching Rust."""
+    if len(path) == 0 or min_run <= 1:
+        return path.copy()
+    runs: list[list[int]] = []
+    for s in path.tolist():
+        if runs and runs[-1][0] == s:
+            runs[-1][1] += 1
+        else:
+            runs.append([s, 1])
+
+    changed = True
+    while changed and len(runs) > 1:
+        changed = False
+        shortest = min(range(len(runs)), key=lambda i: runs[i][1])
+        if runs[shortest][1] >= min_run:
+            break
+        left = runs[shortest - 1][1] if shortest > 0 else -1
+        right = runs[shortest + 1][1] if shortest + 1 < len(runs) else -1
+        target = shortest - 1 if left >= right else shortest + 1
+        runs[shortest][0] = runs[target][0]
+        merged: list[list[int]] = []
+        for r in runs:
+            if merged and merged[-1][0] == r[0]:
+                merged[-1][1] += r[1]
+            else:
+                merged.append(r)
+        runs = merged
+        changed = True
+
+    out = np.empty(len(path), dtype=np.int8)
+    pos = 0
+    for state, length in runs:
+        out[pos : pos + length] = state
+        pos += length
+    return out
 
 
 def holdout_breakdown(logits: np.ndarray, meta: pl.DataFrame, temp: float = 1.0) -> dict[str, float]:
@@ -92,9 +215,11 @@ def eval_docs_span(
     min_fill: float = 0.10,
     batch_size: int = 256,
     *,
-    return_pos: bool = False,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[np.ndarray | None]]:
-    """Full-doc evaluation returning doc_logits, pos_mean_logits, chunk_std, doc_lengths, and optionally per-doc pos logits."""
+    return_details: bool = False,
+) -> tuple[
+    np.ndarray, np.ndarray, np.ndarray, list[np.ndarray | None], list[np.ndarray | None], list[np.ndarray | None]
+]:
+    """Full-doc evaluation returning doc logits, mean token AI frac, chunk std, and optional per-doc head tensors."""
     model.eval()
     n_docs = len(offsets) - 1
     lengths = offsets[1:] - offsets[:-1]
@@ -106,12 +231,13 @@ def eval_docs_span(
     out_doc = np.empty(n_docs, dtype=np.float32)
     out_pos_mean = np.empty(n_docs, dtype=np.float32)
     out_chunk_std = np.empty(n_docs, dtype=np.float32)
-    pos_list: list[np.ndarray | None] = [None] * n_docs if return_pos else []
+    pos_list: list[np.ndarray | None] = [None] * n_docs if return_details else []
+    bucket_list: list[np.ndarray | None] = [None] * n_docs if return_details else []
+    mixed_list: list[np.ndarray | None] = [None] * n_docs if return_details else []
 
     with torch.no_grad():
         b_start = 0
         while b_start < n_docs:
-            # Cap total chunks per eval batch to <= 1024 so 32-chunk docs never OOM
             first_c = int(n_chunks[order[b_start]])
             step = max(8, min(batch_size, 1024 // max(1, first_c)))
             batch_idx = order[b_start : b_start + step]
@@ -132,39 +258,33 @@ def eval_docs_span(
                     grid[row, :cn] = ids[s0 : s0 + cn]
             t_ids = torch.from_numpy(grid.reshape(bsz, max_c, chunk_size)).to(device, non_blocking=True).long()
             with torch.autocast(device.type, dtype=torch.bfloat16):
-                doc_l, ch_l, _, pos_l, cm = model(t_ids)
+                doc_l, buck_l, mix_l, _, pos_l, cm = model(t_ids)
             doc_np = doc_l.float().cpu().numpy()
-            ch_np = ch_l.float().cpu().numpy()
+            buck_np = buck_l.float().cpu().numpy()
+            mix_np = mix_l.float().cpu().numpy()
             cm_np = cm.cpu().numpy()
-            pos_np = pos_l.float().cpu().numpy().reshape(bsz, max_c * chunk_size)
+            pos_np = pos_l.float().cpu().numpy().reshape(bsz, max_c * chunk_size, 3)
             for row, doc in enumerate(batch_idx):
                 cn = int(copy_ns[row])
                 out_doc[doc] = doc_np[row]
                 if cn > 0:
                     p_slice = pos_np[row, :cn]
-                    out_pos_mean[doc] = float(p_slice.mean())
-                    if return_pos:
+                    p_prob = softmax_last(p_slice)
+                    out_pos_mean[doc] = float((0.5 * p_prob[:, 1] + p_prob[:, 2]).mean())
+                    if return_details:
                         pos_list[doc] = p_slice.copy()
                 else:
-                    out_pos_mean[doc] = doc_np[row]
-                    if return_pos:
-                        pos_list[doc] = np.empty(0, dtype=np.float32)
-                real_ch = ch_np[row, cm_np[row]]
-                out_chunk_std[doc] = float(real_ch.std()) if len(real_ch) > 1 else 0.0
-    return out_doc, out_pos_mean, out_chunk_std, pos_list
-
-
-def smooth_1d(arr: np.ndarray, win: int = SMOOTH_WINDOW) -> np.ndarray:
-    """Return the centered moving average of `arr`, repeating the edge value past the ends."""
-    if len(arr) <= 1 or win <= 1:
-        return arr
-    k = min(win, len(arr))
-    if k % 2 == 0:
-        k = max(1, k - 1)
-    pad = k // 2
-    padded = np.pad(arr, (pad, pad), mode="edge")
-    cs = np.cumsum(np.insert(padded, 0, 0.0))
-    return (cs[k:] - cs[:-k]) / k
+                    out_pos_mean[doc] = float(sigmoid(np.array([doc_np[row]]))[0])
+                    if return_details:
+                        pos_list[doc] = np.empty((0, 3), dtype=np.float32)
+                real_b = buck_np[row, cm_np[row]]
+                real_m = mix_np[row, cm_np[row]]
+                ch_probs = softmax_last(real_b) @ BUCKET_CENTERS
+                out_chunk_std[doc] = float(ch_probs.std()) if len(ch_probs) > 1 else 0.0
+                if return_details:
+                    bucket_list[doc] = real_b.copy()
+                    mixed_list[doc] = real_m.copy()
+    return out_doc, out_pos_mean, out_chunk_std, pos_list, bucket_list, mixed_list
 
 
 def eval_hybrid_suite(
@@ -176,43 +296,31 @@ def eval_hybrid_suite(
     chunk_size: int,
     pad_id: int,
     device: torch.device,
-    temp_pos: float = 1.0,
 ) -> dict[str, float]:
-    """Return token-level, span and share metrics of the model on the synthetic hybrid suite."""
-    _, _, ch_std, pos_list = eval_docs_span(model, syn_ids, syn_off, chunk_size, pad_id, device, return_pos=True)
-    # 1) Token-level AUC on cross-spliced documents (raw and 15-token smoothed)
-    all_y, all_raw, all_sm = [], [], []
+    """Return token-level, span and fraction metrics of the 3-class token head on the synthetic hybrid suite."""
+    _, _, ch_std, pos_list, _, _ = eval_docs_span(
+        model, syn_ids, syn_off, chunk_size, pad_id, device, return_details=True
+    )
+    all_y, all_raw = [], []
     true_fracs, pred_fracs = [], []
-    # Calibrate lo_thr / hi_thr on pure_hu & pure_ai smoothly? Report fixed 0.30/0.70 AND calibrated @5% FP
-    pure_hu_sm, pure_ai_sm, same_hu_sm = [], [], []
 
     for i in range(len(kinds)):
         p_logits = pos_list[i]
         if p_logits is None or len(p_logits) == 0:
             continue
         y_seq = lbl_seqs[i][: len(p_logits)]
-        p_prob = sigmoid(p_logits / temp_pos)
-        p_sm = smooth_1d(p_prob)
+        p_cls = softmax_last(p_logits)
+        p_ai = 0.5 * p_cls[:, 1] + p_cls[:, 2]
         true_fracs.append(float(y_seq.mean()))
-        pred_fracs.append(float(p_prob.mean()))
+        pred_fracs.append(float(p_ai.mean()))
         if kinds[i] == "cross":
             all_y.append(y_seq)
-            all_raw.append(p_logits)
-            all_sm.append(p_sm)
-        elif kinds[i] == "pure_hu":
-            pure_hu_sm.append(p_sm)
-        elif kinds[i] == "pure_ai":
-            pure_ai_sm.append(p_sm)
-        elif kinds[i] == "same_hu":
-            same_hu_sm.append(p_sm)
+            all_raw.append(p_ai)
 
     y_cat = np.concatenate(all_y)
     raw_cat = np.concatenate(all_raw)
-    sm_cat = np.concatenate(all_sm)
-    tok_auc_raw = float(roc_auc_score(y_cat, raw_cat))
-    tok_auc_sm = float(roc_auc_score(y_cat, sm_cat))
-    # Span F1 at 0.5 on smoothed probabilities
-    pred_bin = sm_cat >= 0.5
+    tok_auc = float(roc_auc_score(y_cat, raw_cat))
+    pred_bin = raw_cat >= 0.5
     tp = float((pred_bin & (y_cat >= 0.5)).sum())
     fp = float((pred_bin & (y_cat < 0.5)).sum())
     fn = float(((~pred_bin) & (y_cat >= 0.5)).sum())
@@ -221,33 +329,14 @@ def eval_hybrid_suite(
 
     tf = np.array(true_fracs)
     pf = np.array(pred_fracs)
-    frac_mae_all = float(np.mean(np.abs(pf - tf)))
     cross_mask = kinds == "cross"
-    frac_mae_cross = float(np.mean(np.abs(pf[cross_mask] - tf[cross_mask])))
-    frac_corr = float(np.corrcoef(tf, pf)[0, 1])
-
-    # Three-way share calibration (hi_thr / lo_thr at 0.70 / 0.30)
-    hu_cat = np.concatenate(pure_hu_sm)
-    ai_cat = np.concatenate(pure_ai_sm)
-    sh_cat = np.concatenate(same_hu_sm)
-    hi_thr = float(np.quantile(hu_cat, 0.95))  # <=5% false AI hotspot share on pure human
-    lo_thr = float(np.quantile(ai_cat, 0.05))  # <=5% false human hotspot share on pure AI
-    # Report using standard 0.70 / 0.30 and calibrated thresholds
     return {
-        "hybrid_tok_auc_raw": round(tok_auc_raw, 4),
-        "hybrid_tok_auc_sm15": round(tok_auc_sm, 4),
+        "hybrid_tok_auc_raw": round(tok_auc, 4),
         "hybrid_span_f1": round(span_f1, 4),
         "hybrid_span_iou": round(span_iou, 4),
-        "hybrid_frac_mae_all": round(frac_mae_all, 4),
-        "hybrid_frac_mae_cross": round(frac_mae_cross, 4),
-        "hybrid_frac_corr": round(frac_corr, 4),
-        "pure_hu_ai_share_0.7": round(float((hu_cat >= 0.70).mean()), 4),
-        "same_hu_ai_share_0.7": round(float((sh_cat >= 0.70).mean()), 4),
-        "pure_ai_ai_share_0.7": round(float((ai_cat >= 0.70).mean()), 4),
-        "pure_hu_hu_share_0.3": round(float((hu_cat <= 0.30).mean()), 4),
-        "pure_ai_hu_share_0.3": round(float((ai_cat <= 0.30).mean()), 4),
-        "cal_hi_thr_5fp": round(hi_thr, 4),
-        "cal_lo_thr_5fp": round(lo_thr, 4),
+        "hybrid_frac_mae_all": round(float(np.mean(np.abs(pf - tf))), 4),
+        "hybrid_frac_mae_cross": round(float(np.mean(np.abs(pf[cross_mask] - tf[cross_mask]))), 4),
+        "hybrid_frac_corr": round(float(np.corrcoef(tf, pf)[0, 1]), 4),
         "cross_chunk_std_mean": round(float(ch_std[cross_mask].mean()), 4),
         "pure_chunk_std_mean": round(float(ch_std[np.isin(kinds, ["pure_hu", "pure_ai"])].mean()), 4),
     }

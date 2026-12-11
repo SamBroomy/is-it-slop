@@ -32,7 +32,9 @@ def run_export(args: argparse.Namespace) -> None:
     device = torch.device(args.device)
     config = ModelConfig(trunk_dim=args.trunk_dim, max_chunks=args.max_chunks)
     model = ConvLex(config).to(device)
-    model.load_state_dict(torch.load(args.checkpoint, map_location=device, weights_only=True))
+    raw = torch.load(args.checkpoint, map_location=device, weights_only=False)
+    state = raw["state_dict"] if isinstance(raw, dict) and "state_dict" in raw else raw
+    model.load_state_dict(state)
     model.eval()
 
     cache = args.cache_dir
@@ -102,7 +104,7 @@ def main() -> None:
     fit.add_argument("--pos-loss-weight", type=float, default=0.5)
     fit.add_argument("--frac-loss-weight", type=float, default=0.2)
     fit.add_argument("--chunk-loss-weight", type=float, default=0.3)
-    fit.add_argument("--epochs", type=int, default=10)
+    fit.add_argument("--epochs", type=int, default=14)
     fit.add_argument("--batch-size", type=int, default=256)
     fit.add_argument("--lr", type=float, default=1.5e-3)
     fit.add_argument("--wd", type=float, default=0.01)

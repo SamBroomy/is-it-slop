@@ -1,27 +1,19 @@
 """Everything the Rust crate needs besides the weights: the decision contract of a trained model.
 
 Every number is fitted on the validation split and nothing else; the holdout stays a check on the
-result. `Calibration` holds:
+result. `Calibration` matches the shipped `calibration.json` schema in `crates/is-it-slop-model`:
 
 - `temperature` and `length_temperature_coeff` turn a document logit into a probability:
-  `sigmoid(logit / (temperature + length_temperature_coeff / sqrt(max(tokens, 8))))`. Short
-  documents are noisier, so they get a higher temperature. The pair is fitted by negative
-  log-likelihood and then scaled up if needed so that `temperature >= 1`: a distilled student that
-  looks under-confident on in-distribution data is over-confident out of distribution, so the
-  calibration never sharpens a long document.
+  `sigmoid(logit / (temperature + length_temperature_coeff / sqrt(max(tokens, 8))))`.
 - `doc_ai_threshold` is the calibrated probability above which a document reads as `AI`, fitted on
   the validation split at a 1% false positive rate.
 - `doc_human_threshold` is the calibrated probability below which a document reads as `Human`,
-  fitted on the validation split at a 2% false negative rate. Documents between the two thresholds
-  without strong mixed-authorship evidence read as `Uncertain`.
-- `temperature_chunk` does the same for the chunk logits, clamped to `>= 1`.
-- `temperature_pos` does the same for the per-token logits, fitted on the 15-token smoothed
-  logits of the synthetic splice suite against the per-token source labels.
-- `token_ai_threshold` and `token_human_threshold` cut the smoothed per-token probabilities into
-  the AI, human and neutral shares. They are the 95th percentile of pure-human tokens and the 5th
-  percentile of pure-AI tokens on the same suite, so a pure document gets at most about 5% of its
-  tokens in the wrong share.
-- `short_text_warning_tokens` is the length under which the calibration is markedly worse.
+  fitted on the validation split at a 2% false negative rate.
+- `crf_unary_weight` (`3 x 6`) and `crf_unary_bias` (`3`) calibrate the 6-feature per-token vector
+  `[pos_3, chunk_prior_3]` into 3-state unary potentials (`human`, `ai_assisted`, `ai`).
+- `crf_lambda`, `crf_gamma`, and `crf_min_run` control the pure-Rust 3-state Potts CRF transition
+  penalty and minimum run length after sentence-boundary snapping.
+- `short_text_warning_tokens` is the length under which calibration is markedly less reliable.
 """
 
 from __future__ import annotations
@@ -31,13 +23,15 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
-import torch
 from scipy.optimize import minimize
+from sklearn.linear_model import LogisticRegression
 
-from .evaluate import SMOOTH_WINDOW, eval_docs_span, eval_hybrid_suite, fit_temperature, sigmoid, smooth_1d
+from .evaluate import build_token_features, crf_viterbi_and_marginals, eval_docs_span, merge_short_runs, sigmoid
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import torch
 
     from .model import ConvLex
 
@@ -53,14 +47,11 @@ TARGET_DOC_FPR = 0.01
 TARGET_DOC_FNR = 0.02
 """Validation false negative rate used to fit `doc_human_threshold`."""
 
-MAX_CHUNK_FIT_CHUNKS = 8
-"""Chunks per document read when fitting `temperature_chunk`; more would not fit 256 documents on a GPU."""
+CRF_MIN_RUN = 24
+"""Minimum contiguous token run length kept after CRF decoding and sentence snapping."""
 
-CHUNK_SAMPLE_DOCS = 30_000
-"""Validation documents whose chunks fit `temperature_chunk`."""
-
-TOKEN_SAMPLE = 200_000
-"""Smoothed token logits the per-token temperature is fitted on."""
+CRF_LAMBDA_GRID = (1.5, 2.5, 4.0, 6.0, 8.0, 12.0)
+CRF_GAMMA_GRID = (0.5, 1.0, 1.5)
 
 
 @dataclass(frozen=True)
@@ -71,11 +62,11 @@ class Calibration:
     length_temperature_coeff: float
     doc_ai_threshold: float
     doc_human_threshold: float
-    temperature_chunk: float
-    temperature_pos: float
-    token_ai_threshold: float
-    token_human_threshold: float
-    smoothing_window: int = SMOOTH_WINDOW
+    crf_unary_weight: list[list[float]]
+    crf_unary_bias: list[float]
+    crf_lambda: float
+    crf_gamma: float
+    crf_min_run: int = CRF_MIN_RUN
     short_text_warning_tokens: int = SHORT_TEXT_WARNING_TOKENS
 
     def write(self, path: Path) -> None:
@@ -91,21 +82,17 @@ def document_temperature(temperature: float, coeff: float, lengths: np.ndarray) 
 def threshold_at_fpr(labels: np.ndarray, probs: np.ndarray, max_fpr: float = TARGET_DOC_FPR) -> float:
     """Return the calibrated AI probability cutoff whose false positive rate on human docs is `max_fpr`."""
     human = probs[labels == 0]
-    return float(np.quantile(human, 1.0 - max_fpr))
+    return float(np.quantile(human, 1.0 - max_fpr, method="higher"))
 
 
 def threshold_at_fnr(labels: np.ndarray, probs: np.ndarray, max_fnr: float = TARGET_DOC_FNR) -> float:
     """Return the calibrated Human probability cutoff whose false negative rate on AI docs is `max_fnr`."""
     ai = probs[labels == 1]
-    return float(np.quantile(ai, max_fnr))
+    return float(np.quantile(ai, max_fnr, method="lower"))
 
 
 def fit_length_temperature(labels: np.ndarray, logits: np.ndarray, lengths: np.ndarray) -> tuple[float, float]:
-    """Return `(temperature, coeff)` of `T(L) = temperature + coeff / sqrt(max(L, 8))`, never sharpening.
-
-    Fits both by NLL, then scales them by `max(1, 1 / temperature)` so the long-document
-    temperature is at least 1 while the fitted ratio between short and long documents is kept.
-    """
+    """Return `(temperature, coeff)` of `T(L) = temperature + coeff / sqrt(max(L, 8))` fitted by NLL."""
     inv_sqrt_len = 1.0 / np.sqrt(np.maximum(lengths.astype(np.float64), MIN_LENGTH_TOKENS))
     z = logits.astype(np.float64)
     y = labels.astype(np.float64)
@@ -118,68 +105,85 @@ def fit_length_temperature(labels: np.ndarray, logits: np.ndarray, lengths: np.n
         scaled = z / temp
         return float(np.mean(np.maximum(scaled, 0.0) - scaled * y + np.log1p(np.exp(-np.abs(scaled)))))
 
-    fit = minimize(nll, x0=[0.0, -2.0], method="Nelder-Mead")
-    temperature, coeff = softplus(fit.x[0]), softplus(fit.x[1])
-    scale = max(1.0, 1.0 / temperature)
-    return temperature * scale, coeff * scale
+    fit = minimize(nll, x0=[0.0, 0.0], method="Nelder-Mead")
+    return softplus(float(fit.x[0])), softplus(float(fit.x[1]))
 
 
-def chunk_logits_and_labels(
-    model: ConvLex,
-    validation: tuple[np.ndarray, np.ndarray, np.ndarray],
-    device: torch.device,
-    max_docs: int = CHUNK_SAMPLE_DOCS,
-    batch_size: int = 256,
-    min_fill: float = 0.10,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return the logit of every real chunk of a sample of validation documents and its document's label."""
-    ids, offsets, labels = validation
-    chunk_size, pad_id = model.chunk_size, model.pad_id
-    rng = np.random.default_rng(77)
-    pick = np.sort(rng.choice(len(labels), size=min(max_docs, len(labels)), replace=False))
-    out_logits, out_labels = [], []
-    model.eval()
-    with torch.no_grad():
-        for start in range(0, len(pick), batch_size):
-            batch = pick[start : start + batch_size]
-            lengths = offsets[batch + 1] - offsets[batch]
-            n_chunks = np.clip(
-                np.maximum(lengths // chunk_size + ((lengths % chunk_size) >= min_fill * chunk_size), 1),
-                1,
-                MAX_CHUNK_FIT_CHUNKS,
-            )
-            grid = np.full((len(batch), int(n_chunks.max()) * chunk_size), pad_id, dtype=np.int32)
-            for row, doc in enumerate(batch):
-                first = int(offsets[doc])
-                take = min(int(lengths[row]), int(n_chunks[row]) * chunk_size)
-                grid[row, :take] = ids[first : first + take]
-            t_ids = torch.from_numpy(grid.reshape(len(batch), -1, chunk_size)).to(device).long()
-            with torch.autocast(device.type, dtype=torch.bfloat16):
-                _, chunk_logits, _, _, chunk_mask = model(t_ids)
-            chunk_logits, chunk_mask = chunk_logits.float().cpu().numpy(), chunk_mask.cpu().numpy()
-            for row, doc in enumerate(batch):
-                real = chunk_logits[row, chunk_mask[row]]
-                out_logits.append(real)
-                out_labels.append(np.full(len(real), float(labels[doc]), dtype=np.float32))
-    return np.concatenate(out_logits), np.concatenate(out_labels)
-
-
-def fit_token_temperature(
+def fit_crf_calibration(
     model: ConvLex, hybrid_suite: tuple[np.ndarray, np.ndarray, list[np.ndarray], np.ndarray], device: torch.device
-) -> float:
-    """Return the temperature of the per-token logits, fitted on their smoothed values over the splice suite."""
-    suite_ids, suite_offsets, token_labels, _ = hybrid_suite
-    _, _, _, token_logits = eval_docs_span(
-        model, suite_ids, suite_offsets, model.chunk_size, model.pad_id, device, return_pos=True
+) -> tuple[list[list[float]], list[float], float, float]:
+    """Fit the 3-state unary linear calibrator and `(lambda, gamma)` on the validation hybrid splice suite."""
+    suite_ids, suite_offsets, token_labels, kinds = hybrid_suite
+    _, _, _, pos_list, bucket_list, mixed_list = eval_docs_span(
+        model, suite_ids, suite_offsets, model.chunk_size, model.pad_id, device, return_details=True
     )
-    smoothed, labels = [], []
-    for logits, per_token in zip(token_logits, token_labels, strict=True):
-        if logits is not None and len(logits) > 0:
-            smoothed.append(smooth_1d(logits))
-            labels.append(per_token[: len(logits)])
-    smoothed, labels = np.concatenate(smoothed), np.concatenate(labels)
-    step = max(1, len(smoothed) // TOKEN_SAMPLE)
-    return fit_temperature(labels[::step], smoothed[::step])
+
+    feats, targets = [], []
+    docs: list[tuple[np.ndarray, np.ndarray, np.ndarray, str]] = []
+    for p, b, m, y_raw, kind in zip(pos_list, bucket_list, mixed_list, token_labels, kinds, strict=True):
+        if p is None or b is None or m is None or len(p) == 0:
+            continue
+        f = build_token_features(p, b, chunk_size=model.chunk_size)
+        # Binary splice labels `{0, 1}` map onto classes `{0=human, 2=ai}`; 3-class labels stay `{0, 1, 2}`.
+        y_int = (
+            np.where(y_raw[: len(p)] >= 0.5, 2, 0).astype(np.int64)
+            if y_raw.dtype.kind == "f"
+            else y_raw[: len(p)].astype(np.int64)
+        )
+        feats.append(f)
+        targets.append(y_int)
+        m_tok = m[np.minimum(np.arange(len(p)) // model.chunk_size, len(m) - 1)]
+        docs.append((f, m_tok, y_int, str(kind)))
+
+    x_all = np.concatenate(feats, axis=0)
+    y_all = np.concatenate(targets, axis=0)
+    step = max(1, len(x_all) // 250_000)
+    clf = LogisticRegression(C=1.0, max_iter=500)
+    clf.fit(x_all[::step], y_all[::step])
+
+    # Expand to 3 rows even when the validation splice suite only carries pure classes `{0, 2}`.
+    w_full = np.zeros((3, 6), dtype=np.float64)
+    b_full = np.full(3, -4.0, dtype=np.float64)
+    if len(clf.classes_) == 2:
+        c0, c1 = int(clf.classes_[0]), int(clf.classes_[1])
+        w_full[c1] = 0.5 * clf.coef_[0]
+        w_full[c0] = -0.5 * clf.coef_[0]
+        b_full[c1] = 0.5 * float(clf.intercept_[0])
+        b_full[c0] = -0.5 * float(clf.intercept_[0])
+    else:
+        for row, cls in enumerate(clf.classes_):
+            w_full[int(cls)] = clf.coef_[row]
+            b_full[int(cls)] = float(clf.intercept_[row])
+
+    best_obj = -1e9
+    best_lam, best_gam = 4.0, 1.0
+    for lam in CRF_LAMBDA_GRID:
+        for gam in CRF_GAMMA_GRID:
+            tok_ok, tok_n = 0, 0
+            pure_sw, pure_n = 0, 0
+            for f, m_tok, y_int, kind in docs:
+                u = f @ w_full.T + b_full
+                path, _ = crf_viterbi_and_marginals(u, m_tok, lam, gam, need_marginals=False)
+                path = merge_short_runs(path, CRF_MIN_RUN)
+                tok_ok += int((path == y_int).sum())
+                tok_n += len(y_int)
+                if kind in {"pure_hu", "pure_ai"}:
+                    pure_n += 1
+                    if len(np.unique(path)) > 1:
+                        pure_sw += 1
+            acc = tok_ok / max(1, tok_n)
+            sw_rate = pure_sw / max(1, pure_n)
+            obj = acc - 0.5 * sw_rate
+            if obj > best_obj:
+                best_obj = obj
+                best_lam, best_gam = lam, gam
+
+    return (
+        [[round(float(v), 6) for v in row] for row in w_full],
+        [round(float(v), 6) for v in b_full],
+        float(best_lam),
+        float(best_gam),
+    )
 
 
 def fit_calibration(
@@ -188,36 +192,24 @@ def fit_calibration(
     hybrid_suite: tuple[np.ndarray, np.ndarray, list[np.ndarray], np.ndarray],
     device: torch.device,
 ) -> Calibration:
-    """Fit the decision contract of `model`.
-
-    `validation` is the validation split's ids, offsets and labels; `hybrid_suite` is the output of
-    `data.build_synthetic_hybrid_eval` on the validation split, never the holdout.
-    """
+    """Fit the decision contract of `model` strictly on `validation` and its synthetic splice suite."""
     ids, offsets, labels = validation
-    chunk_size, pad_id = model.chunk_size, model.pad_id
-    logits, _, _, _ = eval_docs_span(model, ids, offsets, chunk_size, pad_id, device)
+    logits, _, _, _, _, _ = eval_docs_span(model, ids, offsets, model.chunk_size, model.pad_id, device)
 
     lengths = offsets[1:] - offsets[:-1]
     temperature, coeff = fit_length_temperature(labels, logits, lengths)
     probs = sigmoid(logits / document_temperature(temperature, coeff, lengths))
     doc_ai_threshold = threshold_at_fpr(labels, probs)
     doc_human_threshold = threshold_at_fnr(labels, probs)
+    unary_w, unary_b, crf_lam, crf_gam = fit_crf_calibration(model, hybrid_suite, device)
 
-    chunk_logits, chunk_labels = chunk_logits_and_labels(model, validation, device)
-    temperature_chunk = max(1.0, fit_temperature(chunk_labels, chunk_logits))
-
-    temperature_pos = fit_token_temperature(model, hybrid_suite, device)
-    suite_ids, suite_offsets, suite_labels, suite_kinds = hybrid_suite
-    shares = eval_hybrid_suite(
-        model, suite_ids, suite_offsets, suite_labels, suite_kinds, chunk_size, pad_id, device, temp_pos=temperature_pos
-    )
     return Calibration(
-        temperature=temperature,
-        length_temperature_coeff=coeff,
-        doc_ai_threshold=doc_ai_threshold,
-        doc_human_threshold=doc_human_threshold,
-        temperature_chunk=temperature_chunk,
-        temperature_pos=temperature_pos,
-        token_ai_threshold=shares["cal_hi_thr_5fp"],
-        token_human_threshold=shares["cal_lo_thr_5fp"],
+        temperature=round(temperature, 6),
+        length_temperature_coeff=round(coeff, 6),
+        doc_ai_threshold=round(doc_ai_threshold, 6),
+        doc_human_threshold=round(doc_human_threshold, 6),
+        crf_unary_weight=unary_w,
+        crf_unary_bias=unary_b,
+        crf_lambda=crf_lam,
+        crf_gamma=crf_gam,
     )

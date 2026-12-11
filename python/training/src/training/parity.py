@@ -7,8 +7,8 @@
 writes a trained checkpoint and 32 real holdout documents to `--out-dir` (too large to commit).
 
 Each `<name>.weights.safetensors` is the PyTorch `state_dict` as is; each `<name>.parity.safetensors`
-holds `ids` `[docs, chunks, chunk_size]` and the model's float32 `doc_logits`, `chunk_logits`,
-`chunk_mask` and `pos_logits`.
+holds `ids` `[docs, chunks, chunk_size]` and the model's float32 `doc_logits`,
+`chunk_bucket_logits`, `chunk_mixed_logits`, `chunk_mask` and `pos_logits`.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ def write(out_dir: Path, name: str, model: ConvLex, ids: torch.Tensor) -> np.nda
     """Write `model`'s weights and its outputs on `ids`; returns the document logits."""
     model.eval()
     with torch.no_grad():
-        doc, chunk, _, pos, chunk_mask = model(ids)
+        doc, buckets, mixed, _, pos, chunk_mask = model(ids)
     out_dir.mkdir(parents=True, exist_ok=True)
     save_file(
         {k: v.detach().contiguous() for k, v in model.state_dict().items()}, out_dir / f"{name}.weights.safetensors"
@@ -53,7 +53,8 @@ def write(out_dir: Path, name: str, model: ConvLex, ids: torch.Tensor) -> np.nda
         {
             "ids": ids.to(torch.int32).contiguous(),
             "doc_logits": doc.float().contiguous(),
-            "chunk_logits": chunk.float().contiguous(),
+            "chunk_bucket_logits": buckets.float().contiguous(),
+            "chunk_mixed_logits": mixed.float().contiguous(),
             "chunk_mask": chunk_mask.to(torch.int32).contiguous(),
             "pos_logits": pos.float().contiguous(),
         },
@@ -88,7 +89,9 @@ def real(args: argparse.Namespace) -> None:
     """Write a trained checkpoint and 32 holdout documents, spread over the length distribution."""
     config = ModelConfig(trunk_dim=args.trunk_dim)
     model = ConvLex(config)
-    model.load_state_dict(torch.load(args.checkpoint, map_location="cpu", weights_only=True))
+    raw = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
+    state = raw["state_dict"] if isinstance(raw, dict) and "state_dict" in raw else raw
+    model.load_state_dict(state)
 
     token_ids = np.load(args.cache_dir / "holdout.joint32k.ids.npy", mmap_mode="r")
     offsets = np.load(args.cache_dir / "holdout.joint32k.offsets.npy")
@@ -105,8 +108,10 @@ def real(args: argparse.Namespace) -> None:
     ids = torch.from_numpy(grid.reshape(len(picked), most, size))
 
     ours = write(args.out_dir, "conv_lex_real", model, ids)
-    saved = np.load(args.checkpoint.parent / "holdout_logits_best_val.npy")[picked]
-    print(f"max |fp32 cpu - saved bf16 gpu| = {np.abs(ours - saved).max():.4f}")
+    logits_path = args.checkpoint.parent / "holdout_logits_best_val.npy"
+    if logits_path.exists():
+        saved = np.load(logits_path)[picked]
+        print(f"max |fp32 cpu - saved bf16 gpu| = {np.abs(ours - saved).max():.4f}")
     check = load_file(args.out_dir / "conv_lex_real.parity.safetensors")
     print(
         f"chunks per document in the sample: {sorted(set(n_chunks[picked].tolist()))}, ids {tuple(check['ids'].shape)}"

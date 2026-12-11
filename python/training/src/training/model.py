@@ -1,11 +1,12 @@
-"""The ConvLex network, its per-token head included.
+"""The ConvLexV2 network, its 15-bucket chunk head, mixed head, and 3-class per-token head.
 
-Two branches read the same token embeddings. The syntactic branch is three dilated depthwise
-convolutions (29-token receptive field) pooled per chunk; the lexical branch is a width-2
-convolution over overlapping token pairs. Each branch pools its chunks into a document logit and
-the document logit is their mean. A per-token head scores every position from both branches'
-features pooled over local windows (about 91 tokens of context), which is what locates the spans
-that drive a verdict.
+Two branches read the same token embeddings. The syntactic branch is four dilated depthwise
+convolutions (dilations 1, 2, 4, 8 — 61-token receptive field) pooled per chunk; the lexical branch
+is a width-2 convolution over overlapping token pairs. Each branch pools its chunks with tamed
+reductions (bounded soft attention, mean, and standard deviation — no hard max OR-gate) into a
+document logit and the document logit is their mean. Auxiliary heads emit 15-bucket per-chunk AI
+fractions, per-chunk mixed-authorship logits, and 3-class per-token provenance logits (`human`,
+`ai_assisted`, `ai`) for CRF decoding.
 
 The Rust `ConvLex` in `crates/is-it-slop-model` mirrors this module parameter for parameter, so
 the names of the submodules here are the keys of the exported safetensors file.
@@ -23,9 +24,11 @@ MASK_FILL = -1e4
 """What masked positions are filled with before a max or softmax; finite so empty rows stay finite."""
 
 KERNEL = 5
-DILATIONS = (1, 2, 4)
+DILATIONS = (1, 2, 4, 8)
 POOL_SHORT = 31
 POOL_LONG = 63
+N_BUCKETS = 15
+N_POS_CLASSES = 3
 
 
 @dataclass(frozen=True)
@@ -37,6 +40,7 @@ class ModelConfig:
     embed_dim: int = 64
     trunk_dim: int = 192
     hidden: int = 256
+    n_buckets: int = N_BUCKETS
     chunk_size: int = 256
     max_chunks: int = 8
     """Chunks per training window; the network accepts any count, but the encoder config records it."""
@@ -50,7 +54,7 @@ class ModelConfig:
 
     def to_json_dict(self) -> dict[str, int]:
         """Return the fields the Rust `ConvLexConfig` reads."""
-        keep = {"n_embeddings", "embed_dim", "trunk_dim", "hidden"}
+        keep = {"n_embeddings", "embed_dim", "trunk_dim", "hidden", "n_buckets"}
         return {k: v for k, v in asdict(self).items() if k in keep}
 
 
@@ -149,8 +153,15 @@ def masked_window_max(x: Tensor, token_real: Tensor, mask_f: Tensor, window: int
     return functional.max_pool1d(safe, window, 1, window // 2).transpose(1, 2) * mask_f
 
 
+def masked_chunk_std(x: Tensor, cmf: Tensor, mean: Tensor) -> Tensor:
+    """Return the masked per-channel standard deviation over chunks `[B, C, D]`."""
+    denom = cmf.sum(dim=1).clamp(min=1.0)
+    var = (((x - mean.unsqueeze(1)) ** 2) * cmf).sum(dim=1) / denom
+    return torch.sqrt(var.clamp(min=0.0) + 1e-5)
+
+
 class ConvLex(nn.Module):
-    """The document classifier with a per-token head; see the module documentation."""
+    """The document classifier with 15-bucket chunk, mixed, and 3-class per-token heads."""
 
     def __init__(self, config: ModelConfig) -> None:
         """Build the network for `config`."""
@@ -161,6 +172,7 @@ class ConvLex(nn.Module):
         self.pad_id = config.pad_id
         self.hidden = hidden
         self.trunk_dim = trunk
+        self.n_buckets = config.n_buckets
         self.embedder = TokenEmbedder(config.n_embeddings, config.embed_dim, config.pad_id, config.spatial_dropout)
 
         # Syntactic branch.
@@ -168,7 +180,8 @@ class ConvLex(nn.Module):
         self.in_norm = nn.LayerNorm(trunk)
         self.blocks = nn.ModuleList([DSConvBlock(trunk, dilation, dropout) for dilation in DILATIONS])
         self.chunk_pool = DistributionalChunkPool(trunk, hidden)
-        self.chunk_head = nn.Linear(hidden, 1)
+        self.chunk_bucket_head = nn.Linear(hidden, config.n_buckets)
+        self.chunk_mixed_head = nn.Linear(hidden, 1)
         self.doc_attend = nn.Linear(hidden, 1)
         self.doc_norm = nn.LayerNorm(3 * hidden)
         self.doc_drop = nn.Dropout(dropout)
@@ -184,14 +197,14 @@ class ConvLex(nn.Module):
         self.lex_doc_drop = nn.Dropout(dropout)
         self.lex_head = nn.Linear(trunk * 4, 1)
 
-        # Per-token head over [h_syn, mean31(h_syn), mean63(h_syn), mean31(h_lex), max31(h_lex)].
+        # Per-token 3-class head over [h_syn, mean31(h_syn), mean63(h_syn), mean31(h_lex), max31(h_lex)].
         self.pos_norm = nn.LayerNorm(trunk * 5)
         self.pos_fc = nn.Linear(trunk * 5, trunk)
         self.pos_drop = nn.Dropout(dropout)
-        self.pos_head = nn.Linear(trunk, 1)
+        self.pos_head = nn.Linear(trunk, N_POS_CLASSES)
 
     def encode_chunks(self, flat_ids: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
-        """Both branches over chunks `[N, L]`: syntactic and lexical chunk vectors, token logits and real chunks."""
+        """Both branches over chunks `[N, L]`: syntactic and lexical chunk vectors, 3-class token logits and real chunks."""
         h_emb, token_real = self.embedder(flat_ids)
         chunk_real = token_real.any(dim=1)
         mask_f = token_real.unsqueeze(-1).to(h_emb.dtype)
@@ -232,42 +245,46 @@ class ConvLex(nn.Module):
             dim=-1,
         )
         pos_feat = self.pos_drop(functional.gelu(self.pos_fc(self.pos_norm(features))))
-        pos_logits = self.pos_head(pos_feat).squeeze(-1) * token_real.to(h_syn.dtype)
+        pos_logits = self.pos_head(pos_feat) * mask_f
         return syn_chunk, lex_chunk, pos_logits, chunk_real
 
     def pool_docs(
         self, syn_chunk: Tensor, lex_chunk: Tensor, chunk_mask: Tensor
-    ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
-        """Pool chunk vectors `[B, C, *]` into document logits; returns doc, chunk and branch logits and the mask."""
-        chunk_logits = self.chunk_head(syn_chunk).squeeze(-1)
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
+        """Pool chunk vectors `[B, C, *]` into doc, chunk-bucket, chunk-mixed and branch logits, plus the mask."""
+        chunk_bucket_logits = self.chunk_bucket_head(syn_chunk)
+        chunk_mixed_logits = self.chunk_mixed_head(syn_chunk).squeeze(-1)
         not_real = ~chunk_mask
         cmf = chunk_mask.unsqueeze(-1).to(syn_chunk.dtype)
 
-        w = functional.softmax(self.doc_attend(syn_chunk).squeeze(-1).masked_fill(not_real, MASK_FILL), dim=1)
+        # Bounded soft attention avoids single-chunk OR-gate false positives on long human docs.
+        raw_att = 2.0 * torch.tanh(0.5 * self.doc_attend(syn_chunk).squeeze(-1))
+        w = functional.softmax(raw_att.masked_fill(not_real, MASK_FILL), dim=1)
         doc_attn = (syn_chunk * w.unsqueeze(-1)).sum(dim=1)
-        doc_max = syn_chunk.masked_fill(not_real.unsqueeze(-1), MASK_FILL).max(dim=1).values
         doc_mean = (syn_chunk * cmf).sum(dim=1) / cmf.sum(dim=1).clamp(min=1.0)
-        syn_in = self.doc_drop(self.doc_norm(torch.cat([doc_attn, doc_max, doc_mean], dim=1)))
+        doc_std = masked_chunk_std(syn_chunk, cmf, doc_mean)
+        syn_in = self.doc_drop(self.doc_norm(torch.cat([doc_attn, doc_std, doc_mean], dim=1)))
         syn_logits = self.doc_head(syn_in).squeeze(-1)
 
         lex_mean = (lex_chunk * cmf).sum(dim=1) / cmf.sum(dim=1).clamp(min=1.0)
-        lex_max = lex_chunk.masked_fill(not_real.unsqueeze(-1), MASK_FILL).max(dim=1).values
-        lex_in = self.lex_doc_drop(self.lex_doc_norm(torch.cat([lex_mean, lex_max], dim=1)))
+        lex_std = masked_chunk_std(lex_chunk, cmf, lex_mean)
+        lex_in = self.lex_doc_drop(self.lex_doc_norm(torch.cat([lex_mean, lex_std], dim=1)))
         lex_logits = self.lex_head(lex_in).squeeze(-1)
 
         branch_logits = torch.stack([syn_logits, lex_logits], dim=1)
-        return 0.5 * (syn_logits + lex_logits), chunk_logits, branch_logits, chunk_mask
+        return 0.5 * (syn_logits + lex_logits), chunk_bucket_logits, chunk_mixed_logits, branch_logits, chunk_mask
 
     def forward(
         self, ids: Tensor, doc_chunk_idx: Tensor | None = None, chunk_mask: Tensor | None = None
-    ) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor, Tensor]:
         """Run the network.
 
         Either `ids` is `[B, C, L]`, or it is a flat pool of chunks `[N, L]` that `doc_chunk_idx`
         `[B, C]` gathers into documents under `chunk_mask` `[B, C]` (the packed training batches).
 
-        Returns the document logits `[B]`, chunk logits `[B, C]`, branch logits `[B, 2]`, token
-        logits (`[B, C, L]`, or `[N, L]` when packed) and the chunk mask.
+        Returns document logits `[B]`, chunk bucket logits `[B, C, n_buckets]`, chunk mixed logits
+        `[B, C]`, branch logits `[B, 2]`, 3-class token logits (`[B, C, L, 3]` or `[N, L, 3]` when
+        packed) and the chunk mask `[B, C]`.
         """
         if doc_chunk_idx is not None:
             if chunk_mask is None:
@@ -276,14 +293,14 @@ class ConvLex(nn.Module):
             flat_syn, flat_lex, flat_pos, _ = self.encode_chunks(ids)
             syn_chunk = flat_syn[doc_chunk_idx] * chunk_mask.unsqueeze(-1).to(flat_syn.dtype)
             lex_chunk = flat_lex[doc_chunk_idx] * chunk_mask.unsqueeze(-1).to(flat_lex.dtype)
-            doc, chunk, branch, mask = self.pool_docs(syn_chunk, lex_chunk, chunk_mask)
-            return doc, chunk, branch, flat_pos, mask
+            doc, buckets, mixed, branch, mask = self.pool_docs(syn_chunk, lex_chunk, chunk_mask)
+            return doc, buckets, mixed, branch, flat_pos, mask
 
         b, c, length = ids.shape
         flat_syn, flat_lex, flat_pos, chunk_real = self.encode_chunks(ids.reshape(b * c, length))
         mask = chunk_real.reshape(b, c).clone()
         mask[:, 0] = True  # a document that tokenizes to nothing still needs one finite slot
-        doc, chunk, branch, mask = self.pool_docs(
+        doc, buckets, mixed, branch, mask = self.pool_docs(
             flat_syn.reshape(b, c, self.hidden), flat_lex.reshape(b, c, self.trunk_dim * 2), mask
         )
-        return doc, chunk, branch, flat_pos.reshape(b, c, length), mask
+        return doc, buckets, mixed, branch, flat_pos.reshape(b, c, length, N_POS_CLASSES), mask
