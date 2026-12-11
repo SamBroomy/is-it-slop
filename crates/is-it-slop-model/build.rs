@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 /// The version of the embedded model. Bump it whenever `model/model.f16.safetensors` changes: the
 /// crate version moves on its own schedule, and this is what a caller can use to tell models apart.
-const MODEL_VERSION: &str = "6.0.0";
+const MODEL_VERSION: &str = "6.1.0";
 
 /// `model/calibration.json`, written by `training export`.
 #[derive(Deserialize)]
