@@ -14,14 +14,13 @@ bench:
 bench-gpu backend="cuda":
     cargo bench -p is-it-slop --bench inference --features {{ backend }}
 
-# Run inference tests (including golden parity) on a GPU backend; release, since golden parity
-# only runs there
+# Run inference tests (including golden parity) on a GPU backend
 [no-cd]
 test-gpu backend="cuda":
     cargo test -r -p is-it-slop --features {{ backend }}
 
-# Run the inference tests on every backend in `backends` (defaults: those that run on Linux with an
-# NVIDIA GPU; `webgpu` aborts, `rocm` needs AMD, `metal` needs macOS)
+# Run the inference tests on every backend in `backends` (defaults: those that run natively on Linux
+# with an NVIDIA GPU; `webgpu` only works in a browser, `rocm` needs AMD, `metal` needs macOS)
 [no-cd]
 test-backends backends="cuda vulkan wgpu ndarray":
     for backend in {{ backends }}; do echo "== $backend"; cargo test -q -r -p is-it-slop --features "$backend" || exit 1; done

@@ -217,10 +217,6 @@ fn assert_matches(case: &Case, got: &Analysis<'_>, how: &str) {
 }
 
 #[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "minutes in a debug build; run with --release or `cargo test -- --ignored`"
-)]
 fn shipped_model_reproduces_the_golden_outputs() {
     let predictor = Detector::new();
     let path = fixture_path();
