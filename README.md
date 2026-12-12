@@ -31,7 +31,7 @@
 - **Accurate**: 0.991 AUC on the test split and 0.947 on a holdout of benchmarks the model never saw (nine sources, many generators)
 - **Long documents and mixed text**: reads every 256-token chunk, and reports the share of tokens that look AI, human or neither, with the spans behind them
 - **Cross-platform**: macOS (ARM64), Linux (x86_64, ARM64), Windows (x86_64, ARM64)
-- **Multiple interfaces**: Command-line tool, Python library, Rust library
+- **Multiple interfaces**: Command-line tool, Rust, Python, Kotlin/JVM & Android, C ABI, and JavaScript/TypeScript (WASM + native Node.js)
 
 ## Installation
 
@@ -187,12 +187,14 @@ Run `is-it-slop --help` for all options.
 ### Python
 
 ```python
-from is_it_slop import is_this_slop
+from is_it_slop import analyze
 
-result = is_this_slop("Your text here")
-print(result.classification)  # 'Human' or 'AI'
-print(f"AI: {result.ai_probability:.1%}")  # AI: 8.8%
+result = analyze("Your text here", spans=True, top_sentences=3)
+print(result.classification)  # 'Human', 'AI', 'Mixed', or 'Uncertain'
+print(f"AI: {result.ai_probability:.1%} ({result.basis}, {result.strength})")
 ```
+
+See [`python/is-it-slop/`](python/is-it-slop/README.md) for the full Python API (`analyze`, `analyze_batch`, `analyze_each`, `classify`, `warm_up`).
 
 ### Rust
 
@@ -211,9 +213,20 @@ GPU wgpu drives), `vulkan`, `cuda` and `rocm` cargo features add a GPU; a GPU bu
 CPU model and uses it for small calls, where a GPU pass's launch cost dominates. `ndarray`, and
 `accelerate` on macOS, are alternative CPU backends. The CLI takes the same features.
 
-### Android
+### Kotlin / JVM & Android
 
-A Kotlin library for on-device detection lives in [`android/`](android/README.md).
+A multi-module Kotlin/JVM library (`:core`) and Android AAR (`:android`) with the same `analyze`/`analyzeBatch`/`analyzeEach`/`classify` API live in [`kotlin/`](kotlin/README.md).
+
+### C
+
+A C99 ABI (`is-it-slop-c`, header [`c/include/is_it_slop.h`](c/include/is_it_slop.h)) lives in [`c/`](c/README.md).
+
+### JavaScript / TypeScript
+
+Two packages expose the same TypeScript API (`analyze`, `analyzeBatch`, `analyzeEach`, `classify`, `warmUp`):
+
+- [`js/wasm/`](js/wasm/README.md) — WebAssembly build (`is-it-slop-wasm`) for browsers, Node.js, Bun, Deno, and edge runtimes.
+- [`js/node/`](js/node/README.md) — Native Node-API addon (`is-it-slop`) with SIMD and multi-threaded `rayon` batching.
 
 ## Upgrading
 
@@ -280,7 +293,11 @@ python/
 ├── preprocessing/             # cleaner and tokenizer for the data pipeline
 ├── curation/                  # builds the datasets
 └── training/                  # trains and exports the model
-android/                       # Kotlin library
+c/                             # C99 ABI bindings (`is-it-slop-c`)
+kotlin/                        # Kotlin/JVM `:core` + Android `:android` AAR (`is-it-slop-kotlin`)
+js/
+├── wasm/                      # WebAssembly JS/TS bindings (`is-it-slop-wasm`)
+└── node/                      # Native Node-API addon (`is-it-slop-node`)
 ```
 
 ### **Additional visualizations:**

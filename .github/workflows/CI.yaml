@@ -5,6 +5,9 @@ on:
     branches: [main, master]
     paths:
       - "python/**"
+      - "c/**"
+      - "kotlin/**"
+      - "js/**"
       - "pyproject.toml"
       - "uv.lock"
       - "crates/**"
@@ -42,10 +45,12 @@ jobs:
           cargo check -p is-it-slop --no-default-features --locked
           cargo check -p is-it-slop-preprocessing --no-default-features --locked
       - name: Run tests
-        run: cargo test --workspace --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --features all-testable --locked
+        run: cargo test --workspace --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --exclude is-it-slop-node --features all-testable --locked
       - name: Run docs build
         run: cargo doc --workspace --no-deps --features all-testable --locked
       - uses: taiki-e/install-action@just
+      - name: C ABI tests
+        run: just c::test
       - name: Published crates stay under crates.io's size limit
         run: just package-size
 
@@ -83,3 +88,21 @@ jobs:
 
       - name: Minimize uv cache
         run: uv cache prune --ci
+
+  js-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2.9.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: taiki-e/install-action@just
+      - uses: taiki-e/install-action@wasm-bindgen-cli
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - name: Build and test WASM + native Node.js bindings
+        run: just js::test
