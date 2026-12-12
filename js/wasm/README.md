@@ -1,0 +1,38 @@
+# WebAssembly bindings (`is-it-slop-wasm`)
+
+Single-threaded pure-Rust `burn-flex` WASM build of `is-it-slop` that runs identically in browsers, Node.js, Bun, Deno, and edge runtimes with zero native addon dependencies.
+
+## Usage
+
+In Node.js / Bun (synchronous auto-init via conditional package exports):
+
+```js
+import { analyze, analyzeBatch, analyzeEach, classify } from "is-it-slop-wasm";
+
+const res = analyze(text, { spans: true, topSentences: 3 });
+console.log(res.classification, res.aiProbability, res.basis, res.strength);
+for (const spot of res.hotspots ?? []) {
+  console.log(spot.verdict, text.slice(spot.start, spot.end));
+}
+```
+
+In browsers / edge runtimes:
+
+```js
+import init, { analyze } from "is-it-slop-wasm";
+
+await init();
+const res = analyze(text);
+```
+
+All `start`/`end` offsets are UTF-16 code units matching `String.prototype.slice`.
+
+## Building and testing
+
+```bash
+# Build wasm32-unknown-unknown + generate pkg/ via wasm-bindgen
+just js::build-wasm
+
+# Run Node.js test suite against the compiled WASM module
+just js::test-wasm
+```

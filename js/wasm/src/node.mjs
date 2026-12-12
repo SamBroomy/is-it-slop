@@ -1,0 +1,33 @@
+import { readFileSync } from "node:fs";
+import {
+  initSync,
+  analyze_each_raw,
+  branch_split_gap,
+  doc_ai_threshold,
+  doc_human_threshold,
+  mixed_min_share,
+  model_version,
+  short_text_warning_tokens,
+  warm_up,
+} from "../pkg/is_it_slop_wasm.js";
+import { createApi } from "./shared.mjs";
+
+const wasmBytes = readFileSync(
+  new URL("../pkg/is_it_slop_wasm_bg.wasm", import.meta.url),
+);
+initSync({ module: wasmBytes });
+
+export const MODEL_VERSION = model_version();
+export const DOC_AI_THRESHOLD = doc_ai_threshold();
+export const DOC_HUMAN_THRESHOLD = doc_human_threshold();
+export const SHORT_TEXT_WARNING_TOKENS = short_text_warning_tokens();
+export const MIXED_MIN_SHARE = mixed_min_share();
+export const BRANCH_SPLIT_GAP = branch_split_gap();
+
+const api = createApi({ analyze_each_raw, warm_up });
+
+export const warmUp = api.warmUp;
+export const analyze = api.analyze;
+export const analyzeBatch = api.analyzeBatch;
+export const analyzeEach = api.analyzeEach;
+export const classify = api.classify;

@@ -4,6 +4,7 @@
 
 mod kotlin
 mod c
+mod js
 mod cli 'crates/is-it-slop-cli'
 mod curation 'python/curation'
 mod inference 'crates/is-it-slop'

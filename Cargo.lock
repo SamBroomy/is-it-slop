@@ -3918,6 +3918,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "is-it-slop-wasm"
+version = "0.7.0-alpha.1"
+dependencies = [
+ "is-it-slop",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "is_ci"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

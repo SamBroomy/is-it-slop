@@ -1,0 +1,24 @@
+[package]
+name = "is-it-slop-wasm"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "WebAssembly bindings for is-it-slop (browser, Node.js, Bun, Deno)."
+publish = false
+
+[lib]
+name = "is_it_slop_wasm"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Single-threaded pure-Rust burn-flex backend for wasm32-unknown-unknown.
+is-it-slop = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+wasm-bindgen = { workspace = true }
+
+[lints]
+workspace = true

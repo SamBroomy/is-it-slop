@@ -48,6 +48,10 @@ name = "is-it-slop-kotlin"
 release = false
 
 [[package]]
+name = "is-it-slop-wasm"
+release = false
+
+[[package]]
 name = "is-it-slop-python"
 release = false
 
