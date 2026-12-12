@@ -368,6 +368,10 @@ mod tests {
     fn every_strategy_gives_the_single_document_answer() {
         use tuning::{Concurrency, Strategy};
 
+        // GPU kernels pick different reduction orders for different batch shapes, so their
+        // scores drift further between strategies than the CPU's.
+        const BATCHING_TOLERANCE: f32 = if cfg!(accelerated) { 1e-3 } else { 1e-5 };
+
         // Grouped passes pad documents to the longest in their group and may reorder them by
         // length; the results must still be the single-document ones, in input order.
         let long =
@@ -393,14 +397,26 @@ mod tests {
                     (None, Err(Error::EmptyInput)) => {}
                     (Some(want), Ok(got)) => {
                         assert!(
-                            (want.ai_probability() - got.ai_probability()).abs() < 1e-5,
-                            "{strategy:?} text {i}"
+                            approx::abs_diff_eq!(
+                                want.ai_probability(),
+                                got.ai_probability(),
+                                epsilon = BATCHING_TOLERANCE
+                            ),
+                            "{strategy:?} text {i}: {} vs {}",
+                            want.ai_probability(),
+                            got.ai_probability()
                         );
                         assert_eq!(want.num_chunks(), got.num_chunks(), "{strategy:?} text {i}");
                         for (k, (w, g)) in want.chunks().iter().zip(got.chunks()).enumerate() {
                             assert!(
-                                (w.ai_probability() - g.ai_probability()).abs() < 1e-5,
-                                "{strategy:?} text {i} chunk {k}"
+                                approx::abs_diff_eq!(
+                                    w.ai_probability(),
+                                    g.ai_probability(),
+                                    epsilon = BATCHING_TOLERANCE
+                                ),
+                                "{strategy:?} text {i} chunk {k}: {} vs {}",
+                                w.ai_probability(),
+                                g.ai_probability()
                             );
                         }
                     }

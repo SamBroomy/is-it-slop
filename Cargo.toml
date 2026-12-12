@@ -48,6 +48,7 @@ is-it-slop-preprocessing = { path = "crates/is-it-slop-preprocessing", version =
 
 
 anyhow = "1.0.100"
+approx = "0.7"
 arrow-array = "60"
 bpe = "0.2.3"
 burn = { version = "0.22", default-features = false }
