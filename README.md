@@ -19,15 +19,15 @@
 
 `is-it-slop` is a small, fast, and accurate text classifier that detects AI-generated text. A small convolutional network over BPE tokens, run natively in Rust with Burn.
 
-**No transformers, no GPU, no Python runtime required. Just a single ~60 MB Rust binary with embedded model artifacts.**
+**No transformers, no GPU, no Python runtime required. Just a single ~18 MB Rust binary with embedded model artifacts.**
 
 > Inspired by [Magika](https://github.com/google/magika) for serving a small, fast model in Rust.
 
 ## Features
 
 - **Fast**: Rust-based multi-threaded preprocessing and inference, one document per forward pass and documents scored concurrently
-- **Small**: a 5.9 MB model, no GPU or transformers needed
-- **Portable**: Single ~60 MB binary with embedded model and no Python runtime required
+- **Small**: a 7.7 MB model, no GPU or transformers needed
+- **Portable**: Single ~18 MB binary with embedded model and no Python runtime required
 - **Accurate**: 0.991 AUC on the test split and 0.947 on a holdout of benchmarks the model never saw (nine sources, many generators)
 - **Long documents and mixed text**: reads every 256-token chunk, and reports the share of tokens that look AI, human or neither, with the spans behind them
 - **Cross-platform**: macOS (ARM64, x86_64), Linux (x86_64, ARM64, ARMv7, RISC-V; glibc or static musl), Windows (x86_64, ARM64)
@@ -72,7 +72,7 @@ uvx is-it-slop "Your text here"
 uv add is-it-slop
 ```
 
-> The model (~5.9 MB) ships inside the crate and is embedded in the binary. No downloads at build or run time, no Python required.
+> The model (~7.7 MB) ships inside the crate and is embedded in the binary. No downloads at build or run time, no Python required.
 
 ### Library Install
 
