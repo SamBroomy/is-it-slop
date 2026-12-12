@@ -21,7 +21,7 @@ jobs:
     name: Build wheels (${{ matrix.platform.target }}, ${{ matrix.python-crate.name }})
     runs-on: ${{ matrix.platform.runner }}
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -97,7 +97,7 @@ jobs:
     name: Build source distribution
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     strategy:
       matrix:
         python-crate:
