@@ -40,6 +40,17 @@ pub enum IsItSlopStatus {
     InvalidThreshold = 4,
     /// An unexpected panic occurred inside the library.
     Panic = 5,
+    /// The library reported an error this version of the binding does not know.
+    Unknown = 6,
+}
+
+impl From<Error> for IsItSlopStatus {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::EmptyInput => Self::EmptyInput,
+            _ => Self::Unknown,
+        }
+    }
 }
 
 /// Four-way authorship verdict.
@@ -507,8 +518,7 @@ pub unsafe extern "C" fn is_it_slop_analyze(
                 unsafe { *out = build_analysis(&analysis, opts) };
                 IsItSlopStatus::Ok
             }
-            Err(Error::EmptyInput) => IsItSlopStatus::EmptyInput,
-            Err(_) => IsItSlopStatus::Panic,
+            Err(e) => e.into(),
         }
     })
 }
@@ -547,8 +557,7 @@ pub unsafe extern "C" fn is_it_slop_classify(
                 unsafe { *out = map_classification(class) };
                 IsItSlopStatus::Ok
             }
-            Err(Error::EmptyInput) => IsItSlopStatus::EmptyInput,
-            Err(_) => IsItSlopStatus::Panic,
+            Err(e) => e.into(),
         }
     })
 }
@@ -580,9 +589,30 @@ unsafe fn read_text_batch<'a>(
         .collect()
 }
 
-fn box_batch(items: Vec<*mut IsItSlopAnalysis>) -> *mut IsItSlopAnalysisBatch {
-    let (ptr, len) = vec_into_raw_parts(items);
-    Box::into_raw(Box::new(IsItSlopAnalysisBatch { items: ptr, len }))
+/// Batch items built so far. Dropping it frees them, so an error or a panic partway through a
+/// batch leaks nothing.
+#[derive(Default)]
+struct PartialBatch(Vec<*mut IsItSlopAnalysis>);
+
+impl PartialBatch {
+    fn push(&mut self, item: *mut IsItSlopAnalysis) {
+        self.0.push(item);
+    }
+
+    /// Hand the items to the caller as one batch.
+    fn into_raw(mut self) -> *mut IsItSlopAnalysisBatch {
+        let (ptr, len) = vec_into_raw_parts(std::mem::take(&mut self.0));
+        Box::into_raw(Box::new(IsItSlopAnalysisBatch { items: ptr, len }))
+    }
+}
+
+impl Drop for PartialBatch {
+    fn drop(&mut self) {
+        for &item in &self.0 {
+            // SAFETY: each element is null or came from `build_analysis`, and is owned here.
+            unsafe { is_it_slop_analysis_free(item) };
+        }
+    }
 }
 
 /// Analyse a batch of UTF-8 texts, all or nothing.
@@ -625,14 +655,15 @@ pub unsafe extern "C" fn is_it_slop_analyze_batch(
         };
         match detector.analyze_batch(&strs) {
             Ok(analyses) => {
-                let items: Vec<*mut IsItSlopAnalysis> =
-                    analyses.iter().map(|a| build_analysis(a, opts)).collect();
+                let mut items = PartialBatch::default();
+                for analysis in &analyses {
+                    items.push(build_analysis(analysis, opts));
+                }
                 // SAFETY: `out` is non-null and writable per `# Safety`.
-                unsafe { *out = box_batch(items) };
+                unsafe { *out = items.into_raw() };
                 IsItSlopStatus::Ok
             }
-            Err(Error::EmptyInput) => IsItSlopStatus::EmptyInput,
-            Err(_) => IsItSlopStatus::Panic,
+            Err(e) => e.into(),
         }
     })
 }
@@ -672,22 +703,16 @@ pub unsafe extern "C" fn is_it_slop_analyze_each(
             Ok(v) => v,
             Err(status) => return status,
         };
-        let mut items = Vec::with_capacity(strs.len());
+        let mut items = PartialBatch::default();
         for res in detector.analyze_each(&strs) {
             match res {
                 Ok(a) => items.push(build_analysis(&a, opts)),
                 Err(Error::EmptyInput) => items.push(ptr::null_mut()),
-                Err(_) => {
-                    for p in items {
-                        // SAFETY: each non-null pointer was allocated by `build_analysis`.
-                        unsafe { is_it_slop_analysis_free(p) };
-                    }
-                    return IsItSlopStatus::Panic;
-                }
+                Err(e) => return e.into(),
             }
         }
         // SAFETY: `out` is non-null and writable per `# Safety`.
-        unsafe { *out = box_batch(items) };
+        unsafe { *out = items.into_raw() };
         IsItSlopStatus::Ok
     })
 }

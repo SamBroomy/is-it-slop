@@ -15,7 +15,8 @@ typedef enum IsItSlopStatus {
   IS_IT_SLOP_ERR_INVALID_UTF8 = 2,
   IS_IT_SLOP_ERR_EMPTY_INPUT = 3,
   IS_IT_SLOP_ERR_INVALID_THRESHOLD = 4,
-  IS_IT_SLOP_ERR_PANIC = 5
+  IS_IT_SLOP_ERR_PANIC = 5,
+  IS_IT_SLOP_ERR_UNKNOWN = 6
 } IsItSlopStatus;
 
 typedef enum IsItSlopClassification {
