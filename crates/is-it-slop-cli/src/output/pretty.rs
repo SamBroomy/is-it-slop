@@ -44,8 +44,13 @@ const WIDTH: usize = 80;
 /// Column where an axis starts; captions and tick labels line up with it.
 const AXIS_COLUMN: usize = INDENT.len() + LABEL + 1;
 
-const CHUNK_PREVIEW_CHARS: usize = 60;
 const SENTENCE_PREVIEW_CHARS: usize = 68;
+
+/// Characters of chunk text that fit after a chunk row's index, axis and score, leaving one for
+/// the `…` that [`preview`] adds.
+const fn chunk_preview_chars(index_width: usize) -> usize {
+    WIDTH - (2 + index_width + 2 + COMPACT_TRACK + 2 + 4 + " AI  ".len()) - 1
+}
 const TOP_SENTENCES: usize = 3;
 
 #[expect(
@@ -545,7 +550,10 @@ impl Pretty {
                 i + 1,
                 self.dot_track(ai, COMPACT_TRACK),
                 pct(ai),
-                self.paint(&preview(chunk.text(), CHUNK_PREVIEW_CHARS), STYLE_DIM)
+                self.paint(
+                    &preview(chunk.text(), chunk_preview_chars(index_width)),
+                    STYLE_DIM
+                )
             )?;
         }
         Ok(())
@@ -771,15 +779,12 @@ mod tests {
     #[test]
     fn preview_collapses_whitespace_and_cuts_long_text() {
         assert_eq!(
-            preview("First   chunk\nof the document.", CHUNK_PREVIEW_CHARS),
+            preview("First   chunk\nof the document.", 60),
             "First chunk of the document."
         );
-        let long = preview(&"x".repeat(200), CHUNK_PREVIEW_CHARS);
+        let long = preview(&"x".repeat(200), 60);
         assert!(long.ends_with('…'));
-        assert_eq!(
-            long.chars().filter(|&c| c == 'x').count(),
-            CHUNK_PREVIEW_CHARS
-        );
+        assert_eq!(long.chars().filter(|&c| c == 'x').count(), 60);
     }
 
     #[test]
@@ -799,7 +804,10 @@ mod tests {
             let tail = format!(
                 "{:>4} AI  {}",
                 pct(chunk.ai_probability()),
-                preview(chunk.text(), CHUNK_PREVIEW_CHARS)
+                preview(
+                    chunk.text(),
+                    chunk_preview_chars(chunks.len().to_string().len())
+                )
             );
             assert!(out.contains(&tail), "missing {tail:?} in {out}");
         }

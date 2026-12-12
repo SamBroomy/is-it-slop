@@ -389,7 +389,7 @@ fn is_this_slop_each(
 #[pyfunction]
 fn cli_main(py: Python<'_>) -> PyResult<()> {
     use clap::Parser;
-    use is_it_slop_cli::{Cli, Commands, SelfCommand, run};
+    use is_it_slop_cli::{Cli, Commands, SelfCommand, execute};
 
     let argv: Vec<String> = std::env::args().skip(1).collect();
 
@@ -417,17 +417,11 @@ fn cli_main(py: Python<'_>) -> PyResult<()> {
         }
     }
 
-    match py.detach(|| run(&cli)) {
-        Ok(0) => Ok(()),
-        Ok(code) => Err(PyErr::new::<pyo3::exceptions::PySystemExit, _>(i32::from(
+    match py.detach(|| execute(&cli)) {
+        0 => Ok(()),
+        code => Err(PyErr::new::<pyo3::exceptions::PySystemExit, _>(i32::from(
             code,
         ))),
-        Err(e) => {
-            eprintln!("Error: {e:#}");
-            // Under --exit-status, 1 means "Human only"; a run that never started is an error.
-            let code = if cli.exit_status { 2 } else { 1 };
-            Err(PyErr::new::<pyo3::exceptions::PySystemExit, _>(code))
-        }
     }
 }
 

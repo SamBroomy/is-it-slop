@@ -1,0 +1,434 @@
+//! The run a command line asks for, validated once.
+//!
+//! A run is a pipeline of four independent stages: [`Input`] → [`Classify`] → [`Render`] →
+//! [`ExitPolicy`]. Stages combine freely; only [`Render`] has rules of its own, and each of its
+//! variants carries exactly the options that format accepts. [`Config::from_cli`] is the one
+//! place a command line is checked: a [`Config`] that exists is a run that makes sense.
+
+use std::num::NonZeroUsize;
+
+use clap::{CommandFactory, error::ErrorKind};
+use is_it_slop::{Detector, Threshold};
+
+use crate::{
+    Cli,
+    input::Input,
+    output::{ColorChoice, Detail, ExitPolicy, OutputFormat, SinkOptions},
+};
+
+/// What the process sees around it; read once, and passed in so tests can vary it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Environment {
+    /// Running inside a coding-agent harness, so the default format is `agent`.
+    pub agent_harness: bool,
+    /// Stdin is a terminal, so with no other input there is nothing to read.
+    pub stdin_is_terminal: bool,
+    /// Stdout can show colour (`--color auto`).
+    pub stdout_supports_color: bool,
+}
+
+impl Environment {
+    /// Read the real environment.
+    #[must_use]
+    pub fn detect() -> Self {
+        use std::io::IsTerminal;
+        Self {
+            agent_harness: crate::agent::is_agent_env(),
+            stdin_is_terminal: std::io::stdin().is_terminal(),
+            stdout_supports_color: supports_color::on(supports_color::Stream::Stdout).is_some(),
+        }
+    }
+
+    /// Whether to colour output under `choice`.
+    #[must_use]
+    pub const fn colors(self, choice: ColorChoice) -> bool {
+        match choice {
+            ColorChoice::Auto => self.stdout_supports_color,
+            ColorChoice::Always => true,
+            ColorChoice::Never => false,
+        }
+    }
+}
+
+/// How each document's verdict is decided.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Classify {
+    /// The calibrated four-way verdict: Human, AI, Mixed or Uncertain.
+    FourWay,
+    /// AI at or above the threshold, Human below.
+    Binary(Threshold),
+}
+
+/// What the pretty and agent formats show for each document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct View {
+    /// How much to show: `--quiet`, the default, or `--verbose`.
+    pub detail: Detail,
+    /// List every chunk with its score and text (`--chunks`).
+    pub chunks: bool,
+    /// Mark the text that reads as AI, AI-assisted or human (`--spans`).
+    pub spans: bool,
+}
+
+impl Classify {
+    /// A detector that decides verdicts this way.
+    #[must_use]
+    pub fn detector(self) -> Detector {
+        match self {
+            Self::FourWay => Detector::new(),
+            Self::Binary(threshold) => Detector::new().with_threshold(threshold),
+        }
+    }
+}
+
+/// The output format, with the options that format accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Render {
+    /// Rich terminal output for people.
+    Pretty {
+        /// What to show.
+        view: View,
+        /// Whether to colour it.
+        color: bool,
+    },
+    /// Dense, ANSI-free text for coding agents.
+    Agent(View),
+    /// One JSON array of result objects.
+    Json {
+        /// Include each document's marked spans.
+        spans: bool,
+    },
+    /// One JSON result object per line.
+    Jsonl {
+        /// Include each document's marked spans.
+        spans: bool,
+    },
+    /// Tab-separated rows with a header.
+    Tsv,
+    /// The verdict, one per line.
+    Label,
+    /// The AI probability, one per line.
+    Score,
+    /// `1` for AI and `0` for Human, one per line.
+    Binary,
+}
+
+impl Render {
+    /// The sink settings for this format over `input`.
+    #[must_use]
+    pub fn sink_options(self, input: &Input) -> (OutputFormat, SinkOptions) {
+        let plain = SinkOptions {
+            labelled: input.is_multi(),
+            color: false,
+            detail: Detail::Normal,
+            chunks: false,
+            spans: false,
+        };
+        match self {
+            Self::Pretty { view, color } => (
+                OutputFormat::Pretty,
+                SinkOptions {
+                    color,
+                    detail: view.detail,
+                    chunks: view.chunks,
+                    spans: view.spans,
+                    ..plain
+                },
+            ),
+            Self::Agent(view) => (
+                OutputFormat::Agent,
+                SinkOptions {
+                    detail: view.detail,
+                    chunks: view.chunks,
+                    spans: view.spans,
+                    ..plain
+                },
+            ),
+            Self::Json { spans } => (OutputFormat::Json, SinkOptions { spans, ..plain }),
+            Self::Jsonl { spans } => (OutputFormat::Jsonl, SinkOptions { spans, ..plain }),
+            Self::Tsv => (OutputFormat::Tsv, plain),
+            Self::Label => (OutputFormat::Label, plain),
+            Self::Score => (OutputFormat::Score, plain),
+            Self::Binary => (OutputFormat::Binary, plain),
+        }
+    }
+}
+
+/// A validated run.
+#[derive(Debug)]
+pub struct Config {
+    /// The documents to score; `None` when nothing was given and stdin is a terminal.
+    pub input: Option<Input>,
+    /// How each verdict is decided.
+    pub classify: Classify,
+    /// How results are written.
+    pub render: Render,
+    /// What the exit code reports.
+    pub exit: ExitPolicy,
+    /// Documents buffered before each inference pass.
+    pub batch_size: NonZeroUsize,
+}
+
+/// The threshold `-o binary` uses when `--threshold` is not given: where the calibrated
+/// probability starts to lean AI.
+const BINARY_DEFAULT_THRESHOLD: f32 = 0.5;
+
+impl Config {
+    /// Check the command line and resolve it against the environment.
+    ///
+    /// # Errors
+    ///
+    /// Returns a usage error, formatted like clap's own, when options contradict each other or
+    /// do not apply to the chosen format.
+    pub fn from_cli(cli: &Cli, env: Environment) -> Result<Self, clap::Error> {
+        let input = Input::from_cli(cli)
+            .or_else(|| (!env.stdin_is_terminal).then(|| Input::stdin(cli.input)));
+        if input.as_ref().is_some_and(|i| i.stdin_reads() > 1) {
+            return Err(usage(
+                ErrorKind::ArgumentConflict,
+                "stdin (\"-\") can only be read once",
+            ));
+        }
+
+        let format = cli.output.unwrap_or(match (cli.agent, cli.no_agent) {
+            (true, _) => OutputFormat::Agent,
+            (_, true) => OutputFormat::Pretty,
+            _ if env.agent_harness => OutputFormat::Agent,
+            _ => OutputFormat::Pretty,
+        });
+        let render = Self::render(cli, format, env)?;
+
+        let classify = match (cli.threshold, render) {
+            (Some(threshold), _) => Classify::Binary(threshold),
+            (None, Render::Binary) => Classify::Binary(Threshold::new(BINARY_DEFAULT_THRESHOLD)),
+            (None, _) => Classify::FourWay,
+        };
+
+        Ok(Self {
+            input,
+            classify,
+            render,
+            exit: if cli.exit_status {
+                ExitPolicy::Classification
+            } else {
+                ExitPolicy::Standard
+            },
+            batch_size: cli.batch_size,
+        })
+    }
+
+    fn render(cli: &Cli, format: OutputFormat, env: Environment) -> Result<Render, clap::Error> {
+        let detail_options = cli.detail;
+        let detail = detail_options.detail();
+        let chunks = detail_options.chunks;
+        let spans = cli.spans;
+        let name = format.name();
+        if detail_options.any() && !matches!(format, OutputFormat::Pretty | OutputFormat::Agent) {
+            return Err(usage(
+                ErrorKind::ArgumentConflict,
+                &format!(
+                    "--verbose, --quiet and --chunks apply to --output pretty and agent, not \
+                     {name}"
+                ),
+            ));
+        }
+        if spans && detail == Detail::Quiet {
+            return Err(usage(
+                ErrorKind::ArgumentConflict,
+                "--spans cannot be combined with --quiet",
+            ));
+        }
+        let no_spans = |render| {
+            if spans {
+                Err(usage(
+                    ErrorKind::ArgumentConflict,
+                    &format!(
+                        "--spans applies to --output pretty, agent, json and jsonl, not {name}"
+                    ),
+                ))
+            } else {
+                Ok(render)
+            }
+        };
+        let view = View {
+            detail,
+            chunks,
+            spans,
+        };
+        match format {
+            OutputFormat::Pretty => Ok(Render::Pretty {
+                view,
+                color: env.colors(cli.color),
+            }),
+            OutputFormat::Agent => Ok(Render::Agent(view)),
+            OutputFormat::Json => Ok(Render::Json { spans }),
+            OutputFormat::Jsonl => Ok(Render::Jsonl { spans }),
+            OutputFormat::Tsv => no_spans(Render::Tsv),
+            OutputFormat::Label => no_spans(Render::Label),
+            OutputFormat::Score => no_spans(Render::Score),
+            OutputFormat::Binary => no_spans(Render::Binary),
+        }
+    }
+}
+
+fn usage(kind: ErrorKind, message: &str) -> clap::Error {
+    Cli::command().error(kind, message)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    const FORMATS: [Option<&str>; 9] = [
+        None,
+        Some("pretty"),
+        Some("agent"),
+        Some("json"),
+        Some("jsonl"),
+        Some("tsv"),
+        Some("label"),
+        Some("score"),
+        Some("binary"),
+    ];
+
+    /// Every combination of the options that interact, in every environment, as argv (without
+    /// the input) and the environment to resolve it in.
+    pub(crate) fn every_command_line() -> Vec<(Vec<String>, Environment)> {
+        let mut all = Vec::new();
+        for format in FORMATS {
+            for mode in [None, Some("--agent"), Some("--no-agent")] {
+                for detail in [None, Some("--verbose"), Some("--quiet")] {
+                    for flags in 0..16_u8 {
+                        let mut argv = vec!["is-it-slop".to_owned()];
+                        if let Some(format) = format {
+                            argv.extend(["-o".to_owned(), format.to_owned()]);
+                        }
+                        argv.extend(mode.map(str::to_owned));
+                        argv.extend(detail.map(str::to_owned));
+                        if flags & 1 != 0 {
+                            argv.push("--chunks".to_owned());
+                        }
+                        if flags & 2 != 0 {
+                            argv.push("--spans".to_owned());
+                        }
+                        if flags & 4 != 0 {
+                            argv.extend(["-t".to_owned(), "0.7".to_owned()]);
+                        }
+                        if flags & 8 != 0 {
+                            argv.push("-e".to_owned());
+                        }
+                        for agent_harness in [false, true] {
+                            let env = Environment {
+                                agent_harness,
+                                stdin_is_terminal: true,
+                                stdout_supports_color: false,
+                            };
+                            all.push((argv.clone(), env));
+                        }
+                    }
+                }
+            }
+        }
+        all
+    }
+
+    /// The rules written out plainly: `Err` for a command line that must be rejected, else the
+    /// render and classification it must produce.
+    fn expected(argv: &[String], env: Environment) -> Result<(Render, Classify), ()> {
+        let has = |flag: &str| argv.iter().any(|a| a == flag);
+        let output = argv
+            .iter()
+            .position(|a| a == "-o")
+            .map(|i| argv[i + 1].as_str());
+        let (verbose, quiet, chunks, spans) = (
+            has("--verbose"),
+            has("--quiet"),
+            has("--chunks"),
+            has("--spans"),
+        );
+        let contradicts = (output.is_some() && (has("--agent") || has("--no-agent")))
+            || (verbose && quiet)
+            || (quiet && chunks)
+            || (spans && quiet);
+        if contradicts {
+            return Err(());
+        }
+        let agent = has("--agent") || (env.agent_harness && !has("--no-agent"));
+        let format = output.unwrap_or(if agent { "agent" } else { "pretty" });
+        if (verbose || quiet || chunks) && !matches!(format, "pretty" | "agent") {
+            return Err(());
+        }
+        if spans && !matches!(format, "pretty" | "agent" | "json" | "jsonl") {
+            return Err(());
+        }
+        let detail = if verbose {
+            Detail::Verbose
+        } else if quiet {
+            Detail::Quiet
+        } else {
+            Detail::Normal
+        };
+        let view = View {
+            detail,
+            chunks,
+            spans,
+        };
+        let render = match format {
+            "pretty" => Render::Pretty { view, color: false },
+            "agent" => Render::Agent(view),
+            "json" => Render::Json { spans },
+            "jsonl" => Render::Jsonl { spans },
+            "tsv" => Render::Tsv,
+            "label" => Render::Label,
+            "score" => Render::Score,
+            _ => Render::Binary,
+        };
+        let classify = if has("-t") {
+            Classify::Binary(Threshold::new(0.7))
+        } else if render == Render::Binary {
+            Classify::Binary(Threshold::new(BINARY_DEFAULT_THRESHOLD))
+        } else {
+            Classify::FourWay
+        };
+        Ok((render, classify))
+    }
+
+    #[test]
+    fn every_command_line_is_accepted_or_rejected_by_the_rules() {
+        for (mut argv, env) in every_command_line() {
+            argv.push("some text".to_owned());
+            let actual = Cli::try_parse_from(&argv)
+                .map_err(drop)
+                .and_then(|cli| Config::from_cli(&cli, env).map_err(drop))
+                .map(|config| (config.render, config.classify));
+            assert_eq!(actual, expected(&argv, env), "{argv:?} in {env:?}");
+        }
+    }
+
+    #[test]
+    fn stdin_can_only_be_read_once() {
+        let env = Environment {
+            agent_harness: false,
+            stdin_is_terminal: false,
+            stdout_supports_color: false,
+        };
+        let cli = Cli::try_parse_from(["is-it-slop", "-f", "-", "-f", "-"]).unwrap();
+        let error = Config::from_cli(&cli, env).unwrap_err();
+        assert!(error.to_string().contains("only be read once"), "{error}");
+    }
+
+    #[test]
+    fn nothing_to_read_at_a_terminal_means_no_input() {
+        let env = Environment {
+            agent_harness: false,
+            stdin_is_terminal: true,
+            stdout_supports_color: true,
+        };
+        let cli = Cli::try_parse_from(["is-it-slop"]).unwrap();
+        let config = Config::from_cli(&cli, env).unwrap();
+        assert!(config.input.is_none());
+        assert!(matches!(config.render, Render::Pretty { color: true, .. }));
+    }
+}

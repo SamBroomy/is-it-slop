@@ -16,15 +16,7 @@ fn main() -> ExitCode {
         };
     }
 
-    // Default behavior: text classification
-    match cli::run(&cli) {
-        Ok(code) => ExitCode::from(code),
-        Err(e) => {
-            eprintln!("Error: {e:#}");
-            // Under --exit-status, 1 means "Human only"; a run that never started is an error.
-            ExitCode::from(if cli.exit_status { 2 } else { 1 })
-        }
-    }
+    ExitCode::from(cli::execute(&cli))
 }
 
 /// Handle the self update command based on feature flags
