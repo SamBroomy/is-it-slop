@@ -99,6 +99,7 @@
 !/js/**/tsconfig.json
 !/js/**/src/*.ts
 !/js/**/src/*.d.ts
+!/js/**/types/**/*.d.ts
 !/js/**/tests/*.mjs
 !/js/**/rust/Cargo.toml
 !/js/**/rust/**/*.rs

@@ -107,4 +107,4 @@ jobs:
       - name: Install TypeScript compiler
         run: npm install -g typescript
       - name: Build and test WASM + native Node.js bindings
-        run: just js::typecheck && just js::test
+        run: just js::test && just js::typecheck

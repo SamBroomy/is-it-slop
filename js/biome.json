@@ -2,6 +2,7 @@
   "files": {
     "includes": [
       "wasm/src/**",
+      "wasm/types/**",
       "wasm/tests/**",
       "node/src/**",
       "node/tests/**",

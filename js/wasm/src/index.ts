@@ -3,11 +3,9 @@ import initWasm, {
   branch_split_gap,
   doc_ai_threshold,
   doc_human_threshold,
-  type InitInput,
   initSync as initWasmSync,
   mixed_min_share,
   model_version,
-  type SyncInitInput,
   short_text_warning_tokens,
   warm_up,
 } from "../pkg/is_it_slop_wasm.js";
@@ -26,6 +24,22 @@ export type {
   Verdict,
 } from "./shared.js";
 
+export type InitInput =
+  | RequestInfo
+  | URL
+  | Response
+  | BufferSource
+  | WebAssembly.Module;
+
+export type SyncInitInput = BufferSource | WebAssembly.Module;
+
+export type WasmInitInput =
+  | { module_or_path: InitInput | Promise<InitInput> }
+  | InitInput
+  | Promise<InitInput>;
+
+export type WasmSyncInitInput = { module: SyncInitInput } | SyncInitInput;
+
 export let MODEL_VERSION = "";
 export let DOC_AI_THRESHOLD = 0;
 export let DOC_HUMAN_THRESHOLD = 0;
@@ -43,14 +57,14 @@ function syncConstants(): void {
 }
 
 /** Initialize the WebAssembly module in browser / edge runtimes. */
-export async function init(moduleOrPath?: InitInput): Promise<unknown> {
+export async function init(moduleOrPath?: WasmInitInput): Promise<unknown> {
   const exports = await initWasm(moduleOrPath);
   syncConstants();
   return exports;
 }
 
 /** Synchronously initialize the WebAssembly module from bytes or a compiled module. */
-export function initSync(module: SyncInitInput): unknown {
+export function initSync(module: WasmSyncInitInput): unknown {
   const exports = initWasmSync(module);
   syncConstants();
   return exports;

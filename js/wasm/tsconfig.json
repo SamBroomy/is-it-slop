@@ -4,6 +4,7 @@
     "module": "ES2022",
     "moduleResolution": "bundler",
     "rootDir": "src",
+    "rootDirs": [".", "types"],
     "outDir": "dist",
     "declaration": true,
     "strict": true,
