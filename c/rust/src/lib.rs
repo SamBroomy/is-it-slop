@@ -22,6 +22,7 @@ use is_it_slop::{
     Analysis, BRANCH_SPLIT_GAP, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
     Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
     Threshold, Verdict,
+    tuning::{Concurrency, Strategy, default_strategy},
 };
 
 /// Return status for fallible C API functions.
@@ -42,6 +43,8 @@ pub enum IsItSlopStatus {
     Panic = 5,
     /// The library reported an error this version of the binding does not know.
     Unknown = 6,
+    /// `docs_per_forward` was set to `0`.
+    InvalidDocsPerForward = 7,
 }
 
 impl From<Error> for IsItSlopStatus {
@@ -111,6 +114,15 @@ pub struct IsItSlopOptions {
     pub has_threshold: bool,
     /// Binary AI/Human threshold in `[0.0, 1.0]`, ignored when `has_threshold` is `false`.
     pub threshold: f32,
+    /// When `true`, schedule `docs_per_forward` texts per forward pass instead of the library
+    /// default. Scheduling changes speed, never results.
+    pub has_docs_per_forward: bool,
+    /// Texts per forward pass, at least `1`; ignored when `has_docs_per_forward` is `false`.
+    pub docs_per_forward: usize,
+    /// When `true`, choose whether forward passes run concurrently instead of the library default.
+    pub has_concurrent: bool,
+    /// Run forward passes on a thread pool; ignored when `has_concurrent` is `false`.
+    pub concurrent: bool,
     /// When `true`, populate `hotspots` on each returned analysis.
     pub spans: bool,
     /// Maximum number of top AI-scoring sentences to populate (`0` omits them).
@@ -122,6 +134,10 @@ impl Default for IsItSlopOptions {
         Self {
             has_threshold: false,
             threshold: 0.0,
+            has_docs_per_forward: false,
+            docs_per_forward: 0,
+            has_concurrent: false,
+            concurrent: false,
             spans: false,
             top_sentences: 0,
         }
@@ -228,6 +244,14 @@ pub struct IsItSlopAnalysis {
     pub top_ai_sentences: *const IsItSlopSentenceScore,
     /// Number of entries in `top_ai_sentences`.
     pub top_ai_sentences_len: usize,
+    /// Whether the analysis was made with a threshold override.
+    pub has_threshold: bool,
+    /// The threshold override (`NaN` when `has_threshold` is `false`).
+    pub threshold: f32,
+    /// Pointer to `token_probabilities_len` per-token CRF AI probabilities (`NULL` when empty).
+    pub token_probabilities: *const f32,
+    /// Number of entries in `token_probabilities` (equal to `token_count`).
+    pub token_probabilities_len: usize,
 }
 
 /// Heap-allocated batch of analyses. Free with [`is_it_slop_analysis_batch_free`].
@@ -303,6 +327,9 @@ fn build_analysis(analysis: &Analysis<'_>, options: IsItSlopOptions) -> *mut IsI
     let shares = analysis.shares();
     let warnings = analysis.warnings();
     let dispersion = analysis.chunk_dispersion();
+    let threshold = analysis.threshold();
+    let (token_probabilities, token_probabilities_len) =
+        vec_into_raw_parts(analysis.token_probabilities().to_vec());
 
     let chunks_vec: Vec<IsItSlopChunk> = analysis
         .chunks()
@@ -379,19 +406,41 @@ fn build_analysis(analysis: &Analysis<'_>, options: IsItSlopOptions) -> *mut IsI
         hotspots_len,
         top_ai_sentences,
         top_ai_sentences_len,
+        has_threshold: threshold.is_some(),
+        threshold: threshold.map_or(f32::NAN, Threshold::value),
+        token_probabilities,
+        token_probabilities_len,
     });
     Box::into_raw(boxed)
 }
 
+fn parse_threshold(threshold: f32) -> Result<Threshold, IsItSlopStatus> {
+    Threshold::try_new(threshold).map_err(|_err| IsItSlopStatus::InvalidThreshold)
+}
+
 fn build_detector(options: IsItSlopOptions) -> Result<Detector, IsItSlopStatus> {
-    let detector = Detector::new();
+    let mut detector = Detector::new();
     if options.has_threshold {
-        Threshold::try_new(options.threshold)
-            .map(|t| detector.with_threshold(t))
-            .map_err(|_err| IsItSlopStatus::InvalidThreshold)
-    } else {
-        Ok(detector)
+        detector = detector.with_threshold(parse_threshold(options.threshold)?);
     }
+    if options.has_docs_per_forward || options.has_concurrent {
+        let default = default_strategy();
+        let docs_per_forward = if options.has_docs_per_forward {
+            options.docs_per_forward
+        } else {
+            default.docs_per_forward
+        };
+        if docs_per_forward == 0 {
+            return Err(IsItSlopStatus::InvalidDocsPerForward);
+        }
+        let concurrency = match (options.has_concurrent, options.concurrent) {
+            (false, _) => default.concurrency,
+            (true, true) => Concurrency::Concurrent,
+            (true, false) => Concurrency::Sequential,
+        };
+        detector = detector.with_strategy(Strategy::new(docs_per_forward, concurrency));
+    }
+    Ok(detector)
 }
 
 /// # Safety
@@ -425,8 +474,7 @@ static MODEL_VERSION_C: std::sync::LazyLock<std::ffi::CString> = std::sync::Lazy
     std::ffi::CString::new(MODEL_VERSION).expect("MODEL_VERSION contains no NUL bytes")
 });
 
-/// Return default [`IsItSlopOptions`] (`has_threshold = false`, `spans = false`, `top_sentences =
-/// 0`).
+/// Return default [`IsItSlopOptions`]: every `has_*` flag and `spans` `false`, `top_sentences = 0`.
 #[unsafe(no_mangle)]
 pub extern "C" fn is_it_slop_options_default() -> IsItSlopOptions {
     IsItSlopOptions::default()
@@ -560,6 +608,61 @@ pub unsafe extern "C" fn is_it_slop_classify(
             Err(e) => e.into(),
         }
     })
+}
+
+/// Write whether `analysis` reaches `threshold`, without running the model again.
+///
+/// # Safety
+/// - `analysis` must be `NULL` or a live pointer returned by this library.
+/// - `out` must be a valid non-null writable pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn is_it_slop_is_ai_at(
+    analysis: *const IsItSlopAnalysis,
+    threshold: f32,
+    out: *mut bool,
+) -> IsItSlopStatus {
+    if analysis.is_null() || out.is_null() {
+        return IsItSlopStatus::NullPointer;
+    }
+    let threshold = match parse_threshold(threshold) {
+        Ok(t) => t,
+        Err(status) => return status,
+    };
+    // SAFETY: `analysis` is non-null and live per `# Safety`.
+    let ai_probability = unsafe { (*analysis).ai_probability };
+    // SAFETY: `out` is non-null and writable per `# Safety`.
+    unsafe { *out = ai_probability >= threshold.value() };
+    IsItSlopStatus::Ok
+}
+
+/// Write the binary verdict for `analysis` at `threshold` (`AI` if `ai_probability >= threshold`,
+/// else `Human`), without running the model again.
+///
+/// # Safety
+/// - `analysis` must be `NULL` or a live pointer returned by this library.
+/// - `out` must be a valid non-null writable pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn is_it_slop_classification_at(
+    analysis: *const IsItSlopAnalysis,
+    threshold: f32,
+    out: *mut IsItSlopClassification,
+) -> IsItSlopStatus {
+    if out.is_null() {
+        return IsItSlopStatus::NullPointer;
+    }
+    let mut is_ai = false;
+    // SAFETY: `analysis` is null or valid per `# Safety`; `is_ai` is a local.
+    let status = unsafe { is_it_slop_is_ai_at(analysis, threshold, &raw mut is_ai) };
+    if status == IsItSlopStatus::Ok {
+        let class = if is_ai {
+            IsItSlopClassification::Ai
+        } else {
+            IsItSlopClassification::Human
+        };
+        // SAFETY: `out` is non-null and writable per `# Safety`.
+        unsafe { *out = class };
+    }
+    status
 }
 
 /// # Safety
@@ -735,6 +838,8 @@ pub unsafe extern "C" fn is_it_slop_analysis_free(analysis: *mut IsItSlopAnalysi
     unsafe { free_raw_slice(boxed.hotspots, boxed.hotspots_len) };
     // SAFETY: `top_ai_sentences` came from `vec_into_raw_parts`.
     unsafe { free_raw_slice(boxed.top_ai_sentences, boxed.top_ai_sentences_len) };
+    // SAFETY: `token_probabilities` came from `vec_into_raw_parts`.
+    unsafe { free_raw_slice(boxed.token_probabilities, boxed.token_probabilities_len) };
 }
 
 /// Free an [`IsItSlopAnalysisBatch`] and every non-null element inside it. Safe to pass `NULL`.
@@ -769,6 +874,7 @@ pub extern "C" fn is_it_slop_status_message(status: c_int) -> *const c_char {
         2 => c"invalid utf-8".as_ptr(),
         3 => c"empty input".as_ptr(),
         4 => c"invalid threshold".as_ptr(),
+        7 => c"invalid docs_per_forward".as_ptr(),
         _ => c"internal error".as_ptr(),
     }
 }

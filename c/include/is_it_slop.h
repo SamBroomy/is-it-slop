@@ -16,7 +16,8 @@ typedef enum IsItSlopStatus {
   IS_IT_SLOP_ERR_EMPTY_INPUT = 3,
   IS_IT_SLOP_ERR_INVALID_THRESHOLD = 4,
   IS_IT_SLOP_ERR_PANIC = 5,
-  IS_IT_SLOP_ERR_UNKNOWN = 6
+  IS_IT_SLOP_ERR_UNKNOWN = 6,
+  IS_IT_SLOP_ERR_INVALID_DOCS_PER_FORWARD = 7
 } IsItSlopStatus;
 
 typedef enum IsItSlopClassification {
@@ -47,6 +48,11 @@ typedef enum IsItSlopVerdict {
 typedef struct IsItSlopOptions {
   bool has_threshold;
   float threshold;
+  /* Batch scheduling: changes speed, never results */
+  bool has_docs_per_forward;
+  size_t docs_per_forward; /* at least 1 */
+  bool has_concurrent;
+  bool concurrent;
   bool spans;
   size_t top_sentences;
 } IsItSlopOptions;
@@ -100,6 +106,10 @@ typedef struct IsItSlopAnalysis {
   size_t hotspots_len;
   const IsItSlopSentenceScore *top_ai_sentences;
   size_t top_ai_sentences_len;
+  bool has_threshold;
+  float threshold;
+  const float *token_probabilities;
+  size_t token_probabilities_len;
 } IsItSlopAnalysis;
 
 typedef struct IsItSlopAnalysisBatch {
@@ -139,6 +149,14 @@ IsItSlopStatus is_it_slop_analyze_each(const char *const *texts,
                                        const size_t *lens, size_t count,
                                        const IsItSlopOptions *options,
                                        IsItSlopAnalysisBatch **out);
+
+/* Reclassify an analysis at another threshold without running the model */
+IsItSlopStatus is_it_slop_classification_at(const IsItSlopAnalysis *analysis,
+                                            float threshold,
+                                            IsItSlopClassification *out);
+
+IsItSlopStatus is_it_slop_is_ai_at(const IsItSlopAnalysis *analysis,
+                                   float threshold, bool *out);
 
 /* Memory management (safe to pass NULL) */
 void is_it_slop_analysis_free(IsItSlopAnalysis *analysis);

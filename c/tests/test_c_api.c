@@ -67,6 +67,47 @@ static void test_single_and_options(void) {
   assert(is_it_slop_analyze(text, len, &opts, &forced) == IS_IT_SLOP_OK);
   assert(forced->classification == IS_IT_SLOP_CLASS_AI);
   assert(forced->basis == IS_IT_SLOP_BASIS_THRESHOLD);
+  assert(forced->has_threshold && forced->threshold == 0.0f);
+  assert(!a->has_threshold && isnan(a->threshold));
+
+  /* Reclassify without rerunning, against analyses made at that threshold */
+  const float thresholds[3] = {0.0f, a->ai_probability, 1.0f};
+  for (size_t i = 0; i < 3; ++i) {
+    opts.threshold = thresholds[i];
+    IsItSlopAnalysis *at = NULL;
+    assert(is_it_slop_analyze(text, len, &opts, &at) == IS_IT_SLOP_OK);
+    IsItSlopClassification reclass = IS_IT_SLOP_CLASS_UNCERTAIN;
+    bool is_ai = false;
+    assert(is_it_slop_classification_at(a, thresholds[i], &reclass) ==
+           IS_IT_SLOP_OK);
+    assert(is_it_slop_is_ai_at(a, thresholds[i], &is_ai) == IS_IT_SLOP_OK);
+    assert(reclass == at->classification);
+    assert(is_ai == (at->classification == IS_IT_SLOP_CLASS_AI));
+    is_it_slop_analysis_free(at);
+  }
+  assert(is_it_slop_classification_at(a, 1.5f, &cls) ==
+         IS_IT_SLOP_ERR_INVALID_THRESHOLD);
+  assert(is_it_slop_is_ai_at(NULL, 0.5f, &(bool){false}) ==
+         IS_IT_SLOP_ERR_NULL_POINTER);
+
+  /* Token probabilities */
+  assert(a->token_probabilities_len == a->token_count && a->token_count > 0);
+  for (size_t i = 0; i < a->token_probabilities_len; ++i) {
+    assert(a->token_probabilities[i] >= 0.0f &&
+           a->token_probabilities[i] <= 1.0f);
+  }
+
+  /* Scheduling options keep results */
+  IsItSlopOptions tuned = is_it_slop_options_default();
+  tuned.has_docs_per_forward = true;
+  tuned.docs_per_forward = 2;
+  tuned.has_concurrent = true;
+  tuned.concurrent = true;
+  IsItSlopAnalysis *same = NULL;
+  assert(is_it_slop_analyze(text, len, &tuned, &same) == IS_IT_SLOP_OK);
+  assert(fabsf(same->ai_probability - a->ai_probability) < 1e-6f);
+  assert(same->classification == a->classification);
+  is_it_slop_analysis_free(same);
 
   is_it_slop_analysis_free(forced);
   is_it_slop_analysis_free(a);
@@ -110,6 +151,14 @@ static void test_batch_and_errors(void) {
   bad_opts.threshold = 1.5f;
   assert(is_it_slop_analyze("hello", 5, &bad_opts, &out) ==
          IS_IT_SLOP_ERR_INVALID_THRESHOLD);
+
+  IsItSlopOptions zero_docs = is_it_slop_options_default();
+  zero_docs.has_docs_per_forward = true;
+  zero_docs.docs_per_forward = 0;
+  assert(is_it_slop_analyze("hello", 5, &zero_docs, &out) ==
+         IS_IT_SLOP_ERR_INVALID_DOCS_PER_FORWARD);
+  assert(is_it_slop_analyze_batch(texts, lens, 3, &zero_docs, &batch) ==
+         IS_IT_SLOP_ERR_INVALID_DOCS_PER_FORWARD);
 }
 
 int main(void) {
