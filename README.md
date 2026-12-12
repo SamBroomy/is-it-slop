@@ -55,7 +55,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/SamBroomy/is-it-sl
 | Scoop (Windows) | `scoop bucket add is-it-slop https://github.com/SamBroomy/scoop-is-it-slop` then `scoop install is-it-slop` |
 | WinGet (Windows) | `winget install SamBroomy.IsItSlop` |
 | Arch Linux (AUR) | `yay -S is-it-slop-bin` |
-| Debian / Ubuntu | download the `.deb` from the release, then `sudo apt install ./is-it-slop_*.deb` |
+| Debian 12+ / Ubuntu 22.04+ | download the `.deb` from the release, then `sudo apt install ./is-it-slop_*.deb` (older releases: the static musl binary from the shell installer) |
 | Nix | `nix run github:SamBroomy/is-it-slop -- "Your text here"` or `nix profile install github:SamBroomy/is-it-slop` |
 | cargo-binstall | `cargo binstall is-it-slop-cli` |
 | From source | `cargo install is-it-slop-cli --locked` |
