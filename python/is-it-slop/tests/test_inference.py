@@ -71,6 +71,7 @@ class TestAnalysis:
         assert isinstance(chunk, Chunk)
         assert text[chunk.start : chunk.end] == text
         assert 0.0 <= chunk.ai_probability <= 1.0
+        assert abs(chunk.ai_probability + chunk.human_probability - 1.0) < 1e-6
 
     def test_top_ai_sentences_slicing_and_ordering(self) -> None:
         text = (
@@ -195,6 +196,14 @@ class TestEdgeCases:
             analyze(text, threshold=-0.1)
         with pytest.raises(ValueError, match="threshold"):
             analyze(text, threshold=1.5)
+        with pytest.raises(ValueError, match="top_sentences"):
+            analyze(text, top_sentences=-1)
+        with pytest.raises(ValueError, match="top_sentences"):
+            analyze("", top_sentences=-1)
+        with pytest.raises(ValueError, match="top_sentences"):
+            analyze_batch([text], top_sentences=-1)
+        with pytest.raises(ValueError, match="top_sentences"):
+            analyze_each([], top_sentences=-1)
 
 
 class TestApiShapeAndTokens:

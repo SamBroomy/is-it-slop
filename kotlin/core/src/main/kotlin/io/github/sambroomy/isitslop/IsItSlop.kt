@@ -102,12 +102,12 @@ class IsItSlopException(
  * [SentenceScore] are UTF-16 code units, matching [String.substring].
  */
 object IsItSlop {
-    val MODEL_VERSION: String by lazy { NativeBridge.modelVersion() }
-    val DOC_AI_THRESHOLD: Float by lazy { NativeBridge.docAiThreshold() }
-    val DOC_HUMAN_THRESHOLD: Float by lazy { NativeBridge.docHumanThreshold() }
-    val SHORT_TEXT_WARNING_TOKENS: Int by lazy { NativeBridge.shortTextWarningTokens() }
-    val MIXED_MIN_SHARE: Float by lazy { NativeBridge.mixedMinShare() }
-    val BRANCH_SPLIT_GAP: Float by lazy { NativeBridge.branchSplitGap() }
+    val MODEL_VERSION: String by lazy { runNative { NativeBridge.modelVersion() } }
+    val DOC_AI_THRESHOLD: Float by lazy { runNative { NativeBridge.docAiThreshold() } }
+    val DOC_HUMAN_THRESHOLD: Float by lazy { runNative { NativeBridge.docHumanThreshold() } }
+    val SHORT_TEXT_WARNING_TOKENS: Int by lazy { runNative { NativeBridge.shortTextWarningTokens() } }
+    val MIXED_MIN_SHARE: Float by lazy { runNative { NativeBridge.mixedMinShare() } }
+    val BRANCH_SPLIT_GAP: Float by lazy { runNative { NativeBridge.branchSplitGap() } }
 
     /**
      * Eagerly load the embedded model and tokenizer on [Dispatchers.Default].
@@ -266,12 +266,14 @@ object IsItSlop {
         return decodeAnalysisBatch(bytes)
     }
 
-    private inline fun <T> runNative(block: () -> T): T =
-        try {
+    private inline fun <T> runNative(block: () -> T): T {
+        NativeBridge.ensureLoaded()
+        return try {
             block()
         } catch (err: IllegalStateException) {
             throw IsItSlopException(err.message ?: "native inference failed", err)
         }
+    }
 }
 
 internal fun decodeAnalysisBatch(bytes: ByteArray): List<Analysis?> {

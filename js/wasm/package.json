@@ -6,16 +6,21 @@
   "type": "module",
   "exports": {
     ".": {
-      "types": "./src/index.d.ts",
-      "node": "./src/node.mjs",
-      "default": "./src/index.mjs"
+      "node": {
+        "types": "./src/node.d.ts",
+        "default": "./src/node.mjs"
+      },
+      "default": {
+        "types": "./src/index.d.ts",
+        "default": "./src/index.mjs"
+      }
     },
     "./web": {
       "types": "./src/index.d.ts",
       "default": "./src/index.mjs"
     },
     "./node": {
-      "types": "./src/index.d.ts",
+      "types": "./src/node.d.ts",
       "default": "./src/node.mjs"
     }
   },

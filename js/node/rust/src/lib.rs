@@ -59,7 +59,7 @@ pub struct NativeHotspot {
     pub verdict: String,
     /// Number of tokens in this span.
     pub tokens: u32,
-    /// Mean span probability for the winning class.
+    /// Mean marginal AI probability over this span (`0.5 * P(AI-assisted) + P(AI)`).
     pub ai_probability: f64,
 }
 

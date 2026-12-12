@@ -112,6 +112,7 @@ test("validates invalid inputs", () => {
   assert.throws(() => analyze("hello", { threshold: 1.1 }), RangeError);
   assert.throws(() => analyze("hello", { threshold: Number.NaN }), RangeError);
   assert.throws(() => analyze("hello", { topSentences: -1 }), RangeError);
+  assert.throws(() => analyze("hello", { topSentences: 2 ** 32 }), RangeError);
   assert.throws(() => analyzeBatch([]), RangeError);
   assert.throws(() => analyzeBatch(["ok", " "]), RangeError);
   assert.throws(() => analyzeEach([], { threshold: 2.0 }), RangeError);

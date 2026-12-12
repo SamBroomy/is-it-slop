@@ -7,6 +7,7 @@ module, no runtime dependencies).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
@@ -150,6 +151,16 @@ class Chunk:
     end: int
     ai_probability: float
 
+    @property
+    def human_probability(self) -> float:
+        """Complement `1.0 - ai_probability`.
+
+        Returns:
+            float: Human probability for this chunk.
+
+        """
+        return 1.0 - self.ai_probability
+
 
 @dataclass(frozen=True, slots=True)
 class Hotspot:
@@ -252,6 +263,15 @@ def _to_analysis(inner: _AnalysisResult) -> Analysis:
     )
 
 
+def _validate_options(*, threshold: float | None, top_sentences: int = 0) -> None:
+    if threshold is not None and (not math.isfinite(threshold) or threshold < 0.0 or threshold > 1.0):
+        msg = f"Invalid threshold: expected finite value in [0.0, 1.0], got {threshold}"
+        raise ValueError(msg)
+    if top_sentences < 0:
+        msg = f"top_sentences must be >= 0, got {top_sentences}"
+        raise ValueError(msg)
+
+
 def warm_up() -> None:
     """Load the embedded model eagerly so the first real call is fast."""
     _warm_up()
@@ -264,12 +284,10 @@ def analyze(text: str, *, threshold: float | None = None, spans: bool = False, t
         Analysis: Calibrated probabilities, verdict, branches, shares, chunks, and optional spans.
 
     Raises:
-        ValueError: If text is blank or threshold is not in [0, 1].
+        ValueError: If text is blank, threshold is not in [0, 1], or top_sentences is negative.
 
-    """
-    if not text or not text.strip():
-        msg = "Input text must be non-empty"
-        raise ValueError(msg)
+    """  # ruff: ignore[docstring-extraneous-exception]
+    _validate_options(threshold=threshold, top_sentences=top_sentences)
     return _to_analysis(_analyze(text, threshold=threshold, spans=spans, top_sentences=top_sentences))
 
 
@@ -282,10 +300,8 @@ def classify(text: str, *, threshold: float | None = None) -> Classification:
     Raises:
         ValueError: If text is blank or threshold is not in [0, 1].
 
-    """
-    if not text or not text.strip():
-        msg = "Input text must be non-empty"
-        raise ValueError(msg)
+    """  # ruff: ignore[docstring-extraneous-exception]
+    _validate_options(threshold=threshold)
     return Classification(_classify(text, threshold=threshold))
 
 
@@ -298,9 +314,10 @@ def analyze_batch(
         list[Analysis]: One analysis per input text, in input order.
 
     Raises:
-        ValueError: If texts is empty, any text is blank, or threshold is not in [0, 1].
+        ValueError: If texts is empty, any text is blank, threshold is not in [0, 1], or top_sentences is negative.
 
     """  # ruff: ignore[docstring-extraneous-exception]
+    _validate_options(threshold=threshold, top_sentences=top_sentences)
     return [
         _to_analysis(r) for r in _analyze_batch(texts, threshold=threshold, spans=spans, top_sentences=top_sentences)
     ]
@@ -314,7 +331,11 @@ def analyze_each(
     Returns:
         list[Analysis | None]: One entry per input text, in input order.
 
-    """
+    Raises:
+        ValueError: If threshold is not in [0, 1] or top_sentences is negative.
+
+    """  # ruff: ignore[docstring-extraneous-exception]
+    _validate_options(threshold=threshold, top_sentences=top_sentences)
     return [
         None if r is None else _to_analysis(r)
         for r in _analyze_each(texts, threshold=threshold, spans=spans, top_sentences=top_sentences)

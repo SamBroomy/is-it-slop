@@ -39,6 +39,7 @@ static void test_single_and_options(void) {
     assert(fabsf(a->ai_share + a->ai_assisted_share + a->human_share - 1.0f) < 1e-5f);
     assert(a->chunks_len == a->num_chunks && a->chunks_len == 1);
     assert(a->chunks[0].start == 0 && a->chunks[0].end == len);
+    assert(fabsf(a->chunks[0].ai_probability + a->chunks[0].human_probability - 1.0f) < 1e-5f);
     assert(a->has_hotspots && a->hotspots_len >= 1);
     assert(a->top_ai_sentences_len >= 1 && a->top_ai_sentences_len <= 2);
     for (size_t i = 0; i < a->top_ai_sentences_len; ++i) {

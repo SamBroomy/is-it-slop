@@ -31,7 +31,7 @@ install-pre-commit:
 [group('dev')]
 test: test-rust python::test
 
-# Run all language-binding test suites (requires gcc, node, wasm-bindgen-cli, and JDK 17 for Kotlin JVM)
+# Run binding test suites (Python, C, Kotlin Rust glue, JS WASM + Node; run `just kotlin::test-jvm` with JDK 17)
 [group('dev')]
 test-bindings: python::test c::test kotlin::test-rust js::test
 

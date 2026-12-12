@@ -31,10 +31,11 @@ function validateOptions(options = {}) {
   if (
     typeof topSentences !== "number" ||
     !Number.isInteger(topSentences) ||
-    topSentences < 0
+    topSentences < 0 ||
+    topSentences > 0xffff_ffff
   ) {
     throw new RangeError(
-      `topSentences must be a non-negative integer, got ${topSentences}`,
+      `topSentences must be an integer in [0, 4294967295], got ${topSentences}`,
     );
   }
   return {

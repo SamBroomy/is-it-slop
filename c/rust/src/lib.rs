@@ -127,6 +127,8 @@ pub struct IsItSlopChunk {
     pub end: usize,
     /// Calibrated AI probability for this chunk.
     pub ai_probability: f32,
+    /// Complement `1.0 - ai_probability`.
+    pub human_probability: f32,
 }
 
 /// One sentence-aligned span with UTF-8 byte offsets into the input string.
@@ -294,10 +296,14 @@ fn build_analysis(analysis: &Analysis<'_>, options: IsItSlopOptions) -> *mut IsI
     let chunks_vec: Vec<IsItSlopChunk> = analysis
         .chunks()
         .into_iter()
-        .map(|c| IsItSlopChunk {
-            start: c.range().start,
-            end: c.range().end,
-            ai_probability: c.ai_probability(),
+        .map(|c| {
+            let ai_probability = c.ai_probability();
+            IsItSlopChunk {
+                start: c.range().start,
+                end: c.range().end,
+                ai_probability,
+                human_probability: 1.0 - ai_probability,
+            }
         })
         .collect();
     let (chunks, chunks_len) = vec_into_raw_parts(chunks_vec);

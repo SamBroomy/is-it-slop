@@ -2,8 +2,8 @@
 
 Multi-module Gradle build exposing the embedded Rust `is-it-slop` detector to both pure Kotlin/JVM applications and Android apps:
 
-- `:core` (`io.github.sambroomy:is-it-slop`) — pure Kotlin/JVM API (`IsItSlop`, `Analysis`, `Chunk`, `Hotspot`, `SentenceScore`, `Classification`, `Basis`, `Strength`, `Verdict`).
-- `:android` (`io.github.sambroomy:is-it-slop-android`) — thin Android AAR depending on `:core` and bundling `libis_it_slop_kotlin.so` for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`.
+- `:core` (`io.github.sambroomy:is-it-slop`) — pure Kotlin/JVM API (`IsItSlop`, `Analysis`, `Chunk`, `Hotspot`, `SentenceScore`, `Classification`, `Basis`, `Strength`, `Verdict`). The JVM JAR contains only bytecode and expects the host-built `libis_it_slop_kotlin` shared library on `java.library.path` (`-Djava.library.path=...`).
+- `:android` (`io.github.sambroomy:is-it-slop-android`) — self-contained Android AAR bundling the full Kotlin API and `libis_it_slop_kotlin.so` for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`.
 - `rust/` (`is-it-slop-kotlin`) — shared JNI bridge crate built for host JVM tests or cross-compiled via `cargo-ndk` for Android.
 
 ## Usage

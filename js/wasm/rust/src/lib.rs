@@ -1,8 +1,8 @@
 //! WebAssembly (`wasm-bindgen`) bindings for `is-it-slop`.
 //!
 //! Targets `wasm32-unknown-unknown` using `is-it-slop`'s single-threaded pure-Rust `burn-flex`
-//! backend (`default-features = false`). Offsets in [`ChunkDto`], [`HotspotDto`], and
-//! [`SentenceScoreDto`] are UTF-16 code units matching JavaScript's `String.prototype.slice`.
+//! backend (`default-features = false`). Offsets in serialized `Chunk`, `Hotspot`, and
+//! `SentenceScore` objects are UTF-16 code units matching JavaScript's `String.prototype.slice`.
 
 #![expect(
     clippy::missing_const_for_fn,

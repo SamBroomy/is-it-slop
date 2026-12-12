@@ -1,8 +1,30 @@
 package io.github.sambroomy.isitslop
 
+import java.util.concurrent.atomic.AtomicBoolean
+
 internal object NativeBridge {
-    init {
-        System.loadLibrary("is_it_slop_kotlin")
+    private val loaded = AtomicBoolean(false)
+
+    fun ensureLoaded() {
+        if (loaded.get()) {
+            return
+        }
+        synchronized(this) {
+            if (loaded.get()) {
+                return
+            }
+            try {
+                System.loadLibrary("is_it_slop_kotlin")
+                loaded.set(true)
+            } catch (err: UnsatisfiedLinkError) {
+                throw IsItSlopException(
+                    "Could not load native library 'is_it_slop_kotlin'. " +
+                        "On JVM, pass -Djava.library.path pointing to the directory containing " +
+                        "libis_it_slop_kotlin; on Android, depend on io.github.sambroomy:is-it-slop-android.",
+                    err,
+                )
+            }
+        }
     }
 
     @JvmStatic

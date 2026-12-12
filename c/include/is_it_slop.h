@@ -54,6 +54,7 @@ typedef struct IsItSlopChunk {
     size_t start;
     size_t end;
     float ai_probability;
+    float human_probability;
 } IsItSlopChunk;
 
 typedef struct IsItSlopHotspot {

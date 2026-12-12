@@ -35,6 +35,7 @@ android {
         jvmTarget = "17"
     }
 
+    sourceSets["main"].java.srcDir("../core/src/main/kotlin")
     sourceSets["main"].jniLibs.srcDir(rustJniLibs)
 }
 
@@ -52,7 +53,7 @@ tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders"
     .configureEach { dependsOn(cargoNdk) }
 
 dependencies {
-    api(project(":core"))
+    implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
 }
 
