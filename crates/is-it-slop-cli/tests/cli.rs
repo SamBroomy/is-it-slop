@@ -29,12 +29,11 @@ fn run_with_env(args: &[&str], stdin: &str, extra_env: &[(&str, &str)]) -> Outpu
         .stderr(Stdio::piped())
         .spawn()
         .expect("binary spawns");
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    match child.stdin.take().unwrap().write_all(stdin.as_bytes()) {
+        // The binary exited without reading, e.g. on a usage error.
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+        written => written.unwrap(),
+    }
     child.wait_with_output().expect("binary exits")
 }
 
