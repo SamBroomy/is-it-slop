@@ -72,6 +72,7 @@ formats:
     @echo "=== Output formats ==="
     cargo run-cli -- -o label "This is a test text."
     cargo run-cli -- -o score "This is a test text."
+    cargo run-cli -- -o binary "This is a test text."
     cargo run-cli -- -o tsv "This is a test text."
     cargo run-cli -- -o json "This is a test text."
     cargo run-cli -- -o jsonl "This is a test text."
