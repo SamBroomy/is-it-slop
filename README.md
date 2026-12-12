@@ -290,6 +290,12 @@ Text → Clean → Tokenize (joint-32k BPE) → 256-token chunks → ConvLexV2 �
 - **Calibration.** Length-aware temperature scaling `sigmoid(logit / (T0 + Tc / sqrt(L)))` fitted on the validation split, with calibrated four-way thresholds (`Human`, `Uncertain`, `Mixed`, `AI`) chosen by FPR/FNR budgets. A verdict is a clear call when the score is at least one logit past its cutoff and the two branches agree, and a close call otherwise.
 - **Token scores.** A 3-class token head (`human`, `ai_assisted`, `ai`) combined with a 15-bucket chunk head is decoded with a pure-Rust 3-state Potts CRF, snapped to sentence boundaries, and cleaned by absorbing short glitches into their longest neighbour. Runs of tokens in one class become the spans `--spans` shows.
 
+### Held-out results
+
+Scored on the 23,892-document holdout of `data/6.0.0`: whole sources and generators withheld from training.
+
+![Score distribution, ROC, calibration, verdict matrix, precision and recall, and AUC per held-out source](https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/assets/holdout.png)
+
 ### Training
 
 The model is trained in PyTorch ([`python/training`](python/training/README.md)) on the splits
