@@ -14,7 +14,9 @@ use std::path::PathBuf;
 use is_it_slop::{Analysis, Chunk, Detector, tuning::default_strategy};
 use is_it_slop_preprocessing::pre_processor::tokenize;
 
-const TOLERANCE: f32 = 1e-5;
+/// The goldens come from the CPU backend; GPU kernels sum in a different order and drift by
+/// around 1e-4.
+const TOLERANCE: f32 = if cfg!(accelerated) { 1e-3 } else { 1e-5 };
 
 /// Chunk counts the corpus is sampled at; each is served by the nearest real document whose
 /// scores are least saturated.
@@ -215,6 +217,10 @@ fn assert_matches(case: &Case, got: &Analysis<'_>, how: &str) {
 }
 
 #[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "minutes in a debug build; run with --release or `cargo test -- --ignored`"
+)]
 fn shipped_model_reproduces_the_golden_outputs() {
     let predictor = Detector::new();
     let path = fixture_path();

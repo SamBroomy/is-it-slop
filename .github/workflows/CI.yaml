@@ -46,6 +46,8 @@ jobs:
           cargo check -p is-it-slop-preprocessing --no-default-features --locked
       - name: Run tests
         run: cargo test --workspace --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --exclude is-it-slop-node --features all-testable --locked
+      - name: Run golden parity (release only)
+        run: cargo test --release -p is-it-slop --test inference_golden --locked
       - name: Run docs build
         run: cargo doc --workspace --no-deps --features all-testable --locked
       - uses: taiki-e/install-action@just

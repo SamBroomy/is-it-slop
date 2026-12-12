@@ -43,6 +43,7 @@ lint-bindings: python::lint c::lint kotlin::lint js::lint
 [group('dev')]
 test-rust:
     cargo test --workspace --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --exclude is-it-slop-node --features all-testable
+    cargo test --release -p is-it-slop --test inference_golden
 
 # Full CI check locally (format + clippy + tests + docs)
 [group('dev')]
