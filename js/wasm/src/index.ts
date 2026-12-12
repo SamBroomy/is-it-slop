@@ -1,20 +1,30 @@
 import initWasm, {
-  initSync as initWasmSync,
   analyze_each_raw,
   branch_split_gap,
   doc_ai_threshold,
   doc_human_threshold,
+  type InitInput,
+  initSync as initWasmSync,
   mixed_min_share,
   model_version,
+  type SyncInitInput,
   short_text_warning_tokens,
   warm_up,
 } from "../pkg/is_it_slop_wasm.js";
-import { createApi } from "./shared.mjs";
+import { createApi } from "./shared.js";
 
-const wasm = {
-  analyze_each_raw,
-  warm_up,
-};
+export type {
+  Analysis,
+  AnalyzeOptions,
+  Basis,
+  Chunk,
+  Classification,
+  ClassifyOptions,
+  Hotspot,
+  SentenceScore,
+  Strength,
+  Verdict,
+} from "./shared.js";
 
 export let MODEL_VERSION = "";
 export let DOC_AI_THRESHOLD = 0;
@@ -23,7 +33,7 @@ export let SHORT_TEXT_WARNING_TOKENS = 0;
 export let MIXED_MIN_SHARE = 0;
 export let BRANCH_SPLIT_GAP = 0;
 
-function syncConstants() {
+function syncConstants(): void {
   MODEL_VERSION = model_version();
   DOC_AI_THRESHOLD = doc_ai_threshold();
   DOC_HUMAN_THRESHOLD = doc_human_threshold();
@@ -32,19 +42,21 @@ function syncConstants() {
   BRANCH_SPLIT_GAP = branch_split_gap();
 }
 
-export async function init(moduleOrPath) {
+/** Initialize the WebAssembly module in browser / edge runtimes. */
+export async function init(moduleOrPath?: InitInput): Promise<unknown> {
   const exports = await initWasm(moduleOrPath);
   syncConstants();
   return exports;
 }
 
-export function initSync(module) {
+/** Synchronously initialize the WebAssembly module from bytes or a compiled module. */
+export function initSync(module: SyncInitInput): unknown {
   const exports = initWasmSync(module);
   syncConstants();
   return exports;
 }
 
-const api = createApi(wasm);
+const api = createApi({ analyze_each_raw, warm_up });
 
 export const warmUp = api.warmUp;
 export const analyze = api.analyze;

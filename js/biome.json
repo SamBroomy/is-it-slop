@@ -1,0 +1,25 @@
+{
+  "files": {
+    "includes": [
+      "wasm/src/**",
+      "wasm/tests/**",
+      "node/src/**",
+      "node/tests/**",
+      "wasm/package.json",
+      "wasm/tsconfig.json",
+      "node/package.json",
+      "node/tsconfig.json",
+      "biome.json"
+    ]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "indentWidth": 2
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended"
+    }
+  }
+}

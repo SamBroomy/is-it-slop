@@ -6,7 +6,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** Top-level four-way document classification. */
-enum class Classification(val label: String) {
+enum class Classification(
+    val label: String,
+) {
     Human("Human"),
     Ai("AI"),
     Mixed("Mixed"),
@@ -14,7 +16,9 @@ enum class Classification(val label: String) {
 }
 
 /** Which decision rule produced [Analysis.classification]. */
-enum class Basis(val label: String) {
+enum class Basis(
+    val label: String,
+) {
     Score("score"),
     Spans("spans"),
     Contradiction("contradiction"),
@@ -22,13 +26,17 @@ enum class Basis(val label: String) {
 }
 
 /** Whether the classification cleared its decision boundary comfortably. */
-enum class Strength(val label: String) {
+enum class Strength(
+    val label: String,
+) {
     Clear("clear"),
     Close("close"),
 }
 
 /** Span-level classification for a sentence-aligned [Hotspot]. */
-enum class Verdict(val label: String) {
+enum class Verdict(
+    val label: String,
+) {
     Human("Human"),
     AiAssisted("AI-assisted"),
     Ai("AI"),
@@ -141,9 +149,10 @@ object IsItSlop {
         threshold: Float? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
-    ): Analysis = withContext(Dispatchers.Default) {
-        analyzeBlocking(text, threshold, spans, topSentences)
-    }
+    ): Analysis =
+        withContext(Dispatchers.Default) {
+            analyzeBlocking(text, threshold, spans, topSentences)
+        }
 
     /** Blocking variant of [analyze] for non-coroutine and Java callers. */
     @JvmStatic
@@ -170,9 +179,10 @@ object IsItSlop {
         threshold: Float? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
-    ): List<Analysis> = withContext(Dispatchers.Default) {
-        analyzeBatchBlocking(texts, threshold, spans, topSentences)
-    }
+    ): List<Analysis> =
+        withContext(Dispatchers.Default) {
+            analyzeBatchBlocking(texts, threshold, spans, topSentences)
+        }
 
     /** Blocking variant of [analyzeBatch] for non-coroutine and Java callers. */
     @JvmStatic
@@ -203,9 +213,10 @@ object IsItSlop {
         threshold: Float? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
-    ): List<Analysis?> = withContext(Dispatchers.Default) {
-        analyzeEachBlocking(texts, threshold, spans, topSentences)
-    }
+    ): List<Analysis?> =
+        withContext(Dispatchers.Default) {
+            analyzeEachBlocking(texts, threshold, spans, topSentences)
+        }
 
     /** Blocking variant of [analyzeEach] for non-coroutine and Java callers. */
     @JvmStatic
@@ -227,9 +238,10 @@ object IsItSlop {
     suspend fun classify(
         text: String,
         threshold: Float? = null,
-    ): Classification = withContext(Dispatchers.Default) {
-        classifyBlocking(text, threshold)
-    }
+    ): Classification =
+        withContext(Dispatchers.Default) {
+            classifyBlocking(text, threshold)
+        }
 
     /** Blocking variant of [classify] for non-coroutine and Java callers. */
     @JvmStatic
@@ -239,7 +251,10 @@ object IsItSlop {
         threshold: Float? = null,
     ): Classification = analyzeBlocking(text, threshold = threshold).classification
 
-    private fun validateOptions(threshold: Float?, topSentences: Int) {
+    private fun validateOptions(
+        threshold: Float?,
+        topSentences: Int,
+    ) {
         if (threshold != null) {
             require(threshold.isFinite() && threshold in 0f..1f) {
                 "threshold must be finite and within [0.0, 1.0], got $threshold"
@@ -254,15 +269,16 @@ object IsItSlop {
         spans: Boolean,
         topSentences: Int,
     ): List<Analysis?> {
-        val bytes = runNative {
-            NativeBridge.analyzeEach(
-                texts = texts,
-                hasThreshold = threshold != null,
-                threshold = threshold ?: 0f,
-                spans = spans,
-                topSentences = topSentences,
-            )
-        }
+        val bytes =
+            runNative {
+                NativeBridge.analyzeEach(
+                    texts = texts,
+                    hasThreshold = threshold != null,
+                    threshold = threshold ?: 0f,
+                    spans = spans,
+                    topSentences = topSentences,
+                )
+            }
         return decodeAnalysisBatch(bytes)
     }
 
@@ -296,22 +312,25 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
     val syntacticAiProbability = buf.float
     val lexicalAiProbability = buf.float
     val branchDisagreement = buf.float
-    val classification = when (buf.get().toInt()) {
-        0 -> Classification.Human
-        1 -> Classification.Ai
-        2 -> Classification.Mixed
-        else -> Classification.Uncertain
-    }
-    val basis = when (buf.get().toInt()) {
-        0 -> Basis.Score
-        1 -> Basis.Spans
-        2 -> Basis.Contradiction
-        else -> Basis.Threshold
-    }
-    val strength = when (buf.get().toInt()) {
-        0 -> Strength.Clear
-        else -> Strength.Close
-    }
+    val classification =
+        when (buf.get().toInt()) {
+            0 -> Classification.Human
+            1 -> Classification.Ai
+            2 -> Classification.Mixed
+            else -> Classification.Uncertain
+        }
+    val basis =
+        when (buf.get().toInt()) {
+            0 -> Basis.Score
+            1 -> Basis.Spans
+            2 -> Basis.Contradiction
+            else -> Basis.Threshold
+        }
+    val strength =
+        when (buf.get().toInt()) {
+            0 -> Strength.Clear
+            else -> Strength.Close
+        }
     val flags = buf.get().toInt()
     val isShortText = (flags and 1) != 0
     val isMixedContent = (flags and 2) != 0
@@ -327,42 +346,46 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
     val rawTokenAiMean = buf.float
 
     val chunksLen = buf.int
-    val chunks = List(chunksLen) {
-        Chunk(
-            start = buf.int,
-            end = buf.int,
-            aiProbability = buf.float,
-        )
-    }
+    val chunks =
+        List(chunksLen) {
+            Chunk(
+                start = buf.int,
+                end = buf.int,
+                aiProbability = buf.float,
+            )
+        }
 
     val hasHotspots = buf.get().toInt() != 0
     val hotspotsLen = buf.int
-    val hotspots = if (hasHotspots) {
-        List(hotspotsLen) {
-            val start = buf.int
-            val end = buf.int
-            val verdict = when (buf.get().toInt()) {
-                0 -> Verdict.Human
-                1 -> Verdict.AiAssisted
-                else -> Verdict.Ai
+    val hotspots =
+        if (hasHotspots) {
+            List(hotspotsLen) {
+                val start = buf.int
+                val end = buf.int
+                val verdict =
+                    when (buf.get().toInt()) {
+                        0 -> Verdict.Human
+                        1 -> Verdict.AiAssisted
+                        else -> Verdict.Ai
+                    }
+                val tokens = buf.int
+                val prob = buf.float
+                Hotspot(start, end, verdict, tokens, prob)
             }
-            val tokens = buf.int
-            val prob = buf.float
-            Hotspot(start, end, verdict, tokens, prob)
+        } else {
+            null
         }
-    } else {
-        null
-    }
 
     val topSentencesLen = buf.int
-    val topAiSentences = List(topSentencesLen) {
-        SentenceScore(
-            start = buf.int,
-            end = buf.int,
-            tokens = buf.int,
-            aiProbability = buf.float,
-        )
-    }
+    val topAiSentences =
+        List(topSentencesLen) {
+            SentenceScore(
+                start = buf.int,
+                end = buf.int,
+                tokens = buf.int,
+                aiProbability = buf.float,
+            )
+        }
 
     return Analysis(
         aiProbability = aiProbability,

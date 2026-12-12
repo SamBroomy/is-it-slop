@@ -1,12 +1,21 @@
 # Kotlin/JVM and Android bindings. Run from the repo root as `just kotlin::<recipe>`.
-# Requires JDK 17 for JVM tests and Android SDK + NDK + cargo-ndk for AAR builds
-# (`nix develop .#android` provides all of them).
+# `nix develop .#kotlin` provides JDK 17 for JVM tests; `nix develop .#android` adds Android SDK + NDK + cargo-ndk.
 
 set working-directory := '.'
 
 # Show available Kotlin/Android recipes
 default:
     @just --list
+
+# Lint Kotlin sources with ktlint
+[group('lint')]
+lint:
+    ktlint "core/src/**/*.kt"
+
+# Format Kotlin sources in place with ktlint
+[group('lint')]
+fmt:
+    ktlint --format "core/src/**/*.kt"
 
 # Run the Rust JNI glue tests (fast, no JVM required)
 [group('test')]

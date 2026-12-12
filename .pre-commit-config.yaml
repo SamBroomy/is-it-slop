@@ -140,3 +140,46 @@ repos:
         files: '(\.rs$|Cargo\.toml$|Cargo\.lock$)'
         types_or: [rust, toml]
         pass_filenames: false
+      # JS / TypeScript hooks (biome + tsc 7)
+      - id: biome-check
+        name: biome check
+        description: Lint and format JS/TS/JSON files under js/
+        entry: sh -ec 'cd js && biome check --write'
+        language: system
+        files: '^js/.*\.(ts|mts|js|mjs|json)$'
+        exclude: '^js/(wasm/pkg|[^/]+/(dist|node_modules))/'
+        pass_filenames: false
+        stages: [pre-commit]
+      - id: tsc-check
+        name: tsc check
+        description: Strict TypeScript typecheck for js/wasm and js/node
+        entry: sh -ec 'tsc --noEmit -p js/wasm/tsconfig.json && tsc --noEmit -p js/node/tsconfig.json'
+        language: system
+        files: '^js/.*(\.ts|tsconfig\.json)$'
+        exclude: '^js/(wasm/pkg|[^/]+/(dist|node_modules))/'
+        pass_filenames: false
+        stages: [pre-commit]
+      # Kotlin hook (ktlint)
+      - id: ktlint
+        name: ktlint
+        description: Format and lint Kotlin sources
+        entry: ktlint --format
+        language: system
+        files: '^kotlin/core/src/.*\.kt$'
+        stages: [pre-commit]
+      # C ABI hooks (clang-format + cppcheck)
+      - id: clang-format
+        name: clang-format
+        description: Format C headers and tests
+        entry: clang-format -i
+        language: system
+        files: '^c/.*\.[ch]$'
+        stages: [pre-commit]
+      - id: cppcheck
+        name: cppcheck
+        description: Static analysis for C ABI header and tests
+        entry: cppcheck --error-exitcode=1 --std=c99 --enable=warning,performance,portability --suppress=missingIncludeSystem -I c/include c/tests/test_c_api.c
+        language: system
+        files: '^c/.*\.[ch]$'
+        pass_filenames: false
+        stages: [pre-commit]

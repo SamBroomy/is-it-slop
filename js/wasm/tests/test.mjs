@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import * as webApi from "../src/index.mjs";
+import * as webApi from "../dist/index.js";
 import {
+  analyze,
+  analyzeBatch,
+  analyzeEach,
   BRANCH_SPLIT_GAP,
+  classify,
   DOC_AI_THRESHOLD,
   DOC_HUMAN_THRESHOLD,
   MIXED_MIN_SHARE,
   MODEL_VERSION,
   SHORT_TEXT_WARNING_TOKENS,
-  analyze,
-  analyzeBatch,
-  analyzeEach,
-  classify,
   warmUp,
-} from "../src/node.mjs";
+} from "../dist/node.js";
 
 const HUMAN_TEXT =
   "Four score and seven years ago our fathers brought forth on this continent, " +
@@ -50,7 +50,8 @@ test("analyzes human and AI text and matches classify", () => {
   assert.equal(classify(AI_TEXT), ai.classification);
   assert.ok(Math.abs(human.aiProbability + human.humanProbability - 1) < 1e-5);
   assert.ok(
-    Math.abs(human.aiShare + human.aiAssistedShare + human.humanShare - 1) < 1e-4,
+    Math.abs(human.aiShare + human.aiAssistedShare + human.humanShare - 1) <
+      1e-4,
   );
   assert.ok(human.tokenCount > 0);
   assert.equal(human.chunks.length, human.numChunks);
@@ -92,15 +93,21 @@ test("UTF-16 offsets slice surrogate pairs accurately", () => {
   const result = analyze(text, { spans: true, topSentences: 3 });
 
   for (const chunk of result.chunks) {
-    assert.ok(chunk.start >= 0 && chunk.start <= chunk.end && chunk.end <= text.length);
+    assert.ok(
+      chunk.start >= 0 && chunk.start <= chunk.end && chunk.end <= text.length,
+    );
     text.slice(chunk.start, chunk.end);
   }
   for (const spot of result.hotspots) {
-    assert.ok(spot.start >= 0 && spot.start <= spot.end && spot.end <= text.length);
+    assert.ok(
+      spot.start >= 0 && spot.start <= spot.end && spot.end <= text.length,
+    );
     assert.ok(text.slice(spot.start, spot.end).length > 0);
   }
   for (const sent of result.topAiSentences) {
-    assert.ok(sent.start >= 0 && sent.start <= sent.end && sent.end <= text.length);
+    assert.ok(
+      sent.start >= 0 && sent.start <= sent.end && sent.end <= text.length,
+    );
     assert.ok(text.slice(sent.start, sent.end).length > 0);
   }
 });

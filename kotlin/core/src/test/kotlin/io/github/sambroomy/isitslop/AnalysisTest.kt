@@ -12,28 +12,29 @@ import kotlin.test.assertTrue
 class AnalysisTest {
     @Test
     fun humanProbabilityIsComplement() {
-        val analysis = Analysis(
-            aiProbability = 0.8f,
-            syntacticAiProbability = 0.85f,
-            lexicalAiProbability = 0.75f,
-            branchDisagreement = 0.10f,
-            classification = Classification.Ai,
-            basis = Basis.Score,
-            strength = Strength.Clear,
-            numChunks = 1,
-            chunkDispersion = null,
-            tokenCount = 120,
-            aiShare = 0.9f,
-            aiAssistedShare = 0.05f,
-            humanShare = 0.05f,
-            rawTokenAiMean = 0.88f,
-            isShortText = false,
-            isMixedContent = false,
-            isTruncated = false,
-            chunks = listOf(Chunk(0, 500, 0.8f)),
-            hotspots = null,
-            topAiSentences = emptyList(),
-        )
+        val analysis =
+            Analysis(
+                aiProbability = 0.8f,
+                syntacticAiProbability = 0.85f,
+                lexicalAiProbability = 0.75f,
+                branchDisagreement = 0.10f,
+                classification = Classification.Ai,
+                basis = Basis.Score,
+                strength = Strength.Clear,
+                numChunks = 1,
+                chunkDispersion = null,
+                tokenCount = 120,
+                aiShare = 0.9f,
+                aiAssistedShare = 0.05f,
+                humanShare = 0.05f,
+                rawTokenAiMean = 0.88f,
+                isShortText = false,
+                isMixedContent = false,
+                isTruncated = false,
+                chunks = listOf(Chunk(0, 500, 0.8f)),
+                hotspots = null,
+                topAiSentences = emptyList(),
+            )
         assertEquals(0.2f, analysis.humanProbability, 1e-6f)
         assertEquals(0.2f, analysis.chunks.single().humanProbability, 1e-6f)
     }
@@ -60,12 +61,21 @@ class AnalysisTest {
         buf.putFloat(0.5f) // humanShare
         buf.putFloat(0.45f) // rawTokenAiMean
         buf.putInt(1) // chunksLen
-        buf.putInt(0); buf.putInt(12); buf.putFloat(0.75f)
+        buf.putInt(0)
+        buf.putInt(12)
+        buf.putFloat(0.75f)
         buf.put(1) // hasHotspots
         buf.putInt(1) // hotspotsLen
-        buf.putInt(0); buf.putInt(12); buf.put(1); buf.putInt(5); buf.putFloat(0.6f)
+        buf.putInt(0)
+        buf.putInt(12)
+        buf.put(1)
+        buf.putInt(5)
+        buf.putFloat(0.6f)
         buf.putInt(1) // topSentencesLen
-        buf.putInt(0); buf.putInt(12); buf.putInt(5); buf.putFloat(0.7f)
+        buf.putInt(0)
+        buf.putInt(12)
+        buf.putInt(5)
+        buf.putFloat(0.7f)
         // Entry 1: blank
         buf.put(0)
 

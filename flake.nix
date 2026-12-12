@@ -27,6 +27,7 @@
       devShells = forAllSystems (
         { system, pkgs }:
         let
+          # Base tooling + lightweight linters for every binding so pre-commit works in `default`.
           basePackages = with pkgs; [
             rustup
             just
@@ -38,6 +39,12 @@
             prek
             powershell
             shellcheck
+            biome
+            typescript
+            ktlint
+            clang-tools
+            cppcheck
+            wasm-tools
           ];
 
           kotlinPackages = with pkgs; [
@@ -47,7 +54,6 @@
           jsPackages = with pkgs; [
             nodejs
             wasm-bindgen-cli
-            typescript
             binaryen
           ];
 

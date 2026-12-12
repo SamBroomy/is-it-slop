@@ -93,13 +93,16 @@
 
 # JS / TypeScript bindings (WASM + native Node.js addon)
 !/js/justfile
+!/js/biome.json
 !/js/**/README.md
 !/js/**/package.json
-!/js/**/src/*.mjs
+!/js/**/tsconfig.json
+!/js/**/src/*.ts
 !/js/**/src/*.d.ts
 !/js/**/tests/*.mjs
 !/js/**/rust/Cargo.toml
 !/js/**/rust/**/*.rs
+/js/**/dist/
 /js/wasm/pkg/
 /js/**/node_modules/
 /js/**/*.node

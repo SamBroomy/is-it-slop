@@ -104,5 +104,7 @@ jobs:
       - uses: taiki-e/install-action@wasm-bindgen-cli
         with:
           tool: wasm-bindgen-cli@0.2.130
+      - name: Install TypeScript compiler
+        run: npm install -g typescript
       - name: Build and test WASM + native Node.js bindings
-        run: just js::test
+        run: just js::typecheck && just js::test

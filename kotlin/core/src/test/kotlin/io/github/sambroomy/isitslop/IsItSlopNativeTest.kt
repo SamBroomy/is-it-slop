@@ -33,29 +33,30 @@ class IsItSlopNativeTest {
     }
 
     @Test
-    fun analyzesHumanAndAiTextAndMatchesClassify() = runBlocking {
-        IsItSlop.warmUp()
-        val human = IsItSlop.analyze(humanText, spans = true, topSentences = 2)
-        val ai = IsItSlop.analyze(aiText, spans = true, topSentences = 2)
+    fun analyzesHumanAndAiTextAndMatchesClassify() =
+        runBlocking {
+            IsItSlop.warmUp()
+            val human = IsItSlop.analyze(humanText, spans = true, topSentences = 2)
+            val ai = IsItSlop.analyze(aiText, spans = true, topSentences = 2)
 
-        assertTrue(human.aiProbability < ai.aiProbability)
-        assertEquals(Classification.Ai, ai.classification)
-        assertEquals(ai.classification, IsItSlop.classify(aiText))
-        assertEquals(1f, human.aiProbability + human.humanProbability, 1e-5f)
-        assertEquals(1f, human.aiShare + human.aiAssistedShare + human.humanShare, 1e-4f)
-        assertTrue(human.tokenCount > 0)
-        assertTrue(human.numChunks >= 1)
-        assertEquals(human.numChunks, human.chunks.size)
-        assertNotNull(human.hotspots)
-        assertTrue(human.hotspots!!.isNotEmpty())
-        assertTrue(ai.topAiSentences.size <= 2)
-        assertTrue(ai.topAiSentences.isNotEmpty())
+            assertTrue(human.aiProbability < ai.aiProbability)
+            assertEquals(Classification.Ai, ai.classification)
+            assertEquals(ai.classification, IsItSlop.classify(aiText))
+            assertEquals(1f, human.aiProbability + human.humanProbability, 1e-5f)
+            assertEquals(1f, human.aiShare + human.aiAssistedShare + human.humanShare, 1e-4f)
+            assertTrue(human.tokenCount > 0)
+            assertTrue(human.numChunks >= 1)
+            assertEquals(human.numChunks, human.chunks.size)
+            assertNotNull(human.hotspots)
+            assertTrue(human.hotspots!!.isNotEmpty())
+            assertTrue(ai.topAiSentences.size <= 2)
+            assertTrue(ai.topAiSentences.isNotEmpty())
 
-        // Without spans/topSentences, hotspots is null and topAiSentences is empty.
-        val minimal = IsItSlop.analyze(aiText)
-        assertNull(minimal.hotspots)
-        assertTrue(minimal.topAiSentences.isEmpty())
-    }
+            // Without spans/topSentences, hotspots is null and topAiSentences is empty.
+            val minimal = IsItSlop.analyze(aiText)
+            assertNull(minimal.hotspots)
+            assertTrue(minimal.topAiSentences.isEmpty())
+        }
 
     @Test
     fun thresholdOverrideProducesBinaryThresholdBasis() {

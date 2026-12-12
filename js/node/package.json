@@ -6,16 +6,17 @@
   "type": "module",
   "exports": {
     ".": {
-      "types": "./src/index.d.ts",
-      "default": "./src/index.mjs"
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     }
   },
   "files": [
-    "src/",
+    "dist/",
     "is_it_slop_node.node",
     "README.md"
   ],
   "scripts": {
+    "build": "tsc -p tsconfig.json",
     "test": "node --test tests/test.mjs"
   },
   "repository": {

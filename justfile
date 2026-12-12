@@ -35,6 +35,10 @@ test: test-rust python::test
 [group('dev')]
 test-bindings: python::test c::test kotlin::test-rust js::test
 
+# Run lightweight linters across all bindings (all tools live in the default Nix shell)
+[group('lint')]
+lint-bindings: python::lint c::lint kotlin::lint js::lint
+
 # Run Rust tests across the workspace (excluding PyO3/N-API cdylib crates, tested via their runtimes)
 [group('dev')]
 test-rust:
