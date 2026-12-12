@@ -1,7 +1,8 @@
 //! JNI glue for the Kotlin/JVM and Android libraries (`is-it-slop-kotlin`).
 //!
-//! Kotlin hands over an array of texts plus options (`hasThreshold`, `threshold`, `spans`,
-//! `topSentences`) and receives a compact little-endian byte buffer containing the full
+//! Kotlin hands over an array of texts plus options (`hasThreshold`, `threshold`,
+//! `hasDocsPerForward`, `docsPerForward`, `hasConcurrent`, `concurrent`, `spans`, `topSentences`)
+//! and receives a compact little-endian byte buffer containing the full
 //! [`Analysis`] for every text (with UTF-16 code-unit offsets so `String.substring(start, end)`
 //! works accurately across surrogate pairs). Every JNI entry point catches panics and turns them
 //! into a Java exception because unwinding across JNI aborts the VM.
@@ -23,11 +24,13 @@
 //!   - `token_count: u32`
 //!   - `ai_share: f32`, `ai_assisted_share: f32`, `human_share: f32`
 //!   - `raw_token_ai_mean: f32`
+//!   - `threshold: f32` (`NaN` when the analysis has no threshold override)
 //!   - `chunks_len: u32`, then `chunks_len` × `(start_utf16: u32, end_utf16: u32, ai_prob: f32)`
 //!   - `has_hotspots: u8`, `hotspots_len: u32`, then `hotspots_len` × `(start_utf16: u32,
 //!     end_utf16: u32, verdict: u8, tokens: u32, ai_prob: f32)`
 //!   - `top_sentences_len: u32`, then `top_sentences_len` × `(start_utf16: u32, end_utf16: u32,
 //!     tokens: u32, ai_prob: f32)`
+//!   - `token_probabilities_len: u32` (equal to `token_count`), then that many `ai_prob: f32`
 
 #![expect(
     clippy::missing_const_for_fn,
@@ -40,6 +43,7 @@ use is_it_slop::{
     Analysis, BRANCH_SPLIT_GAP, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
     Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
     Threshold, Verdict,
+    tuning::{Concurrency, Strategy, default_strategy},
 };
 use jni::{
     Env, EnvUnowned,
@@ -55,6 +59,10 @@ use jni::{
 pub struct AnalyzeOptions {
     /// Optional binary threshold override in `[0.0, 1.0]`.
     pub threshold: Option<f32>,
+    /// Texts per forward pass (at least `1`); `None` keeps the library default.
+    pub docs_per_forward: Option<usize>,
+    /// Whether forward passes run concurrently; `None` keeps the library default.
+    pub concurrent: Option<bool>,
     /// Whether to encode CRF sentence-aligned hotspots.
     pub spans: bool,
     /// Maximum number of top AI-leaning sentences to encode (`0` omits them).
@@ -109,6 +117,7 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
     push_f32(buf, shares.ai_assisted());
     push_f32(buf, shares.human());
     push_f32(buf, analysis.raw_token_ai_mean());
+    push_f32(buf, analysis.threshold().map_or(f32::NAN, Threshold::value));
 
     // Chunks with monotonic UTF-16 offsets.
     let chunks = analysis.chunks();
@@ -176,6 +185,34 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
     } else {
         push_u32(buf, 0);
     }
+
+    let probabilities = analysis.token_probabilities();
+    push_u32(buf, probabilities.len());
+    for &p in probabilities {
+        push_f32(buf, p);
+    }
+}
+
+fn detector(options: AnalyzeOptions) -> Result<Detector, String> {
+    let mut detector = Detector::new();
+    if let Some(t) = options.threshold {
+        let thr = Threshold::try_new(t).map_err(|e| format!("invalid threshold: {e}"))?;
+        detector = detector.with_threshold(thr);
+    }
+    if options.docs_per_forward.is_some() || options.concurrent.is_some() {
+        let default = default_strategy();
+        let docs_per_forward = options.docs_per_forward.unwrap_or(default.docs_per_forward);
+        if docs_per_forward == 0 {
+            return Err("invalid docsPerForward: must be at least 1, got 0".to_owned());
+        }
+        let concurrency = match options.concurrent {
+            Some(true) => Concurrency::Concurrent,
+            Some(false) => Concurrency::Sequential,
+            None => default.concurrency,
+        };
+        detector = detector.with_strategy(Strategy::new(docs_per_forward, concurrency));
+    }
+    Ok(detector)
 }
 
 /// Analyse each text and encode all results into the binary wire buffer described at the crate
@@ -183,17 +220,13 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
 ///
 /// # Errors
 ///
-/// Returns an error string if `options.threshold` is out of `[0.0, 1.0]` or inference fails with a
-/// non-[`Error::EmptyInput`] error.
+/// Returns an error string if `options.threshold` is out of `[0.0, 1.0]`,
+/// `options.docs_per_forward` is zero, or inference fails with a non-[`Error::EmptyInput`] error.
 pub fn analyze_each_bytes<T: AsRef<str>>(
     texts: &[T],
     options: AnalyzeOptions,
 ) -> Result<Vec<u8>, String> {
-    let mut detector = Detector::new();
-    if let Some(t) = options.threshold {
-        let thr = Threshold::try_new(t).map_err(|e| format!("invalid threshold: {e}"))?;
-        detector = detector.with_threshold(thr);
-    }
+    let detector = detector(options)?;
     let mut buf = Vec::with_capacity(4 + texts.len() * 80);
     push_u32(&mut buf, texts.len());
     for result in detector.analyze_each(texts) {
@@ -244,7 +277,8 @@ fn read_texts(
         .collect()
 }
 
-/// `NativeBridge.analyzeEach(texts, hasThreshold, threshold, spans, topSentences): ByteArray`
+/// `NativeBridge.analyzeEach(texts, hasThreshold, threshold, hasDocsPerForward, docsPerForward,
+/// hasConcurrent, concurrent, spans, topSentences): ByteArray`
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEach<'local>(
     mut env: EnvUnowned<'local>,
@@ -252,6 +286,10 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEac
     texts: JObjectArray<'local, JString<'local>>,
     has_threshold: jboolean,
     threshold: jfloat,
+    has_docs_per_forward: jboolean,
+    docs_per_forward: jint,
+    has_concurrent: jboolean,
+    concurrent: jboolean,
     spans: jboolean,
     top_sentences: jint,
 ) -> jbyteArray {
@@ -260,6 +298,9 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEac
             let texts = read_texts(env, &texts)?;
             let opts = AnalyzeOptions {
                 threshold: has_threshold.then_some(threshold),
+                docs_per_forward: has_docs_per_forward
+                    .then(|| usize::try_from(docs_per_forward.max(0)).unwrap_or(0)),
+                concurrent: has_concurrent.then_some(concurrent),
                 spans,
                 top_sentences: usize::try_from(top_sentences.max(0)).unwrap_or(0),
             };
@@ -346,9 +387,9 @@ mod tests {
         let bytes = analyze_each_bytes(
             &[emoji, "   "],
             AnalyzeOptions {
-                threshold: None,
                 spans: true,
                 top_sentences: 2,
+                ..AnalyzeOptions::default()
             },
         )
         .expect("encoding succeeds");
@@ -364,6 +405,16 @@ mod tests {
                 &["hello"],
                 AnalyzeOptions {
                     threshold: Some(1.5),
+                    ..AnalyzeOptions::default()
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            analyze_each_bytes(
+                &["hello"],
+                AnalyzeOptions {
+                    docs_per_forward: Some(0),
                     ..AnalyzeOptions::default()
                 }
             )

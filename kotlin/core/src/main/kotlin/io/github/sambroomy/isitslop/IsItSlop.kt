@@ -91,9 +91,36 @@ data class Analysis(
     val chunks: List<Chunk>,
     val hotspots: List<Hotspot>?,
     val topAiSentences: List<SentenceScore>,
+    /** The `threshold` the analysis was made with, or `null` for the four-way bands. */
+    val threshold: Float?,
+    /** Per-token CRF AI probabilities, [tokenCount] long. */
+    val tokenProbabilities: List<Float>,
 ) {
     val humanProbability: Float
         get() = 1f - aiProbability
+
+    /**
+     * Binary verdict at [threshold] (`Ai` if `aiProbability >= threshold`, else `Human`), without running the model again.
+     *
+     * @throws IllegalArgumentException if [threshold] is outside `[0.0, 1.0]`.
+     */
+    fun classificationAt(threshold: Float): Classification = if (isAiAt(threshold)) Classification.Ai else Classification.Human
+
+    /**
+     * Whether [aiProbability] reaches [threshold].
+     *
+     * @throws IllegalArgumentException if [threshold] is outside `[0.0, 1.0]`.
+     */
+    fun isAiAt(threshold: Float): Boolean {
+        requireValidThreshold(threshold)
+        return aiProbability >= threshold
+    }
+}
+
+internal fun requireValidThreshold(threshold: Float) {
+    require(threshold.isFinite() && threshold in 0f..1f) {
+        "threshold must be finite and within [0.0, 1.0], got $threshold"
+    }
 }
 
 /** Raised when the native inference layer fails unexpectedly. */
@@ -132,6 +159,10 @@ object IsItSlop {
                 texts = arrayOf("warm up"),
                 hasThreshold = false,
                 threshold = 0f,
+                hasDocsPerForward = false,
+                docsPerForward = 0,
+                hasConcurrent = false,
+                concurrent = false,
                 spans = false,
                 topSentences = 0,
             )
@@ -141,17 +172,21 @@ object IsItSlop {
     /**
      * Analyze a single document on [Dispatchers.Default].
      *
+     * [docsPerForward] and [concurrent] tune batch scheduling (`null` keeps the library default); they change speed, never results.
+     *
      * @throws IllegalArgumentException if [text] is blank, [threshold] is outside `[0.0, 1.0]`,
-     *   or [topSentences] is negative.
+     *   [docsPerForward] is below 1, or [topSentences] is negative.
      */
     suspend fun analyze(
         text: String,
         threshold: Float? = null,
+        docsPerForward: Int? = null,
+        concurrent: Boolean? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
     ): Analysis =
         withContext(Dispatchers.Default) {
-            analyzeBlocking(text, threshold, spans, topSentences)
+            analyzeBlocking(text, threshold, docsPerForward, concurrent, spans, topSentences)
         }
 
     /** Blocking variant of [analyze] for non-coroutine and Java callers. */
@@ -160,12 +195,14 @@ object IsItSlop {
     fun analyzeBlocking(
         text: String,
         threshold: Float? = null,
+        docsPerForward: Int? = null,
+        concurrent: Boolean? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
     ): Analysis {
-        validateOptions(threshold, topSentences)
+        validateOptions(threshold, docsPerForward, topSentences)
         require(text.isNotBlank()) { "text must not be empty or whitespace-only" }
-        val results = invokeAnalyzeEach(arrayOf(text), threshold, spans, topSentences)
+        val results = invokeAnalyzeEach(arrayOf(text), threshold, docsPerForward, concurrent, spans, topSentences)
         return results.single()
             ?: throw IsItSlopException("unexpected empty result for non-blank text")
     }
@@ -177,11 +214,13 @@ object IsItSlop {
     suspend fun analyzeBatch(
         texts: List<String>,
         threshold: Float? = null,
+        docsPerForward: Int? = null,
+        concurrent: Boolean? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
     ): List<Analysis> =
         withContext(Dispatchers.Default) {
-            analyzeBatchBlocking(texts, threshold, spans, topSentences)
+            analyzeBatchBlocking(texts, threshold, docsPerForward, concurrent, spans, topSentences)
         }
 
     /** Blocking variant of [analyzeBatch] for non-coroutine and Java callers. */
@@ -190,15 +229,17 @@ object IsItSlop {
     fun analyzeBatchBlocking(
         texts: List<String>,
         threshold: Float? = null,
+        docsPerForward: Int? = null,
+        concurrent: Boolean? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
     ): List<Analysis> {
-        validateOptions(threshold, topSentences)
+        validateOptions(threshold, docsPerForward, topSentences)
         require(texts.isNotEmpty()) { "texts must not be empty" }
         texts.forEachIndexed { index, text ->
             require(text.isNotBlank()) { "texts[$index] must not be empty or whitespace-only" }
         }
-        val decoded = invokeAnalyzeEach(texts.toTypedArray(), threshold, spans, topSentences)
+        val decoded = invokeAnalyzeEach(texts.toTypedArray(), threshold, docsPerForward, concurrent, spans, topSentences)
         return decoded.mapIndexed { index, analysis ->
             analysis ?: throw IsItSlopException("unexpected empty result for texts[$index]")
         }
@@ -211,11 +252,13 @@ object IsItSlop {
     suspend fun analyzeEach(
         texts: List<String>,
         threshold: Float? = null,
+        docsPerForward: Int? = null,
+        concurrent: Boolean? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
     ): List<Analysis?> =
         withContext(Dispatchers.Default) {
-            analyzeEachBlocking(texts, threshold, spans, topSentences)
+            analyzeEachBlocking(texts, threshold, docsPerForward, concurrent, spans, topSentences)
         }
 
     /** Blocking variant of [analyzeEach] for non-coroutine and Java callers. */
@@ -224,23 +267,27 @@ object IsItSlop {
     fun analyzeEachBlocking(
         texts: List<String>,
         threshold: Float? = null,
+        docsPerForward: Int? = null,
+        concurrent: Boolean? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
     ): List<Analysis?> {
-        validateOptions(threshold, topSentences)
+        validateOptions(threshold, docsPerForward, topSentences)
         if (texts.isEmpty()) {
             return emptyList()
         }
-        return invokeAnalyzeEach(texts.toTypedArray(), threshold, spans, topSentences)
+        return invokeAnalyzeEach(texts.toTypedArray(), threshold, docsPerForward, concurrent, spans, topSentences)
     }
 
     /** Convenience shorthand returning only [Analysis.classification]. */
     suspend fun classify(
         text: String,
         threshold: Float? = null,
+        docsPerForward: Int? = null,
+        concurrent: Boolean? = null,
     ): Classification =
         withContext(Dispatchers.Default) {
-            classifyBlocking(text, threshold)
+            classifyBlocking(text, threshold, docsPerForward, concurrent)
         }
 
     /** Blocking variant of [classify] for non-coroutine and Java callers. */
@@ -249,16 +296,26 @@ object IsItSlop {
     fun classifyBlocking(
         text: String,
         threshold: Float? = null,
-    ): Classification = analyzeBlocking(text, threshold = threshold).classification
+        docsPerForward: Int? = null,
+        concurrent: Boolean? = null,
+    ): Classification =
+        analyzeBlocking(
+            text,
+            threshold = threshold,
+            docsPerForward = docsPerForward,
+            concurrent = concurrent,
+        ).classification
 
     private fun validateOptions(
         threshold: Float?,
+        docsPerForward: Int?,
         topSentences: Int,
     ) {
         if (threshold != null) {
-            require(threshold.isFinite() && threshold in 0f..1f) {
-                "threshold must be finite and within [0.0, 1.0], got $threshold"
-            }
+            requireValidThreshold(threshold)
+        }
+        if (docsPerForward != null) {
+            require(docsPerForward >= 1) { "docsPerForward must be >= 1, got $docsPerForward" }
         }
         require(topSentences >= 0) { "topSentences must be >= 0, got $topSentences" }
     }
@@ -266,6 +323,8 @@ object IsItSlop {
     private fun invokeAnalyzeEach(
         texts: Array<String>,
         threshold: Float?,
+        docsPerForward: Int?,
+        concurrent: Boolean?,
         spans: Boolean,
         topSentences: Int,
     ): List<Analysis?> {
@@ -275,6 +334,10 @@ object IsItSlop {
                     texts = texts,
                     hasThreshold = threshold != null,
                     threshold = threshold ?: 0f,
+                    hasDocsPerForward = docsPerForward != null,
+                    docsPerForward = docsPerForward ?: 0,
+                    hasConcurrent = concurrent != null,
+                    concurrent = concurrent ?: false,
                     spans = spans,
                     topSentences = topSentences,
                 )
@@ -344,6 +407,8 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
     val aiAssistedShare = buf.float
     val humanShare = buf.float
     val rawTokenAiMean = buf.float
+    val rawThreshold = buf.float
+    val threshold = if (rawThreshold.isNaN()) null else rawThreshold
 
     val chunksLen = buf.int
     val chunks =
@@ -387,6 +452,9 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
             )
         }
 
+    // A primitive array behind a List view: no boxing per token, and content equality for the data class.
+    val tokenProbabilities = FloatArray(buf.int) { buf.float }.asList()
+
     return Analysis(
         aiProbability = aiProbability,
         syntacticAiProbability = syntacticAiProbability,
@@ -408,5 +476,7 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
         chunks = chunks,
         hotspots = hotspots,
         topAiSentences = topAiSentences,
+        threshold = threshold,
+        tokenProbabilities = tokenProbabilities,
     )
 }

@@ -70,6 +70,39 @@ class IsItSlopNativeTest {
     }
 
     @Test
+    fun thresholdRoundTripsAndReclassifiesWithoutRerunning() {
+        val base = IsItSlop.analyzeBlocking(humanText)
+        assertNull(base.threshold)
+        assertEquals(0.25f, IsItSlop.analyzeBlocking(humanText, threshold = 0.25f).threshold)
+        for (t in listOf(0f, 0.25f, base.aiProbability, 1f)) {
+            val at = IsItSlop.analyzeBlocking(humanText, threshold = t)
+            assertEquals(at.classification, base.classificationAt(t))
+            assertEquals(at.classification == Classification.Ai, base.isAiAt(t))
+        }
+    }
+
+    @Test
+    fun tokenProbabilitiesCoverEveryToken() {
+        val result = IsItSlop.analyzeBlocking(aiText)
+        assertTrue(result.tokenCount > 0)
+        assertEquals(result.tokenCount, result.tokenProbabilities.size)
+        assertTrue(result.tokenProbabilities.all { it in 0f..1f })
+    }
+
+    @Test
+    fun schedulingOptionsKeepResults() {
+        val texts = listOf(humanText, aiText, "A third, short text.")
+        val base = IsItSlop.analyzeBatchBlocking(texts)
+        for ((docsPerForward, concurrent) in listOf(1 to false, 2 to true, null to false, 3 to null)) {
+            val tuned = IsItSlop.analyzeBatchBlocking(texts, docsPerForward = docsPerForward, concurrent = concurrent)
+            for (i in texts.indices) {
+                assertEquals(base[i].aiProbability, tuned[i].aiProbability, 1e-5f)
+                assertEquals(base[i].classification, tuned[i].classification)
+            }
+        }
+    }
+
+    @Test
     fun batchAndEachHandleBlanksAndEmptyLists() {
         assertEquals(emptyList(), IsItSlop.analyzeEachBlocking(emptyList()))
 

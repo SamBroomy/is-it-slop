@@ -32,6 +32,10 @@ internal object NativeBridge {
         texts: Array<String>,
         hasThreshold: Boolean,
         threshold: Float,
+        hasDocsPerForward: Boolean,
+        docsPerForward: Int,
+        hasConcurrent: Boolean,
+        concurrent: Boolean,
         spans: Boolean,
         topSentences: Int,
     ): ByteArray

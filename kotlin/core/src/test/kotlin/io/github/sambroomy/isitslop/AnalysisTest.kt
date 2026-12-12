@@ -34,9 +34,18 @@ class AnalysisTest {
                 chunks = listOf(Chunk(0, 500, 0.8f)),
                 hotspots = null,
                 topAiSentences = emptyList(),
+                threshold = null,
+                tokenProbabilities = listOf(0.9f, 0.7f),
             )
         assertEquals(0.2f, analysis.humanProbability, 1e-6f)
         assertEquals(0.2f, analysis.chunks.single().humanProbability, 1e-6f)
+
+        assertEquals(Classification.Ai, analysis.classificationAt(0.8f))
+        assertEquals(Classification.Human, analysis.classificationAt(0.81f))
+        assertTrue(analysis.isAiAt(0f))
+        assertEquals(false, analysis.isAiAt(1f))
+        assertFailsWith<IllegalArgumentException> { analysis.classificationAt(1.5f) }
+        assertFailsWith<IllegalArgumentException> { analysis.isAiAt(Float.NaN) }
     }
 
     @Test
@@ -60,6 +69,7 @@ class AnalysisTest {
         buf.putFloat(0.1f) // aiAssistedShare
         buf.putFloat(0.5f) // humanShare
         buf.putFloat(0.45f) // rawTokenAiMean
+        buf.putFloat(0.6f) // threshold
         buf.putInt(1) // chunksLen
         buf.putInt(0)
         buf.putInt(12)
@@ -76,6 +86,9 @@ class AnalysisTest {
         buf.putInt(12)
         buf.putInt(5)
         buf.putFloat(0.7f)
+        buf.putInt(2) // tokenProbabilitiesLen
+        buf.putFloat(0.25f)
+        buf.putFloat(0.5f)
         // Entry 1: blank
         buf.put(0)
 
@@ -98,6 +111,8 @@ class AnalysisTest {
         assertEquals(1, first.chunks.size)
         assertEquals(Verdict.AiAssisted, first.hotspots?.single()?.verdict)
         assertEquals(1, first.topAiSentences.size)
+        assertEquals(0.6f, first.threshold)
+        assertEquals(listOf(0.25f, 0.5f), first.tokenProbabilities)
     }
 
     @Test
@@ -111,5 +126,7 @@ class AnalysisTest {
         assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeBatchBlocking(emptyList()) }
         assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeBatchBlocking(listOf("ok", " ")) }
         assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeEachBlocking(emptyList(), threshold = 2.0f) }
+        assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeBlocking("hello", docsPerForward = 0) }
+        assertFailsWith<IllegalArgumentException> { IsItSlop.classifyBlocking("hello", docsPerForward = -1) }
     }
 }
