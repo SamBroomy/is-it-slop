@@ -126,8 +126,8 @@ test("validates invalid inputs", () => {
 test("threshold round-trips and reclassifies without rerunning", () => {
   const base = analyze(HUMAN_TEXT);
   assert.equal(base.threshold, null);
-  assert.equal(analyze(HUMAN_TEXT, { threshold: 0.25 }).threshold, 0.25);
-  for (const t of [0, 0.25, base.aiProbability, 1]) {
+  assert.equal(analyze(HUMAN_TEXT, { threshold: 0.3 }).threshold, 0.3);
+  for (const t of [0, 0.25, 0.3, base.aiProbability, 1]) {
     const at = analyze(HUMAN_TEXT, { threshold: t });
     assert.equal(base.classificationAt(t), at.classification);
     assert.equal(base.isAiAt(t), at.classification === "AI");

@@ -273,7 +273,14 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
         chunks,
         hotspots,
         top_ai_sentences,
-        threshold: analysis.threshold().map(|t| f64::from(t.value())),
+        // Shortest decimal form, so `threshold: 0.3` reads back as 0.3 (as in the WASM package)
+        // rather than the f32's exact 0.30000001192092896.
+        threshold: analysis.threshold().map(|t| {
+            t.value()
+                .to_string()
+                .parse()
+                .expect("an f32's decimal form parses as an f64")
+        }),
         token_probabilities: analysis
             .token_probabilities()
             .iter()
