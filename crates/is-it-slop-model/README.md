@@ -6,6 +6,10 @@ The ConvLex slop classifier network and its trained weights, used by the [`is-it
 
 The crate contains the network (a Burn `Module`: a syntactic and a lexical branch, a document head and a per-token head) and the trained model embedded in `model/`: half-precision weights, the network and encoder configs, and the calibration. `python/training` trains the model and writes those files.
 
+## The network
+
+![How ConvLexV2 reads a document](https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/assets/convlex.svg)
+
 ## License
 
 MIT

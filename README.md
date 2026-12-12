@@ -282,6 +282,8 @@ Text → Clean → Tokenize (joint-32k BPE) → 256-token chunks → ConvLexV2 �
                                                                           └→ 3-state CRF → shares, spans
 ```
 
+![How ConvLexV2 reads a document](https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/assets/convlex.svg)
+
 - **Tokenizer.** A byte-level BPE with 32,768 tokens (`joint-32k`), trained on the cleaned training split and embedded in `is-it-slop-preprocessing`. Every byte is representable, so there are no unknown tokens, and token ids are the embedding rows directly. The training code (Python) tokenizes with the same Rust code that inference runs.
 - **Chunks.** A document is cut into 256-token chunks and the network reads all of them, with no truncation up to 256 chunks (about 65k tokens). Padding is masked out of every reduction, so a document's result does not depend on what it is batched with.
 - **ConvLexV2.** Two branches over the same token embeddings: a syntactic branch (four dilated depthwise convolutions with dilations 1, 2, 4, 8 — 61 tokens of context) and a lexical branch (a width-2 convolution over token pairs). Each pools its chunks into a document logit and the document logit is their mean. About 3.9M parameters, 7.7 MB in half precision.

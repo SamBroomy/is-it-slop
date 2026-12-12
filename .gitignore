@@ -49,7 +49,8 @@
 !/crates/**/CHANGELOG.md
 !.taplo.toml
 !.vscode/settings.json
-!assets/pink-307853.svg
+!assets/*.svg
+!assets/*.png
 !data/.gitkeep
 # Embedded tokenizer dictionary
 !/crates/is-it-slop-preprocessing/assets/*.gz
