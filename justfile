@@ -3,6 +3,7 @@
 # `just --list <module>` (or `just <module>`) to explore them.
 
 mod android
+mod c
 mod cli 'crates/is-it-slop-cli'
 mod curation 'python/curation'
 mod inference 'crates/is-it-slop'

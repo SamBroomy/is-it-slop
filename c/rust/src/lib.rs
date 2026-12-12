@@ -1,0 +1,807 @@
+//! C ABI bindings for `is-it-slop`.
+//!
+//! Exposes `analyze`, `analyze_batch`, `analyze_each`, `classify`, `warm_up`, and the shipped
+//! model constants through a `#[repr(C)]` interface matching `c/include/is_it_slop.h`.
+//!
+//! Every `extern "C"` entry point checks pointers, validates UTF-8, catches panics with
+//! `catch_unwind`, and allocates results on the Rust heap to be freed with
+//! [`is_it_slop_analysis_free`] or [`is_it_slop_analysis_batch_free`].
+
+#![expect(
+    clippy::missing_const_for_fn,
+    reason = "extern \"C\" FFI entry points are invoked across the C ABI"
+)]
+
+use core::ffi::{c_char, c_int};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    ptr, slice, str,
+};
+
+use is_it_slop::{
+    Analysis, BRANCH_SPLIT_GAP, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
+    Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
+    Threshold, Verdict,
+};
+
+/// Return status for fallible C API functions.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IsItSlopStatus {
+    /// Operation succeeded.
+    Ok = 0,
+    /// A required pointer argument was `NULL`.
+    NullPointer = 1,
+    /// Input bytes were not valid UTF-8.
+    InvalidUtf8 = 2,
+    /// Input text was empty/whitespace-only, or batch was empty.
+    EmptyInput = 3,
+    /// Custom threshold was outside `[0.0, 1.0]` or `NaN`.
+    InvalidThreshold = 4,
+    /// An unexpected panic occurred inside the library.
+    Panic = 5,
+}
+
+/// Four-way authorship verdict.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IsItSlopClassification {
+    /// Confident the text is human-written.
+    Human = 0,
+    /// Confident the text is AI-generated.
+    Ai = 1,
+    /// Active evidence of mixed human and AI or AI-assisted writing.
+    Mixed = 2,
+    /// Insufficient or conflicting evidence.
+    Uncertain = 3,
+}
+
+/// Which rule produced the classification.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IsItSlopBasis {
+    /// Calibrated document score against the Human and AI bands.
+    Score = 0,
+    /// Sentence-level CRF token shares.
+    Spans = 1,
+    /// Document score reached the AI band while sentences read human.
+    Contradiction = 2,
+    /// Custom binary threshold override.
+    Threshold = 3,
+}
+
+/// How firmly the evidence supports the classification.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IsItSlopStrength {
+    /// Well past the deciding line with agreeing branches and enough text.
+    Clear = 0,
+    /// Near the deciding line, branches split, short text, or `Uncertain`.
+    Close = 1,
+}
+
+/// Per-span provenance verdict from the 3-state CRF decoder.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IsItSlopVerdict {
+    /// Stretch decoded as human-written.
+    Human = 0,
+    /// Stretch decoded as AI-assisted.
+    AiAssisted = 1,
+    /// Stretch decoded as AI-generated.
+    Ai = 2,
+}
+
+/// Options controlling analysis. Pass `NULL` to use defaults.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct IsItSlopOptions {
+    /// When `true`, override calibrated four-way verdicts with `threshold`.
+    pub has_threshold: bool,
+    /// Binary AI/Human threshold in `[0.0, 1.0]`, ignored when `has_threshold` is `false`.
+    pub threshold: f32,
+    /// When `true`, populate `hotspots` on each returned analysis.
+    pub spans: bool,
+    /// Maximum number of top AI-scoring sentences to populate (`0` omits them).
+    pub top_sentences: usize,
+}
+
+impl Default for IsItSlopOptions {
+    fn default() -> Self {
+        Self {
+            has_threshold: false,
+            threshold: 0.0,
+            spans: false,
+            top_sentences: 0,
+        }
+    }
+}
+
+/// One 256-token chunk with UTF-8 byte offsets into the input string.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct IsItSlopChunk {
+    /// Inclusive UTF-8 byte start offset.
+    pub start: usize,
+    /// Exclusive UTF-8 byte end offset.
+    pub end: usize,
+    /// Calibrated AI probability for this chunk.
+    pub ai_probability: f32,
+}
+
+/// One sentence-aligned span with UTF-8 byte offsets into the input string.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct IsItSlopHotspot {
+    /// Inclusive UTF-8 byte start offset.
+    pub start: usize,
+    /// Exclusive UTF-8 byte end offset.
+    pub end: usize,
+    /// Decoded provenance class for this span.
+    pub verdict: IsItSlopVerdict,
+    /// Number of tokens in this span.
+    pub tokens: usize,
+    /// Mean marginal AI probability over this span.
+    pub ai_probability: f32,
+}
+
+/// One sentence scored by the pre-CRF token head with UTF-8 byte offsets.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct IsItSlopSentenceScore {
+    /// Inclusive UTF-8 byte start offset.
+    pub start: usize,
+    /// Exclusive UTF-8 byte end offset.
+    pub end: usize,
+    /// Number of tokens in this sentence.
+    pub tokens: usize,
+    /// Mean pre-CRF AI probability over this sentence.
+    pub ai_probability: f32,
+}
+
+/// Heap-allocated analysis result for one text. Free with [`is_it_slop_analysis_free`].
+#[repr(C)]
+#[derive(Debug)]
+pub struct IsItSlopAnalysis {
+    /// Calibrated probability that the text is AI-generated.
+    pub ai_probability: f32,
+    /// Calibrated probability that the text is human-written (`1.0 - ai_probability`).
+    pub human_probability: f32,
+    /// Calibrated syntactic (structure) branch AI probability.
+    pub syntactic_ai_probability: f32,
+    /// Calibrated lexical (word-choice) branch AI probability.
+    pub lexical_ai_probability: f32,
+    /// Absolute difference between syntactic and lexical probabilities.
+    pub branch_disagreement: f32,
+    /// Verdict for the document.
+    pub classification: IsItSlopClassification,
+    /// Rule that produced `classification`.
+    pub basis: IsItSlopBasis,
+    /// Firmness of the verdict.
+    pub strength: IsItSlopStrength,
+    /// Number of 256-token chunks scored.
+    pub num_chunks: usize,
+    /// Whether `chunk_dispersion` is valid (`false` for single-chunk texts).
+    pub has_chunk_dispersion: bool,
+    /// Standard deviation of chunk probabilities (`NaN` when `has_chunk_dispersion` is `false`).
+    pub chunk_dispersion: f32,
+    /// Number of tokens the model read.
+    pub token_count: usize,
+    /// Fraction of tokens decoded as AI-generated.
+    pub ai_share: f32,
+    /// Fraction of tokens decoded as AI-assisted.
+    pub ai_assisted_share: f32,
+    /// Fraction of tokens decoded as human-written.
+    pub human_share: f32,
+    /// Mean pre-CRF per-token AI probability.
+    pub raw_token_ai_mean: f32,
+    /// Warning: input was under `SHORT_TEXT_WARNING_TOKENS` tokens.
+    pub is_short_text: bool,
+    /// Warning: token shares suggest mixed human/AI writing.
+    pub is_mixed_content: bool,
+    /// Warning: input exceeded the model's maximum chunk cap.
+    pub is_truncated: bool,
+    /// Pointer to `chunks_len` chunks (`NULL` when empty).
+    pub chunks: *const IsItSlopChunk,
+    /// Number of entries in `chunks`.
+    pub chunks_len: usize,
+    /// Whether spans were requested (`hotspots` is populated).
+    pub has_hotspots: bool,
+    /// Pointer to `hotspots_len` spans (`NULL` when omitted or empty).
+    pub hotspots: *const IsItSlopHotspot,
+    /// Number of entries in `hotspots`.
+    pub hotspots_len: usize,
+    /// Pointer to `top_ai_sentences_len` top AI sentences (`NULL` when omitted or empty).
+    pub top_ai_sentences: *const IsItSlopSentenceScore,
+    /// Number of entries in `top_ai_sentences`.
+    pub top_ai_sentences_len: usize,
+}
+
+/// Heap-allocated batch of analyses. Free with [`is_it_slop_analysis_batch_free`].
+///
+/// For `is_it_slop_analyze_each`, blank inputs have `items[i] == NULL`.
+#[repr(C)]
+#[derive(Debug)]
+pub struct IsItSlopAnalysisBatch {
+    /// Array of `len` pointers to [`IsItSlopAnalysis`] (elements may be `NULL` for
+    /// `analyze_each`).
+    pub items: *const *mut IsItSlopAnalysis,
+    /// Number of entries in `items`.
+    pub len: usize,
+}
+
+const fn map_classification(c: Classification) -> IsItSlopClassification {
+    match c {
+        Classification::Human => IsItSlopClassification::Human,
+        Classification::AI => IsItSlopClassification::Ai,
+        Classification::Mixed => IsItSlopClassification::Mixed,
+        _ => IsItSlopClassification::Uncertain,
+    }
+}
+
+const fn map_basis(b: Basis) -> IsItSlopBasis {
+    match b {
+        Basis::Score => IsItSlopBasis::Score,
+        Basis::Spans => IsItSlopBasis::Spans,
+        Basis::Contradiction => IsItSlopBasis::Contradiction,
+        _ => IsItSlopBasis::Threshold,
+    }
+}
+
+const fn map_strength(s: Strength) -> IsItSlopStrength {
+    match s {
+        Strength::Clear => IsItSlopStrength::Clear,
+        _ => IsItSlopStrength::Close,
+    }
+}
+
+const fn map_verdict(v: Verdict) -> IsItSlopVerdict {
+    match v {
+        Verdict::Ai => IsItSlopVerdict::Ai,
+        Verdict::AiAssisted => IsItSlopVerdict::AiAssisted,
+        _ => IsItSlopVerdict::Human,
+    }
+}
+
+fn vec_into_raw_parts<T>(vec: Vec<T>) -> (*const T, usize) {
+    let boxed: Box<[T]> = vec.into_boxed_slice();
+    let len = boxed.len();
+    if len == 0 {
+        return (ptr::null(), 0);
+    }
+    let ptr = Box::into_raw(boxed).cast::<T>();
+    (ptr.cast_const(), len)
+}
+
+/// Reclaim a slice previously allocated by [`vec_into_raw_parts`].
+///
+/// # Safety
+/// `ptr` and `len` must have come from [`vec_into_raw_parts`] and must not have been freed before.
+unsafe fn free_raw_slice<T>(ptr: *const T, len: usize) {
+    if !ptr.is_null() && len > 0 {
+        let slice_ptr = ptr::slice_from_raw_parts_mut(ptr.cast_mut(), len);
+        // SAFETY: caller guarantees `ptr..ptr+len` came from `Box::into_raw(Box<[T]>)`.
+        drop(unsafe { Box::from_raw(slice_ptr) });
+    }
+}
+
+fn build_analysis(analysis: &Analysis<'_>, options: IsItSlopOptions) -> *mut IsItSlopAnalysis {
+    let branches = analysis.branch_scores();
+    let shares = analysis.shares();
+    let warnings = analysis.warnings();
+    let dispersion = analysis.chunk_dispersion();
+
+    let chunks_vec: Vec<IsItSlopChunk> = analysis
+        .chunks()
+        .into_iter()
+        .map(|c| IsItSlopChunk {
+            start: c.range().start,
+            end: c.range().end,
+            ai_probability: c.ai_probability(),
+        })
+        .collect();
+    let (chunks, chunks_len) = vec_into_raw_parts(chunks_vec);
+
+    let (hotspots, hotspots_len) = if options.spans {
+        let spots: Vec<IsItSlopHotspot> = analysis
+            .hotspots()
+            .into_iter()
+            .map(|h| IsItSlopHotspot {
+                start: h.range().start,
+                end: h.range().end,
+                verdict: map_verdict(h.verdict()),
+                tokens: h.tokens(),
+                ai_probability: h.probability(),
+            })
+            .collect();
+        vec_into_raw_parts(spots)
+    } else {
+        (ptr::null(), 0)
+    };
+
+    let (top_ai_sentences, top_ai_sentences_len) = if options.top_sentences > 0 {
+        let sents: Vec<IsItSlopSentenceScore> = analysis
+            .top_ai_sentences(options.top_sentences)
+            .into_iter()
+            .map(|s| IsItSlopSentenceScore {
+                start: s.range().start,
+                end: s.range().end,
+                tokens: s.tokens(),
+                ai_probability: s.ai_probability(),
+            })
+            .collect();
+        vec_into_raw_parts(sents)
+    } else {
+        (ptr::null(), 0)
+    };
+
+    let boxed = Box::new(IsItSlopAnalysis {
+        ai_probability: analysis.ai_probability(),
+        human_probability: analysis.human_probability(),
+        syntactic_ai_probability: branches.syntactic_ai_probability(),
+        lexical_ai_probability: branches.lexical_ai_probability(),
+        branch_disagreement: branches.disagreement(),
+        classification: map_classification(analysis.classification()),
+        basis: map_basis(analysis.basis()),
+        strength: map_strength(analysis.strength()),
+        num_chunks: analysis.num_chunks(),
+        has_chunk_dispersion: dispersion.is_some(),
+        chunk_dispersion: dispersion.unwrap_or(f32::NAN),
+        token_count: analysis.token_count(),
+        ai_share: shares.ai(),
+        ai_assisted_share: shares.ai_assisted(),
+        human_share: shares.human(),
+        raw_token_ai_mean: analysis.raw_token_ai_mean(),
+        is_short_text: warnings.short_text,
+        is_mixed_content: warnings.mixed_content,
+        is_truncated: warnings.truncated,
+        chunks,
+        chunks_len,
+        has_hotspots: options.spans,
+        hotspots,
+        hotspots_len,
+        top_ai_sentences,
+        top_ai_sentences_len,
+    });
+    Box::into_raw(boxed)
+}
+
+fn build_detector(options: IsItSlopOptions) -> Result<Detector, IsItSlopStatus> {
+    let detector = Detector::new();
+    if options.has_threshold {
+        Threshold::try_new(options.threshold)
+            .map(|t| detector.with_threshold(t))
+            .map_err(|_err| IsItSlopStatus::InvalidThreshold)
+    } else {
+        Ok(detector)
+    }
+}
+
+/// # Safety
+/// `options` must be `NULL` or point to a valid [`IsItSlopOptions`].
+unsafe fn read_options(options: *const IsItSlopOptions) -> IsItSlopOptions {
+    if options.is_null() {
+        IsItSlopOptions::default()
+    } else {
+        // SAFETY: caller guarantees `options` is non-null and properly aligned for reading.
+        unsafe { *options }
+    }
+}
+
+/// # Safety
+/// `ptr` must be valid for `len` bytes when `len > 0` (or `NULL` only if `len == 0` is rejected).
+unsafe fn read_utf8<'a>(ptr: *const c_char, len: usize) -> Result<&'a str, IsItSlopStatus> {
+    if ptr.is_null() {
+        return Err(IsItSlopStatus::NullPointer);
+    }
+    // SAFETY: caller guarantees `ptr` points to at least `len` readable bytes.
+    let bytes = unsafe { slice::from_raw_parts(ptr.cast::<u8>(), len) };
+    str::from_utf8(bytes).map_err(|_err| IsItSlopStatus::InvalidUtf8)
+}
+
+fn guarded(body: impl FnOnce() -> IsItSlopStatus) -> IsItSlopStatus {
+    catch_unwind(AssertUnwindSafe(body)).unwrap_or(IsItSlopStatus::Panic)
+}
+
+/// NUL-terminated static model version string (for example `"6.2.0"`).
+static MODEL_VERSION_C: std::sync::LazyLock<std::ffi::CString> = std::sync::LazyLock::new(|| {
+    std::ffi::CString::new(MODEL_VERSION).expect("MODEL_VERSION contains no NUL bytes")
+});
+
+/// Return default [`IsItSlopOptions`] (`has_threshold = false`, `spans = false`, `top_sentences =
+/// 0`).
+#[unsafe(no_mangle)]
+pub extern "C" fn is_it_slop_options_default() -> IsItSlopOptions {
+    IsItSlopOptions::default()
+}
+
+/// Return a NUL-terminated static string with the embedded model version. Do not free.
+#[unsafe(no_mangle)]
+pub extern "C" fn is_it_slop_model_version() -> *const c_char {
+    MODEL_VERSION_C.as_ptr()
+}
+
+/// Return the calibrated AI threshold (`DOC_AI_THRESHOLD`).
+#[unsafe(no_mangle)]
+pub extern "C" fn is_it_slop_doc_ai_threshold() -> f32 {
+    DOC_AI_THRESHOLD
+}
+
+/// Return the calibrated Human threshold (`DOC_HUMAN_THRESHOLD`).
+#[unsafe(no_mangle)]
+pub extern "C" fn is_it_slop_doc_human_threshold() -> f32 {
+    DOC_HUMAN_THRESHOLD
+}
+
+/// Return the short-text warning threshold in tokens (`SHORT_TEXT_WARNING_TOKENS`).
+#[unsafe(no_mangle)]
+pub extern "C" fn is_it_slop_short_text_warning_tokens() -> usize {
+    SHORT_TEXT_WARNING_TOKENS
+}
+
+/// Return the minimum opposing token share for `Mixed` (`MIXED_MIN_SHARE`).
+#[unsafe(no_mangle)]
+pub extern "C" fn is_it_slop_mixed_min_share() -> f32 {
+    MIXED_MIN_SHARE
+}
+
+/// Return the branch disagreement threshold (`BRANCH_SPLIT_GAP`).
+#[unsafe(no_mangle)]
+pub extern "C" fn is_it_slop_branch_split_gap() -> f32 {
+    BRANCH_SPLIT_GAP
+}
+
+/// Eagerly load the embedded model so the first real call is fast.
+#[unsafe(no_mangle)]
+pub extern "C" fn is_it_slop_warm_up() -> IsItSlopStatus {
+    guarded(|| {
+        let _ = Detector::new().analyze("warm up");
+        IsItSlopStatus::Ok
+    })
+}
+
+/// Analyse one UTF-8 text buffer.
+///
+/// # Safety
+/// - `text` must point to `len` readable UTF-8 bytes.
+/// - `options` may be `NULL` or point to a valid [`IsItSlopOptions`].
+/// - `out` must be a valid non-null writable pointer. On success `*out` must be freed with
+///   [`is_it_slop_analysis_free`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn is_it_slop_analyze(
+    text: *const c_char,
+    len: usize,
+    options: *const IsItSlopOptions,
+    out: *mut *mut IsItSlopAnalysis,
+) -> IsItSlopStatus {
+    guarded(|| {
+        if out.is_null() {
+            return IsItSlopStatus::NullPointer;
+        }
+        // SAFETY: `out` is non-null and writable per `# Safety`.
+        unsafe { *out = ptr::null_mut() };
+
+        // SAFETY: `text`/`len` validated by caller contract.
+        let Ok(text) = (unsafe { read_utf8(text, len) }) else {
+            return if text.is_null() {
+                IsItSlopStatus::NullPointer
+            } else {
+                IsItSlopStatus::InvalidUtf8
+            };
+        };
+        // SAFETY: `options` is null or valid per `# Safety`.
+        let opts = unsafe { read_options(options) };
+        let detector = match build_detector(opts) {
+            Ok(d) => d,
+            Err(status) => return status,
+        };
+        match detector.analyze(text) {
+            Ok(analysis) => {
+                // SAFETY: `out` is non-null and writable per `# Safety`.
+                unsafe { *out = build_analysis(&analysis, opts) };
+                IsItSlopStatus::Ok
+            }
+            Err(Error::EmptyInput) => IsItSlopStatus::EmptyInput,
+            Err(_) => IsItSlopStatus::Panic,
+        }
+    })
+}
+
+/// Classify one UTF-8 text buffer and write only its [`IsItSlopClassification`].
+///
+/// # Safety
+/// - `text` must point to `len` readable UTF-8 bytes.
+/// - `options` may be `NULL` or point to a valid [`IsItSlopOptions`].
+/// - `out` must be a valid non-null writable pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn is_it_slop_classify(
+    text: *const c_char,
+    len: usize,
+    options: *const IsItSlopOptions,
+    out: *mut IsItSlopClassification,
+) -> IsItSlopStatus {
+    guarded(|| {
+        if out.is_null() {
+            return IsItSlopStatus::NullPointer;
+        }
+        // SAFETY: `text`/`len` validated by caller contract.
+        let text = match unsafe { read_utf8(text, len) } {
+            Ok(s) => s,
+            Err(status) => return status,
+        };
+        // SAFETY: `options` is null or valid per `# Safety`.
+        let opts = unsafe { read_options(options) };
+        let detector = match build_detector(opts) {
+            Ok(d) => d,
+            Err(status) => return status,
+        };
+        match detector.classify(text) {
+            Ok(class) => {
+                // SAFETY: `out` is non-null and writable per `# Safety`.
+                unsafe { *out = map_classification(class) };
+                IsItSlopStatus::Ok
+            }
+            Err(Error::EmptyInput) => IsItSlopStatus::EmptyInput,
+            Err(_) => IsItSlopStatus::Panic,
+        }
+    })
+}
+
+/// # Safety
+/// `texts` and `lens` must point to `count` readable entries when `count > 0`.
+unsafe fn read_text_batch<'a>(
+    texts: *const *const c_char,
+    lens: *const usize,
+    count: usize,
+) -> Result<Vec<&'a str>, IsItSlopStatus> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    if texts.is_null() || lens.is_null() {
+        return Err(IsItSlopStatus::NullPointer);
+    }
+    // SAFETY: caller guarantees `texts` points to `count` pointers.
+    let text_ptrs = unsafe { slice::from_raw_parts(texts, count) };
+    // SAFETY: caller guarantees `lens` points to `count` lengths.
+    let text_lens = unsafe { slice::from_raw_parts(lens, count) };
+    text_ptrs
+        .iter()
+        .zip(text_lens)
+        .map(|(&p, &l)| {
+            // SAFETY: each `(p, l)` is a readable UTF-8 buffer per caller contract.
+            unsafe { read_utf8(p, l) }
+        })
+        .collect()
+}
+
+fn box_batch(items: Vec<*mut IsItSlopAnalysis>) -> *mut IsItSlopAnalysisBatch {
+    let (ptr, len) = vec_into_raw_parts(items);
+    Box::into_raw(Box::new(IsItSlopAnalysisBatch { items: ptr, len }))
+}
+
+/// Analyse a batch of UTF-8 texts, all or nothing.
+///
+/// Fails with [`IsItSlopStatus::EmptyInput`] if `count == 0` or any text is blank.
+///
+/// # Safety
+/// - `texts` and `lens` must each point to `count` valid entries.
+/// - `options` may be `NULL` or point to a valid [`IsItSlopOptions`].
+/// - `out` must be a valid non-null writable pointer. On success `*out` must be freed with
+///   [`is_it_slop_analysis_batch_free`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn is_it_slop_analyze_batch(
+    texts: *const *const c_char,
+    lens: *const usize,
+    count: usize,
+    options: *const IsItSlopOptions,
+    out: *mut *mut IsItSlopAnalysisBatch,
+) -> IsItSlopStatus {
+    guarded(|| {
+        if out.is_null() {
+            return IsItSlopStatus::NullPointer;
+        }
+        // SAFETY: `out` is non-null and writable per `# Safety`.
+        unsafe { *out = ptr::null_mut() };
+
+        // SAFETY: `options` is null or valid per `# Safety`.
+        let opts = unsafe { read_options(options) };
+        let detector = match build_detector(opts) {
+            Ok(d) => d,
+            Err(status) => return status,
+        };
+        if count == 0 {
+            return IsItSlopStatus::EmptyInput;
+        }
+        // SAFETY: `texts` and `lens` have `count` valid entries per `# Safety`.
+        let strs = match unsafe { read_text_batch(texts, lens, count) } {
+            Ok(v) => v,
+            Err(status) => return status,
+        };
+        match detector.analyze_batch(&strs) {
+            Ok(analyses) => {
+                let items: Vec<*mut IsItSlopAnalysis> =
+                    analyses.iter().map(|a| build_analysis(a, opts)).collect();
+                // SAFETY: `out` is non-null and writable per `# Safety`.
+                unsafe { *out = box_batch(items) };
+                IsItSlopStatus::Ok
+            }
+            Err(Error::EmptyInput) => IsItSlopStatus::EmptyInput,
+            Err(_) => IsItSlopStatus::Panic,
+        }
+    })
+}
+
+/// Analyse a batch of UTF-8 texts independently; blank inputs yield `NULL` in `items[i]`.
+///
+/// An empty batch (`count == 0`) succeeds with `len == 0`.
+///
+/// # Safety
+/// - `texts` and `lens` must each point to `count` valid entries when `count > 0`.
+/// - `options` may be `NULL` or point to a valid [`IsItSlopOptions`].
+/// - `out` must be a valid non-null writable pointer. On success `*out` must be freed with
+///   [`is_it_slop_analysis_batch_free`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn is_it_slop_analyze_each(
+    texts: *const *const c_char,
+    lens: *const usize,
+    count: usize,
+    options: *const IsItSlopOptions,
+    out: *mut *mut IsItSlopAnalysisBatch,
+) -> IsItSlopStatus {
+    guarded(|| {
+        if out.is_null() {
+            return IsItSlopStatus::NullPointer;
+        }
+        // SAFETY: `out` is non-null and writable per `# Safety`.
+        unsafe { *out = ptr::null_mut() };
+
+        // SAFETY: `options` is null or valid per `# Safety`.
+        let opts = unsafe { read_options(options) };
+        let detector = match build_detector(opts) {
+            Ok(d) => d,
+            Err(status) => return status,
+        };
+        // SAFETY: `texts` and `lens` have `count` valid entries when `count > 0`.
+        let strs = match unsafe { read_text_batch(texts, lens, count) } {
+            Ok(v) => v,
+            Err(status) => return status,
+        };
+        let mut items = Vec::with_capacity(strs.len());
+        for res in detector.analyze_each(&strs) {
+            match res {
+                Ok(a) => items.push(build_analysis(&a, opts)),
+                Err(Error::EmptyInput) => items.push(ptr::null_mut()),
+                Err(_) => {
+                    for p in items {
+                        // SAFETY: each non-null pointer was allocated by `build_analysis`.
+                        unsafe { is_it_slop_analysis_free(p) };
+                    }
+                    return IsItSlopStatus::Panic;
+                }
+            }
+        }
+        // SAFETY: `out` is non-null and writable per `# Safety`.
+        unsafe { *out = box_batch(items) };
+        IsItSlopStatus::Ok
+    })
+}
+
+/// Free an [`IsItSlopAnalysis`] allocated by [`is_it_slop_analyze`]. Safe to pass `NULL`.
+///
+/// # Safety
+/// `analysis` must be `NULL` or a pointer returned by [`is_it_slop_analyze`] that has not been
+/// freed already.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn is_it_slop_analysis_free(analysis: *mut IsItSlopAnalysis) {
+    if analysis.is_null() {
+        return;
+    }
+    // SAFETY: caller guarantees `analysis` came from `Box::into_raw` and is freed once.
+    let boxed = unsafe { Box::from_raw(analysis) };
+    // SAFETY: `chunks` came from `vec_into_raw_parts`.
+    unsafe { free_raw_slice(boxed.chunks, boxed.chunks_len) };
+    // SAFETY: `hotspots` came from `vec_into_raw_parts`.
+    unsafe { free_raw_slice(boxed.hotspots, boxed.hotspots_len) };
+    // SAFETY: `top_ai_sentences` came from `vec_into_raw_parts`.
+    unsafe { free_raw_slice(boxed.top_ai_sentences, boxed.top_ai_sentences_len) };
+}
+
+/// Free an [`IsItSlopAnalysisBatch`] and every non-null element inside it. Safe to pass `NULL`.
+///
+/// # Safety
+/// `batch` must be `NULL` or a pointer returned by [`is_it_slop_analyze_batch`] or
+/// [`is_it_slop_analyze_each`] that has not been freed already.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn is_it_slop_analysis_batch_free(batch: *mut IsItSlopAnalysisBatch) {
+    if batch.is_null() {
+        return;
+    }
+    // SAFETY: caller guarantees `batch` came from `Box::into_raw` and is freed once.
+    let boxed = unsafe { Box::from_raw(batch) };
+    if !boxed.items.is_null() && boxed.len > 0 {
+        let slice_ptr = ptr::slice_from_raw_parts_mut(boxed.items.cast_mut(), boxed.len);
+        // SAFETY: `items` came from `vec_into_raw_parts`.
+        let items = unsafe { Box::from_raw(slice_ptr) };
+        for ptr in items {
+            // SAFETY: each element is null or came from `build_analysis`.
+            unsafe { is_it_slop_analysis_free(ptr) };
+        }
+    }
+}
+
+/// Return a static human-readable name for a status code (never `NULL`).
+#[unsafe(no_mangle)]
+pub extern "C" fn is_it_slop_status_message(status: c_int) -> *const c_char {
+    match status {
+        0 => c"ok".as_ptr(),
+        1 => c"null pointer".as_ptr(),
+        2 => c"invalid utf-8".as_ptr(),
+        3 => c"empty input".as_ptr(),
+        4 => c"invalid threshold".as_ptr(),
+        _ => c"internal error".as_ptr(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_and_batch_round_trip() {
+        let text = "Four score and seven years ago our fathers brought forth on this continent.";
+        let opts = IsItSlopOptions {
+            spans: true,
+            top_sentences: 2,
+            ..IsItSlopOptions::default()
+        };
+        let mut out: *mut IsItSlopAnalysis = ptr::null_mut();
+        // SAFETY: valid UTF-8 pointer/len and writable `out`.
+        let status = unsafe {
+            is_it_slop_analyze(
+                text.as_ptr().cast(),
+                text.len(),
+                &raw const opts,
+                &raw mut out,
+            )
+        };
+        assert_eq!(status, IsItSlopStatus::Ok, "analyze succeeds");
+        assert!(!out.is_null(), "output pointer populated");
+        // SAFETY: `out` is valid until freed below.
+        let a = unsafe { &*out };
+        assert!(
+            (a.ai_probability + a.human_probability - 1.0).abs() < 1e-6,
+            "probs sum to 1"
+        );
+        assert!(
+            a.chunks_len == a.num_chunks && a.chunks_len == 1,
+            "single chunk"
+        );
+        assert!(a.has_hotspots, "spans populated");
+        assert!(a.top_ai_sentences_len <= 2, "top sentences bounded");
+        // SAFETY: allocated by `is_it_slop_analyze`.
+        unsafe { is_it_slop_analysis_free(out) };
+    }
+
+    #[test]
+    fn each_handles_blanks_and_null_guards() {
+        let a = "First valid text.";
+        let b = "   ";
+        let ptrs = [a.as_ptr().cast::<c_char>(), b.as_ptr().cast::<c_char>()];
+        let lens = [a.len(), b.len()];
+        let mut batch: *mut IsItSlopAnalysisBatch = ptr::null_mut();
+        // SAFETY: valid arrays of length 2.
+        let status = unsafe {
+            is_it_slop_analyze_each(ptrs.as_ptr(), lens.as_ptr(), 2, ptr::null(), &raw mut batch)
+        };
+        assert_eq!(status, IsItSlopStatus::Ok, "analyze_each succeeds");
+        // SAFETY: `batch` is valid until freed below.
+        let b_ref = unsafe { &*batch };
+        assert_eq!(b_ref.len, 2, "two slots");
+        // SAFETY: `items` has `len` elements.
+        let items = unsafe { slice::from_raw_parts(b_ref.items, b_ref.len) };
+        assert!(!items[0].is_null(), "first item present");
+        assert!(items[1].is_null(), "blank item is null");
+        // SAFETY: allocated by `is_it_slop_analyze_each`.
+        unsafe { is_it_slop_analysis_batch_free(batch) };
+    }
+}

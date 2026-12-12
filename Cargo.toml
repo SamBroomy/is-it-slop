@@ -7,6 +7,7 @@ members = [
     "crates/is-it-slop-preprocessing",
     "crates/is-it-slop-eval",
     "android/library/rust",
+    "c/rust",
     "python/is-it-slop/rust",
     "python/preprocessing/rust",
 ]

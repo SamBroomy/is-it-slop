@@ -1,0 +1,19 @@
+# C ABI bindings (`is-it-slop-c`). Run from repo root as `just c::<recipe>`.
+
+set working-directory := '.'
+
+default:
+    @just --list
+
+# Build libis_it_slop_c shared and static libraries in release mode
+build:
+    cargo build -p is-it-slop-c --release
+
+# Run Rust unit tests and compile/run the C99 integration test suite
+test: build
+    cargo test -p is-it-slop-c --release
+    gcc -std=c99 -Wall -Wextra -Werror \
+        -I include tests/test_c_api.c \
+        -L ../target/release -Wl,-rpath,../target/release -lis_it_slop_c -lm \
+        -o ../target/release/test_c_api
+    ../target/release/test_c_api

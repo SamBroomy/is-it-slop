@@ -3831,6 +3831,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "is-it-slop-c"
+version = "0.7.0-alpha.1"
+dependencies = [
+ "is-it-slop",
+]
+
+[[package]]
 name = "is-it-slop-cli"
 version = "0.7.0-alpha.1"
 dependencies = [

@@ -83,6 +83,14 @@
 /android/**/.kotlin/
 /android/local.properties
 
+# C ABI bindings
+!/c/README.md
+!/c/justfile
+!/c/include/*.h
+!/c/tests/*.c
+!/c/rust/Cargo.toml
+!/c/rust/**/*.rs
+
 # Dataset curation: the packaged sources file
 !/python/curation/src/curation/*.toml
 !/scripts/*.py
