@@ -109,15 +109,15 @@ $ is-it-slop -f gettysburg.txt
 
   Human       Clearly reads as human-written.
 
-  Overall      ◆━━━━━━━━━━━━━━━━━━············─────    2% AI
-                   16%                      86%
+  Overall      ─◆━━━━━━━━━━━━━━━━━············─────    3% AI
+                    17%                     86%
   Sentences    ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  100% human
 
-  Structure    ──●─────────────────────────────────    6% AI
-  Word choice  ●───────────────────────────────────    0% AI
+  Structure    ─●──────────────────────────────────    5% AI
+  Word choice  ●───────────────────────────────────    2% AI
                Human                             AI
 
-  • The score (1.8% AI) is at or below the Human cutoff (16.3%).
+  • The score (3.3% AI) is at or below the Human cutoff (17.4%).
   • Structure and word choice both read human.
 ```
 
@@ -134,12 +134,12 @@ Human
 
 # Bare AI probability for shell scripting
 $ is-it-slop -f gettysburg.txt -o score
-0.0179
+0.0325
 
 # Tab-separated, with a header row
 $ is-it-slop -f gettysburg.txt -o tsv
 id	classification	basis	strength	ai_probability
-gettysburg.txt	Human	score	clear	0.0179
+gettysburg.txt	Human	score	clear	0.0325
 
 # JSON array of results, or one JSON object per line; rows carry a schema_version
 $ is-it-slop -f gettysburg.txt -o json

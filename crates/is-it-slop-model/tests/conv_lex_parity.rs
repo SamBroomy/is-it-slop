@@ -225,10 +225,13 @@ fn matches_pytorch_on_real_holdout_documents() {
     let device = Device::flex();
     let weights = fs::read(dir.join("conv_lex_real.weights.safetensors")).unwrap();
     let parity = fs::read(dir.join("conv_lex_real.parity.safetensors")).unwrap();
-    // Shipped ConvLexV2 trunk width.
-    let model = ConvLexConfig::new()
-        .with_trunk_dim(192)
-        .load_pytorch(&weights, &device)
-        .unwrap();
+    let config: ConvLexConfig = serde_json::from_str(
+        &fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("model/model_config.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let model = config.load_pytorch(&weights, &device).unwrap();
     assert_matches_pytorch(&model, &parity, &device, "real holdout");
 }

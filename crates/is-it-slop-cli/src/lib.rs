@@ -50,7 +50,7 @@ use output::{ColorChoice, Detail, ExitPolicy, Item, OutputFormat, RunSummary, Si
 
 const AFTER_LONG_HELP: &str = "\
 \u{1b}[1;33mVerdicts:\u{1b}[0m
-    \u{1b}[1mHuman\u{1b}[0m      The overall score is at or below 16.3% AI.
+    \u{1b}[1mHuman\u{1b}[0m      The overall score is at or below 17.4% AI.
     \u{1b}[1mAI\u{1b}[0m         The overall score is at or above 85.7% AI (fitted at 1% false positives).
     \u{1b}[1mMixed\u{1b}[0m      Substantial parts read human and others AI, or much of the text is
                AI-assisted (human writing rewritten by AI). Decided sentence by sentence,

@@ -98,7 +98,7 @@ def main() -> None:
     fit.add_argument("--chunk-size", type=int, default=256)
     fit.add_argument("--max-chunks", type=int, default=8)
     fit.add_argument("--embed-dim", type=int, default=64)
-    fit.add_argument("--trunk-dim", type=int, default=192)
+    fit.add_argument("--trunk-dim", type=int, default=ModelConfig.trunk_dim)
     fit.add_argument("--p-cross", type=float, default=0.25)
     fit.add_argument("--p-same", type=float, default=0.10)
     fit.add_argument("--pos-loss-weight", type=float, default=0.5)
