@@ -319,11 +319,6 @@ js/
 └── node/                      # Native Node-API addon (`is-it-slop-node`)
 ```
 
-### **Additional visualizations:**
-
->See [`plots/`](./plots/) for embedding visualizations, feature distributions, and model analysis.
->
-
 ## Development
 
 ```bash

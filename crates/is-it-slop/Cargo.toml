@@ -47,7 +47,8 @@ serde = ["dep:serde"]
 # aborts on its first forward. `metal`, `vulkan` and `webgpu` imply `wgpu` in burn; see `model::Backend`.
 # Flex CPU features (burn-flex; `burn` here has default-features = false). `flex-simd` is on by
 # default (~9% faster). `flex-rayon` is off: it does not help the default one-document-per-pass
-# strategy (single document +25% slower); see NEXT_RELEASE.md "After the Burn 0.22 migration".
+# strategy (single document 3.56 ms to 4.44 ms) and only wins when a whole batch goes in one pass,
+# which is ~25x slower on CPU.
 flex-simd = ["burn/simd"]
 flex-rayon = ["burn/rayon"]
 wgpu = ["burn/wgpu"]

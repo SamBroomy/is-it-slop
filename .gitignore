@@ -30,11 +30,8 @@
 !uv.lock
 !.python-version
 !/README.md
-!/NEXT_RELEASE.md
 !/EXPERIMENTS.md
 !/LICENSE
-!/plots/*.png
-!/plots/*.svg
 !/python/**/*.py
 !/python/**/*.pyi
 !/python/**/py.typed
