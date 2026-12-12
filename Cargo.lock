@@ -3823,14 +3823,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "is-it-slop-android"
-version = "0.7.0-alpha.1"
-dependencies = [
- "is-it-slop",
- "jni",
-]
-
-[[package]]
 name = "is-it-slop-c"
 version = "0.7.0-alpha.1"
 dependencies = [
@@ -3869,6 +3861,14 @@ dependencies = [
  "serde_json",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "is-it-slop-kotlin"
+version = "0.7.0-alpha.1"
+dependencies = [
+ "is-it-slop",
+ "jni",
 ]
 
 [[package]]

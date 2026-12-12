@@ -1,0 +1,107 @@
+package io.github.sambroomy.isitslop
+
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class IsItSlopNativeTest {
+    private val humanText =
+        "Four score and seven years ago our fathers brought forth on this continent, " +
+            "a new nation, conceived in Liberty, and dedicated to the proposition that all men " +
+            "are created equal. Now we are engaged in a great civil war, testing whether that " +
+            "nation, or any nation so conceived and so dedicated, can long endure."
+
+    private val aiText =
+        "Artificial intelligence has fundamentally transformed the landscape of modern technology, " +
+            "revolutionizing industries ranging from healthcare to finance. By leveraging sophisticated " +
+            "machine learning algorithms and neural network architectures, organizations can unlock " +
+            "unprecedented insights from vast datasets, thereby streamlining operations and fostering " +
+            "innovation at an extraordinary pace. Furthermore, it is crucial to navigate the ethical " +
+            "implications of these advancements thoughtfully."
+
+    @Test
+    fun constantsAreExposed() {
+        assertTrue(IsItSlop.MODEL_VERSION.isNotBlank())
+        assertTrue(IsItSlop.DOC_AI_THRESHOLD in 0f..1f)
+        assertTrue(IsItSlop.DOC_HUMAN_THRESHOLD in 0f..IsItSlop.DOC_AI_THRESHOLD)
+        assertTrue(IsItSlop.SHORT_TEXT_WARNING_TOKENS > 0)
+        assertTrue(IsItSlop.MIXED_MIN_SHARE in 0f..1f)
+        assertTrue(IsItSlop.BRANCH_SPLIT_GAP in 0f..1f)
+    }
+
+    @Test
+    fun analyzesHumanAndAiTextAndMatchesClassify() = runBlocking {
+        IsItSlop.warmUp()
+        val human = IsItSlop.analyze(humanText, spans = true, topSentences = 2)
+        val ai = IsItSlop.analyze(aiText, spans = true, topSentences = 2)
+
+        assertTrue(human.aiProbability < ai.aiProbability)
+        assertEquals(Classification.Ai, ai.classification)
+        assertEquals(ai.classification, IsItSlop.classify(aiText))
+        assertEquals(1f, human.aiProbability + human.humanProbability, 1e-5f)
+        assertEquals(1f, human.aiShare + human.aiAssistedShare + human.humanShare, 1e-4f)
+        assertTrue(human.tokenCount > 0)
+        assertTrue(human.numChunks >= 1)
+        assertEquals(human.numChunks, human.chunks.size)
+        assertNotNull(human.hotspots)
+        assertTrue(human.hotspots!!.isNotEmpty())
+        assertTrue(ai.topAiSentences.size <= 2)
+        assertTrue(ai.topAiSentences.isNotEmpty())
+
+        // Without spans/topSentences, hotspots is null and topAiSentences is empty.
+        val minimal = IsItSlop.analyze(aiText)
+        assertNull(minimal.hotspots)
+        assertTrue(minimal.topAiSentences.isEmpty())
+    }
+
+    @Test
+    fun thresholdOverrideProducesBinaryThresholdBasis() {
+        val low = IsItSlop.analyzeBlocking(humanText, threshold = 0.0f)
+        assertEquals(Classification.Ai, low.classification)
+        assertEquals(Basis.Threshold, low.basis)
+
+        val high = IsItSlop.analyzeBlocking(aiText, threshold = 1.0f)
+        assertEquals(Classification.Human, high.classification)
+        assertEquals(Basis.Threshold, high.basis)
+    }
+
+    @Test
+    fun batchAndEachHandleBlanksAndEmptyLists() {
+        assertEquals(emptyList(), IsItSlop.analyzeEachBlocking(emptyList()))
+
+        val each = IsItSlop.analyzeEachBlocking(listOf(humanText, "   ", aiText))
+        assertEquals(3, each.size)
+        assertNotNull(each[0])
+        assertNull(each[1])
+        assertNotNull(each[2])
+
+        val batch = IsItSlop.analyzeBatchBlocking(listOf(humanText, aiText))
+        assertEquals(2, batch.size)
+        assertEquals(each[0]!!.aiProbability, batch[0].aiProbability, 1e-5f)
+        assertEquals(each[2]!!.aiProbability, batch[1].aiProbability, 1e-5f)
+    }
+
+    @Test
+    fun utf16OffsetsSliceSurrogatePairsCleanly() {
+        val text = "🚀 Launch notes: " + aiText + " 🎉 Final line."
+        val result = IsItSlop.analyzeBlocking(text, spans = true, topSentences = 3)
+        for (chunk in result.chunks) {
+            assertTrue(chunk.start in 0..chunk.end)
+            assertTrue(chunk.end <= text.length)
+            text.substring(chunk.start, chunk.end)
+        }
+        for (spot in result.hotspots!!) {
+            assertTrue(spot.start in 0..spot.end)
+            assertTrue(spot.end <= text.length)
+            assertTrue(text.substring(spot.start, spot.end).isNotEmpty())
+        }
+        for (sent in result.topAiSentences) {
+            assertTrue(sent.start in 0..sent.end)
+            assertTrue(sent.end <= text.length)
+            assertTrue(text.substring(sent.start, sent.end).isNotEmpty())
+        }
+    }
+}

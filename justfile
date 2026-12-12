@@ -2,7 +2,7 @@
 # Domain-specific recipes live beside the code they operate on; run `just --list` or
 # `just --list <module>` (or `just <module>`) to explore them.
 
-mod android
+mod kotlin
 mod c
 mod cli 'crates/is-it-slop-cli'
 mod curation 'python/curation'

@@ -65,23 +65,23 @@
 !/crates/is-it-slop/benches/corpus.jsonl
 !/crates/is-it-slop/tests/fixtures/*.json
 
-# Android library (everything lives under /android; see android/README.md)
-!/android/README.md
-!/android/justfile
-!/android/gradlew
-!/android/gradlew.bat
-!/android/gradle/wrapper/gradle-wrapper.jar
-!/android/**/*.kt
-!/android/**/*.kts
-!/android/**/*.rs
-!/android/**/*.xml
-!/android/**/*.pro
-!/android/**/*.toml
-!/android/**/*.properties
-/android/**/build/
-/android/**/.gradle/
-/android/**/.kotlin/
-/android/local.properties
+# Kotlin/JVM & Android library (everything lives under /kotlin; see kotlin/README.md)
+!/kotlin/README.md
+!/kotlin/justfile
+!/kotlin/gradlew
+!/kotlin/gradlew.bat
+!/kotlin/gradle/wrapper/gradle-wrapper.jar
+!/kotlin/**/*.kt
+!/kotlin/**/*.kts
+!/kotlin/**/*.rs
+!/kotlin/**/*.xml
+!/kotlin/**/*.pro
+!/kotlin/**/*.toml
+!/kotlin/**/*.properties
+/kotlin/**/build/
+/kotlin/**/.gradle/
+/kotlin/**/.kotlin/
+/kotlin/local.properties
 
 # C ABI bindings
 !/c/README.md

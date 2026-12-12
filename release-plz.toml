@@ -40,7 +40,11 @@ name = "is-it-slop-eval"
 release = false
 
 [[package]]
-name = "is-it-slop-android"
+name = "is-it-slop-c"
+release = false
+
+[[package]]
+name = "is-it-slop-kotlin"
 release = false
 
 [[package]]

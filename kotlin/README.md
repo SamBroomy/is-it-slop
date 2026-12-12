@@ -1,0 +1,43 @@
+# Kotlin / JVM & Android bindings (`is-it-slop-kotlin`)
+
+Multi-module Gradle build exposing the embedded Rust `is-it-slop` detector to both pure Kotlin/JVM applications and Android apps:
+
+- `:core` (`io.github.sambroomy:is-it-slop`) — pure Kotlin/JVM API (`IsItSlop`, `Analysis`, `Chunk`, `Hotspot`, `SentenceScore`, `Classification`, `Basis`, `Strength`, `Verdict`).
+- `:android` (`io.github.sambroomy:is-it-slop-android`) — thin Android AAR depending on `:core` and bundling `libis_it_slop_kotlin.so` for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`.
+- `rust/` (`is-it-slop-kotlin`) — shared JNI bridge crate built for host JVM tests or cross-compiled via `cargo-ndk` for Android.
+
+## Usage
+
+```kotlin
+import io.github.sambroomy.isitslop.IsItSlop
+
+// Suspend API (runs on Dispatchers.Default)
+val result = IsItSlop.analyze(text, spans = true, topSentences = 3)
+println("${result.classification.label} (${result.aiProbability})")
+println("basis=${result.basis.label} strength=${result.strength.label}")
+
+for (spot in result.hotspots.orEmpty()) {
+    val snippet = text.substring(spot.start, spot.end)
+    println("[${spot.verdict.label}] $snippet")
+}
+
+// Blocking / Java-friendly overloads
+val verdict = IsItSlop.classifyBlocking(text)
+val batch = IsItSlop.analyzeBatchBlocking(listOf(doc1, doc2))
+val maybeEach = IsItSlop.analyzeEachBlocking(listOf(doc1, "   ", doc2))
+```
+
+All `start`/`end` offsets are UTF-16 code units matching `String.substring(start, end)`.
+
+## Building and testing
+
+```bash
+# Rust JNI glue unit tests (no JVM required)
+just kotlin::test-rust
+
+# Pure-JVM Kotlin tests (builds host libis_it_slop_kotlin and runs :core:test)
+just kotlin::test-jvm
+
+# Android release AAR (requires Android SDK 35, NDK 27, cargo-ndk — `nix develop .#android`)
+just kotlin::build-aar
+```

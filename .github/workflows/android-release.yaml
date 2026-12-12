@@ -56,23 +56,23 @@ jobs:
         run: cargo install cargo-ndk --locked
 
       - name: Build AAR
-        working-directory: android
+        working-directory: kotlin
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
-        run: ./gradlew assembleRelease
+        run: ./gradlew :android:assembleRelease
 
       - name: Attach AAR to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$TAG" android/library/build/outputs/aar/library-release.aar#is-it-slop-android.aar --clobber
+        run: gh release upload "$TAG" kotlin/android/build/outputs/aar/android-release.aar#is-it-slop-android.aar --clobber
 
       - name: Publish to Maven Central
         if: env.HAVE_SIGNING == 'true'
-        working-directory: android
+        working-directory: kotlin
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: ./gradlew publishAndReleaseToMavenCentral --no-configuration-cache
+        run: ./gradlew :core:publishAndReleaseToMavenCentral :android:publishAndReleaseToMavenCentral --no-configuration-cache
