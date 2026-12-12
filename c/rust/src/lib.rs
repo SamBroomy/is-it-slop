@@ -14,6 +14,7 @@
 
 use core::ffi::{c_char, c_int};
 use std::{
+    num::NonZeroUsize,
     panic::{AssertUnwindSafe, catch_unwind},
     ptr, slice, str,
 };
@@ -21,8 +22,7 @@ use std::{
 use is_it_slop::{
     Analysis, BRANCH_SPLIT_GAP, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
     Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
-    Threshold, Verdict,
-    tuning::{Concurrency, Strategy, default_strategy},
+    Threshold, Verdict, tuning::Concurrency,
 };
 
 /// Return status for fallible C API functions.
@@ -423,24 +423,18 @@ fn build_detector(options: IsItSlopOptions) -> Result<Detector, IsItSlopStatus> 
     if options.has_threshold {
         detector = detector.with_threshold(parse_threshold(options.threshold)?);
     }
-    if options.has_docs_per_forward || options.has_concurrent {
-        let default = default_strategy();
-        let docs_per_forward = if options.has_docs_per_forward {
-            options.docs_per_forward
-        } else {
-            default.docs_per_forward
-        };
-        if docs_per_forward == 0 {
-            return Err(IsItSlopStatus::InvalidDocsPerForward);
-        }
-        let concurrency = match (options.has_concurrent, options.concurrent) {
-            (false, _) => default.concurrency,
-            (true, true) => Concurrency::Concurrent,
-            (true, false) => Concurrency::Sequential,
-        };
-        detector = detector.with_strategy(Strategy::new(docs_per_forward, concurrency));
-    }
-    Ok(detector)
+    let docs_per_forward = if options.has_docs_per_forward {
+        Some(
+            NonZeroUsize::new(options.docs_per_forward)
+                .ok_or(IsItSlopStatus::InvalidDocsPerForward)?,
+        )
+    } else {
+        None
+    };
+    let concurrency = options
+        .has_concurrent
+        .then(|| Concurrency::from(options.concurrent));
+    Ok(detector.with_strategy_overrides(docs_per_forward, concurrency))
 }
 
 /// # Safety

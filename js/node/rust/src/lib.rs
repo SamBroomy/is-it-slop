@@ -13,11 +13,12 @@
     reason = "napi-derive requires owned parameters for JS-to-Rust conversions"
 )]
 
+use std::num::NonZeroUsize;
+
 use is_it_slop::{
     Analysis, BRANCH_SPLIT_GAP, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
     Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
-    Threshold, Verdict,
-    tuning::{Concurrency, Strategy, default_strategy},
+    Threshold, Verdict, tuning::Concurrency,
 };
 use napi::bindgen_prelude::Result as NapiResult;
 use napi_derive::napi;
@@ -293,24 +294,15 @@ fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
             .map_err(|e| napi::Error::from_reason(format!("invalid threshold: {e}")))?;
         detector = detector.with_threshold(thr);
     }
-    if opts.docs_per_forward.is_some() || opts.concurrent.is_some() {
-        let default = default_strategy();
-        let docs_per_forward = opts.docs_per_forward.map_or(default.docs_per_forward, |n| {
-            usize::try_from(n).unwrap_or(usize::MAX)
-        });
-        if docs_per_forward == 0 {
-            return Err(napi::Error::from_reason(
-                "invalid docsPerForward: must be at least 1, got 0",
-            ));
-        }
-        let concurrency = match opts.concurrent {
-            Some(true) => Concurrency::Concurrent,
-            Some(false) => Concurrency::Sequential,
-            None => default.concurrency,
-        };
-        detector = detector.with_strategy(Strategy::new(docs_per_forward, concurrency));
-    }
-    Ok(detector)
+    let docs_per_forward = opts
+        .docs_per_forward
+        .map(|n| {
+            NonZeroUsize::new(usize::try_from(n).unwrap_or(usize::MAX)).ok_or_else(|| {
+                napi::Error::from_reason("invalid docsPerForward: must be at least 1, got 0")
+            })
+        })
+        .transpose()?;
+    Ok(detector.with_strategy_overrides(docs_per_forward, opts.concurrent.map(Concurrency::from)))
 }
 
 /// Return the embedded model version string.

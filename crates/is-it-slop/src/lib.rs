@@ -130,6 +130,29 @@ impl Detector {
         self
     }
 
+    /// Replace parts of the compiled backend's strategy; a setting left `None` keeps the
+    /// backend's own, and with both `None` nothing changes.
+    #[must_use]
+    pub const fn with_strategy_overrides(
+        self,
+        docs_per_forward: Option<std::num::NonZeroUsize>,
+        concurrency: Option<tuning::Concurrency>,
+    ) -> Self {
+        if docs_per_forward.is_none() && concurrency.is_none() {
+            return self;
+        }
+        let default = tuning::default_strategy();
+        let docs_per_forward = match docs_per_forward {
+            Some(n) => n.get(),
+            None => default.docs_per_forward,
+        };
+        let concurrency = match concurrency {
+            Some(c) => c,
+            None => default.concurrency,
+        };
+        self.with_strategy(tuning::Strategy::new(docs_per_forward, concurrency))
+    }
+
     /// The explicit binary threshold override, or `None` for calibrated four-way verdicts.
     #[must_use]
     pub const fn threshold(&self) -> Option<Threshold> {
@@ -312,6 +335,33 @@ mod tests {
             assert!((alone.ai_probability() - from_batch.ai_probability()).abs() < 1e-5);
             assert_eq!(alone.num_chunks(), from_batch.num_chunks());
         }
+    }
+
+    #[test]
+    fn strategy_overrides_fill_the_rest_from_the_default() {
+        use std::num::NonZeroUsize;
+
+        use tuning::{Concurrency, Strategy, default_strategy};
+
+        assert_eq!(
+            Detector::new().with_strategy_overrides(None, None).strategy,
+            None
+        );
+        let default = default_strategy();
+        let two = NonZeroUsize::new(2);
+        assert_eq!(
+            Detector::new().with_strategy_overrides(two, None).strategy,
+            Some(Strategy::new(2, default.concurrency))
+        );
+        assert_eq!(
+            Detector::new()
+                .with_strategy_overrides(None, Some(Concurrency::Concurrent))
+                .strategy,
+            Some(Strategy::new(
+                default.docs_per_forward,
+                Concurrency::Concurrent
+            ))
+        );
     }
 
     #[test]

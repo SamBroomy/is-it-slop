@@ -19,6 +19,17 @@ pub enum Concurrency {
     Concurrent,
 }
 
+/// `true` is `Concurrent`, for bindings that take a plain flag.
+impl From<bool> for Concurrency {
+    fn from(concurrent: bool) -> Self {
+        if concurrent {
+            Self::Concurrent
+        } else {
+            Self::Sequential
+        }
+    }
+}
+
 /// How many documents share a forward pass, and how those passes are scheduled.
 ///
 /// Built with [`Strategy::new`], which enforces at least one document per pass.

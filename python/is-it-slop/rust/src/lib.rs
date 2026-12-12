@@ -3,10 +3,12 @@
 //! Exposes the `is-it-slop` inference pipeline to Python via `PyO3`, mirroring the Rust crate's
 //! `analyze`, `analyze_batch`, `analyze_each`, and `classify` API.
 
+use std::num::NonZeroUsize;
+
 use is_it_slop::{
     Analysis, BRANCH_SPLIT_GAP, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
     MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, Verdict,
-    tuning::{Concurrency, Strategy, default_strategy},
+    tuning::Concurrency,
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 
@@ -282,22 +284,14 @@ fn detector(
     if let Some(threshold) = threshold {
         detector = detector.with_threshold(parse_threshold(threshold)?);
     }
-    if docs_per_forward.is_some() || concurrent.is_some() {
-        let default = default_strategy();
-        let docs_per_forward = docs_per_forward.unwrap_or(default.docs_per_forward);
-        if docs_per_forward == 0 {
-            return Err(PyValueError::new_err(
-                "Invalid docs_per_forward: must be at least 1, got 0",
-            ));
-        }
-        let concurrency = match concurrent {
-            Some(true) => Concurrency::Concurrent,
-            Some(false) => Concurrency::Sequential,
-            None => default.concurrency,
-        };
-        detector = detector.with_strategy(Strategy::new(docs_per_forward, concurrency));
-    }
-    Ok(detector)
+    let docs_per_forward = docs_per_forward
+        .map(|n| {
+            NonZeroUsize::new(n).ok_or_else(|| {
+                PyValueError::new_err("Invalid docs_per_forward: must be at least 1, got 0")
+            })
+        })
+        .transpose()?;
+    Ok(detector.with_strategy_overrides(docs_per_forward, concurrent.map(Concurrency::from)))
 }
 
 fn analysis_error(error: &Error) -> PyErr {

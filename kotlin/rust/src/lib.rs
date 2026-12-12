@@ -37,13 +37,15 @@
     reason = "JNI entry points are called by the JVM, never const-evaluated"
 )]
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+    num::NonZeroUsize,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
 use is_it_slop::{
     Analysis, BRANCH_SPLIT_GAP, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
     Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
-    Threshold, Verdict,
-    tuning::{Concurrency, Strategy, default_strategy},
+    Threshold, Verdict, tuning::Concurrency,
 };
 use jni::{
     Env, EnvUnowned,
@@ -199,20 +201,15 @@ fn detector(options: AnalyzeOptions) -> Result<Detector, String> {
         let thr = Threshold::try_new(t).map_err(|e| format!("invalid threshold: {e}"))?;
         detector = detector.with_threshold(thr);
     }
-    if options.docs_per_forward.is_some() || options.concurrent.is_some() {
-        let default = default_strategy();
-        let docs_per_forward = options.docs_per_forward.unwrap_or(default.docs_per_forward);
-        if docs_per_forward == 0 {
-            return Err("invalid docsPerForward: must be at least 1, got 0".to_owned());
-        }
-        let concurrency = match options.concurrent {
-            Some(true) => Concurrency::Concurrent,
-            Some(false) => Concurrency::Sequential,
-            None => default.concurrency,
-        };
-        detector = detector.with_strategy(Strategy::new(docs_per_forward, concurrency));
-    }
-    Ok(detector)
+    let docs_per_forward = options
+        .docs_per_forward
+        .map(|n| {
+            NonZeroUsize::new(n)
+                .ok_or_else(|| "invalid docsPerForward: must be at least 1, got 0".to_owned())
+        })
+        .transpose()?;
+    Ok(detector
+        .with_strategy_overrides(docs_per_forward, options.concurrent.map(Concurrency::from)))
 }
 
 /// Analyse each text and encode all results into the binary wire buffer described at the crate
