@@ -8,6 +8,7 @@ module, no runtime dependencies).
 from __future__ import annotations
 
 import math
+import struct
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
@@ -210,17 +211,8 @@ class Analysis:
     top_ai_sentences: tuple[SentenceScore, ...] = ()
     threshold: float | None = None
     """The binary threshold override the analysis was made with, or `None` for the four-way bands."""
-    # The Rust result, kept so per-token data converts to Python objects only when asked for.
-    _result: _AnalysisResult = field(repr=False, compare=False, kw_only=True)
-
-    def token_probabilities(self) -> tuple[float, ...]:
-        """Return the CRF marginal AI probability of each token the model read.
-
-        Returns:
-            tuple[float, ...]: One probability in [0, 1] per token, `token_count` long.
-
-        """
-        return tuple(self._result.token_probabilities)
+    token_probabilities: tuple[float, ...] = field(default=(), repr=False)
+    """The CRF marginal AI probability of each token the model read, `token_count` long."""
 
     def is_ai_at(self, threshold: float) -> bool:
         """Return whether `ai_probability` reaches `threshold`, without running the model again.
@@ -233,7 +225,10 @@ class Analysis:
 
         """  # ruff: ignore[docstring-extraneous-exception]
         _validate_options(threshold=threshold)
-        return self._result.is_ai_at(threshold)
+        # Compare in f32 as Rust does: `ai_probability` is an exact f32, and the threshold rounds
+        # to one.
+        (threshold_f32,) = struct.unpack("f", struct.pack("f", threshold))
+        return self.ai_probability >= threshold_f32
 
     def classification_at(self, threshold: float) -> Classification:
         """Return the binary verdict at `threshold` (`AI` if `ai_probability >= threshold`, else `Human`).
@@ -299,7 +294,7 @@ def _to_analysis(inner: _AnalysisResult) -> Analysis:
         hotspots=None if inner.hotspots is None else tuple(_to_hotspot(h) for h in inner.hotspots),
         top_ai_sentences=tuple(_to_sentence(s) for s in inner.top_ai_sentences),
         threshold=inner.threshold,
-        _result=inner,
+        token_probabilities=tuple(inner.token_probabilities),
     )
 
 

@@ -165,7 +165,7 @@ Load the embedded model eagerly so the first real call is fast.
 and methods:
 
 - `classification_at(threshold)`, `is_ai_at(threshold)`: Binary verdict at another threshold, without running the model again (raises `ValueError` outside `[0.0, 1.0]`)
-- `token_probabilities()` (tuple[float, ...]): Per-token CRF AI probability, `token_count` long
+- `token_probabilities` (tuple[float, ...]): Per-token CRF AI probability, `token_count` long
 
 ```python
 >>> result = analyze("Some text")

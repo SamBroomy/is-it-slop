@@ -1,5 +1,9 @@
 """Tests for the is_it_slop inference API."""
 
+import copy
+import dataclasses
+import pickle
+
 import pytest
 from is_it_slop import (
     BRANCH_SPLIT_GAP,
@@ -127,8 +131,8 @@ class TestSingleInference:
         text = "Reclassify this analysis at other thresholds."
         result = analyze(text)
         assert result.threshold is None
-        assert analyze(text, threshold=0.25).threshold == 0.25
-        for t in (0.0, 0.25, result.ai_probability, 1.0):
+        assert analyze(text, threshold=0.3).threshold == 0.3
+        for t in (0.0, 0.25, 0.3, result.ai_probability, 1.0):
             at = analyze(text, threshold=t)
             assert result.classification_at(t) is at.classification
             assert result.is_ai_at(t) == (at.classification is Classification.AI)
@@ -139,9 +143,15 @@ class TestSingleInference:
 
     def test_token_probabilities(self) -> None:
         result = analyze("Every token the model reads gets its own probability.")
-        probabilities = result.token_probabilities()
+        probabilities = result.token_probabilities
         assert len(probabilities) == result.token_count > 0
         assert all(0.0 <= p <= 1.0 for p in probabilities)
+
+    def test_analysis_is_plain_data(self) -> None:
+        result = analyze("An analysis can be pickled, copied and turned into a dict.", spans=True)
+        assert pickle.loads(pickle.dumps(result)) == result
+        assert copy.deepcopy(result) == result
+        assert dataclasses.asdict(result)["token_probabilities"] == result.token_probabilities
 
 
 class TestBatchInference:

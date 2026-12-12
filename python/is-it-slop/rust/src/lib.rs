@@ -59,7 +59,7 @@ struct AnalysisResult {
     #[pyo3(get)]
     top_ai_sentences: Vec<SentenceScore>,
     #[pyo3(get)]
-    threshold: Option<f32>,
+    threshold: Option<f64>,
     #[pyo3(get)]
     token_probabilities: Vec<f32>,
 }
@@ -227,10 +227,6 @@ impl AnalysisResult {
             self.ai_probability * 100.0
         )
     }
-
-    fn is_ai_at(&self, threshold: f32) -> PyResult<bool> {
-        Ok(self.ai_probability >= parse_threshold(threshold)?.value())
-    }
 }
 
 impl AnalysisResult {
@@ -264,7 +260,14 @@ impl AnalysisResult {
             chunks: Chunk::all(analysis),
             hotspots: spans.then(|| Hotspot::all(analysis)),
             top_ai_sentences: SentenceScore::top(analysis, top_sentences),
-            threshold: analysis.threshold().map(Threshold::value),
+            // Shortest decimal form, so `threshold=0.3` reads back as 0.3 rather than the f32's
+            // exact 0.30000001192092896.
+            threshold: analysis.threshold().map(|t| {
+                t.value()
+                    .to_string()
+                    .parse()
+                    .expect("an f32's decimal form parses as an f64")
+            }),
             token_probabilities: analysis.token_probabilities().to_vec(),
         }
     }
