@@ -139,6 +139,8 @@ unused_qualifications = "warn"
 # that `cfg`, so it false-positives for feature sets that enable `self-update`
 # (`all-testable`). `cargo-shear` in pre-commit still catches genuinely unused deps.
 unused_dependencies = "allow"
+# dist copies the CLI's `homepage` into the Homebrew formula, which wants one even when it equals `repository`.
+redundant_homepage = "allow"
 
 [workspace.lints.clippy]
 # --- Groups: everything stable except `nursery` and `restriction`. ---

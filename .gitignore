@@ -20,8 +20,8 @@
 !flake.nix
 !flake.lock
 !.envrc
-!install.sh
-!install.ps1
+!dist-workspace.toml
+!/crates/is-it-slop-cli/wix/main.wxs
 !rust-toolchain.toml
 !rustfmt.toml
 !clippy.toml
@@ -46,6 +46,8 @@
 !/python/**/README.md
 !.pre-commit-config.yaml
 !/.github/workflows/**/*.yaml
+# dist generates release.yml and calls its custom jobs by `<name>.yml`.
+!/.github/workflows/**/*.yml
 !/.github/workflows/**/*.md
 !release-plz.toml
 !/crates/**/CHANGELOG.md

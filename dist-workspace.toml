@@ -1,0 +1,32 @@
+[workspace]
+members = ["cargo:."]
+
+# Config for 'dist': https://axodotdev.github.io/cargo-dist/book/reference/config.html
+# release-plz creates the tag and the GitHub Release; dist builds on the tag push and uploads to that release.
+[dist]
+cargo-dist-version = "0.34.0"
+ci = "github"
+installers = ["shell", "powershell", "homebrew", "msi"]
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "armv7-unknown-linux-gnueabihf",
+    "riscv64gc-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+tap = "SamBroomy/homebrew-is-it-slop"
+formula = "is-it-slop"
+install-path = "~/.local/bin"
+install-updater = false
+create-release = false
+pr-run-mode = "plan"
+publish-jobs = ["homebrew"]
+
+[dist.github-custom-runners]
+# The MSI needs WiX, which only runs on Windows; the MSVC toolchain on windows-2022 cross-compiles to arm64.
+aarch64-pc-windows-msvc = { runner = "windows-2022", host = "x86_64-pc-windows-msvc" }
