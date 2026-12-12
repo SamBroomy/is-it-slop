@@ -34,7 +34,7 @@ SAMPLE_SEED = 42
 MIN_FREQUENCY = 2
 
 ASSET_SHA256 = "2c4417d1861b850a92bf1cc2f647eb06cf0388836ce9fd44bd559b100150334b"
-"""SHA-256 of the decompressed `joint-32k-v2.tiktoken` the crate ships."""
+"""SHA-256 of the decompressed `joint-32k.tiktoken` the crate ships."""
 
 PRETOKENIZER = (
     r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?"

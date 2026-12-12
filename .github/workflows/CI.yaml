@@ -88,7 +88,7 @@ jobs:
           uv sync --all-packages --locked -q
           uv run ruff check
           uv run ty check
-          uv run pytest python/preprocessing/tests python/curation/tests -q
+          uv run pytest python/preprocessing/tests python/curation/tests python/training/tests -q
 
       - name: Minimize uv cache
         run: uv cache prune --ci
@@ -112,3 +112,44 @@ jobs:
         run: npm install -g typescript
       - name: Build and test WASM + native Node.js bindings
         run: just js::test && just js::typecheck
+
+  python-versions:
+    name: Python ${{ matrix.python-version }} bindings
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.1
+      - uses: astral-sh/setup-uv@v8.1.0
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python-version }}
+      - name: Build and test the bindings
+        working-directory: python/is-it-slop
+        run: |
+          uv sync --dev --no-install-project -q
+          uv run maturin develop --uv -q
+          uv run pytest tests/ -q
+
+  cli-os:
+    name: CLI on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.1
+      - name: Test the CLI
+        run: cargo test -p is-it-slop-cli --locked
+      - name: Run the dist build
+        run: |
+          cargo build --profile dist -p is-it-slop-cli --locked
+          target/dist/is-it-slop -o score "The quick brown fox jumps over the lazy dog."
+        shell: bash

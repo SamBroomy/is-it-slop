@@ -190,7 +190,7 @@ print(f"Model version: {MODEL_VERSION}")
 ## How It Works
 
 1. **Text Cleaning**: Normalizes HTML entities, encoding artifacts, and whitespace
-2. **Tokenization**: A 32k-token byte-level BPE (`joint-32k-v2`)
+2. **Tokenization**: A 32k-token byte-level BPE (`joint-32k`)
 3. **Encoding**: Tiles the token ids into 256-token chunks — no truncation, however long the document
 4. **Inference**: One forward pass of the ConvLexV2 network (Burn, CPU); its document head aggregates the chunks itself, and a 3-class per-token head decoded through a Potts CRF with sentence-boundary snapping gives the AI, AI-assisted, and human shares
 5. **Calibration**: The document logit is temperature-scaled, with a higher temperature for short texts, so the reported probability is meaningful

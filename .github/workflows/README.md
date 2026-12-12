@@ -75,3 +75,13 @@ Secrets:
 | `WINGET_TOKEN` | `publish-winget.yml` | Classic PAT with `public_repo` |
 | `AUR_SSH_PRIVATE_KEY` | `publish-aur.yml` | Private half of the AUR account's SSH key |
 | `MAVEN_CENTRAL_*`, `SIGNING_KEY*` | `android-release.yaml` | See the workflow header |
+
+## Checks that run locally
+
+These need hardware or tools GitHub's runners don't have, so run them before a release:
+
+| Check | Command | Why not in CI |
+| --- | --- | --- |
+| Every GPU and CPU backend | `just inference::test-backends` | needs an NVIDIA/Vulkan GPU |
+| Install tests (.deb on Debian/Ubuntu, Alpine binary and wheel, arm64/armv7/riscv64 under qemu) | `just install-test::all` | needs podman and qemu |
+| Backend benchmarks | `just inference::bench-backends`, `just cli::bench` | timings need a quiet machine |

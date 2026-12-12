@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from .calibrate import Calibration
     from .model import ConvLex, ModelConfig
 
-TOKENIZER = "joint-32k-v2"
+TOKENIZER = "joint-32k"
 VOCAB_SIZE = 32_768
 MIN_FILL = 0.10
 

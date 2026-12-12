@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// The tokenizer name a bundle's `encoder_config.json` records.
-pub const TOKENIZER_NAME: &str = "joint-32k-v2";
+pub const TOKENIZER_NAME: &str = "joint-32k";
 
 /// Tokens per chunk.
 pub const CHUNK_SIZE: usize = 256;
@@ -632,7 +632,7 @@ mod tests {
         assert_eq!(enc.pad_id(), 32_768);
         assert_eq!(EVAL_MAX_CHUNKS, 32);
         let config = enc.bundle_config();
-        assert_eq!(config.tokenizer, "joint-32k-v2");
+        assert_eq!(config.tokenizer, "joint-32k");
         assert_eq!((config.vocab_size, config.pad_id), (32_768, 32_768));
     }
 

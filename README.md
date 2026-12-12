@@ -1,5 +1,5 @@
 <div align=center>
-<img src="https://cdn.pixabay.com/photo/2014/04/02/17/04/pink-307853_1280.png" onerror="this.onerror=null;this.src='https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/assets/pink-307853.svg'" alt="pigs love slop" width="350"/>
+<img src="https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/assets/pink-307853.svg" alt="pigs love slop" width="350"/>
 
 [![Crates.io](https://img.shields.io/crates/v/is-it-slop?style=for-the-badge)](https://crates.io/crates/is-it-slop)
 [![Crates.io Downloads](https://img.shields.io/crates/d/is-it-slop?style=for-the-badge&label=crates.io%20downloads)](https://crates.io/crates/is-it-slop)
@@ -278,11 +278,11 @@ cargo install is-it-slop-cli --locked --force     # Cargo
 ## How It Works
 
 ```text
-Text → Clean → Tokenize (joint-32k-v2 BPE) → 256-token chunks → ConvLexV2 → document probability
+Text → Clean → Tokenize (joint-32k BPE) → 256-token chunks → ConvLexV2 → document probability
                                                                           └→ 3-state CRF → shares, spans
 ```
 
-- **Tokenizer.** A byte-level BPE with 32,768 tokens (`joint-32k-v2`), trained on the cleaned training split and embedded in `is-it-slop-preprocessing`. Every byte is representable, so there are no unknown tokens, and token ids are the embedding rows directly. The training code (Python) tokenizes with the same Rust code that inference runs.
+- **Tokenizer.** A byte-level BPE with 32,768 tokens (`joint-32k`), trained on the cleaned training split and embedded in `is-it-slop-preprocessing`. Every byte is representable, so there are no unknown tokens, and token ids are the embedding rows directly. The training code (Python) tokenizes with the same Rust code that inference runs.
 - **Chunks.** A document is cut into 256-token chunks and the network reads all of them, with no truncation up to 256 chunks (about 65k tokens). Padding is masked out of every reduction, so a document's result does not depend on what it is batched with.
 - **ConvLexV2.** Two branches over the same token embeddings: a syntactic branch (four dilated depthwise convolutions with dilations 1, 2, 4, 8 — 61 tokens of context) and a lexical branch (a width-2 convolution over token pairs). Each pools its chunks into a document logit and the document logit is their mean. About 3.9M parameters, 7.7 MB in half precision.
 - **Calibration.** Length-aware temperature scaling `sigmoid(logit / (T0 + Tc / sqrt(L)))` fitted on the validation split, with calibrated four-way thresholds (`Human`, `Uncertain`, `Mixed`, `AI`) chosen by FPR/FNR budgets. A verdict is a clear call when the score is at least one logit past its cutoff and the two branches agree, and a close call otherwise.

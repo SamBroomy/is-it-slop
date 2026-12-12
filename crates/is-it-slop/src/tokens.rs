@@ -786,7 +786,7 @@ mod tests {
     fn sentence_ranges_handle_closing_quotes_both_merged_and_split() {
         let text = "He said \"Hi.\" Next.";
         let tid = TokenId::new(0).unwrap();
-        // Merged `."` BPE token (as joint-32k-v2 emits for `."`).
+        // Merged `."` BPE token (as joint-32k emits for `."`).
         let merged = vec![
             TokenSpan {
                 id: tid,
