@@ -1,6 +1,6 @@
 """Command line for the dataset pipeline.
 
-curation build --version 4.0.0        build data/4.0.0/{train,test,validation}.parquet
+curation build --version 6.0.0        build data/6.0.0/{train,test,validation}.parquet
 curation sources                      list the configured sources and whether they can be read
 """
 

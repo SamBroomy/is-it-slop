@@ -1,5 +1,5 @@
 <div align=center>
-<img src="https://cdn.pixabay.com/photo/2014/04/02/17/04/pink-307853_1280.png" alt="pigs love slop" width="350"/>
+<img src="https://cdn.pixabay.com/photo/2014/04/02/17/04/pink-307853_1280.png" onerror="this.onerror=null;this.src='https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/assets/pink-307853.svg'" alt="pigs love slop" width="350"/>
 
 [![Crates.io](https://img.shields.io/crates/v/is-it-slop?style=for-the-badge)](https://crates.io/crates/is-it-slop)
 [![Crates.io Downloads](https://img.shields.io/crates/d/is-it-slop?style=for-the-badge&label=crates.io%20downloads)](https://crates.io/crates/is-it-slop)
@@ -19,7 +19,7 @@
 
 `is-it-slop` is a small, fast, and accurate text classifier that detects AI-generated text. A small convolutional network over BPE tokens, run natively in Rust with Burn.
 
-**No transformers, no GPU, no Python runtime required. Just a single ~18 MB Rust binary with embedded model artifacts.**
+**No transformers, no GPU, no Python runtime required. Just a single ~17 MB Rust binary with embedded model artifacts.**
 
 > Inspired by [Magika](https://github.com/google/magika) for serving a small, fast model in Rust.
 
@@ -27,7 +27,7 @@
 
 - **Fast**: Rust-based multi-threaded preprocessing and inference, one document per forward pass and documents scored concurrently
 - **Small**: a 7.7 MB model, no GPU or transformers needed
-- **Portable**: Single ~18 MB binary with embedded model and no Python runtime required
+- **Portable**: Single ~17 MB binary with embedded model and no Python runtime required
 - **Accurate**: 0.991 AUC on the test split and 0.947 on a holdout of benchmarks the model never saw (nine sources, many generators)
 - **Long documents and mixed text**: reads every 256-token chunk, and reports the share of tokens that look AI, human or neither, with the spans behind them
 - **Cross-platform**: macOS (ARM64, x86_64), Linux (x86_64, ARM64, ARMv7, RISC-V; glibc or static musl), Windows (x86_64, ARM64)
@@ -332,7 +332,7 @@ just test
 just check
 
 # Evaluate the embedded model on a dataset
-just training::evaluate --data-dir data/5.5.0
+just eval::evaluate --data-dir data/6.0.0
 ```
 
 ## License

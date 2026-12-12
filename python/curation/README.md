@@ -4,7 +4,7 @@ Builds the human/AI text dataset the model is trained and evaluated on, from the
 listed in [`src/curation/sources.toml`](src/curation/sources.toml).
 
 ```sh
-just curation::build 5.3.0       # data/5.3.0/{train,test,validation,holdout}.parquet + dataset_metadata.json
+just curation::build 6.0.0       # data/6.0.0/{train,test,validation,holdout}.parquet + dataset_metadata.json
 just curation::sources           # every source and whether it can be read (credentials)
 just curation::test              # offline tests
 ```

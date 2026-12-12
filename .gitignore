@@ -30,7 +30,6 @@
 !uv.lock
 !.python-version
 !/README.md
-!/EXPERIMENTS.md
 !/LICENSE
 !/python/**/*.py
 !/python/**/*.pyi

@@ -5,8 +5,8 @@
 //! split can be checked before the bundle is committed:
 //!
 //! ```sh
-//! cargo run --release -p is-it-slop-eval -- evaluate --data-dir data/5.0.0
-//! cargo run --release -p is-it-slop-eval -- evaluate --data-dir data/5.0.0 \
+//! cargo run --release -p is-it-slop-eval -- evaluate --data-dir data/6.0.0
+//! cargo run --release -p is-it-slop-eval -- evaluate --data-dir data/6.0.0 \
 //!     --bundle-dir /tmp/candidate --splits validation,test --scores-dir /tmp/scores
 //! ```
 //!

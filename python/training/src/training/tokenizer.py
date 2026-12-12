@@ -5,7 +5,7 @@ split, and committed as `crates/is-it-slop-preprocessing/assets/joint-32k.tiktok
 it would change every token id and so invalidate the model, which is why the output is checked
 against a pinned hash (`ASSET_SHA256`) rather than replaced. Rebuild only to reproduce or audit:
 
-    training tokenizer --data-dir data/5.5.0 --out /tmp/joint-32k.tiktoken
+    training tokenizer --data-dir data/6.0.0 --out /tmp/joint-32k.tiktoken
 
 The BPE is trained by the Hugging Face `tokenizers` library, whose version is pinned in
 `pyproject.toml`; the pre-tokenization regex below is what the Rust crate also applies.

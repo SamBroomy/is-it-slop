@@ -17,7 +17,7 @@ training machine: `uv sync --package training --extra torch`.
 ## Commands
 
 ```sh
-just pytraining::prepare data/5.5.0 /path/to/cache
+just pytraining::prepare data/6.0.0 /path/to/cache
 just pytraining::train --name run --cache-dir /path/to/cache --runs-dir /path/to/runs
 just pytraining::export /path/to/runs/run/best_val.pt /path/to/cache
 ```
