@@ -31,10 +31,10 @@ install-pre-commit:
 [group('dev')]
 test: test-rust python::test
 
-# Run Rust tests across the workspace (excluding PyO3 cdylib crates, tested via `just python::test`)
+# Run Rust tests across the workspace (excluding PyO3/N-API cdylib crates, tested via their runtimes)
 [group('dev')]
 test-rust:
-    cargo test --workspace --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --features all-testable
+    cargo test --workspace --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --exclude is-it-slop-node --features all-testable
 
 # Full CI check locally (format + clippy + tests + docs)
 [group('dev')]

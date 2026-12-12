@@ -9,6 +9,7 @@ members = [
     "kotlin/rust",
     "c/rust",
     "js/wasm/rust",
+    "js/node/rust",
     "python/is-it-slop/rust",
     "python/preprocessing/rust",
 ]

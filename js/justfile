@@ -24,3 +24,29 @@ build-wasm:
 test-wasm: build-wasm
     cargo test -p is-it-slop-wasm --release
     cd wasm && node --test tests/test.mjs
+
+# Build the native Node.js addon (`js/node/is_it_slop_node.node`) for the host platform
+[group('node')]
+build-node:
+    #!/usr/bin/env sh
+    set -eu
+    cargo build --release -p is-it-slop-node
+    if [ -f ../target/release/libis_it_slop_node.so ]; then
+        cp ../target/release/libis_it_slop_node.so node/is_it_slop_node.node
+    elif [ -f ../target/release/libis_it_slop_node.dylib ]; then
+        cp ../target/release/libis_it_slop_node.dylib node/is_it_slop_node.node
+    elif [ -f ../target/release/is_it_slop_node.dll ]; then
+        cp ../target/release/is_it_slop_node.dll node/is_it_slop_node.node
+    else
+        echo "built is-it-slop-node shared library not found in ../target/release" >&2
+        exit 1
+    fi
+
+# Run Node.js integration tests for the native N-API addon
+[group('node')]
+test-node: build-node
+    cd node && node --test tests/test.mjs
+
+# Run both WASM and native Node.js test suites
+[group('test')]
+test: test-wasm test-node

@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  BRANCH_SPLIT_GAP,
+  DOC_AI_THRESHOLD,
+  DOC_HUMAN_THRESHOLD,
+  MIXED_MIN_SHARE,
+  MODEL_VERSION,
+  SHORT_TEXT_WARNING_TOKENS,
+  analyze,
+  analyzeBatch,
+  analyzeEach,
+  classify,
+  warmUp,
+} from "../src/index.mjs";
+
+const HUMAN_TEXT =
+  "Four score and seven years ago our fathers brought forth on this continent, " +
+  "a new nation, conceived in Liberty, and dedicated to the proposition that all men " +
+  "are created equal. Now we are engaged in a great civil war, testing whether that " +
+  "nation, or any nation so conceived and so dedicated, can long endure.";
+
+const AI_TEXT =
+  "Artificial intelligence has fundamentally transformed the landscape of modern technology, " +
+  "revolutionizing industries ranging from healthcare to finance. By leveraging sophisticated " +
+  "machine learning algorithms and neural network architectures, organizations can unlock " +
+  "unprecedented insights from vast datasets, thereby streamlining operations and fostering " +
+  "innovation at an extraordinary pace. Furthermore, it is crucial to navigate the ethical " +
+  "implications of these advancements thoughtfully.";
+
+test("constants are exposed", () => {
+  assert.equal(typeof MODEL_VERSION, "string");
+  assert.ok(MODEL_VERSION.length > 0);
+  assert.ok(DOC_AI_THRESHOLD > 0 && DOC_AI_THRESHOLD < 1);
+  assert.ok(DOC_HUMAN_THRESHOLD > 0 && DOC_HUMAN_THRESHOLD < DOC_AI_THRESHOLD);
+  assert.ok(SHORT_TEXT_WARNING_TOKENS > 0);
+  assert.ok(MIXED_MIN_SHARE > 0 && MIXED_MIN_SHARE < 1);
+  assert.ok(BRANCH_SPLIT_GAP > 0 && BRANCH_SPLIT_GAP < 1);
+});
+
+test("analyzes human and AI text and matches classify", () => {
+  warmUp();
+  const human = analyze(HUMAN_TEXT, { spans: true, topSentences: 2 });
+  const ai = analyze(AI_TEXT, { spans: true, topSentences: 2 });
+
+  assert.ok(human.aiProbability < ai.aiProbability);
+  assert.equal(ai.classification, "AI");
+  assert.equal(classify(AI_TEXT), ai.classification);
+  assert.ok(Math.abs(human.aiProbability + human.humanProbability - 1) < 1e-5);
+  assert.ok(
+    Math.abs(human.aiShare + human.aiAssistedShare + human.humanShare - 1) < 1e-4,
+  );
+  assert.ok(human.tokenCount > 0);
+  assert.equal(human.chunks.length, human.numChunks);
+  assert.ok(Array.isArray(human.hotspots) && human.hotspots.length > 0);
+  assert.ok(ai.topAiSentences.length > 0 && ai.topAiSentences.length <= 2);
+
+  const minimal = analyze(AI_TEXT);
+  assert.equal(minimal.hotspots, null);
+  assert.deepEqual(minimal.topAiSentences, []);
+});
+
+test("threshold override produces binary threshold basis", () => {
+  const low = analyze(HUMAN_TEXT, { threshold: 0.0 });
+  assert.equal(low.classification, "AI");
+  assert.equal(low.basis, "threshold");
+
+  const high = analyze(AI_TEXT, { threshold: 1.0 });
+  assert.equal(high.classification, "Human");
+  assert.equal(high.basis, "threshold");
+});
+
+test("batch and each handle blanks and empty lists", () => {
+  assert.deepEqual(analyzeEach([]), []);
+
+  const each = analyzeEach([HUMAN_TEXT, "   ", AI_TEXT]);
+  assert.equal(each.length, 3);
+  assert.ok(each[0] !== null);
+  assert.equal(each[1], null);
+  assert.ok(each[2] !== null);
+
+  const batch = analyzeBatch([HUMAN_TEXT, AI_TEXT]);
+  assert.equal(batch.length, 2);
+  assert.ok(Math.abs(batch[0].aiProbability - each[0].aiProbability) < 1e-5);
+  assert.ok(Math.abs(batch[1].aiProbability - each[2].aiProbability) < 1e-5);
+});
+
+test("UTF-16 offsets slice surrogate pairs accurately", () => {
+  const text = `🚀 Launch notes: ${AI_TEXT} 🎉 Final line.`;
+  const result = analyze(text, { spans: true, topSentences: 3 });
+
+  for (const chunk of result.chunks) {
+    assert.ok(chunk.start >= 0 && chunk.start <= chunk.end && chunk.end <= text.length);
+    text.slice(chunk.start, chunk.end);
+  }
+  for (const spot of result.hotspots) {
+    assert.ok(spot.start >= 0 && spot.start <= spot.end && spot.end <= text.length);
+    assert.ok(text.slice(spot.start, spot.end).length > 0);
+  }
+  for (const sent of result.topAiSentences) {
+    assert.ok(sent.start >= 0 && sent.start <= sent.end && sent.end <= text.length);
+    assert.ok(text.slice(sent.start, sent.end).length > 0);
+  }
+});
+
+test("validates invalid inputs", () => {
+  assert.throws(() => analyze(""), RangeError);
+  assert.throws(() => analyze("   \n\t "), RangeError);
+  assert.throws(() => analyze("hello", { threshold: -0.1 }), RangeError);
+  assert.throws(() => analyze("hello", { threshold: 1.1 }), RangeError);
+  assert.throws(() => analyze("hello", { threshold: Number.NaN }), RangeError);
+  assert.throws(() => analyze("hello", { topSentences: -1 }), RangeError);
+  assert.throws(() => analyzeBatch([]), RangeError);
+  assert.throws(() => analyzeBatch(["ok", " "]), RangeError);
+  assert.throws(() => analyzeEach([], { threshold: 2.0 }), RangeError);
+});
