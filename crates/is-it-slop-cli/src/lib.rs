@@ -71,19 +71,38 @@ const AFTER_LONG_HELP: &str = "\
                  signals disagree and the verdict is less settled.
   The summary says whether the verdict is clear or a close call (strength=clear|close in agent,
   JSON and TSV output): a close call is near its cutoff, has split signals, or is a short text.
-  --verbose adds these explanations under each row, the word-level score, chunk spread and the
-  most AI-like sentences. With several documents, pretty and agent output give one line each;
-  --verbose gives each a full block.
+  Below the reasons come the most AI-like sentences. --verbose adds explanations under each row,
+  the word-level score and chunk spread. With several documents, pretty and agent output give
+  one line each; --verbose gives each a full block.
+
+\u{1b}[1;33mOutput formats and the options each accepts:\u{1b}[0m
+    pretty   rich terminal view for people     --verbose --quiet --chunks --spans --color
+    agent    dense ANSI-free text for agents   --verbose --quiet --chunks --spans
+    json     one JSON array                    --spans
+    jsonl    one JSON object per line          --spans
+    tsv      id, classification, basis, strength, ai_probability, with a header
+    label    the verdict: Human, AI, Mixed or Uncertain
+    score    the AI probability, 0.0 to 1.0
+    binary   1 for AI, 0 for Human, at --threshold (0.5 without it)
+  Any other combination is rejected. --quiet excludes --chunks and --spans.
+
+\u{1b}[1;33mRecipes:\u{1b}[0m
+  is-it-slop -f essay.txt                   read one document
+  is-it-slop -f essay.txt --spans           ...and see which parts read as AI
+  is-it-slop -f a.txt -f b.txt              one row per document; add -v for full blocks
+  is-it-slop -f texts.jsonl -i jsonl -o jsonl   score a dataset for another tool
+  is-it-slop -o label -e -f essay.txt       branch on the verdict in a shell script
+  is-it-slop -o binary -t 0.9 -f essay.txt  a strict 0/1 for tools that want a yes or no
 
 \u{1b}[1;33mAgent mode:\u{1b}[0m
   When invoked inside a coding agent harness (Claude Code, Codex, Pi, Gemini, Cursor, etc.),
   default output switches to ANSI-free structured text (`-o agent`). --verbose and --quiet apply
-  to it as to pretty. Override with --agent, --no-agent, or an explicit --output format.
+  to it as to pretty. Override with --agent or --no-agent, or pick a format with --output.
 
 \u{1b}[1;33mExit status:\u{1b}[0m
-  0 on success, 1 if any document could not be scored. With --exit-status:
-  0 = AI detected, 1 = Human only, 2 = Error, 3 = Mixed detected, 4 = Uncertain.
-  (Priority across multiple documents: error > AI > Mixed > Uncertain > Human.)
+  0 on success, 1 if any document could not be scored, 2 for an invalid command line.
+  With --exit-status: 0 = AI detected, 1 = Human only, 2 = Error, 3 = Mixed detected,
+  4 = Uncertain. (Priority across multiple documents: error > AI > Mixed > Uncertain > Human.)
 ";
 
 fn output_welcome(render: config::Render) {

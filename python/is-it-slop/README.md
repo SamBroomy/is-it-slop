@@ -77,6 +77,10 @@ is-it-slop "Text" -o label
 is-it-slop "Text" -o score
 # Output: 0.2340
 
+# 1 for AI, 0 for Human, at --threshold (0.5 without it)
+is-it-slop "Text" -o binary
+# Output: 0
+
 # Tab-separated, with a header row: id, classification, basis, strength, ai_probability
 is-it-slop "Text" -o tsv
 

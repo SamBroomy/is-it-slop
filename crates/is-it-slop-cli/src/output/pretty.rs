@@ -236,8 +236,9 @@ impl Pretty {
         )?;
 
         if verbose {
-            self.write_verbose_extras(out, analysis)?;
+            write_chunk_spread(out, analysis)?;
         }
+        self.write_top_sentences(out, analysis)?;
         // Last: marked text and the chunk list can be long, so the summary stays at the top.
         if self.spans {
             self.write_marked(out, analysis)?;
@@ -442,16 +443,8 @@ impl Pretty {
         Ok(())
     }
 
-    fn write_verbose_extras(&self, out: &mut dyn Write, analysis: &Analysis<'_>) -> io::Result<()> {
-        if let Some(spread) = analysis.chunk_dispersion() {
-            writeln!(out)?;
-            writeln!(
-                out,
-                "{INDENT}{:<LABEL$} {} chunks of up to 256 tokens, spread {spread:.2}",
-                "Chunks",
-                analysis.num_chunks()
-            )?;
-        }
+    /// The sentences that read most like AI, so a reader can see where the score comes from.
+    fn write_top_sentences(&self, out: &mut dyn Write, analysis: &Analysis<'_>) -> io::Result<()> {
         let top: Vec<_> = analysis
             .top_ai_sentences(TOP_SENTENCES)
             .into_iter()
@@ -558,6 +551,20 @@ impl Pretty {
         }
         Ok(())
     }
+}
+
+/// How many chunks the text made and how far their scores spread, for texts with several.
+fn write_chunk_spread(out: &mut dyn Write, analysis: &Analysis<'_>) -> io::Result<()> {
+    if let Some(spread) = analysis.chunk_dispersion() {
+        writeln!(out)?;
+        writeln!(
+            out,
+            "{INDENT}{:<LABEL$} {} chunks of up to 256 tokens, spread {spread:.2}",
+            "Chunks",
+            analysis.num_chunks()
+        )?;
+    }
+    Ok(())
 }
 
 const SHARE_SEPARATOR: &str = " · ";
@@ -990,6 +997,31 @@ mod tests {
         assert!(verbose.contains("Word-level"), "{verbose}");
         assert!(verbose.contains("too close to call"), "captions: {verbose}");
         assert!(verbose.contains("chunks of up to 256 tokens"), "{verbose}");
+    }
+
+    #[test]
+    fn ai_like_sentences_show_by_default_but_not_when_quiet() {
+        let analysis = Detector::new()
+            .analyze(
+                "In today's rapidly evolving digital landscape, the intersection of artificial \
+                 intelligence and modern education represents a transformative paradigm shift \
+                 that offers unprecedented opportunities for personalized learning. By \
+                 leveraging sophisticated algorithms and data-driven insights, educators can \
+                 tailor instructional materials to meet the diverse needs of individual \
+                 students, thereby fostering deeper engagement and cultivating essential \
+                 critical-thinking skills.",
+            )
+            .unwrap();
+        let normal = render(&mut Pretty::new(options(false)), &one(analysis.clone()));
+        assert!(normal.contains("Most AI-like sentences"), "{normal}");
+        let quiet = render(
+            &mut Pretty::new(SinkOptions {
+                detail: Detail::Quiet,
+                ..options(false)
+            }),
+            &one(analysis),
+        );
+        assert!(!quiet.contains("Most AI-like sentences"), "{quiet}");
     }
 
     #[test]

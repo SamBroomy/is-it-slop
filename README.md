@@ -136,6 +136,10 @@ Human
 $ is-it-slop -f gettysburg.txt -o score
 0.0325
 
+# 1 for AI, 0 for Human, at --threshold (0.5 without it)
+$ is-it-slop -f gettysburg.txt -o binary
+0
+
 # Tab-separated, with a header row
 $ is-it-slop -f gettysburg.txt -o tsv
 id	classification	basis	strength	ai_probability
@@ -165,8 +169,7 @@ $ is-it-slop -f texts.json -i json
 $ cat texts.jsonl | is-it-slop -i jsonl -o jsonl
 ```
 
-Documents that cannot be read or are blank are reported with their id: on stderr for the
-human-readable formats, as `{"status": "error", ...}` rows for `json` and `jsonl`. Other options:
+Documents that cannot be read or are blank are reported with their id: on stderr for the human-readable formats, as `{"status": "error", ...}` rows for `json` and `jsonl`. Other options:
 
 ```bash
 # Custom classification threshold
@@ -180,6 +183,46 @@ $ is-it-slop -f essay.txt --spans
 
 # Colour: auto (default, honours NO_COLOR), always, never
 $ is-it-slop "Your text" --color never
+```
+
+#### How the options fit together
+
+A run is four independent stages, and each takes its own options:
+
+1. **Input**: a text argument, `-f` files or stdin (read once), split into documents by `-i`.
+2. **Classify**: the calibrated four-way verdict by default, or a binary Human/AI verdict at `-t`.
+3. **Render**: one output format, plus the options that format accepts.
+4. **Exit**: standard exit codes, or verdict codes with `-e`.
+
+Stages combine freely. Only the formats have rules:
+
+| Format | For | Accepts |
+|---|---|---|
+| `pretty` | people at a terminal (default) | `-v`, `-q`, `--chunks`, `--spans`, `--color` |
+| `agent` | coding agents (default inside one) | `-v`, `-q`, `--chunks`, `--spans` |
+| `json`, `jsonl` | other programs | `--spans` |
+| `tsv`, `label`, `score`, `binary` | shell scripts and spreadsheets | none |
+
+`-q` excludes `--chunks` and `--spans`, and `--agent`/`--no-agent` cannot be combined with `-o`. Any other combination is rejected with exit code 2, before anything is read.
+
+Recommended settings:
+
+```bash
+# People: the default view, plus the marked text to see which parts read as AI
+$ is-it-slop -f essay.txt --spans
+
+# People, many documents: one row each, or -v for a full block each
+$ is-it-slop -f a.txt -f b.txt -v
+
+# Agents: nothing to set; -v adds explanations and every chunk's text
+$ is-it-slop -f essay.txt
+
+# Programs: JSON lines, with ids passed through
+$ is-it-slop -f texts.jsonl -i jsonl -o jsonl
+
+# Shell scripts: branch on the verdict, or a strict yes/no
+$ is-it-slop -f essay.txt -o label -e
+$ is-it-slop -f essay.txt -o binary -t 0.9
 ```
 
 Run `is-it-slop --help` for all options.
