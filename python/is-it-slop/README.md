@@ -39,24 +39,22 @@ uvx is-it-slop "Your text here"
 ### Python API
 
 ```python
-from is_it_slop import is_this_slop
+from is_it_slop import analyze, analyze_batch, classify
 
-# Predict on single text
-result = is_this_slop("Your text here")
+# Analyse a single text
+result = analyze("Your text here")
 print(result.classification)  # Human, AI, Mixed or Uncertain
 print(result.basis)  # the rule behind it: score, spans, contradiction or threshold
 print(result.strength)  # clear, or close to the line that decided it
 print(f"AI probability: {result.ai_probability:.2%}")
 
-# Use custom threshold
-result = is_this_slop("Your text here", threshold=0.7)
-print(result.classification)
+# Custom binary threshold or verdict-only helper
+result = analyze("Your text here", threshold=0.7)
+verdict = classify("Your text here")
 
 # Batch processing
-from is_it_slop import is_this_slop_batch
-
 texts = ["First text", "Second text", "Third text"]
-results = is_this_slop_batch(texts)
+results = analyze_batch(texts)
 for text, result in zip(texts, results):
     print(f"{text}: {result.classification} ({result.ai_probability:.1%})")
 ```
@@ -116,107 +114,61 @@ is-it-slop --help
 
 ### Functions
 
-**`is_this_slop(text, *, threshold=None)`**
+**`analyze(text, *, threshold=None, spans=False, top_sentences=0) -> Analysis`**
 
-Predict whether a single text is AI-generated or human-written.
+Analyse a single text (raises `ValueError` if blank or `threshold` is outside `[0.0, 1.0]`).
 
-**Parameters:**
+- `threshold`: Optional binary override threshold in `[0.0, 1.0]`. When omitted, returns a calibrated four-way verdict (`Human`, `AI`, `Mixed`, or `Uncertain`) using `DOC_HUMAN_THRESHOLD` and `DOC_AI_THRESHOLD`.
+- `spans`: When `True`, populates `hotspots` with sentence-aligned stretches decoded as `AI`, `AI-assisted`, or `Human`.
+- `top_sentences`: When `> 0`, populates `top_ai_sentences` with up to that many highest AI-scoring sentences from the pre-CRF token head.
 
-- `text` (str): Input text string (must be non-empty)
-- `threshold` (float, optional, keyword-only): Optional binary override threshold in `[0.0, 1.0]`. When omitted, returns a calibrated four-way verdict (`Human`, `AI`, `Mixed`, or `Uncertain`) using `DOC_HUMAN_THRESHOLD` and `DOC_AI_THRESHOLD`. When set, collapses the verdict to binary `AI` or `Human`.
+**`classify(text, *, threshold=None) -> Classification`**
 
-**Returns:** `Prediction`
+Return only the `Classification` verdict for one text.
 
-**Example:**
+**`analyze_batch(texts, *, threshold=None, spans=False, top_sentences=0) -> list[Analysis]`**
 
-```python
-result = is_this_slop("This text was written by a human.")
-print(result.classification)  # Classification.HUMAN (compares equal to "Human")
-print(result.ai_probability)  # 0.0 to 1.0
-print(result.human_probability)  # 0.0 to 1.0
-```
+Analyse multiple texts at once, all or nothing (raises `ValueError` if empty or any text is blank).
 
----
+**`analyze_each(texts, *, threshold=None, spans=False, top_sentences=0) -> list[Analysis | None]`**
 
-**`is_this_slop_batch(texts, *, threshold=None)`**
+Analyse multiple texts in input order. Blank texts yield `None` in place instead of failing the batch; an empty iterable returns `[]`.
 
-Predict whether multiple texts are AI-generated or human-written, all or nothing (raises `ValueError` if empty or any text is blank).
+**`warm_up() -> None`**
 
-**Parameters:**
+Load the embedded model eagerly so the first real call is fast.
 
-- `texts` (Iterable[str]): Input texts
-- `threshold` (float, optional, keyword-only): Classification threshold in `[0.0, 1.0]`
+### `Analysis` and `Classification`
 
-**Returns:** `list[Prediction]`
-
-**Example:**
-
-```python
-results = is_this_slop_batch(["First document to check", "Second document to check", "Third document to check"])
-
-for i, result in enumerate(results):
-    print(f"Text {i + 1}: {result.classification}")
-```
-
----
-
-**`is_this_slop_each(texts, *, threshold=None)`**
-
-Predict multiple texts with one entry per input in order. Blank texts yield `None` at their position instead of failing the batch; an empty iterable returns `[]`.
-
-**Parameters:**
-
-- `texts` (Iterable[str]): Input texts
-- `threshold` (float, optional, keyword-only): Classification threshold in `[0.0, 1.0]`
-
-**Returns:** `list[Prediction | None]`
-
-### `Prediction` and `Classification`
-
-`Prediction` is a frozen dataclass with:
+`Analysis` is a frozen dataclass with:
 
 - `classification` (`Classification`, a `StrEnum` with `HUMAN == "Human"`, `AI == "AI"`, `MIXED == "Mixed"`, and `UNCERTAIN == "Uncertain"`)
-- `basis` (`Basis`, a `StrEnum`): the rule that produced `classification`. `SCORE` is the calibrated bands (Human, AI or Uncertain); `SPANS` is the sentence-level shares (always Mixed, whatever the score); `CONTRADICTION` is an AI score the sentences contradict (always Uncertain); `THRESHOLD` is a custom binary threshold (Human or AI)
-- `human_probability` (float): Probability of human-written text (`0.0` to `1.0`)
-- `ai_probability` (float): Probability of AI-generated text (`0.0` to `1.0`)
-- `strength` (`Strength`, a `StrEnum`): how firmly the evidence supports `classification`. `CLEAR` means well past the line that decided it, with the structure and word-choice signals agreeing; `CLOSE` means near that line, the signals disagree, or the text is short. `Uncertain` is always `CLOSE`
-- `num_chunks` (int): Number of 256-token chunks processed (1 for short texts, more for long)
-- `chunk_dispersion` (float | None): Std dev of per-chunk AI probabilities. `None` for single-chunk texts
+- `basis` (`Basis`, a `StrEnum`): the rule that produced `classification` (`SCORE`, `SPANS`, `CONTRADICTION`, or `THRESHOLD`)
+- `strength` (`Strength`, a `StrEnum`): `CLEAR` or `CLOSE`
+- `human_probability`, `ai_probability` (float): Calibrated probabilities summing to `1.0`
+- `syntactic_ai_probability`, `lexical_ai_probability`, `branch_disagreement` (float): Separate calibrated AI probabilities from the syntactic (structure) and lexical (word-choice) document branches, and their absolute gap
+- `num_chunks` (int) and `chunk_dispersion` (float | None): Per-chunk count and std dev (`None` for single-chunk texts)
 - `token_count` (int): Number of tokens the model read
-- `is_short_text` (bool): The text is under 64 tokens, where `ai_probability` is noticeably less reliable
-- `is_mixed_content` (bool): Both the AI and human token shares are substantial, which suggests a mix of human and AI writing
-- `is_truncated` (bool): The text was longer than the model reads (about 65k tokens); the result covers its first part
-- `ai_share`, `ai_assisted_share`, `human_share` (float): Fractions of the tokens decoded as AI-written, AI-assisted, or human-written; they add up to `1.0`
-- `syntactic_ai_probability`, `lexical_ai_probability` (float): Separate calibrated AI probabilities from the syntactic (structure) and lexical (word-choice) document branches
-- `raw_token_ai_mean` (float): Mean pre-CRF per-token AI probability across all tokens
+- `is_short_text`, `is_mixed_content`, `is_truncated` (bool): Reliability warnings
+- `ai_share`, `ai_assisted_share`, `human_share` (float): CRF-decoded token shares summing to `1.0`
+- `raw_token_ai_mean` (float): Mean pre-CRF per-token AI probability
 - `chunks` (tuple[`Chunk`, ...]): Per-chunk character ranges and calibrated AI probabilities (`text[c.start:c.end]` is the chunk)
-- `hotspots` (tuple[`Hotspot`, ...] | None): With `is_this_slop(text, spans=True)`, the stretches of the text decoded as AI, AI-assisted, or human. `text[h.start:h.end]` is the stretch, `h.verdict` (`Verdict`) says which class, and `h.ai_probability` is its mean CRF AI score
-
-**Note:** `human_probability + ai_probability == 1.0`
-
-**String representation:**
+- `hotspots` (tuple[`Hotspot`, ...] | None): With `spans=True`, stretches decoded as `AI`, `AI-assisted`, or `Human`
+- `top_ai_sentences` (tuple[`SentenceScore`, ...]): With `top_sentences=N`, up to `N` highest AI-scoring sentences (`text[s.start:s.end]`)
 
 ```python
->>> result = is_this_slop("Some text")
+>>> result = analyze("Some text")
 >>> print(result)
 Human (AI: 12.3%)
 ```
 
 ### Constants
 
-**`DOC_AI_THRESHOLD` and `DOC_HUMAN_THRESHOLD`**
-
-The calibrated document probability cutoffs fitted on the validation split: `DOC_AI_THRESHOLD` at 1% validation FPR and `DOC_HUMAN_THRESHOLD` at 2% validation FNR.
-
-```python
-from is_it_slop import DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD
-
-print(f"Human <= {DOC_HUMAN_THRESHOLD}, AI >= {DOC_AI_THRESHOLD}")
-```
-
-**`MODEL_VERSION`**
-
-The version of the embedded model.
+- `MODEL_VERSION` (`str`): Version of the embedded model.
+- `DOC_AI_THRESHOLD`, `DOC_HUMAN_THRESHOLD` (`float`): Calibrated document cutoffs (`1%` val FPR / `2%` val FNR).
+- `SHORT_TEXT_WARNING_TOKENS` (`int`): Token count below which `is_short_text` is raised (`64`).
+- `MIXED_MIN_SHARE` (`float`): Minimum opposing token share for `Mixed` (`0.20`).
+- `BRANCH_SPLIT_GAP` (`float`): Minimum branch gap that counts as branch disagreement (`0.25`).
 
 ```python
 from is_it_slop import MODEL_VERSION

@@ -1,75 +1,51 @@
 """is-it-slop: AI-generated text detection.
 
-Fast Rust-backed inference for detecting AI-generated text (slop detection).
-
-This package provides Python bindings to a Rust-based ML inference engine
-that detects AI-generated text with high accuracy and speed. Includes both
-a Python API and a command-line interface.
-
-Key Features
-------------
-- Fast inference: a small Burn model run natively in Rust
-- Pre-trained model: embedded in the package, no downloads
-- Simple API: Single function call for predictions
-- Batch processing: Efficient multi-text inference
-- Command-line interface: Use via `is-it-slop` command or `uvx is-it-slop`
-
-Quick Start (Python API)
--------------------------
->>> from is_it_slop import is_this_slop
->>> result = is_this_slop("Your text here")
->>> print(result.classification)
-Human
->>> print(f"AI probability: {result.ai_probability:.2%}")
-AI probability: 15.23%
-
-Quick Start (CLI)
------------------
-After installation, use the `is-it-slop` command:
-
-    $ is-it-slop "Your text here"
-
-    $ is-it-slop "Your text" -o label
-    AI
-
-Or run directly without installing:
-
-    $ uvx is-it-slop "Your text here"
-
-Run `is-it-slop --help` for all options.
-
+Fast Rust-backed inference for detecting AI-generated text, with both a Python API
+and a command-line interface.
 """
 
 from ._internal import (
+    BRANCH_SPLIT_GAP,
     DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD,
+    MIXED_MIN_SHARE,
     MODEL_VERSION,
+    SHORT_TEXT_WARNING_TOKENS,
+    Analysis,
     Basis,
     Chunk,
     Classification,
     Hotspot,
-    Prediction,
+    SentenceScore,
     Strength,
     Verdict,
     __version__,
-    is_this_slop,
-    is_this_slop_batch,
-    is_this_slop_each,
+    analyze,
+    analyze_batch,
+    analyze_each,
+    classify,
+    warm_up,
 )
 
 __all__ = [
+    "BRANCH_SPLIT_GAP",
     "DOC_AI_THRESHOLD",
     "DOC_HUMAN_THRESHOLD",
+    "MIXED_MIN_SHARE",
     "MODEL_VERSION",
+    "SHORT_TEXT_WARNING_TOKENS",
+    "Analysis",
     "Basis",
     "Chunk",
     "Classification",
     "Hotspot",
-    "Prediction",
+    "SentenceScore",
     "Strength",
     "Verdict",
     "__version__",
-    "is_this_slop",
-    "is_this_slop_batch",
-    "is_this_slop_each",
+    "analyze",
+    "analyze_batch",
+    "analyze_each",
+    "classify",
+    "warm_up",
 ]
