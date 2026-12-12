@@ -12,13 +12,21 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-#[cfg(not(windows))]
-const INSTALL_SCRIPT_URL: &str =
-    "https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/install.sh";
-#[cfg(windows)]
-const INSTALL_PS1_URL: &str =
-    "https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/install.ps1";
+const RELEASES_URL: &str = "https://github.com/SamBroomy/is-it-slop/releases";
 const GITHUB_API_LATEST: &str = "https://api.github.com/repos/SamBroomy/is-it-slop/releases/latest";
+/// The installer `dist` attaches to every release; it installs that release's binary.
+#[cfg(not(windows))]
+const INSTALLER: &str = "is-it-slop-cli-installer.sh";
+#[cfg(windows)]
+const INSTALLER: &str = "is-it-slop-cli-installer.ps1";
+
+/// URL of the installer for `tag`, or for the latest release when `tag` is `None`.
+fn installer_url(tag: Option<&str>) -> String {
+    tag.map_or_else(
+        || format!("{RELEASES_URL}/latest/download/{INSTALLER}"),
+        |tag| format!("{RELEASES_URL}/download/{tag}/{INSTALLER}"),
+    )
+}
 
 #[derive(Deserialize)]
 struct ReleaseInfo {
@@ -36,21 +44,12 @@ fn is_valid_release_tag(tag: &str) -> bool {
 }
 
 fn print_manual_upgrade(tag: Option<&str>) {
+    let url = installer_url(tag);
     eprintln!("You can manually upgrade by running:");
     #[cfg(not(windows))]
-    match tag {
-        Some(tag) => eprintln!(
-            "  curl --proto '=https' --tlsv1.2 -fsSL {INSTALL_SCRIPT_URL} | sh -s -- {tag}"
-        ),
-        None => eprintln!("  curl --proto '=https' --tlsv1.2 -fsSL {INSTALL_SCRIPT_URL} | sh"),
-    }
+    eprintln!("  curl --proto '=https' --tlsv1.2 -LsSf {url} | sh");
     #[cfg(windows)]
-    match tag {
-        Some(tag) => eprintln!(
-            "  $env:ISITSLOP_VERSION='{tag}'; Invoke-RestMethod {INSTALL_PS1_URL} | Invoke-Expression"
-        ),
-        None => eprintln!("  Invoke-RestMethod {INSTALL_PS1_URL} | Invoke-Expression"),
-    }
+    eprintln!("  powershell -ExecutionPolicy Bypass -c \"irm {url} | iex\"");
 }
 
 /// What `self update` should do with the latest release tag.
@@ -161,10 +160,9 @@ fn run_installer(latest_tag: &str) -> std::io::Result<std::process::ExitStatus> 
     Command::new("sh")
         .args([
             "-c",
-            "curl --proto '=https' --tlsv1.2 -fsSL \"$1\" | sh -s -- \"$2\"",
+            "curl --proto '=https' --tlsv1.2 -LsSf \"$1\" | sh",
             "--",
-            INSTALL_SCRIPT_URL,
-            latest_tag,
+            &installer_url(Some(latest_tag)),
         ])
         .status()
 }
@@ -177,9 +175,11 @@ fn run_installer(latest_tag: &str) -> std::io::Result<std::process::ExitStatus> 
             "-ExecutionPolicy",
             "Bypass",
             "-Command",
-            &format!("Invoke-RestMethod {INSTALL_PS1_URL} | Invoke-Expression"),
+            &format!(
+                "Invoke-RestMethod {} | Invoke-Expression",
+                installer_url(Some(latest_tag))
+            ),
         ])
-        .env("ISITSLOP_VERSION", latest_tag)
         .status()
 }
 

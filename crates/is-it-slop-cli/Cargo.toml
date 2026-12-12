@@ -6,6 +6,7 @@ authors.workspace = true
 license.workspace = true
 description = "Command-line tool to detect AI-generated slop text."
 repository.workspace = true
+homepage = "https://github.com/SamBroomy/is-it-slop"
 readme = "README.md"
 keywords.workspace = true
 categories.workspace = true
@@ -55,14 +56,45 @@ all-testable = ["self-update"]
 [lints]
 workspace = true
 
+# Matches the archives `dist` uploads (see dist-workspace.toml): tarballs nest the binary in a
+# `{ name }-{ target }/` folder, Windows zips do not.
 [package.metadata.binstall]
-pkg-url = "{ repo }/releases/download/v{ version }/is-it-slop-{ target }{ archive-suffix }"
-pkg-fmt = "tgz"
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"
+bin-dir = "{ name }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "txz"
 
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
 pkg-fmt = "zip"
-pkg-url = "{ repo }/releases/download/v{ version }/is-it-slop-{ target }.zip"
+bin-dir = "{ bin }{ binary-ext }"
 
 [package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
 pkg-fmt = "zip"
-pkg-url = "{ repo }/releases/download/v{ version }/is-it-slop-{ target }.zip"
+bin-dir = "{ bin }{ binary-ext }"
+
+# `.github/workflows/build-deb.yml` packages the binaries `dist` built, with `cargo deb --no-build`.
+[package.metadata.deb]
+name = "is-it-slop"
+section = "utils"
+extended-description = "Scores text for how likely it is to be AI-generated, with a small model embedded in the binary."
+assets = [
+    [
+        "target/release/is-it-slop",
+        "usr/bin/",
+        "755",
+    ],
+    [
+        "README.md",
+        "usr/share/doc/is-it-slop/README.md",
+        "644",
+    ],
+]
+
+[package.metadata.wix]
+upgrade-guid = "F4FF7E9F-4CBB-42D1-8599-531F42778C6F"
+path-guid = "1A828EDD-65FB-4699-9365-BC3DC9439215"
+license = false
+eula = false
+
+# Release binaries update themselves from GitHub Releases; see `src/self_update.rs`.
+[package.metadata.dist]
+features = ["self-update"]

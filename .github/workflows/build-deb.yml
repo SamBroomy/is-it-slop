@@ -1,0 +1,52 @@
+# Called by release.yml (dist `global-artifacts-jobs`): repackages the Linux binaries dist built
+# as .deb files. dist's host job uploads every `artifacts-*` upload to the GitHub Release.
+name: Build .deb packages
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    name: deb (${{ matrix.target }})
+    strategy:
+      matrix:
+        include:
+          # Native runners, so cargo-deb's `$auto` dependency scan reads the right libc.
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb
+      - name: Fetch dist archive
+        uses: actions/download-artifact@v8
+        with:
+          name: artifacts-build-local-${{ matrix.target }}
+          path: dist-artifacts
+      - name: Build .deb
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p target/release
+          tar -xJf "dist-artifacts/is-it-slop-cli-${TARGET}.tar.xz" --strip-components=1 -C target/release "is-it-slop-cli-${TARGET}/is-it-slop"
+          cargo deb -p is-it-slop-cli --no-build --no-strip --output target/debian/
+          dpkg-deb --info target/debian/*.deb
+      - name: Upload .deb
+        uses: actions/upload-artifact@v7
+        with:
+          name: artifacts-deb-${{ matrix.target }}
+          path: target/debian/*.deb

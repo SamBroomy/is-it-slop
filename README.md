@@ -30,26 +30,35 @@
 - **Portable**: Single ~60 MB binary with embedded model and no Python runtime required
 - **Accurate**: 0.991 AUC on the test split and 0.947 on a holdout of benchmarks the model never saw (nine sources, many generators)
 - **Long documents and mixed text**: reads every 256-token chunk, and reports the share of tokens that look AI, human or neither, with the spans behind them
-- **Cross-platform**: macOS (ARM64), Linux (x86_64, ARM64), Windows (x86_64, ARM64)
+- **Cross-platform**: macOS (ARM64, x86_64), Linux (x86_64, ARM64, ARMv7, RISC-V; glibc or static musl), Windows (x86_64, ARM64)
 - **Multiple interfaces**: Command-line tool, Rust, Python, Kotlin/JVM & Android, C ABI, and JavaScript/TypeScript (WASM + native Node.js)
 
 ## Installation
 
 ### Command Line Tool
 
-**Quick Install** (shell script — downloads pre-built binary):
+Pre-built binaries for every platform above are attached to each [GitHub Release](https://github.com/SamBroomy/is-it-slop/releases), along with a Windows `.msi` and Debian/Ubuntu `.deb` packages.
 
 ```shell
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/install.sh | sh
+# Linux / macOS: installs to ~/.local/bin
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/SamBroomy/is-it-slop/releases/latest/download/is-it-slop-cli-installer.sh | sh
 ```
-
-**Windows Quick Install** (PowerShell — downloads pre-built binary):
 
 ```powershell
-Invoke-RestMethod https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/install.ps1 | Invoke-Expression
+# Windows: installs to ~/.local/bin
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/SamBroomy/is-it-slop/releases/latest/download/is-it-slop-cli-installer.ps1 | iex"
 ```
 
-> Both install to `~/.local/bin`.
+| Package manager | Command |
+| --- | --- |
+| Homebrew (macOS/Linux) | `brew install SamBroomy/is-it-slop/is-it-slop` |
+| Scoop (Windows) | `scoop bucket add is-it-slop https://github.com/SamBroomy/scoop-is-it-slop` then `scoop install is-it-slop` |
+| WinGet (Windows) | `winget install SamBroomy.IsItSlop` |
+| Arch Linux (AUR) | `yay -S is-it-slop-bin` |
+| Debian 12+ / Ubuntu 22.04+ | download the `.deb` from the release, then `sudo apt install ./is-it-slop_*.deb` (older releases: the static musl binary from the shell installer) |
+| Nix | `nix run github:SamBroomy/is-it-slop -- "Your text here"` or `nix profile install github:SamBroomy/is-it-slop` |
+| cargo-binstall | `cargo binstall is-it-slop-cli` |
+| From source | `cargo install is-it-slop-cli --locked` |
 
 ### **Python** (CLI + library)
 
@@ -61,27 +70,6 @@ uv tool install is-it-slop
 uvx is-it-slop "Your text here"
 # or add to project:
 uv add is-it-slop
-```
-
-### **Homebrew** (macOS/Linux)
-
-```shell
-brew tap SamBroomy/is-it-slop
-brew install is-it-slop
-```
-
-### **Rust/Cargo**
-
-Pre-built binary via `cargo-binstall` (recommended for Rust users):
-
-```shell
-cargo binstall is-it-slop
-```
-
-Build from source (requires [Rust toolchain](https://www.rust-lang.org/tools/install)):
-
-```shell
-cargo install is-it-slop --locked --features cli
 ```
 
 > The model (~5.9 MB) ships inside the crate and is embedded in the binary. No downloads at build or run time, no Python required.
@@ -273,30 +261,18 @@ Two packages expose the same TypeScript API (`analyze`, `analyzeBatch`, `analyze
 
 ## Upgrading
 
-If you installed via the shell script or cargo-binstall, upgrade to the latest version with:
+If you installed with the install script or cargo-binstall, `is-it-slop self update` runs the latest release's installer (re-running the install command does the same).
+
+Otherwise use your package manager's upgrade command:
 
 ```shell
-is-it-slop self update
-```
-
-Or re-run the install script:
-
-```shell
-# Linux / macOS / WSL
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/install.sh | sh
-```
-```powershell
-# Windows PowerShell
-Invoke-RestMethod https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/install.ps1 | Invoke-Expression
-```
-
-For package manager installations (pip, uv, Homebrew, Cargo), use your package manager's upgrade command:
-
-```shell
-pip install --upgrade is-it-slop       # Python
-uv tool install is-it-slop@latest      # uv
-brew upgrade is-it-slop                # Homebrew
-cargo install is-it-slop --locked --force --features cli  # Cargo
+pip install --upgrade is-it-slop                  # Python
+uv tool upgrade is-it-slop                        # uv
+brew upgrade is-it-slop                           # Homebrew
+scoop update is-it-slop                           # Scoop
+winget upgrade SamBroomy.IsItSlop                 # WinGet
+nix profile upgrade is-it-slop                    # Nix
+cargo install is-it-slop-cli --locked --force     # Cargo
 ```
 
 ## How It Works
