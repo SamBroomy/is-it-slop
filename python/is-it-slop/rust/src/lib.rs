@@ -434,7 +434,9 @@ fn cli_main(py: Python<'_>) -> PyResult<()> {
     use clap::Parser;
     use is_it_slop_cli::{Cli, Commands, SelfCommand, execute};
 
-    let argv: Vec<String> = std::env::args().skip(1).collect();
+    // `sys.argv` rather than `std::env::args()`, which is empty in an extension module on musl.
+    // Its first element is the script, which clap takes as the binary name.
+    let argv: Vec<String> = py.import("sys")?.getattr("argv")?.extract()?;
 
     let cli = Cli::try_parse_from(&argv).map_err(|e| {
         let _ = e.print();
