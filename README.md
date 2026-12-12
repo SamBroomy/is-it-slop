@@ -203,7 +203,7 @@ Stages combine freely. Only the formats have rules:
 | `json`, `jsonl` | other programs | `--spans` |
 | `tsv`, `label`, `score`, `binary` | shell scripts and spreadsheets | none |
 
-`-q` excludes `--chunks` and `--spans`, and `--agent`/`--no-agent` cannot be combined with `-o`. Any other combination is rejected with exit code 2, before anything is read.
+`-q` excludes `--chunks` and `--spans`, and `--agent`/`--no-agent` cannot be combined with `-o`. Any other combination is rejected with exit code 2, before anything is read. `--color` only affects `pretty`.
 
 Recommended settings:
 

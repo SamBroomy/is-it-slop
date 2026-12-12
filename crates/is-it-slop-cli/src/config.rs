@@ -223,13 +223,12 @@ impl Config {
         let chunks = detail_options.chunks;
         let spans = cli.spans;
         let name = format.name();
-        if detail_options.any() && !matches!(format, OutputFormat::Pretty | OutputFormat::Agent) {
+        if let Some(flag) = detail_options.first_given()
+            && !matches!(format, OutputFormat::Pretty | OutputFormat::Agent)
+        {
             return Err(usage(
                 ErrorKind::ArgumentConflict,
-                &format!(
-                    "--verbose, --quiet and --chunks apply to --output pretty and agent, not \
-                     {name}"
-                ),
+                &format!("{flag} applies to --output pretty and agent, not {name}"),
             ));
         }
         if spans && detail == Detail::Quiet {
@@ -277,7 +276,7 @@ fn usage(kind: ErrorKind, message: &str) -> clap::Error {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use clap::Parser;
+    use clap::{Parser, ValueEnum};
 
     use super::*;
 
@@ -335,8 +334,8 @@ pub(crate) mod tests {
     }
 
     /// The rules written out plainly: `Err` for a command line that must be rejected, else the
-    /// render and classification it must produce.
-    fn expected(argv: &[String], env: Environment) -> Result<(Render, Classify), ()> {
+    /// render, classification and exit policy it must produce.
+    fn expected(argv: &[String], env: Environment) -> Result<(Render, Classify, ExitPolicy), ()> {
         let has = |flag: &str| argv.iter().any(|a| a == flag);
         let output = argv
             .iter()
@@ -383,16 +382,35 @@ pub(crate) mod tests {
             "tsv" => Render::Tsv,
             "label" => Render::Label,
             "score" => Render::Score,
-            _ => Render::Binary,
+            "binary" => Render::Binary,
+            // Fails the comparison, since clap accepted it.
+            _ => return Err(()),
         };
         let classify = if has("-t") {
             Classify::Binary(Threshold::new(0.7))
         } else if render == Render::Binary {
-            Classify::Binary(Threshold::new(BINARY_DEFAULT_THRESHOLD))
+            Classify::Binary(Threshold::new(0.5))
         } else {
             Classify::FourWay
         };
-        Ok((render, classify))
+        let exit = if has("-e") {
+            ExitPolicy::Classification
+        } else {
+            ExitPolicy::Standard
+        };
+        Ok((render, classify, exit))
+    }
+
+    #[test]
+    fn the_grid_covers_every_format() {
+        let mut names: Vec<String> = OutputFormat::value_variants()
+            .iter()
+            .map(|f| f.name())
+            .collect();
+        let mut grid: Vec<&str> = FORMATS.iter().flatten().copied().collect();
+        names.sort();
+        grid.sort_unstable();
+        assert_eq!(grid, names);
     }
 
     #[test]
@@ -402,7 +420,7 @@ pub(crate) mod tests {
             let actual = Cli::try_parse_from(&argv)
                 .map_err(drop)
                 .and_then(|cli| Config::from_cli(&cli, env).map_err(drop))
-                .map(|config| (config.render, config.classify));
+                .map(|config| (config.render, config.classify, config.exit));
             assert_eq!(actual, expected(&argv, env), "{argv:?} in {env:?}");
         }
     }

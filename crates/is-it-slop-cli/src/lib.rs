@@ -84,7 +84,8 @@ const AFTER_LONG_HELP: &str = "\
     label    the verdict: Human, AI, Mixed or Uncertain
     score    the AI probability, 0.0 to 1.0
     binary   1 for AI, 0 for Human, at --threshold (0.5 without it)
-  Any other combination is rejected. --quiet excludes --chunks and --spans.
+  Any other combination is rejected. --quiet excludes --chunks and --spans. --color only
+  affects pretty.
 
 \u{1b}[1;33mRecipes:\u{1b}[0m
   is-it-slop -f essay.txt                   read one document
@@ -278,8 +279,17 @@ pub struct DetailOptions {
 }
 
 impl DetailOptions {
-    const fn any(self) -> bool {
-        self.verbose || self.quiet || self.chunks
+    /// The first of these flags given, to name in an error.
+    const fn first_given(self) -> Option<&'static str> {
+        if self.verbose {
+            Some("--verbose")
+        } else if self.quiet {
+            Some("--quiet")
+        } else if self.chunks {
+            Some("--chunks")
+        } else {
+            None
+        }
     }
 
     /// Resolve the mutually exclusive `--verbose` and `--quiet` flags.
@@ -541,6 +551,7 @@ mod tests {
                     .into_iter()
                     .map(|result| result.map_err(anyhow::Error::from))
                     .collect();
+                assert!(items.iter().all(Result::is_ok), "every text scores");
                 for case in cases
                     .iter()
                     .filter(|c| c.input.is_multi() == multi && c.classify == classify)
