@@ -83,16 +83,41 @@ class AnalysisResult:
     def hotspots(self) -> list[Hotspot] | None: ...
     @property
     def top_ai_sentences(self) -> list[SentenceScore]: ...
+    @property
+    def threshold(self) -> float | None: ...
+    @property
+    def token_probabilities(self) -> list[float]: ...
+    def is_ai_at(self, threshold: float) -> bool: ...
 
 def warm_up() -> None: ...
 def analyze(
-    text: str, *, threshold: float | None = None, spans: bool = False, top_sentences: int = 0
+    text: str,
+    *,
+    threshold: float | None = None,
+    docs_per_forward: int | None = None,
+    concurrent: bool | None = None,
+    spans: bool = False,
+    top_sentences: int = 0,
 ) -> AnalysisResult: ...
-def classify(text: str, *, threshold: float | None = None) -> str: ...
+def classify(
+    text: str, *, threshold: float | None = None, docs_per_forward: int | None = None, concurrent: bool | None = None
+) -> str: ...
 def analyze_batch(
-    texts: Iterable[str], *, threshold: float | None = None, spans: bool = False, top_sentences: int = 0
+    texts: Iterable[str],
+    *,
+    threshold: float | None = None,
+    docs_per_forward: int | None = None,
+    concurrent: bool | None = None,
+    spans: bool = False,
+    top_sentences: int = 0,
 ) -> list[AnalysisResult]: ...
 def analyze_each(
-    texts: Iterable[str], *, threshold: float | None = None, spans: bool = False, top_sentences: int = 0
+    texts: Iterable[str],
+    *,
+    threshold: float | None = None,
+    docs_per_forward: int | None = None,
+    concurrent: bool | None = None,
+    spans: bool = False,
+    top_sentences: int = 0,
 ) -> list[AnalysisResult | None]: ...
 def cli_main() -> None: ...

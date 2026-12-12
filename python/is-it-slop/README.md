@@ -118,23 +118,24 @@ is-it-slop --help
 
 ### Functions
 
-**`analyze(text, *, threshold=None, spans=False, top_sentences=0) -> Analysis`**
+**`analyze(text, *, threshold=None, docs_per_forward=None, concurrent=None, spans=False, top_sentences=0) -> Analysis`**
 
 Analyse a single text (raises `ValueError` if blank or `threshold` is outside `[0.0, 1.0]`).
 
 - `threshold`: Optional binary override threshold in `[0.0, 1.0]`. When omitted, returns a calibrated four-way verdict (`Human`, `AI`, `Mixed`, or `Uncertain`) using `DOC_HUMAN_THRESHOLD` and `DOC_AI_THRESHOLD`.
 - `spans`: When `True`, populates `hotspots` with sentence-aligned stretches decoded as `AI`, `AI-assisted`, or `Human`.
 - `top_sentences`: When `> 0`, populates `top_ai_sentences` with up to that many highest AI-scoring sentences from the pre-CRF token head.
+- `docs_per_forward`, `concurrent`: Batch scheduling: texts per forward pass (at least `1`) and whether passes run on a thread pool. Unset ones keep the library default. They change speed, never results.
 
-**`classify(text, *, threshold=None) -> Classification`**
+**`classify(text, *, threshold=None, docs_per_forward=None, concurrent=None) -> Classification`**
 
 Return only the `Classification` verdict for one text.
 
-**`analyze_batch(texts, *, threshold=None, spans=False, top_sentences=0) -> list[Analysis]`**
+**`analyze_batch(texts, *, threshold=None, docs_per_forward=None, concurrent=None, spans=False, top_sentences=0) -> list[Analysis]`**
 
 Analyse multiple texts at once, all or nothing (raises `ValueError` if empty or any text is blank).
 
-**`analyze_each(texts, *, threshold=None, spans=False, top_sentences=0) -> list[Analysis | None]`**
+**`analyze_each(texts, *, threshold=None, docs_per_forward=None, concurrent=None, spans=False, top_sentences=0) -> list[Analysis | None]`**
 
 Analyse multiple texts in input order. Blank texts yield `None` in place instead of failing the batch; an empty iterable returns `[]`.
 
@@ -156,9 +157,15 @@ Load the embedded model eagerly so the first real call is fast.
 - `is_short_text`, `is_mixed_content`, `is_truncated` (bool): Reliability warnings
 - `ai_share`, `ai_assisted_share`, `human_share` (float): CRF-decoded token shares summing to `1.0`
 - `raw_token_ai_mean` (float): Mean pre-CRF per-token AI probability
-- `chunks` (tuple[`Chunk`, ...]): Per-chunk character ranges and calibrated AI probabilities (`text[c.start:c.end]` is the chunk)
+- `threshold` (float | None): The `threshold` the analysis was made with
+- `chunks` (tuple[`Chunk`, ...]): Per-chunk character ranges and calibrated AI and human probabilities (`text[c.start:c.end]` is the chunk)
 - `hotspots` (tuple[`Hotspot`, ...] | None): With `spans=True`, stretches decoded as `AI`, `AI-assisted`, or `Human`
 - `top_ai_sentences` (tuple[`SentenceScore`, ...]): With `top_sentences=N`, up to `N` highest AI-scoring sentences (`text[s.start:s.end]`)
+
+and methods:
+
+- `classification_at(threshold)`, `is_ai_at(threshold)`: Binary verdict at another threshold, without running the model again (raises `ValueError` outside `[0.0, 1.0]`)
+- `token_probabilities()` (tuple[float, ...]): Per-token CRF AI probability, `token_count` long
 
 ```python
 >>> result = analyze("Some text")

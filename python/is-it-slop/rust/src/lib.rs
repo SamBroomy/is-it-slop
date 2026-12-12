@@ -6,6 +6,7 @@
 use is_it_slop::{
     Analysis, BRANCH_SPLIT_GAP, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
     MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, Verdict,
+    tuning::{Concurrency, Strategy, default_strategy},
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 
@@ -55,6 +56,10 @@ struct AnalysisResult {
     hotspots: Option<Vec<Hotspot>>,
     #[pyo3(get)]
     top_ai_sentences: Vec<SentenceScore>,
+    #[pyo3(get)]
+    threshold: Option<f32>,
+    #[pyo3(get)]
+    token_probabilities: Vec<f32>,
 }
 
 /// One 256-token chunk the model scored.
@@ -220,6 +225,10 @@ impl AnalysisResult {
             self.ai_probability * 100.0
         )
     }
+
+    fn is_ai_at(&self, threshold: f32) -> PyResult<bool> {
+        Ok(self.ai_probability >= parse_threshold(threshold)?.value())
+    }
 }
 
 impl AnalysisResult {
@@ -253,18 +262,42 @@ impl AnalysisResult {
             chunks: Chunk::all(analysis),
             hotspots: spans.then(|| Hotspot::all(analysis)),
             top_ai_sentences: SentenceScore::top(analysis, top_sentences),
+            threshold: analysis.threshold().map(Threshold::value),
+            token_probabilities: analysis.token_probabilities().to_vec(),
         }
     }
 }
 
-fn detector(threshold: Option<f32>) -> PyResult<Detector> {
-    let detector = Detector::new();
-    match threshold {
-        None => Ok(detector),
-        Some(t) => Threshold::try_new(t)
-            .map(|t| detector.with_threshold(t))
-            .map_err(|e| PyValueError::new_err(format!("Invalid threshold: {e}"))),
+fn parse_threshold(threshold: f32) -> PyResult<Threshold> {
+    Threshold::try_new(threshold)
+        .map_err(|e| PyValueError::new_err(format!("Invalid threshold: {e}")))
+}
+
+fn detector(
+    threshold: Option<f32>,
+    docs_per_forward: Option<usize>,
+    concurrent: Option<bool>,
+) -> PyResult<Detector> {
+    let mut detector = Detector::new();
+    if let Some(threshold) = threshold {
+        detector = detector.with_threshold(parse_threshold(threshold)?);
     }
+    if docs_per_forward.is_some() || concurrent.is_some() {
+        let default = default_strategy();
+        let docs_per_forward = docs_per_forward.unwrap_or(default.docs_per_forward);
+        if docs_per_forward == 0 {
+            return Err(PyValueError::new_err(
+                "Invalid docs_per_forward: must be at least 1, got 0",
+            ));
+        }
+        let concurrency = match concurrent {
+            Some(true) => Concurrency::Concurrent,
+            Some(false) => Concurrency::Sequential,
+            None => default.concurrency,
+        };
+        detector = detector.with_strategy(Strategy::new(docs_per_forward, concurrency));
+    }
+    Ok(detector)
 }
 
 fn analysis_error(error: &Error) -> PyErr {
@@ -288,7 +321,7 @@ fn warm_up(py: Python<'_>) {
 }
 
 #[pyfunction]
-#[pyo3(signature = (text, *, threshold=None, spans=false, top_sentences=0))]
+#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, spans=false, top_sentences=0))]
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "a keyword-only Python flag; the Python wrapper names it at every call"
@@ -297,10 +330,12 @@ fn analyze(
     py: Python<'_>,
     text: &str,
     threshold: Option<f32>,
+    docs_per_forward: Option<usize>,
+    concurrent: Option<bool>,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<AnalysisResult> {
-    let detector = detector(threshold)?;
+    let detector = detector(threshold, docs_per_forward, concurrent)?;
     py.detach(|| {
         let analysis = detector.analyze(text).map_err(|e| analysis_error(&e))?;
         Ok(AnalysisResult::from_analysis(
@@ -312,9 +347,15 @@ fn analyze(
 }
 
 #[pyfunction]
-#[pyo3(signature = (text, *, threshold=None))]
-fn classify(py: Python<'_>, text: &str, threshold: Option<f32>) -> PyResult<String> {
-    let detector = detector(threshold)?;
+#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None))]
+fn classify(
+    py: Python<'_>,
+    text: &str,
+    threshold: Option<f32>,
+    docs_per_forward: Option<usize>,
+    concurrent: Option<bool>,
+) -> PyResult<String> {
+    let detector = detector(threshold, docs_per_forward, concurrent)?;
     py.detach(|| {
         detector
             .classify(text)
@@ -324,7 +365,7 @@ fn classify(py: Python<'_>, text: &str, threshold: Option<f32>) -> PyResult<Stri
 }
 
 #[pyfunction]
-#[pyo3(signature = (texts, *, threshold=None, spans=false, top_sentences=0))]
+#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, spans=false, top_sentences=0))]
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "a keyword-only Python flag; the Python wrapper names it at every call"
@@ -333,10 +374,12 @@ fn analyze_batch(
     py: Python<'_>,
     texts: &Bound<'_, PyAny>,
     threshold: Option<f32>,
+    docs_per_forward: Option<usize>,
+    concurrent: Option<bool>,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<Vec<AnalysisResult>> {
-    let detector = detector(threshold)?;
+    let detector = detector(threshold, docs_per_forward, concurrent)?;
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
         return Err(PyValueError::new_err(
@@ -355,7 +398,7 @@ fn analyze_batch(
 }
 
 #[pyfunction]
-#[pyo3(signature = (texts, *, threshold=None, spans=false, top_sentences=0))]
+#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, spans=false, top_sentences=0))]
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "a keyword-only Python flag; the Python wrapper names it at every call"
@@ -364,10 +407,12 @@ fn analyze_each(
     py: Python<'_>,
     texts: &Bound<'_, PyAny>,
     threshold: Option<f32>,
+    docs_per_forward: Option<usize>,
+    concurrent: Option<bool>,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<Vec<Option<AnalysisResult>>> {
-    let detector = detector(threshold)?;
+    let detector = detector(threshold, docs_per_forward, concurrent)?;
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
         return Ok(Vec::new());

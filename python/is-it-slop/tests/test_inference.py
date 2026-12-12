@@ -123,6 +123,26 @@ class TestSingleInference:
         if result.ai_probability < 0.999:
             assert analyze(text, threshold=result.ai_probability + 0.001).classification == "Human"
 
+    def test_threshold_round_trip_and_reclassification(self) -> None:
+        text = "Reclassify this analysis at other thresholds."
+        result = analyze(text)
+        assert result.threshold is None
+        assert analyze(text, threshold=0.25).threshold == 0.25
+        for t in (0.0, 0.25, result.ai_probability, 1.0):
+            at = analyze(text, threshold=t)
+            assert result.classification_at(t) is at.classification
+            assert result.is_ai_at(t) == (at.classification is Classification.AI)
+        with pytest.raises(ValueError, match="threshold"):
+            result.classification_at(1.5)
+        with pytest.raises(ValueError, match="threshold"):
+            result.is_ai_at(-0.1)
+
+    def test_token_probabilities(self) -> None:
+        result = analyze("Every token the model reads gets its own probability.")
+        probabilities = result.token_probabilities()
+        assert len(probabilities) == result.token_count > 0
+        assert all(0.0 <= p <= 1.0 for p in probabilities)
+
 
 class TestBatchInference:
     """Test batch text inference (analyze_batch, analyze_each)."""
@@ -165,6 +185,21 @@ class TestBatchInference:
         (each,) = analyze_each([text])
         assert each is not None
         assert abs(each.ai_probability - analyze(text).ai_probability) < 1e-4
+
+    def test_strategy_options_keep_results(self) -> None:
+        texts = ["First test text.", "A second, somewhat longer test text.", "Third."]
+        default = analyze_batch(texts)
+        for docs_per_forward, concurrent in ((1, False), (2, True), (None, False), (3, None)):
+            tuned = analyze_batch(texts, docs_per_forward=docs_per_forward, concurrent=concurrent)
+            for a, b in zip(tuned, default, strict=True):
+                assert a.ai_probability == pytest.approx(b.ai_probability, abs=1e-5)
+                assert a.classification == b.classification
+        assert analyze(texts[0], docs_per_forward=1) == analyze(texts[0])
+        for bad in (0, -1):
+            with pytest.raises(ValueError, match="docs_per_forward"):
+                analyze_batch(texts, docs_per_forward=bad)
+            with pytest.raises(ValueError, match="docs_per_forward"):
+                classify(texts[0], docs_per_forward=bad)
 
 
 class TestEdgeCases:

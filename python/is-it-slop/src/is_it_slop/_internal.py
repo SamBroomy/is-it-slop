@@ -8,7 +8,7 @@ module, no runtime dependencies).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
@@ -208,6 +208,44 @@ class Analysis:
     chunks: tuple[Chunk, ...] = ()
     hotspots: tuple[Hotspot, ...] | None = None
     top_ai_sentences: tuple[SentenceScore, ...] = ()
+    threshold: float | None = None
+    """The binary threshold override the analysis was made with, or `None` for the four-way bands."""
+    # The Rust result, kept so per-token data converts to Python objects only when asked for.
+    _result: _AnalysisResult = field(repr=False, compare=False, kw_only=True)
+
+    def token_probabilities(self) -> tuple[float, ...]:
+        """Return the CRF marginal AI probability of each token the model read.
+
+        Returns:
+            tuple[float, ...]: One probability in [0, 1] per token, `token_count` long.
+
+        """
+        return tuple(self._result.token_probabilities)
+
+    def is_ai_at(self, threshold: float) -> bool:
+        """Return whether `ai_probability` reaches `threshold`, without running the model again.
+
+        Returns:
+            bool: `True` if `ai_probability >= threshold`.
+
+        Raises:
+            ValueError: If threshold is not in [0, 1].
+
+        """  # ruff: ignore[docstring-extraneous-exception]
+        _validate_options(threshold=threshold)
+        return self._result.is_ai_at(threshold)
+
+    def classification_at(self, threshold: float) -> Classification:
+        """Return the binary verdict at `threshold` (`AI` if `ai_probability >= threshold`, else `Human`).
+
+        Returns:
+            Classification: `Classification.AI` or `Classification.HUMAN`.
+
+        Raises:
+            ValueError: If threshold is not in [0, 1].
+
+        """  # ruff: ignore[docstring-extraneous-exception]
+        return Classification.AI if self.is_ai_at(threshold) else Classification.HUMAN
 
     def __str__(self) -> str:
         """Return a short summary.
@@ -260,12 +298,17 @@ def _to_analysis(inner: _AnalysisResult) -> Analysis:
         chunks=tuple(_to_chunk(c) for c in inner.chunks),
         hotspots=None if inner.hotspots is None else tuple(_to_hotspot(h) for h in inner.hotspots),
         top_ai_sentences=tuple(_to_sentence(s) for s in inner.top_ai_sentences),
+        threshold=inner.threshold,
+        _result=inner,
     )
 
 
-def _validate_options(*, threshold: float | None, top_sentences: int = 0) -> None:
+def _validate_options(*, threshold: float | None, docs_per_forward: int | None = None, top_sentences: int = 0) -> None:
     if threshold is not None and (not math.isfinite(threshold) or threshold < 0.0 or threshold > 1.0):
         msg = f"Invalid threshold: expected finite value in [0.0, 1.0], got {threshold}"
+        raise ValueError(msg)
+    if docs_per_forward is not None and docs_per_forward < 1:
+        msg = f"Invalid docs_per_forward: must be at least 1, got {docs_per_forward}"
         raise ValueError(msg)
     if top_sentences < 0:
         msg = f"top_sentences must be >= 0, got {top_sentences}"
@@ -277,36 +320,66 @@ def warm_up() -> None:
     _warm_up()
 
 
-def analyze(text: str, *, threshold: float | None = None, spans: bool = False, top_sentences: int = 0) -> Analysis:
+def analyze(
+    text: str,
+    *,
+    threshold: float | None = None,
+    docs_per_forward: int | None = None,
+    concurrent: bool | None = None,
+    spans: bool = False,
+    top_sentences: int = 0,
+) -> Analysis:
     """Analyse one text and return its calibrated scores, verdict, and diagnostics.
+
+    `docs_per_forward` (at least 1) and `concurrent` tune batch scheduling: they change speed, never results.
 
     Returns:
         Analysis: Calibrated probabilities, verdict, branches, shares, chunks, and optional spans.
 
     Raises:
-        ValueError: If text is blank, threshold is not in [0, 1], or top_sentences is negative.
+        ValueError: If text is blank, threshold is not in [0, 1], docs_per_forward is below 1, or top_sentences is
+            negative.
 
     """  # ruff: ignore[docstring-extraneous-exception]
-    _validate_options(threshold=threshold, top_sentences=top_sentences)
-    return _to_analysis(_analyze(text, threshold=threshold, spans=spans, top_sentences=top_sentences))
+    _validate_options(threshold=threshold, docs_per_forward=docs_per_forward, top_sentences=top_sentences)
+    return _to_analysis(
+        _analyze(
+            text,
+            threshold=threshold,
+            docs_per_forward=docs_per_forward,
+            concurrent=concurrent,
+            spans=spans,
+            top_sentences=top_sentences,
+        )
+    )
 
 
-def classify(text: str, *, threshold: float | None = None) -> Classification:
+def classify(
+    text: str, *, threshold: float | None = None, docs_per_forward: int | None = None, concurrent: bool | None = None
+) -> Classification:
     """Classify one text and return its `Classification`.
 
     Returns:
         Classification: Verdict for the text.
 
     Raises:
-        ValueError: If text is blank or threshold is not in [0, 1].
+        ValueError: If text is blank, threshold is not in [0, 1], or docs_per_forward is below 1.
 
     """  # ruff: ignore[docstring-extraneous-exception]
-    _validate_options(threshold=threshold)
-    return Classification(_classify(text, threshold=threshold))
+    _validate_options(threshold=threshold, docs_per_forward=docs_per_forward)
+    return Classification(
+        _classify(text, threshold=threshold, docs_per_forward=docs_per_forward, concurrent=concurrent)
+    )
 
 
 def analyze_batch(
-    texts: Iterable[str], *, threshold: float | None = None, spans: bool = False, top_sentences: int = 0
+    texts: Iterable[str],
+    *,
+    threshold: float | None = None,
+    docs_per_forward: int | None = None,
+    concurrent: bool | None = None,
+    spans: bool = False,
+    top_sentences: int = 0,
 ) -> list[Analysis]:
     """Analyse many texts at once; all or nothing.
 
@@ -314,17 +387,30 @@ def analyze_batch(
         list[Analysis]: One analysis per input text, in input order.
 
     Raises:
-        ValueError: If texts is empty, any text is blank, threshold is not in [0, 1], or top_sentences is negative.
+        ValueError: If texts is empty, any text is blank, threshold is not in [0, 1], docs_per_forward is below 1,
+            or top_sentences is negative.
 
     """  # ruff: ignore[docstring-extraneous-exception]
-    _validate_options(threshold=threshold, top_sentences=top_sentences)
-    return [
-        _to_analysis(r) for r in _analyze_batch(texts, threshold=threshold, spans=spans, top_sentences=top_sentences)
-    ]
+    _validate_options(threshold=threshold, docs_per_forward=docs_per_forward, top_sentences=top_sentences)
+    results = _analyze_batch(
+        texts,
+        threshold=threshold,
+        docs_per_forward=docs_per_forward,
+        concurrent=concurrent,
+        spans=spans,
+        top_sentences=top_sentences,
+    )
+    return [_to_analysis(r) for r in results]
 
 
 def analyze_each(
-    texts: Iterable[str], *, threshold: float | None = None, spans: bool = False, top_sentences: int = 0
+    texts: Iterable[str],
+    *,
+    threshold: float | None = None,
+    docs_per_forward: int | None = None,
+    concurrent: bool | None = None,
+    spans: bool = False,
+    top_sentences: int = 0,
 ) -> list[Analysis | None]:
     """Analyse many texts at once; blank texts yield `None` in place instead of raising.
 
@@ -332,11 +418,16 @@ def analyze_each(
         list[Analysis | None]: One entry per input text, in input order.
 
     Raises:
-        ValueError: If threshold is not in [0, 1] or top_sentences is negative.
+        ValueError: If threshold is not in [0, 1], docs_per_forward is below 1, or top_sentences is negative.
 
     """  # ruff: ignore[docstring-extraneous-exception]
-    _validate_options(threshold=threshold, top_sentences=top_sentences)
-    return [
-        None if r is None else _to_analysis(r)
-        for r in _analyze_each(texts, threshold=threshold, spans=spans, top_sentences=top_sentences)
-    ]
+    _validate_options(threshold=threshold, docs_per_forward=docs_per_forward, top_sentences=top_sentences)
+    results = _analyze_each(
+        texts,
+        threshold=threshold,
+        docs_per_forward=docs_per_forward,
+        concurrent=concurrent,
+        spans=spans,
+        top_sentences=top_sentences,
+    )
+    return [None if r is None else _to_analysis(r) for r in results]
