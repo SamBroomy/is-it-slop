@@ -17,10 +17,10 @@ bench-gpu backend="cuda":
 # Run inference tests (including golden parity) on a GPU backend
 [no-cd]
 test-gpu backend="cuda":
-    cargo test -r -p is-it-slop --features {{ backend }}
+    cargo test -p is-it-slop --features {{ backend }}
 
 # Run the inference tests on every backend in `backends` (defaults: those that run natively on Linux
 # with an NVIDIA GPU; `webgpu` only works in a browser, `rocm` needs AMD, `metal` needs macOS)
 [no-cd]
 test-backends backends="cuda vulkan wgpu ndarray":
-    for backend in {{ backends }}; do echo "== $backend"; cargo test -q -r -p is-it-slop --features "$backend" || exit 1; done
+    for backend in {{ backends }}; do echo "== $backend"; cargo test -q -p is-it-slop --features "$backend" || exit 1; done
