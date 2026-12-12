@@ -70,7 +70,10 @@ pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
             "Too close to call: structure and word choice disagree.".to_owned()
         }
         (Classification::Uncertain, Basis::Score) => {
-            format!("Too close to call: {} AI is between the bands.", pct(ai))
+            format!(
+                "Too close to call: {} AI is between the Human and AI cutoffs.",
+                pct(ai)
+            )
         }
         (_, Basis::Contradiction) => format!(
             "Scores AI overall ({}), but the sentences read human.",
@@ -85,7 +88,7 @@ pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
             };
             let threshold = analysis.threshold().map_or(0.0, Threshold::value);
             format!(
-                "{} AI is {side} your threshold ({}).",
+                "{} AI is {side} the --threshold cutoff ({}).",
                 pct1(ai),
                 pct1(threshold)
             )
@@ -171,9 +174,9 @@ pub(crate) fn reasons(analysis: &Analysis<'_>) -> Vec<String> {
         out.push(
             match (class, analysis.basis()) {
                 (Classification::Mixed, _) => {
-                    "Close call: the shares are only just enough for Mixed."
+                    "Close call: the sentence mix is only just enough for Mixed."
                 }
-                (_, Basis::Threshold) => "Close call: the score is near your threshold.",
+                (_, Basis::Threshold) => "Close call: the score is near the --threshold cutoff.",
                 (Classification::AI, _) => "Close call: the score is near the AI cutoff.",
                 _ => "Close call: the score is near the Human cutoff.",
             }
@@ -196,7 +199,7 @@ pub(crate) fn reasons(analysis: &Analysis<'_>) -> Vec<String> {
     let ai_any = shares.ai() + shares.ai_assisted();
     if analysis.token_count() > 0 && raw >= 0.15 && ai_any < 0.05 {
         out.push(format!(
-            "Some phrases lean AI ({}), but no AI stretch was long enough to count.",
+            "Some phrases lean AI ({}), but no AI passage was long enough to count.",
             pct(raw)
         ));
     } else if analysis.token_count() > 0
@@ -235,7 +238,7 @@ pub(crate) fn warnings(analysis: &Analysis<'_>) -> Vec<String> {
     }
     // Without a threshold, mixed content is the Mixed verdict itself.
     if flags.mixed_content && analysis.basis() == Basis::Threshold {
-        out.push("The sentences suggest mixed authorship, which a threshold ignores.".to_owned());
+        out.push("The sentences suggest mixed authorship, which --threshold ignores.".to_owned());
     }
     out
 }
@@ -266,7 +269,7 @@ mod tests {
             .analyze("Short sample text.")
             .unwrap();
         assert!(
-            summary(&analysis).contains("your threshold (50.0%)"),
+            summary(&analysis).contains("the --threshold cutoff (50.0%)"),
             "{}",
             summary(&analysis)
         );
@@ -304,7 +307,7 @@ mod tests {
         assert_eq!(near.strength(), Strength::Close);
         assert_eq!(
             close_call_lines(&near),
-            ["Close call: the score is near your threshold."]
+            ["Close call: the score is near the --threshold cutoff."]
         );
 
         // A short text is close, but its warning already says why.

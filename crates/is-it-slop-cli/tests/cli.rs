@@ -29,12 +29,11 @@ fn run_with_env(args: &[&str], stdin: &str, extra_env: &[(&str, &str)]) -> Outpu
         .stderr(Stdio::piped())
         .spawn()
         .expect("binary spawns");
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    match child.stdin.take().unwrap().write_all(stdin.as_bytes()) {
+        // The binary exited without reading, e.g. on a usage error.
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+        written => written.unwrap(),
+    }
     child.wait_with_output().expect("binary exits")
 }
 
@@ -294,12 +293,45 @@ fn dash_argument_reads_stdin() {
 #[test]
 fn verbose_and_quiet_only_apply_to_pretty_and_agent() {
     let output = run(&["-o", "json", "-v", "some text"], "");
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(2), "a usage error");
     assert!(
         stderr(&output).contains("--output pretty and agent"),
         "{}",
         stderr(&output)
     );
+}
+
+#[test]
+fn contradictory_format_flags_and_double_stdin_are_rejected() {
+    for args in [
+        &["--agent", "-o", "json", "some text"][..],
+        &["--no-agent", "-o", "agent", "some text"][..],
+        &["-f", "-", "-f", "-"][..],
+    ] {
+        let output = run(args, "piped text");
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn binary_prints_one_for_ai_and_zero_for_human_at_the_threshold() {
+    let text = "A short text to score.";
+    assert_eq!(
+        stdout_lines(&run(&["-o", "binary", "-t", "0", text], "")),
+        ["1"]
+    );
+    assert_eq!(
+        stdout_lines(&run(&["-o", "binary", "-t", "1", text], "")),
+        ["0"]
+    );
+    let default = stdout_lines(&run(&["-o", "binary", text], ""));
+    assert!(default == ["0"] || default == ["1"], "{default:?}");
 }
 
 #[test]
@@ -398,7 +430,7 @@ fn chunks_lists_each_chunk_with_its_text() {
     );
 
     let output = run(&["-o", "jsonl", "--chunks", "some text"], "");
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(2), "a usage error");
     assert!(stderr(&output).contains("--chunks"), "{}", stderr(&output));
 }
 

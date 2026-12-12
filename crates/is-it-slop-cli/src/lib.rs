@@ -37,6 +37,7 @@ use clap::{
 use owo_colors::OwoColorize;
 
 pub mod agent;
+pub mod config;
 pub mod input;
 #[cfg(not(feature = "self-update"))]
 pub mod install_source;
@@ -44,9 +45,10 @@ pub mod output;
 #[cfg(feature = "self-update")]
 pub mod self_update;
 
+use config::{Config, Environment};
 use input::{Document, DocumentId, Framing, Input, SourceError};
 use is_it_slop::{Detector, Threshold};
-use output::{ColorChoice, Detail, ExitPolicy, Item, OutputFormat, RunSummary, Sink, SinkOptions};
+use output::{ColorChoice, Detail, Item, OutputFormat, RunSummary, Sink};
 
 const AFTER_LONG_HELP: &str = "\
 \u{1b}[1;33mVerdicts:\u{1b}[0m
@@ -55,9 +57,9 @@ const AFTER_LONG_HELP: &str = "\
     \u{1b}[1mMixed\u{1b}[0m      Substantial parts read human and others AI, or much of the text is
                AI-assisted (human writing rewritten by AI). Decided sentence by sentence,
                whatever the overall score.
-    \u{1b}[1mUncertain\u{1b}[0m  The score is between the bands, or it reads AI while the sentences read
+    \u{1b}[1mUncertain\u{1b}[0m  The score is between the cutoffs, or it reads AI while the sentences read
                human.
-  --threshold replaces this with a binary AI/Human decision at that cut-off.
+  --threshold replaces this with a binary AI/Human decision at that cutoff.
 
 \u{1b}[1;33mReading the output:\u{1b}[0m
   Every row is drawn on the same axis: Human on the left, AI on the right.
@@ -69,23 +71,43 @@ const AFTER_LONG_HELP: &str = "\
                  signals disagree and the verdict is less settled.
   The summary says whether the verdict is clear or a close call (strength=clear|close in agent,
   JSON and TSV output): a close call is near its cutoff, has split signals, or is a short text.
-  --verbose adds these explanations under each row, the word-level score, chunk spread and the
-  most AI-like sentences. With several documents, pretty and agent output give one line each;
-  --verbose gives each a full block.
+  Below the reasons come the most AI-like sentences. --verbose adds explanations under each row,
+  the word-level score and chunk spread. With several documents, pretty and agent output give
+  one line each; --verbose gives each a full block.
+
+\u{1b}[1;33mOutput formats and the options each accepts:\u{1b}[0m
+    pretty   rich terminal view for people     --verbose --quiet --chunks --spans --color
+    agent    dense ANSI-free text for agents   --verbose --quiet --chunks --spans
+    json     one JSON array                    --spans
+    jsonl    one JSON object per line          --spans
+    tsv      id, classification, basis, strength, ai_probability, with a header
+    label    the verdict: Human, AI, Mixed or Uncertain
+    score    the AI probability, 0.0 to 1.0
+    binary   1 for AI, 0 for Human, at --threshold (0.5 without it)
+  Any other combination is rejected. --quiet excludes --chunks and --spans. --color only
+  affects pretty.
+
+\u{1b}[1;33mRecipes:\u{1b}[0m
+  is-it-slop -f essay.txt                   read one document
+  is-it-slop -f essay.txt --spans           ...and see which parts read as AI
+  is-it-slop -f a.txt -f b.txt              one row per document; add -v for full blocks
+  is-it-slop -f texts.jsonl -i jsonl -o jsonl   score a dataset for another tool
+  is-it-slop -o label -e -f essay.txt       branch on the verdict in a shell script
+  is-it-slop -o binary -t 0.9 -f essay.txt  a strict 0/1 for tools that want a yes or no
 
 \u{1b}[1;33mAgent mode:\u{1b}[0m
   When invoked inside a coding agent harness (Claude Code, Codex, Pi, Gemini, Cursor, etc.),
   default output switches to ANSI-free structured text (`-o agent`). --verbose and --quiet apply
-  to it as to pretty. Override with --agent, --no-agent, or an explicit --output format.
+  to it as to pretty. Override with --agent or --no-agent, or pick a format with --output.
 
 \u{1b}[1;33mExit status:\u{1b}[0m
-  0 on success, 1 if any document could not be scored. With --exit-status:
-  0 = AI detected, 1 = Human only, 2 = Error, 3 = Mixed detected, 4 = Uncertain.
-  (Priority across multiple documents: error > AI > Mixed > Uncertain > Human.)
+  0 on success, 1 if any document could not be scored, 2 for an invalid command line.
+  With --exit-status: 0 = AI detected, 1 = Human only, 2 = Error, 3 = Mixed detected,
+  4 = Uncertain. (Priority across multiple documents: error > AI > Mixed > Uncertain > Human.)
 ";
 
-fn output_welcome(color: ColorChoice) {
-    let color = color.enabled();
+fn output_welcome(render: config::Render) {
+    let color = matches!(render, config::Render::Pretty { color: true, .. });
     let version = env!("CARGO_PKG_VERSION");
     let bold = |text: &str| {
         if color {
@@ -190,12 +212,12 @@ pub struct Cli {
     #[arg(short, long, value_enum, value_name = "FORMAT", help_heading = HEADING_OUTPUT)]
     pub output: Option<OutputFormat>,
 
-    /// Force ANSI-free structured output for AI agents
-    #[arg(long, conflicts_with = "no_agent", help_heading = HEADING_OUTPUT)]
+    /// Force ANSI-free structured output for AI agents (same as --output agent)
+    #[arg(long, conflicts_with_all = ["no_agent", "output"], help_heading = HEADING_OUTPUT)]
     pub agent: bool,
 
     /// Disable automatic agent-harness detection and use human pretty output
-    #[arg(long, help_heading = HEADING_OUTPUT)]
+    #[arg(long, conflicts_with = "output", help_heading = HEADING_OUTPUT)]
     pub no_agent: bool,
 
     /// How much the pretty and agent formats show.
@@ -257,8 +279,17 @@ pub struct DetailOptions {
 }
 
 impl DetailOptions {
-    const fn any(self) -> bool {
-        self.verbose || self.quiet || self.chunks
+    /// The first of these flags given, to name in an error.
+    const fn first_given(self) -> Option<&'static str> {
+        if self.verbose {
+            Some("--verbose")
+        } else if self.quiet {
+            Some("--quiet")
+        } else if self.chunks {
+            Some("--chunks")
+        } else {
+            None
+        }
     }
 
     /// Resolve the mutually exclusive `--verbose` and `--quiet` flags.
@@ -277,101 +308,58 @@ impl DetailOptions {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CallerEnv {
-    Human,
-    Agent,
-}
-
-impl Cli {
-    /// Resolve the effective output format from `--output`, `--agent`/`--no-agent`, and the
-    /// process environment. Explicit `--output` always wins.
-    #[must_use]
-    pub fn resolve_output(&self) -> OutputFormat {
-        let env = if agent::is_agent_env() {
-            CallerEnv::Agent
-        } else {
-            CallerEnv::Human
-        };
-        self.resolve_output_with(env)
-    }
-
-    const fn resolve_output_with(&self, env: CallerEnv) -> OutputFormat {
-        if let Some(format) = self.output {
-            format
-        } else if self.agent {
-            OutputFormat::Agent
-        } else if self.no_agent {
-            OutputFormat::Pretty
-        } else if matches!(env, CallerEnv::Agent) {
-            OutputFormat::Agent
-        } else {
-            OutputFormat::Pretty
-        }
-    }
-}
-
 const HEADING_INPUT: &str = "Input";
 const HEADING_OUTPUT: &str = "Output";
 const HEADING_CLASSIFICATION: &str = "Classification";
 
-/// Run the CLI with the given arguments and return the process exit code.
+/// Validate the command line, run it, and return the process exit code. Usage errors print
+/// like clap's own and exit 2; other setup errors print and exit 1, or 2 under --exit-status,
+/// where 1 means "Human only".
+#[must_use]
+pub fn execute(cli: &Cli) -> u8 {
+    let config = match Config::from_cli(cli, Environment::detect()) {
+        Ok(config) => config,
+        Err(error) => {
+            let _ = error.print();
+            return u8::try_from(error.exit_code()).unwrap_or(2);
+        }
+    };
+    match run(&config) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("Error: {error:#}");
+            config.exit.setup_error_code()
+        }
+    }
+}
+
+/// Run a validated configuration and return the process exit code.
 ///
 /// Results go to stdout. Documents that cannot be scored are reported by the sink; only setup
 /// failures come back as `Err`.
 ///
 /// # Errors
 ///
-/// Returns an error if the output options are inconsistent or setting up the run fails.
-pub fn run(cli: &Cli) -> Result<u8> {
-    let format = cli.resolve_output();
-    if !matches!(format, OutputFormat::Pretty | OutputFormat::Agent) && cli.detail.any() {
-        anyhow::bail!("--verbose, --quiet and --chunks only apply to --output pretty and agent");
-    }
-    if cli.spans
-        && !matches!(
-            format,
-            OutputFormat::Pretty | OutputFormat::Agent | OutputFormat::Json | OutputFormat::Jsonl
-        )
-    {
-        anyhow::bail!("--spans only applies to --output pretty, agent, json and jsonl");
-    }
-    if cli.spans && cli.detail.quiet {
-        anyhow::bail!("--spans cannot be combined with --quiet");
-    }
-
-    let Some(input) = Input::from_cli(cli) else {
-        output_welcome(cli.color);
+/// Returns an error if setting up the run or writing its output fails.
+pub fn run(config: &Config) -> Result<u8> {
+    let Some(input) = &config.input else {
+        output_welcome(config.render);
         return Ok(0);
     };
-    let color = cli.color.enabled();
-    let mut sink = format.sink(SinkOptions {
-        labelled: input.is_multi(),
-        color,
-        detail: cli.detail.detail(),
-        chunks: cli.detail.chunks,
-        spans: cli.spans,
-    });
-    let mut detector = Detector::new();
-    if let Some(threshold) = cli.threshold {
-        detector = detector.with_threshold(threshold);
-    }
+    let (format, options) = config.render.sink_options(input);
+    let mut sink = format.sink(options);
+    let detector = config.classify.detector();
 
     let stdout = io::stdout();
     let mut out = stdout.lock();
-    let exit_policy = if cli.exit_status {
-        ExitPolicy::Classification
-    } else {
-        ExitPolicy::Standard
-    };
     match drive(
-        &input,
+        input,
         &detector,
         sink.as_mut(),
         &mut out,
-        cli.batch_size.get(),
+        config.batch_size.get(),
     ) {
-        Ok(summary) => Ok(summary.exit_code(exit_policy)),
+        Ok(summary) => Ok(summary.exit_code(config.exit)),
         // A consumer such as `head` closed the pipe: it got what it asked for.
         Err(e) if is_broken_pipe(&e) => Ok(0),
         Err(e) => Err(e),
@@ -468,43 +456,192 @@ impl Run<'_> {
 
 #[cfg(test)]
 mod tests {
+    use config::{Classify, Render, tests::every_command_line};
+    use output::ExitPolicy;
+
     use super::*;
 
+    const ONE: &str = "Four score and seven years ago our fathers brought forth on this \
+        continent, a new nation, conceived in Liberty, and dedicated to the proposition that all \
+        men are created equal. Now we are engaged in a great civil war, testing whether that \
+        nation, or any nation so conceived and so dedicated, can long endure.";
+
+    /// One distinct valid configuration and a command line that produces it.
+    struct Case {
+        render: Render,
+        classify: Classify,
+        exit: ExitPolicy,
+        input: Input,
+        argv: Vec<String>,
+    }
+
+    /// Every distinct configuration a valid command line can produce, for one document and for
+    /// two.
+    fn every_valid_case() -> Vec<Case> {
+        let mut cases: Vec<Case> = Vec::new();
+        for (args, env) in every_command_line() {
+            for color in [false, true] {
+                let env = Environment {
+                    stdout_supports_color: color,
+                    ..env
+                };
+                for framing in ["text", "lines"] {
+                    let mut argv = args.clone();
+                    argv.extend(["-i".to_owned(), framing.to_owned(), "x".to_owned()]);
+                    let Ok(config) = Cli::try_parse_from(&argv)
+                        .map_err(drop)
+                        .and_then(|cli| Config::from_cli(&cli, env).map_err(drop))
+                    else {
+                        continue;
+                    };
+                    let input = config.input.expect("the command line names a text");
+                    let seen = cases.iter().any(|c| {
+                        (c.render, c.classify, c.exit, c.input.is_multi())
+                            == (
+                                config.render,
+                                config.classify,
+                                config.exit,
+                                input.is_multi(),
+                            )
+                    });
+                    if !seen {
+                        cases.push(Case {
+                            render: config.render,
+                            classify: config.classify,
+                            exit: config.exit,
+                            input,
+                            argv,
+                        });
+                    }
+                }
+            }
+        }
+        cases
+    }
+
+    /// Every distinct valid configuration meets its format's contract, on one document and on
+    /// two. The texts are scored once per classification and rendered by every configuration,
+    /// since only the output stage differs between them.
     #[test]
-    fn resolve_output_honours_explicit_flags_and_agent_env() {
-        let plain = Cli::parse_from(["is-it-slop", "hello"]);
-        assert_eq!(
-            plain.resolve_output_with(CallerEnv::Human),
-            OutputFormat::Pretty
-        );
-        assert_eq!(
-            plain.resolve_output_with(CallerEnv::Agent),
-            OutputFormat::Agent
-        );
+    fn every_valid_combination_writes_well_formed_output() {
+        let cases = every_valid_case();
+        assert!(cases.len() > 100, "only {} distinct cases", cases.len());
+        let two = format!("{ONE}\nA short second line.");
+        for (multi, texts) in [
+            (false, vec![ONE]),
+            (true, vec![ONE, two.lines().nth(1).unwrap()]),
+        ] {
+            let ids: Vec<DocumentId> = (1..=texts.len())
+                .map(|index| DocumentId::Record {
+                    source: input::Source::Argument,
+                    index,
+                    id: None,
+                })
+                .collect();
+            let mut classifies: Vec<Classify> = Vec::new();
+            for case in cases.iter().filter(|c| c.input.is_multi() == multi) {
+                if !classifies.contains(&case.classify) {
+                    classifies.push(case.classify);
+                }
+            }
+            for classify in classifies {
+                let items: Vec<Item<'_>> = classify
+                    .detector()
+                    .analyze_each(&texts)
+                    .into_iter()
+                    .map(|result| result.map_err(anyhow::Error::from))
+                    .collect();
+                assert!(items.iter().all(Result::is_ok), "every text scores");
+                for case in cases
+                    .iter()
+                    .filter(|c| c.input.is_multi() == multi && c.classify == classify)
+                {
+                    check_case(case, &ids, &items);
+                }
+            }
+        }
+    }
 
-        let no_agent = Cli::parse_from(["is-it-slop", "--no-agent", "hello"]);
-        assert_eq!(
-            no_agent.resolve_output_with(CallerEnv::Agent),
-            OutputFormat::Pretty
-        );
+    fn check_case(case: &Case, ids: &[DocumentId], items: &[Item<'_>]) {
+        let (format, options) = case.render.sink_options(&case.input);
+        let mut sink = format.sink(options);
+        let mut out = Vec::new();
+        let mut summary = RunSummary::default();
+        sink.begin(&mut out).unwrap();
+        for (id, item) in ids.iter().zip(items) {
+            match item {
+                Ok(analysis) => sink.emit(&mut out, id, analysis).unwrap(),
+                Err(error) => sink.emit_error(&mut out, id, error).unwrap(),
+            }
+            summary.record(item);
+        }
+        sink.finish(&mut out, &summary).unwrap();
+        let out = String::from_utf8(out).expect("output is UTF-8");
+        check_contract(case, &out, ids.len());
+        let code = summary.exit_code(case.exit);
+        let codes = match case.exit {
+            ExitPolicy::Standard => 0..=0,
+            ExitPolicy::Classification => 0..=4,
+        };
+        assert!(codes.contains(&code), "exit {code} for {:?}", case.argv);
+    }
 
-        let forced = Cli::parse_from(["is-it-slop", "--agent", "hello"]);
-        assert_eq!(
-            forced.resolve_output_with(CallerEnv::Human),
-            OutputFormat::Agent
-        );
-
-        let explicit = Cli::parse_from(["is-it-slop", "-o", "json", "hello"]);
-        assert_eq!(
-            explicit.resolve_output_with(CallerEnv::Agent),
-            OutputFormat::Json
-        );
-
-        let verbose = Cli::parse_from(["is-it-slop", "--verbose", "hello"]);
-        assert_eq!(
-            verbose.resolve_output_with(CallerEnv::Agent),
-            OutputFormat::Agent,
-            "detail flags apply to agent output, so they keep agent mode"
-        );
+    fn check_contract(case: &Case, out: &str, docs: usize) {
+        let argv = &case.argv;
+        let lines: Vec<&str> = out.lines().collect();
+        let binary = matches!(case.classify, Classify::Binary(_));
+        match case.render {
+            Render::Pretty { color, .. } => {
+                assert_eq!(
+                    out.contains('\x1b'),
+                    color,
+                    "colour as asked: {argv:?}\n{out}"
+                );
+                if !color {
+                    for line in &lines {
+                        assert!(line.chars().count() <= 80, "{argv:?} too wide: {line}");
+                    }
+                }
+            }
+            Render::Agent(_) => assert!(!out.contains('\x1b'), "{argv:?}\n{out}"),
+            Render::Json { .. } => {
+                let rows: Vec<serde_json::Value> = serde_json::from_str(out).expect("JSON array");
+                assert_eq!(rows.len(), docs, "{argv:?}");
+            }
+            Render::Jsonl { .. } => {
+                assert_eq!(lines.len(), docs, "{argv:?}");
+                for line in lines {
+                    let _: serde_json::Value = serde_json::from_str(line).expect("JSON line");
+                }
+            }
+            Render::Tsv => {
+                assert_eq!(lines.len(), docs + 1, "{argv:?}");
+                let columns = lines[0].split('\t').count();
+                assert!(lines.iter().all(|l| l.split('\t').count() == columns));
+            }
+            Render::Label | Render::Score | Render::Binary => {
+                assert_eq!(lines.len(), docs, "{argv:?}");
+                for line in lines {
+                    let value = line
+                        .rsplit('\t')
+                        .next()
+                        .unwrap()
+                        .rsplit(": ")
+                        .next()
+                        .unwrap();
+                    match case.render {
+                        Render::Label if binary => assert!(["AI", "Human"].contains(&value)),
+                        Render::Label => {
+                            assert!(["AI", "Human", "Mixed", "Uncertain"].contains(&value));
+                        }
+                        Render::Score => {
+                            let p: f32 = value.parse().expect("a probability");
+                            assert!((0.0..=1.0).contains(&p));
+                        }
+                        _ => assert!(["0", "1"].contains(&value), "{argv:?}: {line}"),
+                    }
+                }
+            }
+        }
     }
 }

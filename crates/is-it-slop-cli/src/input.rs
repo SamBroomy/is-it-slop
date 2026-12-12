@@ -8,7 +8,7 @@
 use std::{
     fmt,
     fs::File,
-    io::{self, BufRead, BufReader, Cursor, IsTerminal, Read},
+    io::{self, BufRead, BufReader, Cursor, Read},
     iter,
     path::PathBuf,
 };
@@ -161,9 +161,8 @@ pub struct Input {
 }
 
 impl Input {
-    /// Build from the parsed arguments.
-    ///
-    /// `None` means nothing was given and stdin is a terminal, so there is nothing to read.
+    /// Build from the inputs the command line names; `None` when it names none, so stdin is the
+    /// only place left to read.
     #[must_use]
     pub fn from_cli(cli: &Cli) -> Option<Self> {
         let locations = if let Some(text) = &cli.text {
@@ -183,15 +182,31 @@ impl Input {
                     }
                 })
                 .collect()
-        } else if io::stdin().is_terminal() {
-            return None;
         } else {
-            vec![Location::Stdin]
+            return None;
         };
         Some(Self {
             locations,
             framing: cli.input,
         })
+    }
+
+    /// Read stdin alone, framed as `framing`.
+    #[must_use]
+    pub fn stdin(framing: Framing) -> Self {
+        Self {
+            locations: vec![Location::Stdin],
+            framing,
+        }
+    }
+
+    /// How many locations read stdin; more than one would find it already drained.
+    #[must_use]
+    pub fn stdin_reads(&self) -> usize {
+        self.locations
+            .iter()
+            .filter(|location| matches!(location, Location::Stdin))
+            .count()
     }
 
     /// Whether this input can yield more than one document.

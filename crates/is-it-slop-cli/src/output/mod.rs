@@ -5,6 +5,7 @@
 //! stdout stays parseable; the JSON sinks carry them inline as `status: "error"` rows.
 
 mod agent;
+mod binary;
 mod explain;
 mod json;
 mod jsonl;
@@ -117,6 +118,8 @@ pub enum OutputFormat {
     Label,
     /// The AI probability, one per line.
     Score,
+    /// `1` for AI and `0` for Human, one per line; uses --threshold, or 0.5 without it.
+    Binary,
     /// Tab-separated `id`, label and AI probability.
     Tsv,
     /// One JSON array of result objects.
@@ -126,6 +129,15 @@ pub enum OutputFormat {
 }
 
 impl OutputFormat {
+    /// The name `--output` takes for this format.
+    #[must_use]
+    pub fn name(self) -> String {
+        self.to_possible_value()
+            .expect("every format has a value")
+            .get_name()
+            .to_owned()
+    }
+
     /// Build the sink for this format.
     #[must_use]
     pub fn sink(self, options: SinkOptions) -> Box<dyn Sink> {
@@ -134,6 +146,7 @@ impl OutputFormat {
             Self::Agent => Box::new(agent::Agent::new(options)),
             Self::Label => Box::new(label::Label::new(options)),
             Self::Score => Box::new(score::Score::new(options)),
+            Self::Binary => Box::new(binary::Binary::new(options)),
             Self::Tsv => Box::new(tsv::Tsv),
             Self::Json => Box::new(json::Json::new(options)),
             Self::Jsonl => Box::new(jsonl::Jsonl::new(options)),
@@ -153,18 +166,6 @@ pub enum ColorChoice {
     Never,
 }
 
-impl ColorChoice {
-    /// Resolve against the real stdout.
-    #[must_use]
-    pub fn enabled(self) -> bool {
-        match self {
-            Self::Auto => supports_color::on(supports_color::Stream::Stdout).is_some(),
-            Self::Always => true,
-            Self::Never => false,
-        }
-    }
-}
-
 /// How the process exit code reports on the documents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExitPolicy {
@@ -178,6 +179,15 @@ pub enum ExitPolicy {
 impl ExitPolicy {
     const fn is_classification(self) -> bool {
         matches!(self, Self::Classification)
+    }
+
+    /// The exit code for a run that failed before scoring anything.
+    #[must_use]
+    pub const fn setup_error_code(self) -> u8 {
+        match self {
+            Self::Standard => 1,
+            Self::Classification => 2,
+        }
     }
 }
 

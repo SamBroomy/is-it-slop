@@ -121,7 +121,7 @@ $ is-it-slop -f gettysburg.txt
   • Structure and word choice both read human.
 ```
 
-Every row shares one axis, Human on the left and AI on the right. `Overall` is the calibrated score; the dotted middle band is too close to call. `Sentences` is how much of the text reads human, AI-assisted or AI. `Structure` and `Word choice` are the two signals behind the score; when their dots are far apart they disagree. The summary says whether the verdict is clear or a close call: near its cut-off, signals split, or short text. `--verbose` explains each row in place, `--quiet` keeps only the verdict, the score and warnings. Texts under 64 tokens calibrate much worse, and the output warns when the input is that short.
+Every row shares one axis, Human on the left and AI on the right. `Overall` is the calibrated score; the dotted middle band is too close to call. `Sentences` is how much of the text reads human, AI-assisted or AI. `Structure` and `Word choice` are the two signals behind the score; when their dots are far apart they disagree. The summary says whether the verdict is clear or a close call: near its cutoff, signals split, or short text. `--verbose` explains each row in place, `--quiet` keeps only the verdict, the score and warnings. Texts under 64 tokens calibrate much worse, and the output warns when the input is that short.
 
 With several documents, the pretty output gives one row each and a summary (`--verbose` for full blocks). Inside a coding-agent harness the default switches to `-o agent`, ANSI-free `key: value` text for the agent to read.
 
@@ -135,6 +135,10 @@ Human
 # Bare AI probability for shell scripting
 $ is-it-slop -f gettysburg.txt -o score
 0.0325
+
+# 1 for AI, 0 for Human, at --threshold (0.5 without it)
+$ is-it-slop -f gettysburg.txt -o binary
+0
 
 # Tab-separated, with a header row
 $ is-it-slop -f gettysburg.txt -o tsv
@@ -165,8 +169,7 @@ $ is-it-slop -f texts.json -i json
 $ cat texts.jsonl | is-it-slop -i jsonl -o jsonl
 ```
 
-Documents that cannot be read or are blank are reported with their id: on stderr for the
-human-readable formats, as `{"status": "error", ...}` rows for `json` and `jsonl`. Other options:
+Documents that cannot be read or are blank are reported with their id: on stderr for the human-readable formats, as `{"status": "error", ...}` rows for `json` and `jsonl`. Other options:
 
 ```bash
 # Custom classification threshold
@@ -180,6 +183,46 @@ $ is-it-slop -f essay.txt --spans
 
 # Colour: auto (default, honours NO_COLOR), always, never
 $ is-it-slop "Your text" --color never
+```
+
+#### How the options fit together
+
+A run is four independent stages, and each takes its own options:
+
+1. **Input**: a text argument, `-f` files or stdin (read once), split into documents by `-i`.
+2. **Classify**: the calibrated four-way verdict by default, or a binary Human/AI verdict at `-t`.
+3. **Render**: one output format, plus the options that format accepts.
+4. **Exit**: standard exit codes, or verdict codes with `-e`.
+
+Stages combine freely. Only the formats have rules:
+
+| Format | For | Accepts |
+|---|---|---|
+| `pretty` | people at a terminal (default) | `-v`, `-q`, `--chunks`, `--spans`, `--color` |
+| `agent` | coding agents (default inside one) | `-v`, `-q`, `--chunks`, `--spans` |
+| `json`, `jsonl` | other programs | `--spans` |
+| `tsv`, `label`, `score`, `binary` | shell scripts and spreadsheets | none |
+
+`-q` excludes `--chunks` and `--spans`, and `--agent`/`--no-agent` cannot be combined with `-o`. Any other combination is rejected with exit code 2, before anything is read. `--color` only affects `pretty`.
+
+Recommended settings:
+
+```bash
+# People: the default view, plus the marked text to see which parts read as AI
+$ is-it-slop -f essay.txt --spans
+
+# People, many documents: one row each, or -v for a full block each
+$ is-it-slop -f a.txt -f b.txt -v
+
+# Agents: nothing to set; -v adds explanations and every chunk's text
+$ is-it-slop -f essay.txt
+
+# Programs: JSON lines, with ids passed through
+$ is-it-slop -f texts.jsonl -i jsonl -o jsonl
+
+# Shell scripts: branch on the verdict, or a strict yes/no
+$ is-it-slop -f essay.txt -o label -e
+$ is-it-slop -f essay.txt -o binary -t 0.9
 ```
 
 Run `is-it-slop --help` for all options.
@@ -266,7 +309,7 @@ Text → Clean → Tokenize (joint-32k-v2 BPE) → 256-token chunks → ConvLexV
 - **Tokenizer.** A byte-level BPE with 32,768 tokens (`joint-32k-v2`), trained on the cleaned training split and embedded in `is-it-slop-preprocessing`. Every byte is representable, so there are no unknown tokens, and token ids are the embedding rows directly. The training code (Python) tokenizes with the same Rust code that inference runs.
 - **Chunks.** A document is cut into 256-token chunks and the network reads all of them, with no truncation up to 256 chunks (about 65k tokens). Padding is masked out of every reduction, so a document's result does not depend on what it is batched with.
 - **ConvLexV2.** Two branches over the same token embeddings: a syntactic branch (four dilated depthwise convolutions with dilations 1, 2, 4, 8 — 61 tokens of context) and a lexical branch (a width-2 convolution over token pairs). Each pools its chunks into a document logit and the document logit is their mean. About 3.9M parameters, 7.7 MB in half precision.
-- **Calibration.** Length-aware temperature scaling `sigmoid(logit / (T0 + Tc / sqrt(L)))` fitted on the validation split, with calibrated four-way thresholds (`Human`, `Uncertain`, `Mixed`, `AI`) chosen by FPR/FNR budgets. A verdict is a clear call when the score is at least one logit past its cut-off and the two branches agree, and a close call otherwise.
+- **Calibration.** Length-aware temperature scaling `sigmoid(logit / (T0 + Tc / sqrt(L)))` fitted on the validation split, with calibrated four-way thresholds (`Human`, `Uncertain`, `Mixed`, `AI`) chosen by FPR/FNR budgets. A verdict is a clear call when the score is at least one logit past its cutoff and the two branches agree, and a close call otherwise.
 - **Token scores.** A 3-class token head (`human`, `ai_assisted`, `ai`) combined with a 15-bucket chunk head is decoded with a pure-Rust 3-state Potts CRF, snapped to sentence boundaries, and cleaned by absorbing short glitches into their longest neighbour. Runs of tokens in one class become the spans `--spans` shows.
 
 ### Training
