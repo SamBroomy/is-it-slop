@@ -8,16 +8,20 @@ export type Verdict = "Human" | "AI-assisted" | "AI";
 export interface AnalyzeOptions {
   /** Override the four-way calibration with a binary AI threshold in `[0.0, 1.0]`. */
   threshold?: number;
+  /** Texts per forward pass, at least `1`. Scheduling changes speed, never results. */
+  docsPerForward?: number;
+  /** Run forward passes on a thread pool. Scheduling changes speed, never results. */
+  concurrent?: boolean;
   /** Include sentence-aligned CRF hotspots (`Analysis.hotspots`). Defaults to `false`. */
   spans?: boolean;
   /** Number of highest-scoring AI-leaning sentences to return. Defaults to `0`. */
   topSentences?: number;
 }
 
-export interface ClassifyOptions {
-  /** Override the four-way calibration with a binary AI threshold in `[0.0, 1.0]`. */
-  threshold?: number;
-}
+export type ClassifyOptions = Pick<
+  AnalyzeOptions,
+  "threshold" | "docsPerForward" | "concurrent"
+>;
 
 /** Sliding window score covering `text.slice(start, end)` (UTF-16 code units). */
 export interface Chunk {
@@ -66,12 +70,31 @@ export interface Analysis {
   chunks: Chunk[];
   hotspots: Hotspot[] | null;
   topAiSentences: SentenceScore[];
+  /** The `threshold` option the analysis was made with, or `null`. */
+  threshold: number | null;
+  /** Per-token CRF AI probabilities, `tokenCount` long. */
+  tokenProbabilities: number[];
+  /** Binary verdict at `threshold` without running the model again; throws `RangeError` outside `[0.0, 1.0]`. */
+  classificationAt(threshold: number): Classification;
+  /** Whether `aiProbability` reaches `threshold`; throws `RangeError` outside `[0.0, 1.0]`. */
+  isAiAt(threshold: number): boolean;
 }
 
+type AnalysisData = Omit<Analysis, "classificationAt" | "isAiAt">;
+
 interface RawNativeAnalysis
-  extends Omit<Analysis, "chunkDispersion" | "hotspots"> {
+  extends Omit<AnalysisData, "chunkDispersion" | "hotspots" | "threshold"> {
   chunkDispersion?: number | null;
   hotspots?: Hotspot[] | null;
+  threshold?: number | null;
+}
+
+interface NativeOptions {
+  threshold: number | undefined;
+  docsPerForward: number | undefined;
+  concurrent: boolean | undefined;
+  spans: boolean;
+  topSentences: number;
 }
 
 interface NativeAddon {
@@ -84,11 +107,7 @@ interface NativeAddon {
   warmUp(): void;
   analyzeEachNative(
     texts: string[],
-    options: {
-      threshold: number | undefined;
-      spans: boolean;
-      topSentences: number;
-    },
+    options: NativeOptions,
   ): (RawNativeAnalysis | null | undefined)[];
 }
 
@@ -105,24 +124,49 @@ export const BRANCH_SPLIT_GAP: number = native.branchSplitGap();
 
 const MAX_U32 = 0xffff_ffff;
 
-function validateOptions(options?: AnalyzeOptions): {
-  threshold: number | undefined;
-  spans: boolean;
-  topSentences: number;
-} {
-  const { threshold, spans = false, topSentences = 0 } = options ?? {};
+function validateThreshold(threshold: unknown): asserts threshold is number {
+  if (
+    typeof threshold !== "number" ||
+    !Number.isFinite(threshold) ||
+    threshold < 0 ||
+    threshold > 1
+  ) {
+    throw new RangeError(
+      `threshold must be a finite number in [0.0, 1.0], got ${String(threshold)}`,
+    );
+  }
+}
+
+function validateOptions(options?: AnalyzeOptions): NativeOptions {
+  const {
+    threshold,
+    docsPerForward,
+    concurrent,
+    spans = false,
+    topSentences = 0,
+  } = options ?? {};
   const hasThreshold = threshold !== undefined && threshold !== null;
   if (hasThreshold) {
-    if (
-      typeof threshold !== "number" ||
-      !Number.isFinite(threshold) ||
-      threshold < 0 ||
-      threshold > 1
-    ) {
-      throw new RangeError(
-        `threshold must be a finite number in [0.0, 1.0], got ${String(threshold)}`,
-      );
-    }
+    validateThreshold(threshold);
+  }
+  const hasDocsPerForward =
+    docsPerForward !== undefined && docsPerForward !== null;
+  if (
+    hasDocsPerForward &&
+    (typeof docsPerForward !== "number" ||
+      !Number.isInteger(docsPerForward) ||
+      docsPerForward < 1 ||
+      docsPerForward > MAX_U32)
+  ) {
+    throw new RangeError(
+      `docsPerForward must be an integer in [1, ${MAX_U32}], got ${String(docsPerForward)}`,
+    );
+  }
+  const hasConcurrent = concurrent !== undefined && concurrent !== null;
+  if (hasConcurrent && typeof concurrent !== "boolean") {
+    throw new TypeError(
+      `concurrent must be a boolean, got ${typeof concurrent}`,
+    );
   }
   if (typeof spans !== "boolean") {
     throw new TypeError(`spans must be a boolean, got ${typeof spans}`);
@@ -139,10 +183,24 @@ function validateOptions(options?: AnalyzeOptions): {
   }
   return {
     threshold: hasThreshold ? threshold : undefined,
+    docsPerForward: hasDocsPerForward ? docsPerForward : undefined,
+    concurrent: hasConcurrent ? concurrent : undefined,
     spans,
     topSentences,
   };
 }
+
+// Shared prototype, so the methods stay off each result's own (enumerable, JSON) fields.
+const analysisMethods: Pick<Analysis, "classificationAt" | "isAiAt"> = {
+  classificationAt(this: Analysis, threshold: number): Classification {
+    return this.isAiAt(threshold) ? "AI" : "Human";
+  },
+  isAiAt(this: Analysis, threshold: number): boolean {
+    validateThreshold(threshold);
+    // The library compares in f32; round both sides the same way.
+    return Math.fround(this.aiProbability) >= Math.fround(threshold);
+  },
+};
 
 function normalizeAnalysis(
   item: RawNativeAnalysis | null | undefined,
@@ -150,11 +208,13 @@ function normalizeAnalysis(
   if (item === null || item === undefined) {
     return null;
   }
-  return {
+  const data: AnalysisData = {
     ...item,
     chunkDispersion: item.chunkDispersion ?? null,
     hotspots: item.hotspots ?? null,
+    threshold: item.threshold ?? null,
   };
+  return Object.assign(Object.create(analysisMethods), data);
 }
 
 /** Eagerly load the embedded model and tokenizer. */
@@ -217,5 +277,9 @@ export function classify(
   text: string,
   options?: ClassifyOptions,
 ): Classification {
-  return analyze(text, { threshold: options?.threshold }).classification;
+  return analyze(text, {
+    threshold: options?.threshold,
+    docsPerForward: options?.docsPerForward,
+    concurrent: options?.concurrent,
+  }).classification;
 }

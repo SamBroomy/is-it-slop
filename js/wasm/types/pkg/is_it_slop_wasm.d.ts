@@ -26,6 +26,8 @@ export function warm_up(): void;
 export function analyze_each_raw(
   textsJson: string,
   threshold: number | undefined,
+  docsPerForward: number | undefined,
+  concurrent: boolean | undefined,
   flags: number,
   topSentences: number,
 ): string;

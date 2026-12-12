@@ -6,16 +6,20 @@ export type Verdict = "Human" | "AI-assisted" | "AI";
 export interface AnalyzeOptions {
   /** Override the four-way calibration with a binary AI threshold in `[0.0, 1.0]`. */
   threshold?: number;
+  /** Texts per forward pass, at least `1`. Scheduling changes speed, never results. */
+  docsPerForward?: number;
+  /** Run forward passes concurrently; this build is single-threaded, so it has no effect. */
+  concurrent?: boolean;
   /** Include sentence-aligned CRF hotspots (`Analysis.hotspots`). Defaults to `false`. */
   spans?: boolean;
   /** Number of highest-scoring AI-leaning sentences to return. Defaults to `0`. */
   topSentences?: number;
 }
 
-export interface ClassifyOptions {
-  /** Override the four-way calibration with a binary AI threshold in `[0.0, 1.0]`. */
-  threshold?: number;
-}
+export type ClassifyOptions = Pick<
+  AnalyzeOptions,
+  "threshold" | "docsPerForward" | "concurrent"
+>;
 
 /** Sliding window score covering `text.slice(start, end)` (UTF-16 code units). */
 export interface Chunk {
@@ -64,13 +68,25 @@ export interface Analysis {
   chunks: Chunk[];
   hotspots: Hotspot[] | null;
   topAiSentences: SentenceScore[];
+  /** The `threshold` option the analysis was made with, or `null`. */
+  threshold: number | null;
+  /** Per-token CRF AI probabilities, `tokenCount` long. */
+  tokenProbabilities: number[];
+  /** Binary verdict at `threshold` without running the model again; throws `RangeError` outside `[0.0, 1.0]`. */
+  classificationAt(threshold: number): Classification;
+  /** Whether `aiProbability` reaches `threshold`; throws `RangeError` outside `[0.0, 1.0]`. */
+  isAiAt(threshold: number): boolean;
 }
+
+type AnalysisData = Omit<Analysis, "classificationAt" | "isAiAt">;
 
 export interface WasmBindings {
   warm_up(): void;
   analyze_each_raw(
     textsJson: string,
     threshold: number | undefined,
+    docsPerForward: number | undefined,
+    concurrent: boolean | undefined,
     flags: number,
     topSentences: number,
   ): string;
@@ -78,26 +94,57 @@ export interface WasmBindings {
 
 interface NormalizedOptions {
   threshold: number | undefined;
+  docsPerForward: number | undefined;
+  concurrent: boolean | undefined;
   spans: boolean;
   topSentences: number;
 }
 
 const MAX_U32 = 0xffff_ffff;
 
+function validateThreshold(threshold: unknown): asserts threshold is number {
+  if (
+    typeof threshold !== "number" ||
+    !Number.isFinite(threshold) ||
+    threshold < 0 ||
+    threshold > 1
+  ) {
+    throw new RangeError(
+      `threshold must be a finite number in [0.0, 1.0], got ${String(threshold)}`,
+    );
+  }
+}
+
 export function validateOptions(options?: AnalyzeOptions): NormalizedOptions {
-  const { threshold, spans = false, topSentences = 0 } = options ?? {};
+  const {
+    threshold,
+    docsPerForward,
+    concurrent,
+    spans = false,
+    topSentences = 0,
+  } = options ?? {};
   const hasThreshold = threshold !== undefined && threshold !== null;
   if (hasThreshold) {
-    if (
-      typeof threshold !== "number" ||
-      !Number.isFinite(threshold) ||
-      threshold < 0 ||
-      threshold > 1
-    ) {
-      throw new RangeError(
-        `threshold must be a finite number in [0.0, 1.0], got ${String(threshold)}`,
-      );
-    }
+    validateThreshold(threshold);
+  }
+  const hasDocsPerForward =
+    docsPerForward !== undefined && docsPerForward !== null;
+  if (
+    hasDocsPerForward &&
+    (typeof docsPerForward !== "number" ||
+      !Number.isInteger(docsPerForward) ||
+      docsPerForward < 1 ||
+      docsPerForward > MAX_U32)
+  ) {
+    throw new RangeError(
+      `docsPerForward must be an integer in [1, ${MAX_U32}], got ${String(docsPerForward)}`,
+    );
+  }
+  const hasConcurrent = concurrent !== undefined && concurrent !== null;
+  if (hasConcurrent && typeof concurrent !== "boolean") {
+    throw new TypeError(
+      `concurrent must be a boolean, got ${typeof concurrent}`,
+    );
   }
   if (typeof spans !== "boolean") {
     throw new TypeError(`spans must be a boolean, got ${typeof spans}`);
@@ -114,9 +161,29 @@ export function validateOptions(options?: AnalyzeOptions): NormalizedOptions {
   }
   return {
     threshold: hasThreshold ? threshold : undefined,
+    docsPerForward: hasDocsPerForward ? docsPerForward : undefined,
+    concurrent: hasConcurrent ? concurrent : undefined,
     spans,
     topSentences,
   };
+}
+
+// Shared prototype, so the methods stay off each result's own (enumerable, JSON) fields.
+const analysisMethods: Pick<Analysis, "classificationAt" | "isAiAt"> = {
+  classificationAt(this: Analysis, threshold: number): Classification {
+    return this.isAiAt(threshold) ? "AI" : "Human";
+  },
+  isAiAt(this: Analysis, threshold: number): boolean {
+    validateThreshold(threshold);
+    // The library compares in f32; round both sides the same way.
+    return Math.fround(this.aiProbability) >= Math.fround(threshold);
+  },
+};
+
+function withMethods(data: AnalysisData | null): Analysis | null {
+  return data === null
+    ? null
+    : Object.assign(Object.create(analysisMethods), data);
 }
 
 export interface SlopApi {
@@ -150,10 +217,12 @@ export function createApi(wasm: WasmBindings): SlopApi {
     const raw = wasm.analyze_each_raw(
       JSON.stringify(texts),
       opts.threshold,
+      opts.docsPerForward,
+      opts.concurrent,
       opts.spans ? 1 : 0,
       opts.topSentences,
     );
-    return JSON.parse(raw) as (Analysis | null)[];
+    return (JSON.parse(raw) as (AnalysisData | null)[]).map(withMethods);
   }
 
   function analyze(text: string, options?: AnalyzeOptions): Analysis {
@@ -194,7 +263,11 @@ export function createApi(wasm: WasmBindings): SlopApi {
   }
 
   function classify(text: string, options?: ClassifyOptions): Classification {
-    return analyze(text, { threshold: options?.threshold }).classification;
+    return analyze(text, {
+      threshold: options?.threshold,
+      docsPerForward: options?.docsPerForward,
+      concurrent: options?.concurrent,
+    }).classification;
   }
 
   return {

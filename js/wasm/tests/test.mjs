@@ -134,3 +134,46 @@ test("web entrypoint initializes live constant bindings and scores identically",
   assert.equal(webApi.DOC_AI_THRESHOLD, DOC_AI_THRESHOLD);
   assert.equal(webApi.classify(AI_TEXT), "AI");
 });
+
+test("threshold round-trips and reclassifies without rerunning", () => {
+  const base = analyze(HUMAN_TEXT);
+  assert.equal(base.threshold, null);
+  assert.equal(analyze(HUMAN_TEXT, { threshold: 0.25 }).threshold, 0.25);
+  for (const t of [0, 0.25, base.aiProbability, 1]) {
+    const at = analyze(HUMAN_TEXT, { threshold: t });
+    assert.equal(base.classificationAt(t), at.classification);
+    assert.equal(base.isAiAt(t), at.classification === "AI");
+  }
+  assert.throws(() => base.classificationAt(1.5), RangeError);
+  assert.throws(() => base.isAiAt(Number.NaN), RangeError);
+  assert.ok(!Object.keys(base).includes("isAiAt"));
+});
+
+test("token probabilities cover every token", () => {
+  const result = analyze(AI_TEXT);
+  assert.equal(result.tokenProbabilities.length, result.tokenCount);
+  assert.ok(result.tokenCount > 0);
+  assert.ok(result.tokenProbabilities.every((p) => p >= 0 && p <= 1));
+});
+
+test("scheduling options keep results", () => {
+  const texts = [HUMAN_TEXT, AI_TEXT, "A third, short text."];
+  const base = analyzeBatch(texts);
+  for (const options of [
+    { docsPerForward: 1, concurrent: false },
+    { docsPerForward: 2, concurrent: true },
+    { concurrent: false },
+    { docsPerForward: 3 },
+  ]) {
+    const tuned = analyzeBatch(texts, options);
+    for (let i = 0; i < texts.length; i += 1) {
+      assert.ok(
+        Math.abs(tuned[i].aiProbability - base[i].aiProbability) < 1e-5,
+      );
+      assert.equal(tuned[i].classification, base[i].classification);
+    }
+  }
+  assert.throws(() => analyze("hello", { docsPerForward: 0 }), RangeError);
+  assert.throws(() => analyze("hello", { docsPerForward: 1.5 }), RangeError);
+  assert.throws(() => classify("hello", { docsPerForward: 0 }), RangeError);
+});

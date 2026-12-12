@@ -13,6 +13,7 @@ use is_it_slop::{
     Analysis, BRANCH_SPLIT_GAP, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
     Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
     Threshold, Verdict,
+    tuning::{Concurrency, Strategy, default_strategy},
 };
 use serde::Serialize;
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
@@ -22,6 +23,11 @@ use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 pub struct AnalyzeOptions {
     /// Optional binary threshold override in `[0.0, 1.0]`.
     pub threshold: Option<f32>,
+    /// Texts per forward pass (at least `1`); `None` keeps the library default.
+    pub docs_per_forward: Option<usize>,
+    /// Whether forward passes run concurrently; `None` keeps the library default. Without
+    /// threads in this build, passes run one after another either way.
+    pub concurrent: Option<bool>,
     /// Whether to include CRF sentence-aligned hotspots.
     pub spans: bool,
     /// Maximum number of top AI-leaning sentences to include (`0` omits them).
@@ -58,7 +64,7 @@ struct SentenceScoreDto {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct AnalysisDto {
+struct AnalysisDto<'a> {
     ai_probability: f32,
     human_probability: f32,
     syntactic_ai_probability: f32,
@@ -80,6 +86,8 @@ struct AnalysisDto {
     chunks: Vec<ChunkDto>,
     hotspots: Option<Vec<HotspotDto>>,
     top_ai_sentences: Vec<SentenceScoreDto>,
+    threshold: Option<f32>,
+    token_probabilities: &'a [f32],
 }
 
 fn classification_label(c: Classification) -> &'static str {
@@ -115,7 +123,7 @@ fn verdict_label(v: Verdict) -> &'static str {
     }
 }
 
-fn to_dto(analysis: &Analysis<'_>, options: AnalyzeOptions) -> AnalysisDto {
+fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDto<'a> {
     let text = analysis.text();
     let branches = analysis.branch_scores();
     let shares = analysis.shares();
@@ -214,7 +222,31 @@ fn to_dto(analysis: &Analysis<'_>, options: AnalyzeOptions) -> AnalysisDto {
         chunks,
         hotspots,
         top_ai_sentences,
+        threshold: analysis.threshold().map(Threshold::value),
+        token_probabilities: analysis.token_probabilities(),
     }
+}
+
+fn detector(options: AnalyzeOptions) -> Result<Detector, String> {
+    let mut detector = Detector::new();
+    if let Some(t) = options.threshold {
+        let thr = Threshold::try_new(t).map_err(|e| format!("invalid threshold: {e}"))?;
+        detector = detector.with_threshold(thr);
+    }
+    if options.docs_per_forward.is_some() || options.concurrent.is_some() {
+        let default = default_strategy();
+        let docs_per_forward = options.docs_per_forward.unwrap_or(default.docs_per_forward);
+        if docs_per_forward == 0 {
+            return Err("invalid docsPerForward: must be at least 1, got 0".to_owned());
+        }
+        let concurrency = match options.concurrent {
+            Some(true) => Concurrency::Concurrent,
+            Some(false) => Concurrency::Sequential,
+            None => default.concurrency,
+        };
+        detector = detector.with_strategy(Strategy::new(docs_per_forward, concurrency));
+    }
+    Ok(detector)
 }
 
 /// Analyze each text and serialize the resulting `Vec<Option<AnalysisDto>>` as JSON.
@@ -222,19 +254,20 @@ pub fn analyze_each_json<T: AsRef<str>>(
     texts: &[T],
     options: AnalyzeOptions,
 ) -> Result<String, String> {
-    let mut detector = Detector::new();
-    if let Some(t) = options.threshold {
-        let thr = Threshold::try_new(t).map_err(|e| format!("invalid threshold: {e}"))?;
-        detector = detector.with_threshold(thr);
-    }
-    let mut out = Vec::with_capacity(texts.len());
-    for result in detector.analyze_each(texts) {
-        match result {
-            Ok(analysis) => out.push(Some(to_dto(&analysis, options))),
-            Err(Error::EmptyInput) => out.push(None),
-            Err(other) => return Err(other.to_string()),
-        }
-    }
+    let detector = detector(options)?;
+    let analyses: Vec<Option<Analysis<'_>>> = detector
+        .analyze_each(texts)
+        .into_iter()
+        .map(|result| match result {
+            Ok(analysis) => Ok(Some(analysis)),
+            Err(Error::EmptyInput) => Ok(None),
+            Err(other) => Err(other.to_string()),
+        })
+        .collect::<Result<_, _>>()?;
+    let out: Vec<Option<AnalysisDto<'_>>> = analyses
+        .iter()
+        .map(|analysis| analysis.as_ref().map(|a| to_dto(a, options)))
+        .collect();
     serde_json::to_string(&out).map_err(|e| format!("serialization failed: {e}"))
 }
 
@@ -293,6 +326,8 @@ pub fn warm_up() {
 pub fn analyze_each_raw(
     texts_json: &str,
     threshold: Option<f32>,
+    docs_per_forward: Option<u32>,
+    concurrent: Option<bool>,
     flags: u32,
     top_sentences: u32,
 ) -> Result<String, JsValue> {
@@ -300,6 +335,8 @@ pub fn analyze_each_raw(
         .map_err(|e| JsValue::from_str(&format!("invalid texts payload: {e}")))?;
     let opts = AnalyzeOptions {
         threshold,
+        docs_per_forward: docs_per_forward.map(|n| usize::try_from(n).unwrap_or(usize::MAX)),
+        concurrent,
         spans: (flags & 1) != 0,
         top_sentences: usize::try_from(top_sentences).unwrap_or(0),
     };
@@ -316,9 +353,9 @@ mod tests {
         let json = analyze_each_json(
             &[emoji, "   "],
             AnalyzeOptions {
-                threshold: None,
                 spans: true,
                 top_sentences: 2,
+                ..AnalyzeOptions::default()
             },
         )
         .expect("analysis succeeds");
@@ -355,6 +392,17 @@ mod tests {
             )
             .is_err(),
             "threshold > 1.0 must error"
+        );
+        assert!(
+            analyze_each_json(
+                &["hello"],
+                AnalyzeOptions {
+                    docs_per_forward: Some(0),
+                    ..AnalyzeOptions::default()
+                }
+            )
+            .is_err(),
+            "zero docs per forward must error"
         );
     }
 }

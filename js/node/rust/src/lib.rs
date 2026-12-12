@@ -17,6 +17,7 @@ use is_it_slop::{
     Analysis, BRANCH_SPLIT_GAP, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
     Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
     Threshold, Verdict,
+    tuning::{Concurrency, Strategy, default_strategy},
 };
 use napi::bindgen_prelude::Result as NapiResult;
 use napi_derive::napi;
@@ -27,6 +28,10 @@ use napi_derive::napi;
 pub struct NativeAnalyzeOptions {
     /// Optional binary threshold override in `[0.0, 1.0]`.
     pub threshold: Option<f64>,
+    /// Texts per forward pass (at least `1`); unset keeps the library default.
+    pub docs_per_forward: Option<u32>,
+    /// Whether forward passes run on a thread pool; unset keeps the library default.
+    pub concurrent: Option<bool>,
     /// Whether to include CRF sentence-aligned hotspots.
     pub spans: Option<bool>,
     /// Maximum number of top AI-leaning sentences to include (`0` omits them).
@@ -123,6 +128,10 @@ pub struct NativeAnalysis {
     pub hotspots: Option<Vec<NativeHotspot>>,
     /// Highest-scoring AI-leaning sentences.
     pub top_ai_sentences: Vec<NativeSentenceScore>,
+    /// Binary threshold override the analysis was made with.
+    pub threshold: Option<f64>,
+    /// Per-token CRF AI probabilities, `token_count` long.
+    pub token_probabilities: Vec<f64>,
 }
 
 fn to_u32(value: usize) -> u32 {
@@ -263,7 +272,45 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
         chunks,
         hotspots,
         top_ai_sentences,
+        threshold: analysis.threshold().map(|t| f64::from(t.value())),
+        token_probabilities: analysis
+            .token_probabilities()
+            .iter()
+            .copied()
+            .map(f64::from)
+            .collect(),
     }
+}
+
+fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
+    let mut detector = Detector::new();
+    if let Some(t) = opts.threshold {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "JS numbers are f64; validated threshold in [0.0, 1.0] narrows cleanly to f32"
+        )]
+        let thr = Threshold::try_new(t as f32)
+            .map_err(|e| napi::Error::from_reason(format!("invalid threshold: {e}")))?;
+        detector = detector.with_threshold(thr);
+    }
+    if opts.docs_per_forward.is_some() || opts.concurrent.is_some() {
+        let default = default_strategy();
+        let docs_per_forward = opts.docs_per_forward.map_or(default.docs_per_forward, |n| {
+            usize::try_from(n).unwrap_or(usize::MAX)
+        });
+        if docs_per_forward == 0 {
+            return Err(napi::Error::from_reason(
+                "invalid docsPerForward: must be at least 1, got 0",
+            ));
+        }
+        let concurrency = match opts.concurrent {
+            Some(true) => Concurrency::Concurrent,
+            Some(false) => Concurrency::Sequential,
+            None => default.concurrency,
+        };
+        detector = detector.with_strategy(Strategy::new(docs_per_forward, concurrency));
+    }
+    Ok(detector)
 }
 
 /// Return the embedded model version string.
@@ -321,18 +368,7 @@ pub fn analyze_each_native(
     options: Option<NativeAnalyzeOptions>,
 ) -> NapiResult<Vec<Option<NativeAnalysis>>> {
     let opts = options.unwrap_or_default();
-
-    let mut detector = Detector::new();
-    if let Some(t) = opts.threshold {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "JS numbers are f64; validated threshold in [0.0, 1.0] narrows cleanly to f32"
-        )]
-        let thr = Threshold::try_new(t as f32)
-            .map_err(|e| napi::Error::from_reason(format!("invalid threshold: {e}")))?;
-        detector = detector.with_threshold(thr);
-    }
-
+    let detector = detector(&opts)?;
     let mut out = Vec::with_capacity(texts.len());
     for result in detector.analyze_each(&texts) {
         match result {

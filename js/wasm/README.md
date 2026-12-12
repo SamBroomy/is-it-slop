@@ -27,6 +27,10 @@ const res = analyze(text);
 
 All `start`/`end` offsets are UTF-16 code units matching `String.prototype.slice`.
 
+Each `Analysis` also has `threshold` (the option it was made with, or `null`), `tokenProbabilities` (per-token CRF AI probabilities, `tokenCount` long), and `classificationAt(threshold)` / `isAiAt(threshold)` to reclassify it at another threshold without running the model again.
+
+The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` options tune batch scheduling; unset ones keep the library default. They change speed, never results. This build is single-threaded, so `concurrent` has no effect here.
+
 ## Building and testing
 
 ```bash
