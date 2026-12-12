@@ -360,9 +360,12 @@ mod tests {
 
     #[test]
     fn parameter_count_matches_pytorch() {
-        // ConvLexV2 (trunk width 192, 4 dilated blocks, 15 buckets, 3-class pos head).
-        let model = ConvLexConfig::new().with_trunk_dim(192).init(&flex());
-        assert_eq!(model.num_params(), 3_115_735);
+        // ConvLexV2 (trunk width 256, hidden 320, 4 dilated blocks, 15 buckets, 3-class pos head).
+        let model = ConvLexConfig::new()
+            .with_trunk_dim(256)
+            .with_hidden(320)
+            .init(&flex());
+        assert_eq!(model.num_params(), 3_864_215);
     }
 
     #[test]

@@ -47,6 +47,7 @@ def train(args: argparse.Namespace) -> None:
     config = ModelConfig(
         embed_dim=args.embed_dim,
         trunk_dim=args.trunk_dim,
+        hidden=args.hidden,
         chunk_size=args.chunk_size,
         max_chunks=args.max_chunks,
         dropout=args.dropout,
