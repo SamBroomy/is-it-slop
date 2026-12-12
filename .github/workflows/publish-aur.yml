@@ -1,0 +1,68 @@
+# Called by release.yml (dist `publish-jobs`) after the release assets are uploaded.
+# Pushes the `is-it-slop-bin` PKGBUILD (repackaged release binaries) to the AUR.
+name: Publish AUR package
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  aur:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch checksums
+        uses: actions/download-artifact@v8
+        with:
+          pattern: artifacts-build-local-*-linux-gnu*
+          path: artifacts
+          merge-multiple: true
+      - name: Write PKGBUILD
+        env:
+          PLAN: ${{ inputs.plan }}
+        run: |
+          tag=$(jq -r .announcement_tag <<<"$PLAN")
+          sha() { cut -d' ' -f1 "artifacts/is-it-slop-cli-$1.tar.xz.sha256"; }
+          mkdir -p aur
+          cat > aur/PKGBUILD <<EOF
+          pkgname=is-it-slop-bin
+          pkgver=${tag#v}
+          pkgrel=1
+          pkgdesc="Detect AI-generated text"
+          arch=('x86_64' 'aarch64' 'armv7h' 'riscv64')
+          url="https://github.com/SamBroomy/is-it-slop"
+          license=('MIT')
+          depends=('glibc' 'gcc-libs')
+          provides=('is-it-slop')
+          conflicts=('is-it-slop')
+          _base="\$url/releases/download/v\$pkgver/is-it-slop-cli"
+          source_x86_64=("\$_base-x86_64-unknown-linux-gnu.tar.xz")
+          source_aarch64=("\$_base-aarch64-unknown-linux-gnu.tar.xz")
+          source_armv7h=("\$_base-armv7-unknown-linux-gnueabihf.tar.xz")
+          source_riscv64=("\$_base-riscv64gc-unknown-linux-gnu.tar.xz")
+          sha256sums_x86_64=('$(sha x86_64-unknown-linux-gnu)')
+          sha256sums_aarch64=('$(sha aarch64-unknown-linux-gnu)')
+          sha256sums_armv7h=('$(sha armv7-unknown-linux-gnueabihf)')
+          sha256sums_riscv64=('$(sha riscv64gc-unknown-linux-gnu)')
+
+          package() {
+            cd is-it-slop-cli-*/
+            install -Dm755 is-it-slop "\$pkgdir/usr/bin/is-it-slop"
+            install -Dm644 LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
+          }
+          EOF
+          cat aur/PKGBUILD
+          echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
+      - uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
+        with:
+          pkgname: is-it-slop-bin
+          pkgbuild: aur/PKGBUILD
+          commit_username: SamBroomy
+          commit_email: 36888606+SamBroomy@users.noreply.github.com
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: "is-it-slop ${{ env.VERSION }}"

@@ -1,0 +1,29 @@
+# Called by release.yml (dist `publish-jobs`) after the release assets are uploaded.
+# Opens a PR on microsoft/winget-pkgs from the WINGET_TOKEN owner's fork. The package's first
+# version has to be submitted by hand (see .github/workflows/README.md).
+name: Publish WinGet manifest
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  winget:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read tag
+        env:
+          PLAN: ${{ inputs.plan }}
+        run: echo "TAG=$(jq -r .announcement_tag <<<"$PLAN")" >> "$GITHUB_ENV"
+      - uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: SamBroomy.IsItSlop
+          release-tag: ${{ env.TAG }}
+          installers-regex: '\.msi$'
+          token: ${{ secrets.WINGET_TOKEN }}

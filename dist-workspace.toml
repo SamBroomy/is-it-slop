@@ -25,7 +25,19 @@ install-path = "~/.local/bin"
 install-updater = false
 create-release = false
 pr-run-mode = "plan"
-publish-jobs = ["homebrew"]
+global-artifacts-jobs = ["./build-deb"]
+publish-jobs = [
+    "homebrew",
+    "./publish-scoop",
+    "./publish-winget",
+    "./publish-aur",
+]
+
+[dist.github-custom-job-permissions]
+build-deb = { contents = "read" }
+publish-scoop = { contents = "read" }
+publish-winget = { contents = "read" }
+publish-aur = { contents = "read" }
 
 [dist.github-custom-runners]
 # The MSI needs WiX, which only runs on Windows; the MSVC toolchain on windows-2022 cross-compiles to arm64.
