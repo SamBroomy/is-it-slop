@@ -40,6 +40,33 @@
             shellcheck
           ];
 
+          kotlinPackages = with pkgs; [
+            jdk17
+          ];
+
+          jsPackages = with pkgs; [
+            nodejs
+            wasm-bindgen-cli
+            typescript
+            binaryen
+          ];
+
+          checkRustTargetsHook = targets: ''
+            required_targets="${targets}"
+            installed_targets="$(rustup target list --installed 2>/dev/null | tr '\n' ' ' || true)"
+            missing_targets=""
+            for target in $required_targets; do
+              case " $installed_targets " in
+                *" $target "*) ;;
+                *) missing_targets="$missing_targets $target" ;;
+              esac
+            done
+            if [ -n "$missing_targets" ]; then
+              echo "Missing Rust targets; install with:"
+              echo "  rustup target add$missing_targets"
+            fi
+          '';
+
           # Android SDK and NDK are unfree and ~2 GB, so keep them in an opt-in shell (`nix develop .#android`).
           androidPkgs = import nixpkgs {
             inherit system;
@@ -65,36 +92,40 @@
             packages = basePackages;
           };
 
+          kotlin = pkgs.mkShellNoCC {
+            packages = basePackages ++ kotlinPackages;
+            JAVA_HOME = "${pkgs.jdk17.home}";
+          };
+
+          js = pkgs.mkShellNoCC {
+            packages = basePackages ++ jsPackages;
+            shellHook = checkRustTargetsHook "wasm32-unknown-unknown";
+          };
+
+          # Everything needed to build and test Rust, Python, C, Kotlin/JVM, JS/WASM, and JS/Node locally
+          # without pulling the ~2 GB unfree Android SDK (`nix develop .#android` adds Android on top of `kotlin`).
+          bindings = pkgs.mkShellNoCC {
+            packages = basePackages ++ kotlinPackages ++ jsPackages;
+            JAVA_HOME = "${pkgs.jdk17.home}";
+            shellHook = checkRustTargetsHook "wasm32-unknown-unknown";
+          };
+
           android = androidPkgs.mkShellNoCC {
             packages =
               basePackages
+              ++ kotlinPackages
               ++ (with androidPkgs; [
-                jdk17
                 cargo-ndk
                 androidSdk
               ]);
 
-            JAVA_HOME = "${androidPkgs.jdk17.home}";
+            JAVA_HOME = "${pkgs.jdk17.home}";
             ANDROID_HOME = androidSdkRoot;
             ANDROID_SDK_ROOT = androidSdkRoot;
             ANDROID_NDK_HOME = "${androidSdkRoot}/ndk/${ndkVersion}";
             GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidSdkRoot}/build-tools/${buildToolsVersion}/aapt2";
 
-            shellHook = ''
-              required_targets="aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android"
-              installed_targets="$(rustup target list --installed 2>/dev/null | tr '\n' ' ' || true)"
-              missing_targets=""
-              for target in $required_targets; do
-                case " $installed_targets " in
-                  *" $target "*) ;;
-                  *) missing_targets="$missing_targets $target" ;;
-                esac
-              done
-              if [ -n "$missing_targets" ]; then
-                echo "Missing Android Rust targets; install with:"
-                echo "  rustup target add$missing_targets"
-              fi
-            '';
+            shellHook = checkRustTargetsHook "aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android";
           };
         }
       );

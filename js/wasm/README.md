@@ -1,6 +1,6 @@
 # WebAssembly bindings (`is-it-slop-wasm`)
 
-Single-threaded pure-Rust `burn-flex` WASM build of `is-it-slop` that runs identically in browsers, Node.js, Bun, Deno, and edge runtimes with zero native addon dependencies.
+Single-threaded pure-Rust `burn-flex` WASM build (compiled with `flex-simd` and WASM SIMD128) of `is-it-slop` that runs synchronously in modern browsers, Node.js, Bun, Deno, and edge runtimes with zero native addon dependencies.
 
 ## Usage
 

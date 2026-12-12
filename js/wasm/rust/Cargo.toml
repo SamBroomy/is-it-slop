@@ -14,8 +14,8 @@ name = "is_it_slop_wasm"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# Single-threaded pure-Rust burn-flex backend for wasm32-unknown-unknown.
-is-it-slop = { workspace = true }
+# Single-threaded pure-Rust burn-flex backend with WASM SIMD128 support (`-C target-feature=+simd128`).
+is-it-slop = { workspace = true, features = ["flex-simd"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 wasm-bindgen = { workspace = true }

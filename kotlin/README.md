@@ -35,7 +35,7 @@ All `start`/`end` offsets are UTF-16 code units matching `String.substring(start
 # Rust JNI glue unit tests (no JVM required)
 just kotlin::test-rust
 
-# Pure-JVM Kotlin tests (builds host libis_it_slop_kotlin and runs :core:test)
+# Pure-JVM Kotlin tests (builds host libis_it_slop_kotlin and runs :core:test; `nix develop .#kotlin` provides JDK 17)
 just kotlin::test-jvm
 
 # Android release AAR (requires Android SDK 35, NDK 27, cargo-ndk — `nix develop .#android`)
