@@ -1,16 +1,27 @@
 {
-  description = "is-it-slop development environment";
+  description = "is-it-slop: detect AI-generated text";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    # `rust-version` can be newer than nixpkgs' rustc, so the package builds with the toolchain from rust-toolchain.toml.
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    { nixpkgs, ... }:
+    {
+      self,
+      nixpkgs,
+      rust-overlay,
+      ...
+    }:
     let
       systems = [
         "x86_64-linux"
         "aarch64-linux"
+        "x86_64-darwin"
         "aarch64-darwin"
       ];
       forAllSystems =
@@ -24,6 +35,64 @@
         );
     in
     {
+      packages = forAllSystems (
+        { system, pkgs }:
+        let
+          toolchain = (pkgs.extend rust-overlay.overlays.default).rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+          rustPlatform = pkgs.makeRustPlatform {
+            cargo = toolchain;
+            rustc = toolchain;
+          };
+          workspace = (fromTOML (builtins.readFile ./Cargo.toml)).workspace.package;
+          fs = pkgs.lib.fileset;
+        in
+        {
+          default = self.packages.${system}.is-it-slop;
+          is-it-slop = rustPlatform.buildRustPackage {
+            pname = "is-it-slop";
+            inherit (workspace) version;
+            # Cargo needs every workspace member's manifest to load the workspace.
+            src = fs.toSource {
+              root = ./.;
+              fileset = fs.unions [
+                ./Cargo.toml
+                ./Cargo.lock
+                ./crates
+                ./c/rust
+                ./kotlin/rust
+                ./js/wasm/rust
+                ./js/node/rust
+                ./python/is-it-slop/rust
+                ./python/preprocessing/rust
+              ];
+            };
+            cargoLock.lockFile = ./Cargo.lock;
+            cargoBuildFlags = [
+              "-p"
+              "is-it-slop-cli"
+            ];
+            # CI runs the tests; the full workspace suite is slow.
+            doCheck = false;
+            meta = {
+              inherit (workspace) description;
+              homepage = workspace.repository;
+              license = pkgs.lib.licenses.mit;
+              mainProgram = "is-it-slop";
+            };
+          };
+        }
+      );
+
+      apps = forAllSystems (
+        { system, pkgs }:
+        {
+          default = {
+            type = "app";
+            program = pkgs.lib.getExe self.packages.${system}.default;
+          };
+        }
+      );
+
       devShells = forAllSystems (
         { system, pkgs }:
         let
