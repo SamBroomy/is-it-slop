@@ -38,8 +38,8 @@ class ModelConfig:
     n_embeddings: int = 32_769
     """Vocabulary plus one padding row, which is the last."""
     embed_dim: int = 64
-    trunk_dim: int = 192
-    hidden: int = 256
+    trunk_dim: int = 256
+    hidden: int = 320
     n_buckets: int = N_BUCKETS
     chunk_size: int = 256
     max_chunks: int = 8

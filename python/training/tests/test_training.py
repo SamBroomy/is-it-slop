@@ -65,7 +65,7 @@ def test_crf_and_short_run_merge_match_rust_invariants() -> None:
 def test_the_default_network_has_the_published_size_and_schema(tmp_path: Path) -> None:
     cfg = ModelConfig()
     model = ConvLex(cfg)
-    assert sum(p.numel() for p in model.parameters()) == 3_115_735
+    assert sum(p.numel() for p in model.parameters()) == 3_864_215
     ids = torch.randint(0, 100, (2, 2, 256))
     ids[1, 1:] = cfg.pad_id
     doc, buckets, mixed, branch, pos, mask = model.eval()(ids)

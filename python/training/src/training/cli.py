@@ -30,7 +30,7 @@ def _load_split(cache: Path, split: str) -> tuple[np.ndarray, np.ndarray]:
 def run_export(args: argparse.Namespace) -> None:
     """Calibrate a checkpoint and write the files the Rust crate embeds."""
     device = torch.device(args.device)
-    config = ModelConfig(trunk_dim=args.trunk_dim, max_chunks=args.max_chunks)
+    config = ModelConfig(trunk_dim=args.trunk_dim, hidden=args.hidden, max_chunks=args.max_chunks)
     model = ConvLex(config).to(device)
     raw = torch.load(args.checkpoint, map_location=device, weights_only=False)
     state = raw["state_dict"] if isinstance(raw, dict) and "state_dict" in raw else raw
@@ -98,7 +98,8 @@ def main() -> None:
     fit.add_argument("--chunk-size", type=int, default=256)
     fit.add_argument("--max-chunks", type=int, default=8)
     fit.add_argument("--embed-dim", type=int, default=64)
-    fit.add_argument("--trunk-dim", type=int, default=192)
+    fit.add_argument("--trunk-dim", type=int, default=ModelConfig.trunk_dim)
+    fit.add_argument("--hidden", type=int, default=ModelConfig.hidden)
     fit.add_argument("--p-cross", type=float, default=0.25)
     fit.add_argument("--p-same", type=float, default=0.10)
     fit.add_argument("--pos-loss-weight", type=float, default=0.5)
@@ -125,6 +126,7 @@ def main() -> None:
     exp.add_argument("--out", type=Path, default=REPO / "crates/is-it-slop-model/model")
     exp.add_argument("--reference-dir", type=Path, help="also write the f32 weights here")
     exp.add_argument("--trunk-dim", type=int, default=ModelConfig.trunk_dim)
+    exp.add_argument("--hidden", type=int, default=ModelConfig.hidden)
     exp.add_argument("--max-chunks", type=int, default=ModelConfig.max_chunks, help="the training window")
     exp.add_argument("--check-docs", type=int, default=20_000)
     exp.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -140,6 +142,7 @@ def main() -> None:
     parity_real.add_argument("--cache-dir", type=Path, required=True)
     parity_real.add_argument("--out-dir", type=Path, required=True)
     parity_real.add_argument("--trunk-dim", type=int, default=ModelConfig.trunk_dim)
+    parity_real.add_argument("--hidden", type=int, default=ModelConfig.hidden)
     parity_real.set_defaults(run=real)
 
     args = parser.parse_args()

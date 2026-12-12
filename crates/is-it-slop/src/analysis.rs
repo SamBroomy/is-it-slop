@@ -51,7 +51,7 @@ const MIXED_ASSISTED_MAX_AI: f32 = 0.50;
 
 /// How far, in log-odds, a `Human` or `AI` score must sit past its cut-off to be
 /// [`Strength::Clear`]. One unit takes the AI cut-off of 85.7% to about 94%, and the Human cut-off
-/// of 16.3% to about 7%.
+/// of 17.4% to about 7%.
 pub const STRENGTH_LOGIT_MARGIN: f32 = 1.0;
 
 /// How far past their minimum the shares behind a `Mixed` verdict must be for it to be

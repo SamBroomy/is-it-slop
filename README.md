@@ -109,15 +109,15 @@ $ is-it-slop -f gettysburg.txt
 
   Human       Clearly reads as human-written.
 
-  Overall      ◆━━━━━━━━━━━━━━━━━━············─────    2% AI
-                   16%                      86%
+  Overall      ─◆━━━━━━━━━━━━━━━━━············─────    3% AI
+                    17%                     86%
   Sentences    ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  100% human
 
-  Structure    ──●─────────────────────────────────    6% AI
-  Word choice  ●───────────────────────────────────    0% AI
+  Structure    ─●──────────────────────────────────    5% AI
+  Word choice  ●───────────────────────────────────    2% AI
                Human                             AI
 
-  • The score (1.8% AI) is at or below the Human cutoff (16.3%).
+  • The score (3.3% AI) is at or below the Human cutoff (17.4%).
   • Structure and word choice both read human.
 ```
 
@@ -134,12 +134,12 @@ Human
 
 # Bare AI probability for shell scripting
 $ is-it-slop -f gettysburg.txt -o score
-0.0179
+0.0325
 
 # Tab-separated, with a header row
 $ is-it-slop -f gettysburg.txt -o tsv
 id	classification	basis	strength	ai_probability
-gettysburg.txt	Human	score	clear	0.0179
+gettysburg.txt	Human	score	clear	0.0325
 
 # JSON array of results, or one JSON object per line; rows carry a schema_version
 $ is-it-slop -f gettysburg.txt -o json
@@ -252,7 +252,7 @@ Text → Clean → Tokenize (joint-32k-v2 BPE) → 256-token chunks → ConvLexV
 
 - **Tokenizer.** A byte-level BPE with 32,768 tokens (`joint-32k-v2`), trained on the cleaned training split and embedded in `is-it-slop-preprocessing`. Every byte is representable, so there are no unknown tokens, and token ids are the embedding rows directly. The training code (Python) tokenizes with the same Rust code that inference runs.
 - **Chunks.** A document is cut into 256-token chunks and the network reads all of them, with no truncation up to 256 chunks (about 65k tokens). Padding is masked out of every reduction, so a document's result does not depend on what it is batched with.
-- **ConvLexV2.** Two branches over the same token embeddings: a syntactic branch (four dilated depthwise convolutions with dilations 1, 2, 4, 8 — 61 tokens of context) and a lexical branch (a width-2 convolution over token pairs). Each pools its chunks into a document logit and the document logit is their mean. About 3.1M parameters, 6.2 MB in half precision.
+- **ConvLexV2.** Two branches over the same token embeddings: a syntactic branch (four dilated depthwise convolutions with dilations 1, 2, 4, 8 — 61 tokens of context) and a lexical branch (a width-2 convolution over token pairs). Each pools its chunks into a document logit and the document logit is their mean. About 3.9M parameters, 7.7 MB in half precision.
 - **Calibration.** Length-aware temperature scaling `sigmoid(logit / (T0 + Tc / sqrt(L)))` fitted on the validation split, with calibrated four-way thresholds (`Human`, `Uncertain`, `Mixed`, `AI`) chosen by FPR/FNR budgets. A verdict is a clear call when the score is at least one logit past its cut-off and the two branches agree, and a close call otherwise.
 - **Token scores.** A 3-class token head (`human`, `ai_assisted`, `ai`) combined with a 15-bucket chunk head is decoded with a pure-Rust 3-state Potts CRF, snapped to sentence boundaries, and cleaned by absorbing short glitches into their longest neighbour. Runs of tokens in one class become the spans `--spans` shows.
 
