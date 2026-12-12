@@ -11,6 +11,7 @@ mod inference 'crates/is-it-slop'
 mod python
 mod pytraining 'python/training'
 mod eval 'crates/is-it-slop-eval'
+mod install-test 'install-tests'
 
 # Show available recipes
 default:
