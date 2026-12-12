@@ -1,5 +1,5 @@
 <div align=center>
-<img src="https://cdn.pixabay.com/photo/2014/04/02/17/04/pink-307853_1280.png" alt-text="pigs love slop", width="350px"/>
+<img src="https://cdn.pixabay.com/photo/2014/04/02/17/04/pink-307853_1280.png" alt="pigs love slop" width="350"/>
 
 [![Crates.io](https://img.shields.io/crates/v/is-it-slop?style=for-the-badge)](https://crates.io/crates/is-it-slop)
 [![Crates.io Downloads](https://img.shields.io/crates/d/is-it-slop?style=for-the-badge&label=crates.io%20downloads)](https://crates.io/crates/is-it-slop)
