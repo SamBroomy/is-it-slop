@@ -121,7 +121,9 @@ impl Pretty {
         if verbose {
             let caption = match Decision::of(analysis) {
                 Decision::Bands { .. } => "Whole-text score. The dotted band is too close to call.",
-                Decision::Threshold { .. } => "The whole text's score against your threshold.",
+                Decision::Threshold { .. } => {
+                    "The whole text's score against the --threshold cutoff."
+                }
             };
             self.caption(out, caption)?;
         }

@@ -55,9 +55,9 @@ const AFTER_LONG_HELP: &str = "\
     \u{1b}[1mMixed\u{1b}[0m      Substantial parts read human and others AI, or much of the text is
                AI-assisted (human writing rewritten by AI). Decided sentence by sentence,
                whatever the overall score.
-    \u{1b}[1mUncertain\u{1b}[0m  The score is between the bands, or it reads AI while the sentences read
+    \u{1b}[1mUncertain\u{1b}[0m  The score is between the cutoffs, or it reads AI while the sentences read
                human.
-  --threshold replaces this with a binary AI/Human decision at that cut-off.
+  --threshold replaces this with a binary AI/Human decision at that cutoff.
 
 \u{1b}[1;33mReading the output:\u{1b}[0m
   Every row is drawn on the same axis: Human on the left, AI on the right.
