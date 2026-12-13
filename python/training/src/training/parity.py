@@ -88,11 +88,8 @@ def tiny(args: argparse.Namespace) -> None:
 
 def real(args: argparse.Namespace) -> None:
     """Write a trained checkpoint and 32 holdout documents, spread over the length distribution."""
-    config = ModelConfig(trunk_dim=args.trunk_dim, hidden=args.hidden)
-    model = ConvLex(config)
-    raw = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
-    state = raw["state_dict"] if isinstance(raw, dict) and "state_dict" in raw else raw
-    model.load_state_dict(state)
+    fallback = ModelConfig(trunk_dim=args.trunk_dim, hidden=args.hidden)
+    model, config = ConvLex.from_checkpoint(args.checkpoint, device="cpu", fallback=fallback)
 
     token_ids = np.load(args.cache_dir / "holdout.joint32k.ids.npy", mmap_mode="r")
     offsets = np.load(args.cache_dir / "holdout.joint32k.offsets.npy")

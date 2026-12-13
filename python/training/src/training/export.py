@@ -63,10 +63,10 @@ def half_precision_cost(
     """How far storing the weights in f16 moves the model: the largest logit shift and the AUC change."""
     ids, offsets, labels = validation
     args = (ids, offsets, model.chunk_size, model.pad_id, device)
-    full, _, _, _, _, _ = eval_docs_span(model, *args)
+    full = eval_docs_span(model, *args).doc_logits
     saved = {k: v.clone() for k, v in model.state_dict().items()}
     model.load_state_dict({k: v.float() for k, v in half_state.items()})
-    half, _, _, _, _, _ = eval_docs_span(model, *args)
+    half = eval_docs_span(model, *args).doc_logits
     model.load_state_dict(saved)
     return float(np.abs(full - half).max()), float(roc_auc_score(labels, half) - roc_auc_score(labels, full))
 

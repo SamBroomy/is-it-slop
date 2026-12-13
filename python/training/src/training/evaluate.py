@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import itertools
 import math
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
+from scipy.special import logsumexp
 from sklearn.metrics import roc_auc_score
+from torch.nn import functional
 
 from .model import N_BUCKETS
 
@@ -28,6 +32,25 @@ PHI_15X3 = np.stack(
     axis=-1,
 ).astype(np.float64)
 """Triangular projection mapping 15 chunk buckets onto `[human, ai_assisted, ai]`."""
+
+
+@dataclass(frozen=True)
+class EvalOutputs:
+    """Outputs of full-document evaluation over a tokenized split."""
+
+    doc_logits: np.ndarray
+    branch_logits: np.ndarray
+    """Shape `[N, 2]`: column 0 is syntactic branch logits, column 1 is lexical branch logits."""
+    pos_mean: np.ndarray
+    """Mean expected per-token AI share `(0.5 * p_aa + p_ai)` per document."""
+    chunk_std: np.ndarray
+    """Standard deviation of expected per-chunk AI fraction across chunks of each document."""
+    pos_logits: list[np.ndarray]
+    """Per-document `[T, 3]` token logits when `return_details=True`, empty otherwise."""
+    bucket_logits: list[np.ndarray]
+    """Per-document `[C, 15]` chunk bucket logits when `return_details=True`, empty otherwise."""
+    mixed_logits: list[np.ndarray]
+    """Per-document `[C]` chunk mixed-authorship logits when `return_details=True`, empty otherwise."""
 
 
 def fit_temperature(labels: np.ndarray, logits: np.ndarray) -> float:
@@ -54,7 +77,7 @@ def fit_temperature(labels: np.ndarray, logits: np.ndarray) -> float:
     return math.exp(0.5 * (lo + hi))
 
 
-def sigmoid(x: np.ndarray) -> np.ndarray:
+def sigmoid(x: np.ndarray | float) -> np.ndarray:
     """Return the logistic function of `x`, clipped to stay finite."""
     return 1.0 / (1.0 + np.exp(-np.clip(x, -40.0, 40.0)))
 
@@ -64,6 +87,29 @@ def softmax_last(x: np.ndarray) -> np.ndarray:
     shifted = x - x.max(axis=-1, keepdims=True)
     ex = np.exp(shifted)
     return ex / ex.sum(axis=-1, keepdims=True)
+
+
+def fpr_threshold(labels: np.ndarray, probs: np.ndarray, target_fpr: float = 0.01) -> tuple[float, float]:
+    """Return `(threshold, tpr)` at the given human false positive rate."""
+    hu = probs[labels == 0]
+    ai = probs[labels == 1]
+    thr = float(np.quantile(hu, 1.0 - target_fpr, method="higher"))
+    tpr = float((ai >= thr).mean())
+    return thr, tpr
+
+
+def ece_score(labels: np.ndarray, probs: np.ndarray, n_bins: int = 15) -> float:
+    """Return Expected Calibration Error across `n_bins` equal-width probability bins."""
+    n = len(labels)
+    if n == 0:
+        return 0.0
+    edges = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    for idx, (a, b) in enumerate(itertools.pairwise(edges)):
+        m = (probs >= a) & (probs <= b if idx == n_bins - 1 else probs < b)
+        if m.any():
+            ece += (m.sum() / n) * abs(float(labels[m].mean()) - float(probs[m].mean()))
+    return float(ece)
 
 
 def build_token_features(pos_logits: np.ndarray, bucket_logits: np.ndarray, chunk_size: int = 256) -> np.ndarray:
@@ -80,63 +126,168 @@ def build_token_features(pos_logits: np.ndarray, bucket_logits: np.ndarray, chun
 def crf_viterbi_and_marginals(
     unary: np.ndarray, mixed_tok: np.ndarray, lam: float, gamma: float, *, need_marginals: bool = True
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Run 3-state Potts Viterbi and Forward-Backward matching Rust `crates/is-it-slop/src/tokens.rs`."""
+    """Run 3-state Potts Viterbi and Forward-Backward matching Rust `crates/is-it-slop/src/tokens.rs`.
+
+    Transition penalty for `a != b` at step `t`: `tau_t = min(0.0, -lam + gamma * mixed_tok[t])`.
+    """
     n = len(unary)
     if n == 0:
         return np.empty(0, dtype=np.int8), np.empty((0, 3), dtype=np.float64)
-    penalties = lam / (1.0 + gamma * sigmoid(mixed_tok.astype(np.float64)))
+    u = unary.astype(np.float64)
+    u0 = u[:, 0].tolist()
+    u1 = u[:, 1].tolist()
+    u2 = u[:, 2].tolist()
+    taus = np.minimum(0.0, -lam + gamma * mixed_tok.astype(np.float64)).tolist()
 
-    # Viterbi MAP path.
-    dp = np.empty((n, 3), dtype=np.float64)
-    back = np.empty((n, 3), dtype=np.int8)
-    dp[0] = unary[0]
+    # Fast scalar 3-state Viterbi MAP path.
+    bp = np.zeros((n, 3), dtype=np.int8)
+    d0, d1, d2 = u0[0], u1[0], u2[0]
     for t in range(1, n):
-        pen = penalties[t]
-        for s in range(3):
-            scores = dp[t - 1].copy()
-            for prev in range(3):
-                if prev != s:
-                    scores[prev] -= pen
-            best = int(np.argmax(scores))
-            dp[t, s] = unary[t, s] + scores[best]
-            back[t, s] = best
+        tau = taus[t]
+        s0, s1, s2 = d0, d1 + tau, d2 + tau
+        if s0 >= s1 and s0 >= s2:
+            n0, b0 = s0 + u0[t], 0
+        elif s1 >= s2:
+            n0, b0 = s1 + u0[t], 1
+        else:
+            n0, b0 = s2 + u0[t], 2
+
+        s0, s1, s2 = d0 + tau, d1, d2 + tau
+        if s0 >= s1 and s0 >= s2:
+            n1, b1 = s0 + u1[t], 0
+        elif s1 >= s2:
+            n1, b1 = s1 + u1[t], 1
+        else:
+            n1, b1 = s2 + u1[t], 2
+
+        s0, s1, s2 = d0 + tau, d1 + tau, d2
+        if s0 >= s1 and s0 >= s2:
+            n2, b2 = s0 + u2[t], 0
+        elif s1 >= s2:
+            n2, b2 = s1 + u2[t], 1
+        else:
+            n2, b2 = s2 + u2[t], 2
+
+        d0, d1, d2 = n0, n1, n2
+        bp[t, 0], bp[t, 1], bp[t, 2] = b0, b1, b2
+
     path = np.empty(n, dtype=np.int8)
-    path[-1] = int(np.argmax(dp[-1]))
+    last = 0 if (d0 >= d1 and d0 >= d2) else (1 if d1 >= d2 else 2)
+    path[-1] = last
     for t in range(n - 2, -1, -1):
-        path[t] = back[t + 1, path[t + 1]]
+        last = int(bp[t + 1, last])
+        path[t] = last
 
     if not need_marginals:
         return path, np.empty((0, 3), dtype=np.float64)
 
     # Forward-Backward marginals in log space.
     alpha = np.empty((n, 3), dtype=np.float64)
-    alpha[0] = unary[0]
+    alpha[0] = u[0]
     for t in range(1, n):
-        pen = penalties[t]
-        for s in range(3):
-            vals = alpha[t - 1] - np.where(np.arange(3) == s, 0.0, pen)
-            m = vals.max()
-            alpha[t, s] = unary[t, s] + m + math.log(float(np.exp(vals - m).sum()))
+        tau = taus[t]
+        p = alpha[t - 1]
+        alpha[t, 0] = logsumexp([p[0], p[1] + tau, p[2] + tau]) + u0[t]
+        alpha[t, 1] = logsumexp([p[0] + tau, p[1], p[2] + tau]) + u1[t]
+        alpha[t, 2] = logsumexp([p[0] + tau, p[1] + tau, p[2]]) + u2[t]
 
-    beta = np.zeros((n, 3), dtype=np.float64)
-    for t in range(n - 2, -1, -1):
-        pen = penalties[t + 1]
-        for s in range(3):
-            vals = unary[t + 1] + beta[t + 1] - np.where(np.arange(3) == s, 0.0, pen)
-            m = vals.max()
-            beta[t, s] = m + math.log(float(np.exp(vals - m).sum()))
-
-    log_m = alpha + beta
-    log_m -= log_m.max(axis=-1, keepdims=True)
-    marg = np.exp(log_m)
-    marg /= marg.sum(axis=-1, keepdims=True)
+    log_z = float(logsumexp(alpha[-1]))
+    marg = np.empty((n, 3), dtype=np.float64)
+    beta = np.zeros(3, dtype=np.float64)
+    for t in range(n - 1, -1, -1):
+        lm = alpha[t] + beta - log_z
+        lm -= logsumexp(lm)
+        marg[t] = np.exp(lm)
+        if t > 0:
+            tau = taus[t]
+            x = beta + u[t]
+            beta = np.array(
+                [
+                    logsumexp([x[0], x[1] + tau, x[2] + tau]),
+                    logsumexp([x[0] + tau, x[1], x[2] + tau]),
+                    logsumexp([x[0] + tau, x[1] + tau, x[2]]),
+                ],
+                dtype=np.float64,
+            )
     return path, marg
+
+
+_CLOSING_CHARS = frozenset({'"', "'", ")", "]", "\u201d", "\u2019"})
+_CLOSING_STRIP = "".join(_CLOSING_CHARS)
+
+
+def sentence_ranges_from_offsets(text: str, tok_offsets: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Split token indices into sentence ranges matching Rust `crates/is-it-slop/src/tokens.rs`."""
+    n = len(tok_offsets)
+    if n == 0:
+        return []
+    ranges: list[tuple[int, int]] = []
+    start = 0
+    pending_close = False
+    for i, (ts, te) in enumerate(tok_offsets):
+        seg = text[ts:te]
+        next_ch = text[te : te + 1]
+        trimmed = seg.rstrip()
+
+        if "\n" in seg:
+            pending_close = False
+            is_break = True
+        elif pending_close and trimmed and all(c in _CLOSING_CHARS for c in trimmed):
+            if not next_ch or next_ch.isspace():
+                pending_close = False
+                is_break = True
+            else:
+                pending_close = next_ch in _CLOSING_CHARS
+                is_break = False
+        else:
+            pending_close = False
+            core = trimmed.rstrip(_CLOSING_STRIP)
+            if core and core[-1] in ".!?":
+                if not next_ch or next_ch.isspace():
+                    is_break = True
+                elif next_ch in _CLOSING_CHARS:
+                    pending_close = True
+                    is_break = False
+                else:
+                    is_break = False
+            else:
+                is_break = False
+
+        if is_break:
+            ranges.append((start, i + 1))
+            start = i + 1
+    if start < n:
+        ranges.append((start, n))
+    return ranges
+
+
+def snap_path_to_sentences(path: np.ndarray, marg: np.ndarray, sent_ranges: list[tuple[int, int]]) -> np.ndarray:
+    """Majority vote per sentence (tie-broken by summed Forward-Backward marginals), matching Rust."""
+    out = path.copy()
+    for a, b in sent_ranges:
+        if b - a <= 1:
+            continue
+        sub = path[a:b]
+        counts = np.bincount(sub, minlength=3)
+        max_c = int(counts.max())
+        tied = np.where(counts == max_c)[0]
+        if len(tied) == 1:
+            winner = int(tied[0])
+        else:
+            m_sum = marg[a:b].sum(axis=0)
+            winner = int(tied[int(np.argmax(m_sum[tied]))])
+        out[a:b] = winner
+    return out
 
 
 def merge_short_runs(path: np.ndarray, min_run: int = 24) -> np.ndarray:
     """Absorb runs shorter than `min_run` tokens into their longer neighbour, matching Rust."""
     if len(path) == 0 or min_run <= 1:
         return path.copy()
+    if len(path) < min_run * 2:
+        counts = np.bincount(np.clip(path, 0, 2), minlength=3)
+        winner = 0 if (counts[0] >= counts[1] and counts[0] >= counts[2]) else (1 if counts[1] >= counts[2] else 2)
+        return np.full(len(path), winner, dtype=np.int8)
     runs: list[list[int]] = []
     for s in path.tolist():
         if runs and runs[-1][0] == s:
@@ -216,10 +367,8 @@ def eval_docs_span(
     batch_size: int = 256,
     *,
     return_details: bool = False,
-) -> tuple[
-    np.ndarray, np.ndarray, np.ndarray, list[np.ndarray | None], list[np.ndarray | None], list[np.ndarray | None]
-]:
-    """Full-doc evaluation returning doc logits, mean token AI frac, chunk std, and optional per-doc head tensors."""
+) -> EvalOutputs:
+    """Full-doc evaluation returning doc/branch logits, mean token AI share, chunk std and optional head tensors."""
     model.eval()
     n_docs = len(offsets) - 1
     lengths = offsets[1:] - offsets[:-1]
@@ -229,11 +378,13 @@ def eval_docs_span(
     )
     order = np.argsort(n_chunks, kind="stable")
     out_doc = np.empty(n_docs, dtype=np.float32)
+    out_branch = np.empty((n_docs, 2), dtype=np.float32)
     out_pos_mean = np.empty(n_docs, dtype=np.float32)
     out_chunk_std = np.empty(n_docs, dtype=np.float32)
-    pos_list: list[np.ndarray | None] = [None] * n_docs if return_details else []
-    bucket_list: list[np.ndarray | None] = [None] * n_docs if return_details else []
-    mixed_list: list[np.ndarray | None] = [None] * n_docs if return_details else []
+    pos_list: list[np.ndarray] = [np.empty((0, 3), dtype=np.float32)] * n_docs if return_details else []
+    bucket_list: list[np.ndarray] = [np.empty((0, N_BUCKETS), dtype=np.float32)] * n_docs if return_details else []
+    mixed_list: list[np.ndarray] = [np.empty(0, dtype=np.float32)] * n_docs if return_details else []
+    bucket_centers_t = torch.from_numpy(BUCKET_CENTERS).to(device)
 
     with torch.no_grad():
         b_start = 0
@@ -258,33 +409,54 @@ def eval_docs_span(
                     grid[row, :cn] = ids[s0 : s0 + cn]
             t_ids = torch.from_numpy(grid.reshape(bsz, max_c, chunk_size)).to(device, non_blocking=True).long()
             with torch.autocast(device.type, dtype=torch.bfloat16):
-                doc_l, buck_l, mix_l, _, pos_l, cm = model(t_ids)
+                doc_l, buck_l, mix_l, branch_l, pos_l, cm = model(t_ids)
             doc_np = doc_l.float().cpu().numpy()
-            buck_np = buck_l.float().cpu().numpy()
-            mix_np = mix_l.float().cpu().numpy()
-            cm_np = cm.cpu().numpy()
-            pos_np = pos_l.float().cpu().numpy().reshape(bsz, max_c * chunk_size, 3)
-            for row, doc in enumerate(batch_idx):
-                cn = int(copy_ns[row])
-                out_doc[doc] = doc_np[row]
-                if cn > 0:
-                    p_slice = pos_np[row, :cn]
-                    p_prob = softmax_last(p_slice)
-                    out_pos_mean[doc] = float((0.5 * p_prob[:, 1] + p_prob[:, 2]).mean())
-                    if return_details:
-                        pos_list[doc] = p_slice.copy()
-                else:
-                    out_pos_mean[doc] = float(sigmoid(np.array([doc_np[row]]))[0])
-                    if return_details:
-                        pos_list[doc] = np.empty((0, 3), dtype=np.float32)
-                real_b = buck_np[row, cm_np[row]]
-                real_m = mix_np[row, cm_np[row]]
-                ch_probs = softmax_last(real_b) @ BUCKET_CENTERS
-                out_chunk_std[doc] = float(ch_probs.std()) if len(ch_probs) > 1 else 0.0
-                if return_details:
-                    bucket_list[doc] = real_b.copy()
-                    mixed_list[doc] = real_m.copy()
-    return out_doc, out_pos_mean, out_chunk_std, pos_list, bucket_list, mixed_list
+            branch_np = branch_l.float().cpu().numpy()
+
+            # Vectorized GPU per-doc expected token f_AI and chunk std.
+            pr_tok = functional.softmax(pos_l.float(), dim=-1)
+            tok_fai = 0.5 * pr_tok[..., 1] + pr_tok[..., 2]
+            real_f = t_ids.ne(pad_id).float()
+            doc_tok_cnt = real_f.sum(dim=(1, 2))
+            doc_fai_gpu = torch.where(
+                doc_tok_cnt > 0,
+                (tok_fai * real_f).sum(dim=(1, 2)) / doc_tok_cnt.clamp(min=1.0),
+                torch.sigmoid(doc_l.float()),
+            )
+            ch_probs = functional.softmax(buck_l.float(), dim=-1) @ bucket_centers_t
+            cmf = cm.float()
+            ch_cnt = cmf.sum(dim=1)
+            ch_mean = (ch_probs * cmf).sum(dim=1) / ch_cnt.clamp(min=1.0)
+            ch_var = (((ch_probs - ch_mean.unsqueeze(1)) ** 2) * cmf).sum(dim=1) / ch_cnt.clamp(min=1.0)
+            ch_std_gpu = torch.where(ch_cnt > 1.0, torch.sqrt(ch_var.clamp(min=0.0)), torch.zeros_like(ch_cnt))
+
+            pos_mean_np = doc_fai_gpu.cpu().numpy()
+            ch_std_np = ch_std_gpu.cpu().numpy()
+            out_doc[batch_idx] = doc_np
+            out_branch[batch_idx] = branch_np
+            out_pos_mean[batch_idx] = pos_mean_np
+            out_chunk_std[batch_idx] = ch_std_np
+
+            if return_details:
+                buck_np = buck_l.float().cpu().numpy()
+                mix_np = mix_l.float().cpu().numpy()
+                cm_np = cm.cpu().numpy()
+                pos_np = pos_l.float().cpu().numpy().reshape(bsz, max_c * chunk_size, 3)
+                for row, doc in enumerate(batch_idx):
+                    cn = int(copy_ns[row])
+                    pos_list[doc] = pos_np[row, :cn].copy() if cn > 0 else np.empty((0, 3), dtype=np.float32)
+                    bucket_list[doc] = buck_np[row, cm_np[row]].copy()
+                    mixed_list[doc] = mix_np[row, cm_np[row]].copy()
+
+    return EvalOutputs(
+        doc_logits=out_doc,
+        branch_logits=out_branch,
+        pos_mean=out_pos_mean,
+        chunk_std=out_chunk_std,
+        pos_logits=pos_list,
+        bucket_logits=bucket_list,
+        mixed_logits=mixed_list,
+    )
 
 
 def eval_hybrid_suite(
@@ -298,15 +470,13 @@ def eval_hybrid_suite(
     device: torch.device,
 ) -> dict[str, float]:
     """Return token-level, span and fraction metrics of the 3-class token head on the synthetic hybrid suite."""
-    _, _, ch_std, pos_list, _, _ = eval_docs_span(
-        model, syn_ids, syn_off, chunk_size, pad_id, device, return_details=True
-    )
+    ev = eval_docs_span(model, syn_ids, syn_off, chunk_size, pad_id, device, return_details=True)
     all_y, all_raw = [], []
     true_fracs, pred_fracs = [], []
 
     for i in range(len(kinds)):
-        p_logits = pos_list[i]
-        if p_logits is None or len(p_logits) == 0:
+        p_logits = ev.pos_logits[i]
+        if len(p_logits) == 0:
             continue
         y_seq = lbl_seqs[i][: len(p_logits)]
         p_cls = softmax_last(p_logits)
@@ -337,6 +507,6 @@ def eval_hybrid_suite(
         "hybrid_frac_mae_all": round(float(np.mean(np.abs(pf - tf))), 4),
         "hybrid_frac_mae_cross": round(float(np.mean(np.abs(pf[cross_mask] - tf[cross_mask]))), 4),
         "hybrid_frac_corr": round(float(np.corrcoef(tf, pf)[0, 1]), 4),
-        "cross_chunk_std_mean": round(float(ch_std[cross_mask].mean()), 4),
-        "pure_chunk_std_mean": round(float(ch_std[np.isin(kinds, ["pure_hu", "pure_ai"])].mean()), 4),
+        "cross_chunk_std_mean": round(float(ev.chunk_std[cross_mask].mean()), 4),
+        "pure_chunk_std_mean": round(float(ev.chunk_std[np.isin(kinds, ["pure_hu", "pure_ai"])].mean()), 4),
     }

@@ -22,7 +22,7 @@ just pytraining::train --name run --cache-dir /path/to/cache --runs-dir /path/to
 just pytraining::export /path/to/runs/run/best_val.pt /path/to/cache
 ```
 
-`train` defaults follow the shipped `ConvLexV2` shape: a 256-wide trunk (`hidden=320`), 14 epochs, an EMA of the weights from epoch 4, position loss weight 0.5, and distillation from a teacher's logits if `--teacher-logits` is given.
+`train` defaults follow the shipped `ConvLex` shape: a 288-wide trunk (`hidden=384`), 16 epochs, an EMA of the weights from epoch 4, 3-class per-token supervision with short-span CutMix, and distillation from teacher logits if `--teacher-logits` is given.
 
 `export` writes `model.f16.safetensors`, `model_config.json`, `encoder_config.json` and
 `calibration.json` (see `calibrate.py` for what each number is and how it is fitted, always on the

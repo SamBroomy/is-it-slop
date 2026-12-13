@@ -26,7 +26,15 @@ import numpy as np
 from scipy.optimize import minimize
 from sklearn.linear_model import LogisticRegression
 
-from .evaluate import build_token_features, crf_viterbi_and_marginals, eval_docs_span, merge_short_runs, sigmoid
+from .evaluate import (
+    build_token_features,
+    crf_viterbi_and_marginals,
+    eval_docs_span,
+    fpr_threshold,
+    merge_short_runs,
+    sigmoid,
+    snap_path_to_sentences,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -51,7 +59,7 @@ CRF_MIN_RUN = 24
 """Minimum contiguous token run length kept after CRF decoding and sentence snapping."""
 
 CRF_LAMBDA_GRID = (1.5, 2.5, 4.0, 6.0, 8.0, 12.0)
-CRF_GAMMA_GRID = (0.5, 1.0, 1.5)
+CRF_GAMMA_GRID = (0.0, 0.5, 1.0, 1.5)
 
 
 @dataclass(frozen=True)
@@ -81,8 +89,7 @@ def document_temperature(temperature: float, coeff: float, lengths: np.ndarray) 
 
 def threshold_at_fpr(labels: np.ndarray, probs: np.ndarray, max_fpr: float = TARGET_DOC_FPR) -> float:
     """Return the calibrated AI probability cutoff whose false positive rate on human docs is `max_fpr`."""
-    human = probs[labels == 0]
-    return float(np.quantile(human, 1.0 - max_fpr, method="higher"))
+    return fpr_threshold(labels, probs, target_fpr=max_fpr)[0]
 
 
 def threshold_at_fnr(labels: np.ndarray, probs: np.ndarray, max_fnr: float = TARGET_DOC_FNR) -> float:
@@ -109,21 +116,27 @@ def fit_length_temperature(labels: np.ndarray, logits: np.ndarray, lengths: np.n
     return softplus(float(fit.x[0])), softplus(float(fit.x[1]))
 
 
-def fit_crf_calibration(
-    model: ConvLex, hybrid_suite: tuple[np.ndarray, np.ndarray, list[np.ndarray], np.ndarray], device: torch.device
+def fit_crf_from_outputs(
+    pos_list: list[np.ndarray],
+    bucket_list: list[np.ndarray],
+    mixed_list: list[np.ndarray],
+    token_labels: list[np.ndarray],
+    kinds: np.ndarray,
+    *,
+    chunk_size: int = 256,
+    sent_ranges: list[list[tuple[int, int]] | None] | None = None,
+    lambda_grid: tuple[float, ...] = CRF_LAMBDA_GRID,
+    gamma_grid: tuple[float, ...] = CRF_GAMMA_GRID,
 ) -> tuple[list[list[float]], list[float], float, float]:
-    """Fit the 3-state unary linear calibrator and `(lambda, gamma)` on the validation hybrid splice suite."""
-    suite_ids, suite_offsets, token_labels, kinds = hybrid_suite
-    _, _, _, pos_list, bucket_list, mixed_list = eval_docs_span(
-        model, suite_ids, suite_offsets, model.chunk_size, model.pad_id, device, return_details=True
-    )
-
+    """Fit the 3-state unary linear calibrator and `(lambda, gamma)` from precomputed head outputs."""
     feats, targets = [], []
-    docs: list[tuple[np.ndarray, np.ndarray, np.ndarray, str]] = []
-    for p, b, m, y_raw, kind in zip(pos_list, bucket_list, mixed_list, token_labels, kinds, strict=True):
-        if p is None or b is None or m is None or len(p) == 0:
+    docs: list[tuple[np.ndarray, np.ndarray, np.ndarray, str, list[tuple[int, int]] | None]] = []
+    for idx, (p, b, m, y_raw, kind) in enumerate(
+        zip(pos_list, bucket_list, mixed_list, token_labels, kinds, strict=True)
+    ):
+        if len(p) == 0:
             continue
-        f = build_token_features(p, b, chunk_size=model.chunk_size)
+        f = build_token_features(p, b, chunk_size=chunk_size)
         # Binary splice labels `{0, 1}` map onto classes `{0=human, 2=ai}`; 3-class labels stay `{0, 1, 2}`.
         y_int = (
             np.where(y_raw[: len(p)] >= 0.5, 2, 0).astype(np.int64)
@@ -132,13 +145,14 @@ def fit_crf_calibration(
         )
         feats.append(f)
         targets.append(y_int)
-        m_tok = m[np.minimum(np.arange(len(p)) // model.chunk_size, len(m) - 1)]
-        docs.append((f, m_tok, y_int, str(kind)))
+        m_tok = m[np.minimum(np.arange(len(p)) // chunk_size, len(m) - 1)]
+        sr = sent_ranges[idx] if sent_ranges is not None else None
+        docs.append((f, m_tok, y_int, str(kind), sr))
 
     x_all = np.concatenate(feats, axis=0)
     y_all = np.concatenate(targets, axis=0)
     step = max(1, len(x_all) // 250_000)
-    clf = LogisticRegression(C=1.0, max_iter=500)
+    clf = LogisticRegression(max_iter=500)
     clf.fit(x_all[::step], y_all[::step])
 
     # Expand to 3 rows even when the validation splice suite only carries pure classes `{0, 2}`.
@@ -157,13 +171,15 @@ def fit_crf_calibration(
 
     best_obj = -1e9
     best_lam, best_gam = 4.0, 1.0
-    for lam in CRF_LAMBDA_GRID:
-        for gam in CRF_GAMMA_GRID:
+    for lam in lambda_grid:
+        for gam in gamma_grid:
             tok_ok, tok_n = 0, 0
             pure_sw, pure_n = 0, 0
-            for f, m_tok, y_int, kind in docs:
+            for f, m_tok, y_int, kind, sr in docs:
                 u = f @ w_full.T + b_full
-                path, _ = crf_viterbi_and_marginals(u, m_tok, lam, gam, need_marginals=False)
+                path, marg = crf_viterbi_and_marginals(u, m_tok, lam, gam, need_marginals=sr is not None)
+                if sr is not None:
+                    path = snap_path_to_sentences(path, marg, sr)
                 path = merge_short_runs(path, CRF_MIN_RUN)
                 tok_ok += int((path == y_int).sum())
                 tok_n += len(y_int)
@@ -186,6 +202,17 @@ def fit_crf_calibration(
     )
 
 
+def fit_crf_calibration(
+    model: ConvLex, hybrid_suite: tuple[np.ndarray, np.ndarray, list[np.ndarray], np.ndarray], device: torch.device
+) -> tuple[list[list[float]], list[float], float, float]:
+    """Fit the 3-state unary linear calibrator and `(lambda, gamma)` on the validation hybrid splice suite."""
+    suite_ids, suite_offsets, token_labels, kinds = hybrid_suite
+    ev = eval_docs_span(model, suite_ids, suite_offsets, model.chunk_size, model.pad_id, device, return_details=True)
+    return fit_crf_from_outputs(
+        ev.pos_logits, ev.bucket_logits, ev.mixed_logits, token_labels, kinds, chunk_size=model.chunk_size
+    )
+
+
 def fit_calibration(
     model: ConvLex,
     validation: tuple[np.ndarray, np.ndarray, np.ndarray],
@@ -194,7 +221,8 @@ def fit_calibration(
 ) -> Calibration:
     """Fit the decision contract of `model` strictly on `validation` and its synthetic splice suite."""
     ids, offsets, labels = validation
-    logits, _, _, _, _, _ = eval_docs_span(model, ids, offsets, model.chunk_size, model.pad_id, device)
+    ev = eval_docs_span(model, ids, offsets, model.chunk_size, model.pad_id, device)
+    logits = ev.doc_logits
 
     lengths = offsets[1:] - offsets[:-1]
     temperature, coeff = fit_length_temperature(labels, logits, lengths)
