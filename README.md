@@ -19,16 +19,16 @@
 
 `is-it-slop` is a small, fast, and accurate text classifier that detects AI-generated text. A small convolutional network over BPE tokens, run natively in Rust with Burn.
 
-**No transformers, no GPU, no Python runtime required. Just a single ~17 MB Rust binary with embedded model artifacts.**
+**No transformers, no GPU, no Python runtime required. Just a single ~18 MB Rust binary with embedded model artifacts.**
 
 > Inspired by [Magika](https://github.com/google/magika) for serving a small, fast model in Rust.
 
 ## Features
 
 - **Fast**: Rust-based multi-threaded preprocessing and inference, one document per forward pass and documents scored concurrently
-- **Small**: a 7.7 MB model, no GPU or transformers needed
-- **Portable**: Single ~17 MB binary with embedded model and no Python runtime required
-- **Accurate**: 0.991 AUC on the test split and 0.947 on a holdout of benchmarks the model never saw (nine sources, many generators)
+- **Small**: an 8.7 MB model, no GPU or transformers needed
+- **Portable**: Single ~18 MB binary with embedded model and no Python runtime required
+- **Accurate**: 0.993 AUC on the validation split and 0.979 on a holdout of benchmarks the model never saw (nine sources, many generators)
 - **Long documents and mixed text**: reads every 256-token chunk, and reports the share of tokens that look AI, human or neither, with the spans behind them
 - **Cross-platform**: macOS (ARM64, x86_64), Linux (x86_64, ARM64, ARMv7, RISC-V; glibc or static musl), Windows (x86_64, ARM64)
 - **Multiple interfaces**: Command-line tool, Rust, Python, Kotlin/JVM & Android, C ABI, and JavaScript/TypeScript (WASM + native Node.js)
@@ -72,7 +72,7 @@ uvx is-it-slop "Your text here"
 uv add is-it-slop
 ```
 
-> The model (~7.7 MB) ships inside the crate and is embedded in the binary. No downloads at build or run time, no Python required.
+> The model (~8.7 MB) ships inside the crate and is embedded in the binary. No downloads at build or run time, no Python required.
 
 ### Library Install
 
@@ -286,7 +286,7 @@ Text → Clean → Tokenize (joint-32k BPE) → 256-token chunks → ConvLexV2 �
 
 - **Tokenizer.** A byte-level BPE with 32,768 tokens (`joint-32k`), trained on the cleaned training split and embedded in `is-it-slop-preprocessing`. Every byte is representable, so there are no unknown tokens, and token ids are the embedding rows directly. The training code (Python) tokenizes with the same Rust code that inference runs.
 - **Chunks.** A document is cut into 256-token chunks and the network reads all of them, with no truncation up to 256 chunks (about 65k tokens). Padding is masked out of every reduction, so a document's result does not depend on what it is batched with.
-- **ConvLexV2.** Two branches over the same token embeddings: a syntactic branch (four dilated depthwise convolutions with dilations 1, 2, 4, 8 — 61 tokens of context) and a lexical branch (a width-2 convolution over token pairs). Each pools its chunks into a document logit and the document logit is their mean. About 3.9M parameters, 7.7 MB in half precision.
+- **ConvLexV2.** Two branches over the same token embeddings: a syntactic branch (four dilated depthwise convolutions with dilations 1, 2, 4, 8 — 61 tokens of context) and a lexical branch (a width-2 convolution over token pairs). Each pools its chunks into a document logit and the document logit is their mean. About 4.3M parameters, 8.7 MB in half precision.
 - **Calibration.** Length-aware temperature scaling `sigmoid(logit / (T0 + Tc / sqrt(L)))` fitted on the validation split, with calibrated four-way thresholds (`Human`, `Uncertain`, `Mixed`, `AI`) chosen by FPR/FNR budgets. A verdict is a clear call when the score is at least one logit past its cutoff and the two branches agree, and a close call otherwise.
 - **Token scores.** A 3-class token head (`human`, `ai_assisted`, `ai`) combined with a 15-bucket chunk head is decoded with a pure-Rust 3-state Potts CRF, snapped to sentence boundaries, and cleaned by absorbing short glitches into their longest neighbour. Runs of tokens in one class become the spans `--spans` shows.
 

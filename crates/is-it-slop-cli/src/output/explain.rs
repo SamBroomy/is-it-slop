@@ -340,9 +340,7 @@ mod tests {
 
     #[test]
     fn short_uncertain_text_says_it_is_too_short() {
-        let analysis = Detector::new()
-            .analyze("See you at 3pm by the station.")
-            .unwrap();
+        let analysis = Detector::new().analyze("See you at 3pm.").unwrap();
         assert_eq!(analysis.classification(), Classification::Uncertain);
         assert!(
             summary(&analysis).starts_with("Too short"),

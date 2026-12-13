@@ -171,8 +171,8 @@ fn pretty_multi_document_run_ends_with_a_summary() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let row = stdout
         .lines()
-        .find(|l| l.contains(&paths[0]))
-        .unwrap_or_else(|| panic!("no row for {} in {stdout}", paths[0]));
+        .find(|l| l.contains("a.txt"))
+        .unwrap_or_else(|| panic!("no row for a.txt in {stdout}"));
     assert!(row.contains("% AI"), "one compact row per document: {row}");
     let summary = stdout.trim_end().lines().last().unwrap_or("");
     assert!(
