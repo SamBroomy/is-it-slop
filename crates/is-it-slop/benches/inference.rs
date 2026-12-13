@@ -7,6 +7,8 @@
 //!   per forward pass against concurrent passes. This is where a backend's default comes from.
 //! - `input_size`: wall time of one `analyze_each` call over the first N documents (the latency a
 //!   caller with N documents sees, and where CPU and GPU builds cross over).
+//! - `input_size_device` (accelerated builds only): the same, forced onto the device, so the GPU's
+//!   small-call cost shows instead of the CPU routing hiding it.
 //! - `document_length`: one forward's cost against the document's chunk count.
 //!
 //! The corpus is a fixed random sample of the released test split (`corpus.jsonl`, 128 documents,
@@ -130,6 +132,24 @@ fn input_size(c: &mut Criterion) {
     group.finish();
 }
 
+/// [`input_size`] with the backend's device policy forced on, bypassing the CPU routing of an
+/// accelerated build.
+#[cfg(accelerated)]
+fn input_size_device(c: &mut Criterion) {
+    let corpus = corpus(full_run());
+    let predictor = warmed(&corpus).with_strategy(is_it_slop::tuning::default_strategy());
+
+    let mut group = c.benchmark_group(format!("{BACKEND}/input_size_device"));
+    group.sample_size(10).warm_up_time(Duration::from_secs(1));
+    for &n in INPUT_SIZES.iter().filter(|&&n| n <= corpus.len()) {
+        group.throughput(Throughput::Elements(n as u64));
+        group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
+            b.iter(|| black_box(predictor.analyze_each(&corpus[..n])));
+        });
+    }
+    group.finish();
+}
+
 fn strategy(c: &mut Criterion) {
     let corpus = corpus(full_run());
     let predictor = warmed(&corpus);
@@ -205,5 +225,15 @@ fn document_length(c: &mut Criterion) {
     group.finish();
 }
 
+#[cfg(accelerated)]
+criterion_group!(
+    benches,
+    window,
+    input_size,
+    input_size_device,
+    strategy,
+    document_length
+);
+#[cfg(not(accelerated))]
 criterion_group!(benches, window, input_size, strategy, document_length);
 criterion_main!(benches);

@@ -33,6 +33,10 @@ serde_json = { workspace = true }
 name = "inference"
 harness = false
 
+[[bench]]
+name = "cold_start"
+harness = false
+
 [features]
 default = ["flex-simd", "parallel"]
 # Multi-threaded CPU batch inference and preprocessing via rayon. Disable for single-threaded
