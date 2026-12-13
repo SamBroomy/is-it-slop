@@ -56,12 +56,14 @@ serde = ["dep:serde"]
 # which is ~25x slower on CPU.
 flex-simd = ["burn/simd"]
 flex-rayon = ["burn/rayon"]
-wgpu = ["burn/wgpu"]
-metal = ["burn/metal"]
-vulkan = ["burn/vulkan"]
-webgpu = ["burn/webgpu"]
-cuda = ["burn/cuda"]
-rocm = ["burn/rocm"]
+# The accelerator backends enable kernel fusion (+10% on CUDA, fewer launches); autotune is left off: it
+# re-tunes every run and made CUDA 6x slower on varying batch shapes. Flex and ndarray ignore fusion.
+wgpu = ["burn/wgpu", "burn/fusion"]
+metal = ["burn/metal", "burn/fusion"]
+vulkan = ["burn/vulkan", "burn/fusion"]
+webgpu = ["burn/webgpu", "burn/fusion"]
+cuda = ["burn/cuda", "burn/fusion"]
+rocm = ["burn/rocm", "burn/fusion"]
 cpu = ["burn/cpu"]
 ndarray = ["burn/ndarray"]
 # CPU variants. `accelerate` links the macOS Accelerate framework unconditionally, so it fails to
