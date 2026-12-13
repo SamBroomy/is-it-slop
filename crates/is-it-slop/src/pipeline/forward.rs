@@ -27,7 +27,7 @@ pub(crate) fn run(docs: &[&[u16]]) -> Vec<RawScores> {
         static DEVICE_FAILED: AtomicBool = AtomicBool::new(false);
 
         if DEVICE_FAILED.load(Ordering::Relaxed) {
-            return run_on_cpu(docs);
+            return run_group_on_cpu(docs);
         }
         match run_with(&MODEL, &device(), docs) {
             Ok(scores) => scores,
@@ -40,7 +40,7 @@ pub(crate) fn run(docs: &[&[u16]]) -> Vec<RawScores> {
                     );
                     tracing::debug!("device failure: {failure}");
                 }
-                run_on_cpu(docs)
+                run_group_on_cpu(docs)
             }
         }
     }
@@ -54,6 +54,21 @@ pub(crate) fn run(docs: &[&[u16]]) -> Vec<RawScores> {
 pub(crate) fn run_on_cpu(docs: &[&[u16]]) -> Vec<RawScores> {
     run_with(&crate::model::CPU_MODEL, &crate::model::cpu_device(), docs)
         .unwrap_or_else(|failure| panic!("the CPU backend failed: {failure}"))
+}
+
+/// A group meant for the device, scored on the CPU the way the CPU policy would: one document
+/// per pass, passes on rayon's pool. Batched CPU passes pad and run several times slower.
+#[cfg(accelerated)]
+fn run_group_on_cpu(docs: &[&[u16]]) -> Vec<RawScores> {
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        docs.par_iter()
+            .flat_map_iter(|doc| run_on_cpu(&[doc]))
+            .collect()
+    }
+    #[cfg(not(feature = "parallel"))]
+    docs.iter().flat_map(|doc| run_on_cpu(&[doc])).collect()
 }
 
 /// Read a tensor back to the host, reporting a device failure instead of panicking.
