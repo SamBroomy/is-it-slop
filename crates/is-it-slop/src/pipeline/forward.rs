@@ -17,17 +17,47 @@ pub(crate) type Forward = fn(&[&[u16]]) -> Vec<RawScores>;
 /// Each document is its chunk ids, row-major `[chunks, chunk_size]`, already capped. The group
 /// is padded to its longest member with pad-id chunks, which the model masks out of every
 /// pooling step, so a document's result does not depend on what it was grouped with.
+///
+/// An accelerated build whose device fails (no memory left, a lost device) warns once and scores
+/// the group on the CPU model instead.
 pub(crate) fn run(docs: &[&[u16]]) -> Vec<RawScores> {
-    run_with(&MODEL, &device(), docs)
+    match run_with(&MODEL, &device(), docs) {
+        Ok(scores) => scores,
+        #[cfg(accelerated)]
+        Err(failure) => {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| {
+                tracing::warn!(
+                    "the {} device failed ({}); scoring on the CPU instead",
+                    crate::model::BACKEND,
+                    failure.lines().next().unwrap_or_default()
+                );
+            });
+            tracing::debug!("device failure: {failure}");
+            run_on_cpu(docs)
+        }
+        #[cfg(not(accelerated))]
+        Err(failure) => panic!("the CPU backend failed: {failure}"),
+    }
 }
 
 /// [`run`] on the CPU backend's copy of the model.
 #[cfg(accelerated)]
 pub(crate) fn run_on_cpu(docs: &[&[u16]]) -> Vec<RawScores> {
     run_with(&crate::model::CPU_MODEL, &crate::model::cpu_device(), docs)
+        .unwrap_or_else(|failure| panic!("the CPU backend failed: {failure}"))
 }
 
-fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<RawScores> {
+/// Read a tensor back to the host, reporting a device failure instead of panicking.
+fn read<const D: usize>(tensor: Tensor<D>, what: &str) -> Result<Vec<f32>, String> {
+    tensor
+        .try_into_data()
+        .map_err(|error| format!("reading {what}: {error}"))?
+        .try_into_vec::<f32>()
+        .map_err(|error| format!("decoding {what}: {error}"))
+}
+
+fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Result<Vec<RawScores>, String> {
     let chunk_size = ENCODER.chunk_size();
     let pad = ENCODER.pad_id();
     let batch = docs.len();
@@ -54,41 +84,17 @@ fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<RawScores>
 
     let output = model.forward(ids);
 
-    let doc_logits: Vec<f32> = output
-        .doc_logits
-        .into_data()
-        .try_to_vec()
-        .expect("document logits");
-    let syn_logits: Vec<f32> = output
-        .syn_logits
-        .into_data()
-        .try_to_vec()
-        .expect("syntactic logits");
-    let lex_logits: Vec<f32> = output
-        .lex_logits
-        .into_data()
-        .try_to_vec()
-        .expect("lexical logits");
+    let doc_logits = read(output.doc_logits, "document logits")?;
+    let syn_logits = read(output.syn_logits, "syntactic logits")?;
+    let lex_logits = read(output.lex_logits, "lexical logits")?;
     let [_, _, n_buckets] = output.chunk_bucket_logits.dims();
     debug_assert_eq!(
         n_buckets, 15,
         "ConvLexV2 emits 15 ordered AI-fraction buckets"
     );
-    let chunk_bucket_logits: Vec<f32> = output
-        .chunk_bucket_logits
-        .into_data()
-        .try_to_vec()
-        .expect("chunk bucket logits");
-    let chunk_mixed_logits: Vec<f32> = output
-        .chunk_mixed_logits
-        .into_data()
-        .try_to_vec()
-        .expect("chunk mixed logits");
-    let token_logits: Vec<f32> = output
-        .pos_logits
-        .into_data()
-        .try_to_vec()
-        .expect("token logits");
+    let chunk_bucket_logits = read(output.chunk_bucket_logits, "chunk bucket logits")?;
+    let chunk_mixed_logits = read(output.chunk_mixed_logits, "chunk mixed logits")?;
+    let token_logits = read(output.pos_logits, "token logits")?;
 
     // Each document's real chunks are a contiguous prefix of length `doc.len() / chunk_size`
     // (always at least 1 because empty-after-cleaning inputs get slot 0). Verify against the
@@ -115,7 +121,7 @@ fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<RawScores>
         }
     }
 
-    doc_logits
+    Ok(doc_logits
         .iter()
         .zip(docs)
         .enumerate()
@@ -142,5 +148,5 @@ fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Vec<RawScores>
                 token_logits: tokens,
             }
         })
-        .collect()
+        .collect())
 }

@@ -28,6 +28,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 semver = { workspace = true, optional = true }
 supports-color = { workspace = true }
+tracing-subscriber = { workspace = true }
 which = { workspace = true }
 
 [dev-dependencies]
