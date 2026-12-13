@@ -61,11 +61,15 @@ def test_crf_and_short_run_merge_match_rust_invariants() -> None:
     glitched = np.array([0] * 30 + [2] * 5 + [0] * 30, dtype=np.int8)
     assert (merge_short_runs(glitched, min_run=24) == 0).all()
 
+    # Negative mixed logit keeps full penalty; large positive mixed logit relaxes penalty down to 0.
+    path_relax, _ = crf_viterbi_and_marginals(unary, np.full(40, 20.0), lam=10.0, gamma=1.0)
+    assert (path_relax[18:22] == 2).all()
+
 
 def test_the_default_network_has_the_published_size_and_schema(tmp_path: Path) -> None:
     cfg = ModelConfig()
     model = ConvLex(cfg)
-    assert sum(p.numel() for p in model.parameters()) == 3_864_215
+    assert sum(p.numel() for p in model.parameters()) == 4_343_831
     ids = torch.randint(0, 100, (2, 2, 256))
     ids[1, 1:] = cfg.pad_id
     doc, buckets, mixed, branch, pos, mask = model.eval()(ids)

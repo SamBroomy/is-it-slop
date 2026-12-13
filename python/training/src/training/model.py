@@ -15,10 +15,14 @@ the names of the submodules here are the keys of the exported safetensors file.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch import Tensor, nn
 from torch.nn import functional
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 MASK_FILL = -1e4
 """What masked positions are filled with before a max or softmax; finite so empty rows stay finite."""
@@ -38,14 +42,30 @@ class ModelConfig:
     n_embeddings: int = 32_769
     """Vocabulary plus one padding row, which is the last."""
     embed_dim: int = 64
-    trunk_dim: int = 256
-    hidden: int = 320
+    trunk_dim: int = 288
+    hidden: int = 384
     n_buckets: int = N_BUCKETS
     chunk_size: int = 256
     max_chunks: int = 8
     """Chunks per training window; the network accepts any count, but the encoder config records it."""
     dropout: float = 0.15
     spatial_dropout: float = 0.15
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ModelConfig:
+        """Build a config from a checkpoint or JSON dict, falling back to defaults for omitted fields."""
+        defaults = cls()
+        return cls(
+            n_embeddings=int(data.get("n_embeddings", defaults.n_embeddings)),
+            embed_dim=int(data.get("embed_dim", defaults.embed_dim)),
+            trunk_dim=int(data.get("trunk_dim", defaults.trunk_dim)),
+            hidden=int(data.get("hidden", defaults.hidden)),
+            n_buckets=int(data.get("n_buckets", defaults.n_buckets)),
+            chunk_size=int(data.get("chunk_size", defaults.chunk_size)),
+            max_chunks=int(data.get("max_chunks", defaults.max_chunks)),
+            dropout=float(data.get("dropout", defaults.dropout)),
+            spatial_dropout=float(data.get("spatial_dropout", defaults.spatial_dropout)),
+        )
 
     @property
     def pad_id(self) -> int:
@@ -160,6 +180,14 @@ def masked_chunk_std(x: Tensor, cmf: Tensor, mean: Tensor) -> Tensor:
     return torch.sqrt(var.clamp(min=1e-6))
 
 
+def soft_bucket_targets(f_ai: Tensor, n_buckets: int = N_BUCKETS, sigma: float = 0.75) -> Tensor:
+    """Convert continuous `f_ai` in `[0, 1]` into a smooth unimodal probability distribution over `n_buckets`."""
+    centers = torch.arange(n_buckets, device=f_ai.device, dtype=f_ai.dtype)
+    pos = f_ai.clamp(0.0, 1.0).unsqueeze(-1) * (n_buckets - 1)
+    logits = -0.5 * ((centers - pos) / sigma).pow(2)
+    return functional.softmax(logits, dim=-1)
+
+
 class ConvLex(nn.Module):
     """The document classifier with 15-bucket chunk, mixed, and 3-class per-token heads."""
 
@@ -203,6 +231,16 @@ class ConvLex(nn.Module):
         self.pos_drop = nn.Dropout(dropout)
         self.pos_head = nn.Linear(trunk, N_POS_CLASSES)
 
+    def _transform_tokens(self, h_syn: Tensor, token_real: Tensor, mask_f: Tensor) -> Tensor:  # ruff: ignore[no-self-use]
+        """Extension hook run on syntactic token features before chunk pooling (identity in shipped ConvLex)."""
+        del token_real, mask_f
+        return h_syn
+
+    def _transform_chunks(self, syn_chunk: Tensor, chunk_mask: Tensor) -> Tensor:  # ruff: ignore[no-self-use]
+        """Extension hook run on syntactic chunk vectors before document pooling (identity in shipped ConvLex)."""
+        del chunk_mask
+        return syn_chunk
+
     def encode_chunks(self, flat_ids: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         """Both branches over chunks `[N, L]`: syntactic and lexical chunk vectors, 3-class token logits and real chunks."""
         h_emb, token_real = self.embedder(flat_ids)
@@ -232,6 +270,7 @@ class ConvLex(nn.Module):
         h_syn = functional.gelu(self.in_norm(self.in_proj(h_emb))) * mask_f
         for block in self.blocks:
             h_syn = block(h_syn, mask_f)
+        h_syn = self._transform_tokens(h_syn, token_real, mask_f)
         syn_chunk = self.chunk_pool(h_syn, token_real, chunk_real)
 
         features = torch.cat(
@@ -252,6 +291,7 @@ class ConvLex(nn.Module):
         self, syn_chunk: Tensor, lex_chunk: Tensor, chunk_mask: Tensor
     ) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
         """Pool chunk vectors `[B, C, *]` into doc, chunk-bucket, chunk-mixed and branch logits, plus the mask."""
+        syn_chunk = self._transform_chunks(syn_chunk, chunk_mask)
         chunk_bucket_logits = self.chunk_bucket_head(syn_chunk)
         chunk_mixed_logits = self.chunk_mixed_head(syn_chunk).squeeze(-1)
         not_real = ~chunk_mask

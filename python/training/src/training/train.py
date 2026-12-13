@@ -1,11 +1,11 @@
-"""Train ConvLexV2 with 15-bucket chunk, mixed, and 3-class per-token supervision on same-domain CutMix.
+"""Train ConvLex with 15-bucket chunk, mixed, and 3-class per-token supervision on same-domain CutMix.
 
 Losses, per batch:
 
-- document BCE on pure documents (plus each branch's own BCE), which keeps detection sharp;
-- 15-bucket chunk soft-target CE against each chunk's fraction of AI tokens plus chunk mixed BCE;
-- 3-class per-token CE (`human`, `ai_assisted`, `ai`) against the splice's token labels, down-weighted around seams;
-- Huber loss between the document's mean expected token AI fraction and its true AI fraction.
+- document BCE on pure documents (plus each branch's own BCE and optional teacher soft-target KD);
+- 15-bucket Gaussian soft-target chunk CE plus chunk mixed-authorship BCE;
+- 3-class per-token CE (`human`, `ai_assisted`, `ai`) with optional `ai_assisted` class weighting;
+- Huber loss between the document's mean expected token AI share and its true AI fraction.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import math
 import time
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,10 +27,87 @@ from torch.utils.tensorboard import SummaryWriter
 
 from .data import PackedSpanCollate, SpanCutMixTrainDataset, boundary_lut, build_synthetic_hybrid_eval
 from .evaluate import eval_docs_span, eval_hybrid_suite, fit_temperature, holdout_breakdown, sigmoid
-from .model import ConvLex, ModelConfig
+from .model import ConvLex, ModelConfig, soft_bucket_targets
 
 if TYPE_CHECKING:
     import argparse
+
+
+def compute_convlex_losses(
+    doc_logits: torch.Tensor,
+    chunk_buckets: torch.Tensor,
+    chunk_mixed: torch.Tensor,
+    branch_logits: torch.Tensor,
+    flat_pos: torch.Tensor,
+    chunk_mask: torch.Tensor,
+    *,
+    flat_cls: torch.Tensor,
+    flat_tw: torch.Tensor,
+    doc_idx: torch.Tensor,
+    chunk_f_ai: torch.Tensor,
+    chunk_mixed_target: torch.Tensor,
+    doc_y: torch.Tensor,
+    true_f_ai: torch.Tensor,
+    is_pure: torch.Tensor,
+    t_logit: torch.Tensor,
+    cls_weights: torch.Tensor,
+    distill_alpha: float = 0.0,
+    distill_temp: float = 2.5,
+    chunk_loss_weight: float = 0.30,
+    mixed_loss_weight: float = 0.15,
+    pos_loss_weight: float = 0.45,
+    frac_loss_weight: float = 0.20,
+) -> torch.Tensor:
+    """Compute the canonical 5-term ConvLex training loss over one packed batch."""
+    pure_m = is_pure.to(doc_logits.dtype)
+    pure_den = pure_m.sum().clamp(min=1.0)
+    if distill_alpha > 0.0:
+        has_t = is_pure & torch.isfinite(t_logit)
+        t_soft = torch.sigmoid(torch.nan_to_num(t_logit, nan=0.0) / distill_temp)
+        doc_y_eff = torch.where(has_t, (1.0 - distill_alpha) * doc_y + distill_alpha * t_soft, doc_y)
+    else:
+        doc_y_eff = doc_y
+
+    l_doc_sum = (functional.binary_cross_entropy_with_logits(doc_logits, doc_y_eff, reduction="none") * pure_m).sum()
+    l_syn = (
+        functional.binary_cross_entropy_with_logits(branch_logits[:, 0], doc_y_eff, reduction="none") * pure_m
+    ).sum()
+    l_lex = (
+        functional.binary_cross_entropy_with_logits(branch_logits[:, 1], doc_y_eff, reduction="none") * pure_m
+    ).sum()
+    l_doc = (0.5 * l_doc_sum + 0.35 * l_syn + 0.35 * l_lex) / pure_den
+
+    cmf = chunk_mask.float()
+    cmf_den = cmf.sum().clamp(min=1.0)
+    target_b = soft_bucket_targets(chunk_f_ai, n_buckets=chunk_buckets.size(-1), sigma=0.75)
+    l_bucket = (-(target_b * functional.log_softmax(chunk_buckets, dim=-1)).sum(dim=-1) * cmf).sum() / cmf_den
+
+    l_mixed = (
+        functional.binary_cross_entropy_with_logits(chunk_mixed, chunk_mixed_target, reduction="none") * cmf
+    ).sum() / cmf_den
+
+    valid = flat_cls >= 0
+    ce_tok = functional.cross_entropy(
+        flat_pos.reshape(-1, 3), flat_cls.reshape(-1), weight=cls_weights, ignore_index=-100, reduction="none"
+    ).reshape_as(flat_tw)
+    w_tok = flat_tw * valid.float()
+    l_pos = (ce_tok * w_tok).sum() / w_tok.sum().clamp(min=1.0)
+
+    probs_tok = functional.softmax(flat_pos, dim=-1)
+    tok_fai = 0.5 * probs_tok[..., 1] + probs_tok[..., 2]
+    real_f = valid.float()
+    ch_tok_fai = (tok_fai * real_f).sum(dim=1) / real_f.sum(dim=1).clamp(min=1.0)
+    doc_ch_fai = ch_tok_fai[doc_idx.reshape(-1)].reshape_as(cmf)
+    pred_doc_fai = (doc_ch_fai * cmf).sum(dim=1) / cmf.sum(dim=1).clamp(min=1.0)
+    l_frac = functional.smooth_l1_loss(pred_doc_fai, true_f_ai, beta=0.05)
+
+    return (
+        l_doc
+        + chunk_loss_weight * l_bucket
+        + mixed_loss_weight * l_mixed
+        + pos_loss_weight * l_pos
+        + frac_loss_weight * l_frac
+    )
 
 
 def train(args: argparse.Namespace) -> None:
@@ -57,7 +135,8 @@ def train(args: argparse.Namespace) -> None:
     lut = boundary_lut(config.n_embeddings)
 
     print(
-        f"\n=== SPAN RUN: {args.name} | p_cross={args.p_cross} p_same={args.p_same} pos_w={args.pos_loss_weight} frac_w={args.frac_loss_weight} ==="
+        f"\n=== SPAN RUN: {args.name} | p_cross={args.p_cross} p_short={args.p_short_cross} p_same={args.p_same} "
+        f"pos_w={args.pos_loss_weight} frac_w={args.frac_loss_weight} ==="
     )
 
     tr_ids = np.load(cache / "train.joint32k.ids.npy", mmap_mode="r")
@@ -74,16 +153,11 @@ def train(args: argparse.Namespace) -> None:
     ho_off = np.load(cache / "holdout.joint32k.offsets.npy")
     ho_meta = pl.read_parquet(cache / "holdout.meta.parquet")
 
-    soft_labels = tr_y.astype(np.float32)
+    teacher_logits: np.ndarray | None = None
     if args.teacher_logits:
-        t_logits = np.load(args.teacher_logits)
-        t_probs = sigmoid(t_logits / args.distill_temp).astype(np.float32)
-        soft_labels = ((1.0 - args.distill_alpha) * tr_y.astype(np.float32) + args.distill_alpha * t_probs).astype(
-            np.float32
-        )
-        human_soft, ai_soft = soft_labels[tr_y == 0].mean(), soft_labels[tr_y == 1].mean()
+        teacher_logits = np.load(args.teacher_logits).astype(np.float32)
         print(
-            f"  distill: alpha={args.distill_alpha} T={args.distill_temp} | hu_soft={human_soft:.3f} ai_soft={ai_soft:.3f}"
+            f"  distill: alpha={args.distill_alpha} T={args.distill_temp} | finite={np.isfinite(teacher_logits).sum():,}"
         )
 
     train_ds = SpanCutMixTrainDataset(
@@ -96,9 +170,10 @@ def train(args: argparse.Namespace) -> None:
         max_chunks=args.max_chunks,
         pad_id=pad_id,
         p_cross=args.p_cross,
+        p_short_cross=args.p_short_cross,
         p_same=args.p_same,
         seed=args.seed,
-        soft_labels=soft_labels if args.teacher_logits else None,
+        teacher_doc_logits=teacher_logits,
     )
     train_loader = DataLoader(
         train_ds,
@@ -112,7 +187,6 @@ def train(args: argparse.Namespace) -> None:
         drop_last=True,
     )
 
-    # Stratified val subset for fast per-epoch eval
     rng_v = np.random.default_rng(123)
     half = args.val_every_limit // 2
     v_idx = np.sort(
@@ -127,7 +201,6 @@ def train(args: argparse.Namespace) -> None:
     va_sub_off[1:] = np.cumsum(sub_lens)
     va_sub_ids = np.concatenate([va_ids[va_off[i] : va_off[i + 1]] for i in v_idx], axis=0)
 
-    # Fixed synthetic holdout splice suite
     syn_ids, syn_off, syn_lbls, syn_kinds = build_synthetic_hybrid_eval(
         ho_ids, ho_off, ho_meta, lut, chunk_size=args.chunk_size, max_chunks=args.max_chunks
     )
@@ -155,7 +228,7 @@ def train(args: argparse.Namespace) -> None:
             {"params": plain_params, "weight_decay": 0.0},
         ],
         lr=args.lr,
-        fused=True,
+        fused=device.type == "cuda",
     )
     steps_per_epoch = len(train_loader)
     total_steps = args.epochs * steps_per_epoch
@@ -168,6 +241,7 @@ def train(args: argparse.Namespace) -> None:
         return 0.5 * (1.0 + math.cos(math.pi * prog))
 
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda)
+    cls_weights = torch.tensor([1.0, args.aa_weight, 1.0], device=device)
 
     best_val_auc = -1.0
     best_epoch = 0
@@ -180,7 +254,7 @@ def train(args: argparse.Namespace) -> None:
         model.train()
         running_loss = 0.0
         for batch in train_loader:
-            ids, flat_ty, flat_tw, index, cm, chunk_y, doc_y, true_frac, is_pure = (
+            ids, flat_cls, flat_tw, index, cm, chunk_fai, chunk_mix, doc_y, true_frac, is_pure, t_logit = (
                 t.to(device, non_blocking=True) for t in batch
             )
             flat_ids, doc_idx = ids.long(), index.long()
@@ -190,58 +264,29 @@ def train(args: argparse.Namespace) -> None:
                 doc_logits, chunk_buckets, chunk_mixed, branch_logits, flat_pos, chunk_mask = train_model(
                     flat_ids, doc_idx, cm
                 )
-
-                # 1) Pure doc classification loss (keeps binary detection razor-sharp)
-                pure_f = is_pure.to(doc_logits.dtype)
-                pure_denom = pure_f.sum().clamp(min=1.0)
-                l_doc = (
-                    functional.binary_cross_entropy_with_logits(doc_logits, doc_y, reduction="none") * pure_f
-                ).sum() / pure_denom
-                l_syn = (
-                    functional.binary_cross_entropy_with_logits(branch_logits[:, 0], doc_y, reduction="none") * pure_f
-                ).sum() / pure_denom
-                l_lex = (
-                    functional.binary_cross_entropy_with_logits(branch_logits[:, 1], doc_y, reduction="none") * pure_f
-                ).sum() / pure_denom
-                doc_loss = 0.5 * l_doc + 0.35 * l_syn + 0.35 * l_lex
-
-                # 2) 15-bucket soft-target chunk CE + mixed-chunk BCE
-                real_cf = chunk_mask.to(chunk_buckets.dtype)
-                n_b = chunk_buckets.size(-1)
-                pos_b = chunk_y.clamp(0.0, 1.0) * (n_b - 1)
-                lo_b = pos_b.floor().long().clamp(0, n_b - 1)
-                hi_b = (lo_b + 1).clamp(0, n_b - 1)
-                w_hi = (pos_b - lo_b.to(pos_b.dtype)).to(chunk_buckets.dtype)
-                soft_b = torch.zeros_like(chunk_buckets)
-                soft_b.scatter_add_(-1, lo_b.unsqueeze(-1), (1.0 - w_hi).unsqueeze(-1))
-                soft_b.scatter_add_(-1, hi_b.unsqueeze(-1), w_hi.unsqueeze(-1))
-                l_buck = -(soft_b * functional.log_softmax(chunk_buckets, dim=-1)).sum(dim=-1)
-                is_mixed_c = ((chunk_y > 0.05) & (chunk_y < 0.95)).to(chunk_mixed.dtype)
-                l_mix = functional.binary_cross_entropy_with_logits(chunk_mixed, is_mixed_c, reduction="none")
-                chunk_loss = ((l_buck + 0.3 * l_mix) * real_cf).sum() / real_cf.sum().clamp(min=1.0)
-
-                # 3) 3-class per-token CE (CutMix binary {0, 1} maps to {0=human, 2=ai})
-                tok_real = flat_ids.ne(pad_id).to(flat_pos.dtype)
-                tok_w = flat_tw.to(flat_pos.dtype) * tok_real
-                tok_cls = torch.where(flat_ty >= 0.5, 2, 0).long()
-                pos_ce = functional.cross_entropy(flat_pos.reshape(-1, 3), tok_cls.reshape(-1), reduction="none")
-                pos_loss = (pos_ce.reshape_as(tok_w) * tok_w).sum() / tok_w.sum().clamp(min=1.0)
-
-                # 4) Document AI-fraction regression loss from 3-class expected AI share
-                tok_probs = functional.softmax(flat_pos, dim=-1)
-                tok_prob = (0.5 * tok_probs[..., 1] + tok_probs[..., 2]) * tok_real
-                chunk_prob_sum = tok_prob.sum(dim=1)
-                chunk_tok_cnt = tok_real.sum(dim=1)
-                doc_prob_sum = (chunk_prob_sum[doc_idx] * real_cf).sum(dim=1)
-                doc_tok_cnt = (chunk_tok_cnt[doc_idx] * real_cf).sum(dim=1).clamp(min=1.0)
-                pred_frac = doc_prob_sum / doc_tok_cnt
-                frac_loss = functional.smooth_l1_loss(pred_frac, true_frac, beta=0.05)
-
-                loss = (
-                    doc_loss
-                    + args.chunk_loss_weight * chunk_loss
-                    + args.pos_loss_weight * pos_loss
-                    + args.frac_loss_weight * frac_loss
+                loss = compute_convlex_losses(
+                    doc_logits,
+                    chunk_buckets,
+                    chunk_mixed,
+                    branch_logits,
+                    flat_pos,
+                    chunk_mask,
+                    flat_cls=flat_cls,
+                    flat_tw=flat_tw,
+                    doc_idx=doc_idx,
+                    chunk_f_ai=chunk_fai,
+                    chunk_mixed_target=chunk_mix,
+                    doc_y=doc_y,
+                    true_f_ai=true_frac,
+                    is_pure=is_pure,
+                    t_logit=t_logit,
+                    cls_weights=cls_weights,
+                    distill_alpha=args.distill_alpha if teacher_logits is not None else 0.0,
+                    distill_temp=args.distill_temp,
+                    chunk_loss_weight=args.chunk_loss_weight,
+                    mixed_loss_weight=args.mixed_loss_weight,
+                    pos_loss_weight=args.pos_loss_weight,
+                    frac_loss_weight=args.frac_loss_weight,
                 )
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
@@ -264,11 +309,11 @@ def train(args: argparse.Namespace) -> None:
         train_loss = running_loss / steps_per_epoch
         ep_s = time.perf_counter() - t_ep
 
-        va_doc, _, _, _, _, _ = eval_docs_span(model, va_sub_ids, va_sub_off, args.chunk_size, pad_id, device)
+        va_doc = eval_docs_span(model, va_sub_ids, va_sub_off, args.chunk_size, pad_id, device).doc_logits
         val_auc = float(roc_auc_score(va_sub_y, va_doc))
         temp = fit_temperature(va_sub_y, va_doc)
 
-        ho_doc, _, _, _, _, _ = eval_docs_span(model, ho_ids, ho_off, args.chunk_size, pad_id, device)
+        ho_doc = eval_docs_span(model, ho_ids, ho_off, args.chunk_size, pad_id, device).doc_logits
         ho_m = holdout_breakdown(ho_doc, ho_meta, temp=temp)
         hyb_m = eval_hybrid_suite(model, syn_ids, syn_off, syn_lbls, syn_kinds, args.chunk_size, pad_id, device)
 
@@ -303,7 +348,9 @@ def train(args: argparse.Namespace) -> None:
         if val_auc > best_val_auc:
             best_val_auc = val_auc
             best_epoch = epoch
-            torch.save(model.state_dict(), run_dir / "best_val.pt")
+            torch.save(
+                {"state_dict": model.state_dict(), "config": asdict(config), "epoch": epoch}, run_dir / "best_val.pt"
+            )
             mark = " *"
         print(
             f"  ep {epoch:2d}/{args.epochs} ({ep_s:4.1f}s) | tr={train_loss:.4f} val={val_auc:.4f} | "
@@ -312,10 +359,10 @@ def train(args: argparse.Namespace) -> None:
             f"tokAUC={hyb_m['hybrid_tok_auc_raw']:.4f} f1={hyb_m['hybrid_span_f1']:.3f} mae={hyb_m['hybrid_frac_mae_cross']:.3f}{mark}"
         )
 
-    torch.save(model.state_dict(), run_dir / "final.pt")
+    torch.save({"state_dict": model.state_dict(), "config": asdict(config), "epoch": args.epochs}, run_dir / "final.pt")
     ckpts_to_eval = ["best_val", "final"]
     if ema_state is not None:
-        torch.save(ema_state, run_dir / "ema.pt")
+        torch.save({"state_dict": ema_state, "config": asdict(config), "epoch": args.epochs}, run_dir / "ema.pt")
         ckpts_to_eval.append("ema")
 
     te_ids = np.load(cache / "test.joint32k.ids.npy", mmap_mode="r")
@@ -336,15 +383,17 @@ def train(args: argparse.Namespace) -> None:
     ho_gen = ho_meta["generator"].fill_null("").to_numpy()
 
     for ckpt_name in ckpts_to_eval:
-        model.load_state_dict(torch.load(run_dir / f"{ckpt_name}.pt", map_location=device, weights_only=True))
-        va_l, _, _, _, _, _ = eval_docs_span(model, va_ids, va_off, args.chunk_size, pad_id, device)
-        te_l, _, _, _, _, _ = eval_docs_span(model, te_ids, te_off, args.chunk_size, pad_id, device)
-        ho_l, ho_pm, _, _, _, _ = eval_docs_span(model, ho_ids, ho_off, args.chunk_size, pad_id, device)
+        raw = torch.load(run_dir / f"{ckpt_name}.pt", map_location=device, weights_only=False)
+        state = raw["state_dict"] if isinstance(raw, dict) and "state_dict" in raw else raw
+        model.load_state_dict(state)
+        va_l = eval_docs_span(model, va_ids, va_off, args.chunk_size, pad_id, device).doc_logits
+        te_l = eval_docs_span(model, te_ids, te_off, args.chunk_size, pad_id, device).doc_logits
+        ho_ev = eval_docs_span(model, ho_ids, ho_off, args.chunk_size, pad_id, device)
+        ho_l, ho_pm = ho_ev.doc_logits, ho_ev.pos_mean
         temp = fit_temperature(va_y, va_l)
         ho_m = holdout_breakdown(ho_l, ho_meta, temp=temp)
         hyb_m = eval_hybrid_suite(model, syn_ids, syn_off, syn_lbls, syn_kinds, args.chunk_size, pad_id, device)
 
-        # Length-binned holdout AUC
         len_bins = {}
         for bname, lo, hi in [("<64", 0, 64), ("64-192", 64, 192), ("192-512", 192, 512), ("512+", 512, 10**9)]:
             m = (ho_lens >= lo) & (ho_lens < hi)
