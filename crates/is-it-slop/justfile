@@ -30,3 +30,20 @@ test-backends backends="cuda vulkan wgpu ndarray":
 [no-cd]
 bench-backends backends="flex cuda vulkan wgpu ndarray":
     for backend in {{ backends }}; do echo "== $backend"; features=$([ "$backend" = flex ] || echo "--features $backend"); cargo bench -p is-it-slop --bench inference $features || exit 1; done
+
+# Latency by document count and cold start per backend, as CSV in target/threshold/ (run on a quiet machine)
+[no-cd]
+threshold backends="flex cuda vulkan wgpu":
+    #!/usr/bin/env sh
+    set -eu
+    mkdir -p target/threshold
+    for backend in {{ backends }}; do
+        echo "== $backend"
+        features=""; [ "$backend" = flex ] || features="--features $backend"
+        cargo build -q --release -p is-it-slop --example threshold $features
+        bin=target/release/examples/threshold
+        out=target/threshold/$backend.csv
+        $bin > "$out"
+        for mode in cold-default cold-device; do for i in 1 2 3; do $bin $mode | tail -1 >> "$out"; done; done
+        cat "$out"
+    done
