@@ -18,27 +18,35 @@ pub(crate) type Forward = fn(&[&[u16]]) -> Vec<RawScores>;
 /// is padded to its longest member with pad-id chunks, which the model masks out of every
 /// pooling step, so a document's result does not depend on what it was grouped with.
 ///
-/// An accelerated build whose device fails (no memory left, a lost device) warns once and scores
-/// the group on the CPU model instead.
+/// An accelerated build whose device fails (no memory left, a lost device) warns once, and from
+/// then on scores every group on the CPU model without trying the device again.
 pub(crate) fn run(docs: &[&[u16]]) -> Vec<RawScores> {
-    match run_with(&MODEL, &device(), docs) {
-        Ok(scores) => scores,
-        #[cfg(accelerated)]
-        Err(failure) => {
-            static WARNED: std::sync::Once = std::sync::Once::new();
-            WARNED.call_once(|| {
-                tracing::warn!(
-                    "the {} device failed ({}); scoring on the CPU instead",
-                    crate::model::BACKEND,
-                    failure.lines().next().unwrap_or_default()
-                );
-            });
-            tracing::debug!("device failure: {failure}");
-            run_on_cpu(docs)
+    #[cfg(accelerated)]
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static DEVICE_FAILED: AtomicBool = AtomicBool::new(false);
+
+        if DEVICE_FAILED.load(Ordering::Relaxed) {
+            return run_on_cpu(docs);
         }
-        #[cfg(not(accelerated))]
-        Err(failure) => panic!("the CPU backend failed: {failure}"),
+        match run_with(&MODEL, &device(), docs) {
+            Ok(scores) => scores,
+            Err(failure) => {
+                if !DEVICE_FAILED.swap(true, Ordering::Relaxed) {
+                    tracing::warn!(
+                        "the {} device failed ({}); scoring on the CPU from now on",
+                        crate::model::BACKEND,
+                        failure.lines().next().unwrap_or_default()
+                    );
+                    tracing::debug!("device failure: {failure}");
+                }
+                run_on_cpu(docs)
+            }
+        }
     }
+    #[cfg(not(accelerated))]
+    run_with(&MODEL, &device(), docs)
+        .unwrap_or_else(|failure| panic!("the CPU backend failed: {failure}"))
 }
 
 /// [`run`] on the CPU backend's copy of the model.
