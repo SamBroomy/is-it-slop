@@ -9,8 +9,11 @@
 //! - `device`: one document forced onto the device.
 //! - `device_batch`: 64 documents forced onto the device.
 //!
-//! Prints the median, minimum and maximum in ms. Run on a quiet machine, once per backend feature:
-//! `just inference::threshold`.
+//! The child makes the same call twice. The first call pays for start-up (model load, and on an
+//! accelerated build device open, weight upload and kernel compile); the second is the warm cost,
+//! so their difference is the start-up cost of that path. Comparing it between a CPU build and a
+//! GPU build gives how much longer the GPU takes to get going. Prints medians in ms. Run on a quiet
+//! machine, once per backend feature: `just inference::threshold`.
 
 use std::{process::Command, time::Instant};
 
@@ -35,8 +38,8 @@ fn documents(n: usize) -> Vec<String> {
         .collect()
 }
 
-/// The first call of a fresh process, in ms.
-fn child(mode: &str) -> f64 {
+/// The first and second call of a fresh process, in ms.
+fn child(mode: &str) -> (f64, f64) {
     let (detector, n) = match mode {
         "default" => (Detector::new(), 1),
         "device" => (Detector::new().with_strategy(default_strategy()), 1),
@@ -47,36 +50,55 @@ fn child(mode: &str) -> f64 {
         other => panic!("unknown mode {other}"),
     };
     let docs = documents(n);
-    let start = Instant::now();
-    let results = detector.analyze_each(&docs);
-    let elapsed = start.elapsed();
-    assert!(results.iter().all(Result::is_ok), "every document scores");
-    elapsed.as_secs_f64() * 1e3
+    let call = || {
+        let start = Instant::now();
+        let results = detector.analyze_each(&docs);
+        let elapsed = start.elapsed();
+        assert!(results.iter().all(Result::is_ok), "every document scores");
+        elapsed.as_secs_f64() * 1e3
+    };
+    let first = call();
+    (first, call())
+}
+
+fn median(mut values: Vec<f64>) -> f64 {
+    values.sort_by(f64::total_cmp);
+    values[values.len() / 2]
 }
 
 fn parent(samples: usize) {
     let exe = std::env::current_exe().expect("current exe");
-    println!("{BACKEND}: first call in a fresh process, ms (median, min, max of {samples})");
-    for mode in ["default", "device", "device_batch"] {
-        let mut times: Vec<f64> = (0..samples)
+    println!("{BACKEND}, fresh process, ms (median of {samples})");
+    println!(
+        "  {:<13} {:>9} {:>9} {:>9}",
+        "", "first", "second", "start-up"
+    );
+    // On a CPU build the device is the CPU, so only the default call means anything.
+    let modes: &[&str] = if cfg!(accelerated) {
+        &["default", "device", "device_batch"]
+    } else {
+        &["default"]
+    };
+    for &mode in modes {
+        let (first, second): (Vec<f64>, Vec<f64>) = (0..samples)
             .map(|_| {
                 let out = Command::new(&exe)
                     .args([CHILD, mode])
                     .output()
                     .expect("spawn child");
                 assert!(out.status.success(), "child failed: {out:?}");
-                String::from_utf8_lossy(&out.stdout)
-                    .trim()
-                    .parse()
-                    .expect("child prints its time")
+                let text = String::from_utf8_lossy(&out.stdout);
+                let (a, b) = text.trim().split_once(' ').expect("child prints two times");
+                (
+                    a.parse::<f64>().expect("first"),
+                    b.parse::<f64>().expect("second"),
+                )
             })
-            .collect();
-        times.sort_by(f64::total_cmp);
+            .unzip();
+        let (first, second) = (median(first), median(second));
         println!(
-            "  {mode:<13} {:>9.1} {:>9.1} {:>9.1}",
-            times[times.len() / 2],
-            times[0],
-            times[times.len() - 1]
+            "  {mode:<13} {first:>9.1} {second:>9.1} {:>9.1}",
+            first - second
         );
     }
 }
@@ -84,7 +106,8 @@ fn parent(samples: usize) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let Some(at) = args.iter().position(|arg| arg == CHILD) {
-        println!("{:.2}", child(&args[at + 1]));
+        let (first, second) = child(&args[at + 1]);
+        println!("{first:.2} {second:.2}");
         return;
     }
     // `cargo test` runs this target without `--bench`: one sample is a smoke test.
