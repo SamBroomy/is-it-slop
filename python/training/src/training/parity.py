@@ -13,6 +13,7 @@ holds `ids` `[docs, chunks, chunk_size]` and the model's float32 `doc_logits`,
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -108,6 +109,7 @@ def real(args: argparse.Namespace) -> None:
     ids = torch.from_numpy(grid.reshape(len(picked), most, size))
 
     ours = write(args.out_dir, "conv_lex_real", model, ids)
+    (args.out_dir / "conv_lex_real.config.json").write_text(json.dumps(config.to_json_dict()))
     logits_path = args.checkpoint.parent / "holdout_logits_best_val.npy"
     if logits_path.exists():
         saved = np.load(logits_path)[picked]

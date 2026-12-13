@@ -157,7 +157,7 @@ def masked_chunk_std(x: Tensor, cmf: Tensor, mean: Tensor) -> Tensor:
     """Return the masked per-channel standard deviation over chunks `[B, C, D]`."""
     denom = cmf.sum(dim=1).clamp(min=1.0)
     var = (((x - mean.unsqueeze(1)) ** 2) * cmf).sum(dim=1) / denom
-    return torch.sqrt(var.clamp(min=0.0) + 1e-5)
+    return torch.sqrt(var.clamp(min=1e-6))
 
 
 class ConvLex(nn.Module):
@@ -263,7 +263,7 @@ class ConvLex(nn.Module):
         doc_attn = (syn_chunk * w.unsqueeze(-1)).sum(dim=1)
         doc_mean = (syn_chunk * cmf).sum(dim=1) / cmf.sum(dim=1).clamp(min=1.0)
         doc_std = masked_chunk_std(syn_chunk, cmf, doc_mean)
-        syn_in = self.doc_drop(self.doc_norm(torch.cat([doc_attn, doc_std, doc_mean], dim=1)))
+        syn_in = self.doc_drop(self.doc_norm(torch.cat([doc_attn, doc_mean, doc_std], dim=1)))
         syn_logits = self.doc_head(syn_in).squeeze(-1)
 
         lex_mean = (lex_chunk * cmf).sum(dim=1) / cmf.sum(dim=1).clamp(min=1.0)
