@@ -14,6 +14,7 @@ the names of the submodules here are the keys of the exported safetensors file.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -22,7 +23,7 @@ from torch import Tensor, nn
 from torch.nn import functional
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from pathlib import Path
 
 MASK_FILL = -1e4
 """What masked positions are filled with before a max or softmax; finite so empty rows stay finite."""
@@ -344,3 +345,21 @@ class ConvLex(nn.Module):
             flat_syn.reshape(b, c, self.hidden), flat_lex.reshape(b, c, self.trunk_dim * 2), mask
         )
         return doc, buckets, mixed, branch, flat_pos.reshape(b, c, length, N_POS_CLASSES), mask
+
+    @classmethod
+    def from_checkpoint(
+        cls, checkpoint: Path, device: torch.device | str = "cpu", fallback: ModelConfig | None = None
+    ) -> tuple[ConvLex, ModelConfig]:
+        """Load a `ConvLex` checkpoint (either `{state_dict, config}` or a raw state dict) onto `device`."""
+        raw = torch.load(checkpoint, map_location=device, weights_only=False)
+        if isinstance(raw, Mapping) and "state_dict" in raw:
+            state = raw["state_dict"]
+            raw_cfg = raw.get("config")
+            config = ModelConfig.from_dict(raw_cfg) if isinstance(raw_cfg, Mapping) else (fallback or ModelConfig())
+        else:
+            state = raw
+            config = fallback or ModelConfig()
+        model = cls(config).to(device)
+        model.load_state_dict(state)
+        model.eval()
+        return model, config

@@ -212,6 +212,10 @@ def crf_viterbi_and_marginals(
     return path, marg
 
 
+_CLOSING_CHARS = frozenset({'"', "'", ")", "]", "\u201d", "\u2019"})
+_CLOSING_STRIP = "".join(_CLOSING_CHARS)
+
+
 def sentence_ranges_from_offsets(text: str, tok_offsets: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """Split token indices into sentence ranges matching Rust `crates/is-it-slop/src/tokens.rs`."""
     n = len(tok_offsets)
@@ -219,17 +223,36 @@ def sentence_ranges_from_offsets(text: str, tok_offsets: list[tuple[int, int]]) 
         return []
     ranges: list[tuple[int, int]] = []
     start = 0
+    pending_close = False
     for i, (ts, te) in enumerate(tok_offsets):
         seg = text[ts:te]
-        is_break = False
+        next_ch = text[te : te + 1]
+        trimmed = seg.rstrip()
+
         if "\n" in seg:
+            pending_close = False
             is_break = True
+        elif pending_close and trimmed and all(c in _CLOSING_CHARS for c in trimmed):
+            if not next_ch or next_ch.isspace():
+                pending_close = False
+                is_break = True
+            else:
+                pending_close = next_ch in _CLOSING_CHARS
+                is_break = False
         else:
-            stripped = seg.rstrip()
-            if stripped and stripped[-1] in ".!?":
-                nxt = text[te : te + 2]
-                if not nxt or nxt[0].isspace() or (nxt[0] in "\"')]" and (len(nxt) == 1 or nxt[1].isspace())):
+            pending_close = False
+            core = trimmed.rstrip(_CLOSING_STRIP)
+            if core and core[-1] in ".!?":
+                if not next_ch or next_ch.isspace():
                     is_break = True
+                elif next_ch in _CLOSING_CHARS:
+                    pending_close = True
+                    is_break = False
+                else:
+                    is_break = False
+            else:
+                is_break = False
+
         if is_break:
             ranges.append((start, i + 1))
             start = i + 1
@@ -261,6 +284,10 @@ def merge_short_runs(path: np.ndarray, min_run: int = 24) -> np.ndarray:
     """Absorb runs shorter than `min_run` tokens into their longer neighbour, matching Rust."""
     if len(path) == 0 or min_run <= 1:
         return path.copy()
+    if len(path) < min_run * 2:
+        counts = np.bincount(np.clip(path, 0, 2), minlength=3)
+        winner = 0 if (counts[0] >= counts[1] and counts[0] >= counts[2]) else (1 if counts[1] >= counts[2] else 2)
+        return np.full(len(path), winner, dtype=np.int8)
     runs: list[list[int]] = []
     for s in path.tolist():
         if runs and runs[-1][0] == s:

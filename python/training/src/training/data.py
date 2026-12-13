@@ -178,6 +178,9 @@ def splice_short_spans(
     return cur_t, cur_y, sw
 
 
+SpanSample = tuple[np.ndarray, np.ndarray, np.ndarray, np.float32, np.float32, np.bool_, np.float32]
+
+
 class SpanCutMixTrainDataset(Dataset):
     """On-the-fly same-domain CutMix + short-span + seam-control dataset over CSR token caches."""
 
@@ -264,9 +267,7 @@ class SpanCutMixTrainDataset(Dataset):
                 return np.asarray(self.tok_cls_buf[mo + rel_start : mo + rel_start + length], dtype=np.int8)
         return np.full(length, 2 if bin_label == 1 else 0, dtype=np.int8)
 
-    def __getitem__(
-        self, index: int
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.float32, np.float32, np.bool_, np.float32]:
+    def __getitem__(self, index: int) -> SpanSample:
         """Return window `index` as chunk ids, 3-class token labels, seam weights, doc targets and teacher logit."""
         doc = int(self.win_doc[index])
         w = int(self.win_idx[index])
@@ -378,7 +379,7 @@ class PackedSpanCollate:
         self.max_chunks = max_chunks
         self.pad_id = pad_id
 
-    def __call__(self, batch: list[tuple[np.ndarray, ...]]) -> tuple[torch.Tensor, ...]:
+    def __call__(self, batch: list[SpanSample]) -> tuple[torch.Tensor, ...]:
         """Collate windows into the packed tensors the training loop reads."""
         bsz = len(batch)
         n_real = sum(b[0].shape[0] for b in batch)

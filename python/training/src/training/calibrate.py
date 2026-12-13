@@ -30,6 +30,7 @@ from .evaluate import (
     build_token_features,
     crf_viterbi_and_marginals,
     eval_docs_span,
+    fpr_threshold,
     merge_short_runs,
     sigmoid,
     snap_path_to_sentences,
@@ -88,8 +89,7 @@ def document_temperature(temperature: float, coeff: float, lengths: np.ndarray) 
 
 def threshold_at_fpr(labels: np.ndarray, probs: np.ndarray, max_fpr: float = TARGET_DOC_FPR) -> float:
     """Return the calibrated AI probability cutoff whose false positive rate on human docs is `max_fpr`."""
-    human = probs[labels == 0]
-    return float(np.quantile(human, 1.0 - max_fpr, method="higher"))
+    return fpr_threshold(labels, probs, target_fpr=max_fpr)[0]
 
 
 def threshold_at_fnr(labels: np.ndarray, probs: np.ndarray, max_fnr: float = TARGET_DOC_FNR) -> float:

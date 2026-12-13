@@ -96,9 +96,12 @@ def compute_convlex_losses(
     probs_tok = functional.softmax(flat_pos, dim=-1)
     tok_fai = 0.5 * probs_tok[..., 1] + probs_tok[..., 2]
     real_f = valid.float()
-    ch_tok_fai = (tok_fai * real_f).sum(dim=1) / real_f.sum(dim=1).clamp(min=1.0)
-    doc_ch_fai = ch_tok_fai[doc_idx.reshape(-1)].reshape_as(cmf)
-    pred_doc_fai = (doc_ch_fai * cmf).sum(dim=1) / cmf.sum(dim=1).clamp(min=1.0)
+    ch_fai_sum = (tok_fai * real_f).sum(dim=1)
+    ch_tok_cnt = real_f.sum(dim=1)
+    flat_doc_idx = doc_idx.reshape(-1)
+    doc_fai_sum = (ch_fai_sum[flat_doc_idx].reshape_as(cmf) * cmf).sum(dim=1)
+    doc_tok_cnt = (ch_tok_cnt[flat_doc_idx].reshape_as(cmf) * cmf).sum(dim=1).clamp(min=1.0)
+    pred_doc_fai = doc_fai_sum / doc_tok_cnt
     l_frac = functional.smooth_l1_loss(pred_doc_fai, true_f_ai, beta=0.05)
 
     return (
@@ -383,9 +386,7 @@ def train(args: argparse.Namespace) -> None:
     ho_gen = ho_meta["generator"].fill_null("").to_numpy()
 
     for ckpt_name in ckpts_to_eval:
-        raw = torch.load(run_dir / f"{ckpt_name}.pt", map_location=device, weights_only=False)
-        state = raw["state_dict"] if isinstance(raw, dict) and "state_dict" in raw else raw
-        model.load_state_dict(state)
+        model, _ = ConvLex.from_checkpoint(run_dir / f"{ckpt_name}.pt", device=device, fallback=config)
         va_l = eval_docs_span(model, va_ids, va_off, args.chunk_size, pad_id, device).doc_logits
         te_l = eval_docs_span(model, te_ids, te_off, args.chunk_size, pad_id, device).doc_logits
         ho_ev = eval_docs_span(model, ho_ids, ho_off, args.chunk_size, pad_id, device)

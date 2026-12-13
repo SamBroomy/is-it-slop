@@ -30,20 +30,8 @@ def _load_split(cache: Path, split: str) -> tuple[np.ndarray, np.ndarray]:
 def run_export(args: argparse.Namespace) -> None:
     """Calibrate a checkpoint and write the files the Rust crate embeds."""
     device = torch.device(args.device)
-    raw = torch.load(args.checkpoint, map_location=device, weights_only=False)
-    if isinstance(raw, dict) and "state_dict" in raw:
-        state = raw["state_dict"]
-        config = (
-            ModelConfig.from_dict(raw["config"])
-            if "config" in raw
-            else ModelConfig(trunk_dim=args.trunk_dim, hidden=args.hidden, max_chunks=args.max_chunks)
-        )
-    else:
-        state = raw
-        config = ModelConfig(trunk_dim=args.trunk_dim, hidden=args.hidden, max_chunks=args.max_chunks)
-    model = ConvLex(config).to(device)
-    model.load_state_dict(state)
-    model.eval()
+    fallback = ModelConfig(trunk_dim=args.trunk_dim, hidden=args.hidden, max_chunks=args.max_chunks)
+    model, config = ConvLex.from_checkpoint(args.checkpoint, device=device, fallback=fallback)
 
     cache = args.cache_dir
     val_ids, val_offsets = _load_split(cache, "validation")
