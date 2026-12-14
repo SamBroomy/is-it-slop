@@ -71,6 +71,13 @@ repos:
         files: '\.sh$'
         types: [shell]
         stages: [pre-commit]
+      - id: actionlint
+        name: actionlint
+        description: Lint GitHub Actions workflows (dist's generated release.yml is excluded above)
+        entry: actionlint
+        language: system
+        files: '^\.github/workflows/.*\.ya?ml$'
+        stages: [pre-commit]
       - id: nix-fmt
         name: nix fmt
         description: Format Nix files with nixfmt

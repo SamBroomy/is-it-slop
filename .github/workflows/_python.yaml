@@ -27,12 +27,12 @@ jobs:
           - os: windows-latest
             python-version: "3.14"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2.9.1
-      - uses: astral-sh/setup-uv@v8.1.0
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
@@ -47,15 +47,15 @@ jobs:
     name: Training, curation and preprocessing packages
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2.9.1
-      - uses: actions/setup-python@v6
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v7
         with:
           python-version-file: ".python-version"
-      - uses: astral-sh/setup-uv@v8.1.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
       - name: Type check and test

@@ -27,7 +27,7 @@ jobs:
       c: ${{ steps.areas.outputs.c }}
       kotlin: ${{ steps.areas.outputs.kotlin }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -65,10 +65,10 @@ jobs:
     name: Lint and format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@v32
       - name: Rust nightly for rustfmt
         run: nix develop -c rustup toolchain install nightly --profile minimal --component rustfmt
       # The hooks that build code (clippy, docs, uv sync, ty) run in the language workflows instead.

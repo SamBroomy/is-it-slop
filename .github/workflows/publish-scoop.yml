@@ -23,7 +23,7 @@ jobs:
           path: artifacts
           merge-multiple: true
       - name: Checkout bucket
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: SamBroomy/scoop-is-it-slop
           token: ${{ secrets.SCOOP_BUCKET_TOKEN }}
