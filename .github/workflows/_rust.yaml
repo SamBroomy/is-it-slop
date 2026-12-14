@@ -1,0 +1,58 @@
+name: Rust
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  linux:
+    name: Rust on Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2.9.1
+      - name: Clippy
+        run: cargo clippy --all-targets --workspace --features all-testable --locked -- -D warnings
+      - name: Minimal feature checks
+        run: |
+          cargo check -p is-it-slop --no-default-features --locked
+          cargo check -p is-it-slop-preprocessing --no-default-features --locked
+      - name: Tests
+        run: cargo test --workspace --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --exclude is-it-slop-node --features all-testable --locked
+      - name: Docs
+        run: cargo doc --workspace --no-deps --features all-testable --locked
+      - uses: taiki-e/install-action@just
+      - name: Published crates stay under crates.io's size limit
+        run: just package-size
+
+  cli-os:
+    name: CLI on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.1
+      - name: Test the CLI
+        run: cargo test -p is-it-slop-cli --locked
+      - name: Run the dist build
+        shell: bash
+        run: |
+          cargo build --profile dist -p is-it-slop-cli --locked
+          target/dist/is-it-slop -o score "The quick brown fox jumps over the lazy dog."

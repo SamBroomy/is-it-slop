@@ -1,0 +1,34 @@
+name: JS
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  wasm-and-node:
+    name: WASM and Node.js bindings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2.9.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: taiki-e/install-action@just
+      - uses: taiki-e/install-action@wasm-bindgen-cli
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - name: Install TypeScript compiler
+        run: npm install -g typescript
+      - name: Build and test
+        run: just js::test && just js::typecheck
