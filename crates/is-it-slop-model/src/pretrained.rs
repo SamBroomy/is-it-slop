@@ -75,11 +75,11 @@ mod tests {
     #[test]
     fn embedded_model_loads_with_the_expected_size() {
         let model = load(&Device::flex());
-        // ConvLexV2: trunk width 256, hidden 320, 4 dilated conv blocks, 15 chunk buckets, 3-class
+        // ConvLexV2: trunk width 288, hidden 384, 4 dilated conv blocks, 15 chunk buckets, 3-class
         // pos head.
-        assert_eq!(model.num_params(), 3_864_215);
+        assert_eq!(model.num_params(), 4_343_831);
         assert!(
-            WEIGHTS.len() < 8_500_000,
+            WEIGHTS.len() < 9_200_000,
             "the weights must stay comfortably under the crates.io 10 MB limit"
         );
     }

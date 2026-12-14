@@ -516,9 +516,10 @@ mod tests {
             decided(fake("", 0.0, &[0], &vec![tok_hu(); 100])),
             (Classification::Uncertain, Basis::Score)
         );
-        let half_and_half: Vec<[f32; 3]> = [vec![tok_ai(); 60], vec![tok_hu(); 60]].concat();
+        // Two chunks: chunk 0 is AI (bucket 14), chunk 1 is Human (bucket 0).
+        let half_and_half: Vec<[f32; 3]> = [vec![tok_ai(); 256], vec![tok_hu(); 256]].concat();
         assert_eq!(
-            decided(fake("", 8.0, &[7], &half_and_half)),
+            decided(fake("", 8.0, &[14, 0], &half_and_half)),
             (Classification::Mixed, Basis::Spans),
             "spans override even a confident AI score"
         );
@@ -531,7 +532,7 @@ mod tests {
                 "",
                 Some(Threshold::new(0.4)),
                 0.0,
-                &[7],
+                &[14, 0],
                 &half_and_half
             )),
             (Classification::AI, Basis::Threshold),
@@ -569,8 +570,8 @@ mod tests {
             (Classification::Human, Strength::Close)
         );
 
-        let half_and_half: Vec<[f32; 3]> = [vec![tok_ai(); 60], vec![tok_hu(); 60]].concat();
-        let mixed = fake("", 0.0, &[7], &half_and_half);
+        let half_and_half: Vec<[f32; 3]> = [vec![tok_ai(); 256], vec![tok_hu(); 256]].concat();
+        let mixed = fake("", 0.0, &[14, 0], &half_and_half);
         assert_eq!(
             (mixed.classification(), mixed.strength()),
             (Classification::Mixed, Strength::Clear)
@@ -594,8 +595,12 @@ mod tests {
 
     #[test]
     fn mixed_content_requires_substantial_opposing_token_shares() {
-        let half_and_half: Vec<[f32; 3]> = [vec![tok_ai(); 60], vec![tok_hu(); 60]].concat();
-        assert!(fake("", 0.0, &[7], &half_and_half).warnings().mixed_content);
+        let half_and_half: Vec<[f32; 3]> = [vec![tok_ai(); 256], vec![tok_hu(); 256]].concat();
+        assert!(
+            fake("", 0.0, &[14, 0], &half_and_half)
+                .warnings()
+                .mixed_content
+        );
         assert!(
             !fake("", 0.0, &[14], &vec![tok_ai(); 120])
                 .warnings()
