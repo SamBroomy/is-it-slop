@@ -1,7 +1,7 @@
-name: Android Release
+name: Kotlin Release
 
-# Builds the AAR for a published release, attaches it to the release, and publishes it to
-# Maven Central when the signing and Central Portal secrets are configured:
+# Builds the AAR for a published release, attaches it to the release, and publishes the Kotlin
+# packages to Maven Central when the signing and Central Portal secrets are configured:
 #   MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD  (Central Portal user token)
 #   SIGNING_KEY (ASCII-armored GPG private key), SIGNING_KEY_PASSWORD
 # Without them the AAR is still built and attached.
@@ -12,9 +12,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach to (e.g. v0.7.0)"
-        required: true
+        description: "Release tag to build and attach to (e.g. v0.7.0); empty builds the selected branch"
+        required: false
         type: string
+      publish:
+        description: "Attach the AAR and publish to Maven Central; leave off for a dry run that only builds"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -25,7 +30,7 @@ env:
 
 jobs:
   publish:
-    name: Build, attach and publish AAR
+    name: Build, attach and publish
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -62,12 +67,13 @@ jobs:
         run: ./gradlew :android:assembleRelease
 
       - name: Attach AAR to the release
+        if: github.event_name == 'release' || inputs.publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$TAG" kotlin/android/build/outputs/aar/android-release.aar#is-it-slop-android.aar --clobber
 
       - name: Publish to Maven Central
-        if: env.HAVE_SIGNING == 'true'
+        if: (github.event_name == 'release' || inputs.publish) && env.HAVE_SIGNING == 'true'
         working-directory: kotlin
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973

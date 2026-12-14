@@ -6,8 +6,15 @@ on:
       - main
 
 jobs:
+  # main must be green before anything is published.
+  ci:
+    name: CI
+    if: ${{ github.repository_owner == 'SamBroomy' }}
+    uses: ./.github/workflows/ci.yaml
+
   release-plz-release:
     name: Release-plz release
+    needs: ci
     runs-on: ubuntu-latest
     if: ${{ github.repository_owner == 'SamBroomy' }}
     permissions:
