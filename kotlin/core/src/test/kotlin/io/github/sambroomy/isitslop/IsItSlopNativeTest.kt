@@ -98,6 +98,11 @@ class IsItSlopNativeTest {
         assertEquals(base.aiProbability, flex.aiProbability, 1e-6f)
         assertEquals(base.classification, flex.classification)
         assertEquals(flex.classification, IsItSlop.classifyBlocking(humanText, backend = Backend.Flex))
+        assertEquals(
+            base.aiProbability,
+            IsItSlop.analyzeBlocking(humanText, backend = Backend.Flex, cpuFallback = false).aiProbability,
+            1e-6f,
+        )
     }
 
     @Test

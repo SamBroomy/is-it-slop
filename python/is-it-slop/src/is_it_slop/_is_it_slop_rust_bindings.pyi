@@ -97,6 +97,7 @@ def analyze(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
+    cpu_fallback: bool = True,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> AnalysisResult: ...
@@ -107,6 +108,7 @@ def classify(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
+    cpu_fallback: bool = True,
 ) -> str: ...
 def analyze_batch(
     texts: Iterable[str],
@@ -115,6 +117,7 @@ def analyze_batch(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
+    cpu_fallback: bool = True,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[AnalysisResult]: ...
@@ -125,6 +128,7 @@ def analyze_each(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
+    cpu_fallback: bool = True,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[AnalysisResult | None]: ...

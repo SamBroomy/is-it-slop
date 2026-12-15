@@ -5,10 +5,10 @@
 //! variants carries exactly the options that format accepts. [`Config::from_cli`] is the one
 //! place a command line is checked: a [`Config`] that exists is a run that makes sense.
 
-use std::num::NonZeroUsize;
+use std::{ffi::OsStr, num::NonZeroUsize};
 
 use clap::{CommandFactory, ValueEnum, error::ErrorKind};
-use is_it_slop::{Backend, Detector, Threshold};
+use is_it_slop::{Backend, CpuFallback, Detector, Threshold};
 
 use crate::{
     Cli,
@@ -111,10 +111,12 @@ pub struct View {
 }
 
 impl Classify {
-    /// A detector that decides verdicts this way on `backend`.
+    /// A detector that decides verdicts this way on `backend` with `cpu_fallback`.
     #[must_use]
-    pub fn detector(self, backend: Backend) -> Detector {
-        let detector = Detector::new().with_backend(backend);
+    pub fn detector(self, backend: Backend, cpu_fallback: CpuFallback) -> Detector {
+        let detector = Detector::new()
+            .with_backend(backend)
+            .with_cpu_fallback(cpu_fallback);
         match self {
             Self::FourWay => detector,
             Self::Binary(threshold) => detector.with_threshold(threshold),
@@ -210,6 +212,8 @@ pub struct Config {
     pub batch_size: NonZeroUsize,
     /// Inference backend to use.
     pub backend: Backend,
+    /// Whether a runtime accelerator failure falls back to Flex.
+    pub cpu_fallback: CpuFallback,
 }
 
 /// The threshold `-o binary` uses when `--threshold` is not given: where the calibrated
@@ -251,6 +255,10 @@ impl Config {
         if let Some(message) = crate::backend_unavailable(backend) {
             return Err(usage(ErrorKind::InvalidValue, &message));
         }
+        let cpu_fallback = resolve_cpu_fallback(
+            cli.no_cpu_fallback.then_some(CpuFallback::Disabled),
+            std::env::var_os("IS_IT_SLOP_CPU_FALLBACK").as_deref(),
+        )?;
 
         Ok(Self {
             input,
@@ -263,6 +271,7 @@ impl Config {
             },
             batch_size: cli.batch_size,
             backend,
+            cpu_fallback,
         })
     }
 
@@ -321,6 +330,34 @@ impl Config {
 
 fn usage(kind: ErrorKind, message: &str) -> clap::Error {
     Cli::command().error(kind, message)
+}
+
+/// Resolve the fallback choice: `--no-cpu-fallback` wins, else `IS_IT_SLOP_CPU_FALLBACK`
+/// accepts `0`/`false`/`off`/`no` or `1`/`true`/`on`/`yes`, else fallback is enabled.
+fn resolve_cpu_fallback(
+    flag: Option<CpuFallback>,
+    env_value: Option<&OsStr>,
+) -> Result<CpuFallback, clap::Error> {
+    if let Some(choice) = flag {
+        return Ok(choice);
+    }
+    let Some(value) = env_value else {
+        return Ok(CpuFallback::Enabled);
+    };
+    let Some(value) = value.to_str() else {
+        return Err(usage(
+            ErrorKind::InvalidValue,
+            "IS_IT_SLOP_CPU_FALLBACK must be 0/false or 1/true",
+        ));
+    };
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(CpuFallback::Enabled),
+        "0" | "false" | "no" | "off" => Ok(CpuFallback::Disabled),
+        _ => Err(usage(
+            ErrorKind::InvalidValue,
+            &format!("IS_IT_SLOP_CPU_FALLBACK must be 0/false or 1/true, got `{value}`"),
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -526,5 +563,48 @@ pub(crate) mod tests {
         let cli = Cli::try_parse_from(["is-it-slop", "--backend", "cuda", "hello"]).unwrap();
         let error = Config::from_cli(&cli, env).unwrap_err();
         assert!(error.to_string().contains("backend `cuda` is unavailable"));
+    }
+
+    #[test]
+    fn cpu_fallback_defaults_enabled_and_flag_disables_it() {
+        let env = Environment {
+            agent_harness: false,
+            stdin_is_terminal: true,
+            stdout_supports_color: false,
+        };
+        let cli = Cli::try_parse_from(["is-it-slop", "hello"]).unwrap();
+        let config = Config::from_cli(&cli, env).unwrap();
+        assert_eq!(config.cpu_fallback, CpuFallback::Enabled);
+
+        let cli = Cli::try_parse_from(["is-it-slop", "--no-cpu-fallback", "hello"]).unwrap();
+        let config = Config::from_cli(&cli, env).unwrap();
+        assert_eq!(config.cpu_fallback, CpuFallback::Disabled);
+    }
+
+    #[test]
+    fn cpu_fallback_env_values_parse_and_flag_wins() {
+        assert_eq!(
+            resolve_cpu_fallback(None, None).unwrap(),
+            CpuFallback::Enabled
+        );
+        for enabled in ["1", "true", "TRUE", "yes", "on", " 1 "] {
+            assert_eq!(
+                resolve_cpu_fallback(None, Some(OsStr::new(enabled))).unwrap(),
+                CpuFallback::Enabled,
+                "{enabled:?}"
+            );
+        }
+        for disabled in ["0", "false", "NO", "off", " 0 "] {
+            assert_eq!(
+                resolve_cpu_fallback(None, Some(OsStr::new(disabled))).unwrap(),
+                CpuFallback::Disabled,
+                "{disabled:?}"
+            );
+        }
+        assert_eq!(
+            resolve_cpu_fallback(Some(CpuFallback::Disabled), Some(OsStr::new("1"))).unwrap(),
+            CpuFallback::Disabled
+        );
+        assert!(resolve_cpu_fallback(None, Some(OsStr::new("maybe"))).is_err());
     }
 }

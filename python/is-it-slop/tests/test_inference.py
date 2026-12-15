@@ -224,6 +224,16 @@ class TestBatchInference:
             with pytest.raises(ValueError, match="unavailable"):
                 analyze(text, backend="cuda")
 
+    def test_cpu_fallback_option_keeps_results(self) -> None:
+        text = "A short sentence for the fallback option."
+        base = analyze(text)
+        assert analyze(text, cpu_fallback=False).ai_probability == base.ai_probability
+        assert classify(text, cpu_fallback=False) == base.classification
+        assert analyze_batch([text], cpu_fallback=False)[0].ai_probability == base.ai_probability
+        each = analyze_each([text], cpu_fallback=False)[0]
+        assert each is not None
+        assert each.ai_probability == base.ai_probability
+
 
 class TestEdgeCases:
     """Test edge cases and error handling."""

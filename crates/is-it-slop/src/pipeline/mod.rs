@@ -24,10 +24,13 @@ mod schedule;
 #[cfg(accelerated)]
 mod accelerated;
 mod cpu;
+#[cfg(any(accelerated, test))]
+mod fallback;
 use is_it_slop_preprocessing::encoder::EncodedText;
 pub use schedule::{Concurrency, Strategy};
 
 use crate::{
+    CpuFallback,
     backend::{Backend, Resolved},
     calibration::RawScores,
 };
@@ -80,10 +83,11 @@ pub(crate) fn infer_each(
     texts: &[&str],
     resolved: &Resolved,
     strategy: Option<Strategy>,
+    cpu_fallback: CpuFallback,
 ) -> Vec<Scored> {
     if let Some(strategy) = strategy {
         return schedule::run(texts, strategy, |docs| {
-            forward::run_for(resolved.backend, &resolved.device, docs)
+            forward::run_for(resolved.backend, &resolved.device, docs, cpu_fallback)
         });
     }
 
@@ -91,12 +95,18 @@ pub(crate) fn infer_each(
     if resolved.backend.is_accelerated() && texts.len() < accelerated::CPU_UP_TO {
         let device = crate::model::device_for(Backend::Flex);
         return schedule::run(texts, cpu::STRATEGY, |docs| {
-            forward::run_for(Backend::Flex, &device, docs)
+            forward::run_for(Backend::Flex, &device, docs, cpu_fallback)
         });
     }
 
     let strategy = strategy_for(resolved.backend);
     schedule::run(texts, strategy, |docs| {
-        forward::run_for(resolved.backend, &resolved.device, docs)
+        forward::run_for(resolved.backend, &resolved.device, docs, cpu_fallback)
     })
+}
+
+/// Fallback report for `backend`, or `None` when it is Flex or has never failed.
+#[cfg(accelerated)]
+pub(crate) fn fallback_report(backend: Backend) -> Option<crate::FallbackReport> {
+    forward::fallback_report(backend)
 }

@@ -203,6 +203,7 @@ object IsItSlop {
                 spans = false,
                 topSentences = 0,
                 backend = "auto",
+                cpuFallback = true,
             )
         }
     }
@@ -210,7 +211,7 @@ object IsItSlop {
     /**
      * Analyze a single document on [Dispatchers.Default].
      *
-     * [docsPerForward] and [concurrent] tune batch scheduling (`null` keeps the library default); they change speed, never results.
+     * [docsPerForward] and [concurrent] tune batch scheduling (`null` keeps the library default); they change speed, never results. Set [cpuFallback] to `false` to panic instead of falling back to Flex after a runtime accelerator failure.
      *
      * @throws IllegalArgumentException if [text] is blank, [threshold] is outside `[0.0, 1.0]`,
      *   [docsPerForward] is below 1, or [topSentences] is negative.
@@ -223,9 +224,10 @@ object IsItSlop {
         spans: Boolean = false,
         topSentences: Int = 0,
         backend: Backend? = null,
+        cpuFallback: Boolean = true,
     ): Analysis =
         withContext(Dispatchers.Default) {
-            analyzeBlocking(text, threshold, docsPerForward, concurrent, spans, topSentences, backend)
+            analyzeBlocking(text, threshold, docsPerForward, concurrent, spans, topSentences, backend, cpuFallback)
         }
 
     /** Blocking variant of [analyze] for non-coroutine and Java callers. */
@@ -239,10 +241,11 @@ object IsItSlop {
         spans: Boolean = false,
         topSentences: Int = 0,
         backend: Backend? = null,
+        cpuFallback: Boolean = true,
     ): Analysis {
         validateOptions(threshold, docsPerForward, topSentences)
         require(text.isNotBlank()) { "text must not be empty or whitespace-only" }
-        val results = invokeAnalyzeEach(arrayOf(text), threshold, docsPerForward, concurrent, spans, topSentences, backend)
+        val results = invokeAnalyzeEach(arrayOf(text), threshold, docsPerForward, concurrent, spans, topSentences, backend, cpuFallback)
         return results.single()
             ?: throw IsItSlopException("unexpected empty result for non-blank text")
     }
@@ -259,9 +262,10 @@ object IsItSlop {
         spans: Boolean = false,
         topSentences: Int = 0,
         backend: Backend? = null,
+        cpuFallback: Boolean = true,
     ): List<Analysis> =
         withContext(Dispatchers.Default) {
-            analyzeBatchBlocking(texts, threshold, docsPerForward, concurrent, spans, topSentences, backend)
+            analyzeBatchBlocking(texts, threshold, docsPerForward, concurrent, spans, topSentences, backend, cpuFallback)
         }
 
     /** Blocking variant of [analyzeBatch] for non-coroutine and Java callers. */
@@ -275,13 +279,15 @@ object IsItSlop {
         spans: Boolean = false,
         topSentences: Int = 0,
         backend: Backend? = null,
+        cpuFallback: Boolean = true,
     ): List<Analysis> {
         validateOptions(threshold, docsPerForward, topSentences)
         require(texts.isNotEmpty()) { "texts must not be empty" }
         texts.forEachIndexed { index, text ->
             require(text.isNotBlank()) { "texts[$index] must not be empty or whitespace-only" }
         }
-        val decoded = invokeAnalyzeEach(texts.toTypedArray(), threshold, docsPerForward, concurrent, spans, topSentences, backend)
+        val decoded =
+            invokeAnalyzeEach(texts.toTypedArray(), threshold, docsPerForward, concurrent, spans, topSentences, backend, cpuFallback)
         return decoded.mapIndexed { index, analysis ->
             analysis ?: throw IsItSlopException("unexpected empty result for texts[$index]")
         }
@@ -299,9 +305,10 @@ object IsItSlop {
         spans: Boolean = false,
         topSentences: Int = 0,
         backend: Backend? = null,
+        cpuFallback: Boolean = true,
     ): List<Analysis?> =
         withContext(Dispatchers.Default) {
-            analyzeEachBlocking(texts, threshold, docsPerForward, concurrent, spans, topSentences, backend)
+            analyzeEachBlocking(texts, threshold, docsPerForward, concurrent, spans, topSentences, backend, cpuFallback)
         }
 
     /** Blocking variant of [analyzeEach] for non-coroutine and Java callers. */
@@ -315,12 +322,13 @@ object IsItSlop {
         spans: Boolean = false,
         topSentences: Int = 0,
         backend: Backend? = null,
+        cpuFallback: Boolean = true,
     ): List<Analysis?> {
         validateOptions(threshold, docsPerForward, topSentences)
         if (texts.isEmpty()) {
             return emptyList()
         }
-        return invokeAnalyzeEach(texts.toTypedArray(), threshold, docsPerForward, concurrent, spans, topSentences, backend)
+        return invokeAnalyzeEach(texts.toTypedArray(), threshold, docsPerForward, concurrent, spans, topSentences, backend, cpuFallback)
     }
 
     /** Convenience shorthand returning only [Analysis.classification]. */
@@ -330,9 +338,10 @@ object IsItSlop {
         docsPerForward: Int? = null,
         concurrent: Boolean? = null,
         backend: Backend? = null,
+        cpuFallback: Boolean = true,
     ): Classification =
         withContext(Dispatchers.Default) {
-            classifyBlocking(text, threshold, docsPerForward, concurrent, backend)
+            classifyBlocking(text, threshold, docsPerForward, concurrent, backend, cpuFallback)
         }
 
     /** Blocking variant of [classify] for non-coroutine and Java callers. */
@@ -344,6 +353,7 @@ object IsItSlop {
         docsPerForward: Int? = null,
         concurrent: Boolean? = null,
         backend: Backend? = null,
+        cpuFallback: Boolean = true,
     ): Classification =
         analyzeBlocking(
             text,
@@ -351,6 +361,7 @@ object IsItSlop {
             docsPerForward = docsPerForward,
             concurrent = concurrent,
             backend = backend,
+            cpuFallback = cpuFallback,
         ).classification
 
     private fun validateOptions(
@@ -375,6 +386,7 @@ object IsItSlop {
         spans: Boolean,
         topSentences: Int,
         backend: Backend?,
+        cpuFallback: Boolean,
     ): List<Analysis?> {
         val bytes =
             runNative {
@@ -389,6 +401,7 @@ object IsItSlop {
                     spans = spans,
                     topSentences = topSentences,
                     backend = backend?.wire ?: Backend.Auto.wire,
+                    cpuFallback = cpuFallback,
                 )
             }
         return decodeAnalysisBatch(bytes)

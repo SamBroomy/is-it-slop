@@ -20,7 +20,7 @@ use std::{
 };
 
 use is_it_slop::{
-    Analysis, BRANCH_SPLIT_GAP, Backend, Basis, Classification, DOC_AI_THRESHOLD,
+    Analysis, BRANCH_SPLIT_GAP, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD, Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION,
     SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, Verdict, available_backends,
     tuning::Concurrency,
@@ -50,6 +50,18 @@ pub enum IsItSlopStatus {
     InvalidBackend = 8,
     /// The requested backend is not compiled into this build or has no device.
     BackendUnavailable = 9,
+    /// `cpu_fallback` is not a known [`IsItSlopCpuFallback`] value.
+    InvalidCpuFallback = 10,
+}
+
+/// Whether a runtime accelerator failure falls back to Flex.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IsItSlopCpuFallback {
+    /// Score on Flex with cooldown retry (the default).
+    Enabled = 0,
+    /// Panic instead of falling back.
+    Disabled = 1,
 }
 
 /// Inference backend selected in [`IsItSlopOptions::backend`].
@@ -180,6 +192,8 @@ pub struct IsItSlopOptions {
     pub top_sentences: usize,
     /// One of the `IS_IT_SLOP_BACKEND_*` / [`IsItSlopBackend`] values; 0 is `auto`.
     pub backend: c_int,
+    /// One of the `IS_IT_SLOP_CPU_FALLBACK_*` / [`IsItSlopCpuFallback`] values; 0 is enabled.
+    pub cpu_fallback: c_int,
 }
 
 impl Default for IsItSlopOptions {
@@ -194,6 +208,7 @@ impl Default for IsItSlopOptions {
             spans: false,
             top_sentences: 0,
             backend: 0,
+            cpu_fallback: 0,
         }
     }
 }
@@ -472,12 +487,24 @@ fn parse_threshold(threshold: f32) -> Result<Threshold, IsItSlopStatus> {
     Threshold::try_new(threshold).map_err(|_err| IsItSlopStatus::InvalidThreshold)
 }
 
+fn map_cpu_fallback(code: c_int) -> Option<CpuFallback> {
+    match code {
+        0 => Some(CpuFallback::Enabled),
+        1 => Some(CpuFallback::Disabled),
+        _ => None,
+    }
+}
+
 fn build_detector(options: IsItSlopOptions) -> Result<Detector, IsItSlopStatus> {
     let backend = map_backend(options.backend).ok_or(IsItSlopStatus::InvalidBackend)?;
+    let cpu_fallback =
+        map_cpu_fallback(options.cpu_fallback).ok_or(IsItSlopStatus::InvalidCpuFallback)?;
     if backend != Backend::Auto && !available_backends().contains(&backend) {
         return Err(IsItSlopStatus::BackendUnavailable);
     }
-    let mut detector = Detector::new().with_backend(backend);
+    let mut detector = Detector::new()
+        .with_backend(backend)
+        .with_cpu_fallback(cpu_fallback);
     if options.has_threshold {
         detector = detector.with_threshold(parse_threshold(options.threshold)?);
     }
@@ -952,6 +979,7 @@ pub extern "C" fn is_it_slop_status_message(status: c_int) -> *const c_char {
         7 => c"invalid docs_per_forward".as_ptr(),
         8 => c"invalid backend".as_ptr(),
         9 => c"backend unavailable".as_ptr(),
+        10 => c"invalid cpu_fallback".as_ptr(),
         _ => c"internal error".as_ptr(),
     }
 }

@@ -458,11 +458,14 @@ fn accelerated_strategy_16_matches_default() {
         })
         .collect();
     let expected: Vec<f32> = Detector::new()
+        .with_cpu_fallback(is_it_slop::CpuFallback::Disabled)
         .analyze_each(&docs)
         .into_iter()
         .map(|result| result.expect("default scores the corpus").ai_probability())
         .collect();
-    let forced = Detector::new().with_strategy(Strategy::new(16, Concurrency::Sequential));
+    let forced = Detector::new()
+        .with_cpu_fallback(is_it_slop::CpuFallback::Disabled)
+        .with_strategy(Strategy::new(16, Concurrency::Sequential));
     let got: Vec<f32> = forced
         .analyze_each(&docs)
         .into_iter()

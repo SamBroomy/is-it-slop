@@ -1,16 +1,20 @@
 //! One forward pass over a group of encoded documents.
 
+#[cfg(accelerated)]
+use std::time::Instant;
+
 use burn::tensor::{DataError, Device, Int, Tensor, TensorReadError};
 use is_it_slop_model::ConvLex;
 
-#[cfg(accelerated)]
-use crate::model::flex_model;
 use crate::{
+    CpuFallback,
     backend::Backend,
     buckets::BUCKETS,
     calibration::RawScores,
     model::{ENCODER, model_for},
 };
+#[cfg(accelerated)]
+use crate::{model::flex_model, pipeline::fallback};
 
 /// Score a group of documents in one forward pass on `backend` and its `device`.
 ///
@@ -18,36 +22,45 @@ use crate::{
 /// is padded to its longest member with pad-id chunks, which the model masks out of every
 /// pooling step, so a document's result does not depend on what it was grouped with.
 ///
-/// An accelerated backend whose device fails (no memory left, a lost device) warns once, and from
-/// then on scores every group on the Flex model without trying the device again.
-pub(crate) fn run_for(backend: Backend, device: &Device, docs: &[&[u16]]) -> Vec<RawScores> {
+/// With [`CpuFallback::Enabled`], an accelerated backend whose device fails (no memory left, a
+/// lost device) scores the group on Flex, then retries the device after an exponential cooldown
+/// (2 s doubling up to 5 min), one caller probing at a time. With [`CpuFallback::Disabled`], a
+/// device failure panics instead.
+#[cfg_attr(
+    not(accelerated),
+    expect(
+        unused_variables,
+        reason = "CPU fallback only applies to accelerated builds"
+    )
+)]
+pub(crate) fn run_for(
+    backend: Backend,
+    device: &Device,
+    docs: &[&[u16]],
+    cpu_fallback: CpuFallback,
+) -> Vec<RawScores> {
     #[cfg(accelerated)]
-    if backend.is_accelerated() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        static DEVICE_FAILED: AtomicBool = AtomicBool::new(false);
-
-        if DEVICE_FAILED.load(Ordering::Relaxed) {
-            return run_group_on_cpu(docs);
-        }
-        return match run_with(model_for(backend), device, docs) {
-            Ok(scores) => scores,
-            Err(failure) => {
-                if !DEVICE_FAILED.swap(true, Ordering::Relaxed) {
-                    let message = failure.to_string();
-                    let first_line = message.lines().next().unwrap_or_default();
-                    tracing::warn!(
-                        "the {} device failed ({first_line}); scoring on the CPU from now on",
-                        backend.name(),
-                    );
-                    tracing::debug!("device failure: {failure}");
-                }
-                run_group_on_cpu(docs)
-            }
-        };
+    if backend.is_accelerated() && cpu_fallback == CpuFallback::Enabled {
+        return fallback::run(
+            backend,
+            fallback::state(backend),
+            Instant::now,
+            || run_with(model_for(backend), device, docs),
+            || run_group_on_cpu(docs),
+        );
     }
 
     run_with(model_for(backend), device, docs)
         .unwrap_or_else(|failure| panic!("the {} backend failed: {failure}", backend.name()))
+}
+
+/// Fallback report for `backend`, or `None` when it is Flex or has never failed.
+#[cfg(accelerated)]
+pub(crate) fn fallback_report(backend: Backend) -> Option<crate::FallbackReport> {
+    if !backend.is_accelerated() {
+        return None;
+    }
+    fallback::state(backend).report(backend, Instant::now())
 }
 
 /// A group meant for the device, scored on Flex the way the CPU policy would: one document per
@@ -74,7 +87,7 @@ fn run_on_cpu(docs: &[&[u16]]) -> Vec<RawScores> {
 
 /// Errors returned while reading the model's output tensors back to the host.
 #[derive(Debug, thiserror::Error)]
-enum ForwardError {
+pub(crate) enum ForwardError {
     /// Reading a tensor from the device failed.
     #[error("reading {what} {dims:?}: {source}")]
     Read {

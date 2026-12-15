@@ -35,7 +35,7 @@ All `start`/`end` offsets are UTF-16 code units matching `String.prototype.slice
 
 Each `Analysis` also has `threshold` (the option it was made with, or `null`), `tokenProbabilities` (per-token CRF AI probabilities, `tokenCount` long), and `classificationAt(threshold)` / `isAiAt(threshold)` to reclassify it at another threshold without running the model again.
 
-The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` (run passes on a thread pool) options tune batch scheduling; unset ones keep the library default. They change speed, never results. The optional `backend` string (`"auto"`, `"flex"`, `"cuda"`, ... ) selects the inference backend; `availableBackends()` lists the backends this build can run on this machine.
+The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` (run passes on a thread pool) options tune batch scheduling; unset ones keep the library default. They change speed, never results. The optional `backend` string (`"auto"`, `"flex"`, `"cuda"`, ... ) selects the inference backend; `availableBackends()` lists the backends this build can run on this machine. `cpuFallback` (default `true`) disables falling back to Flex after a runtime accelerator failure when `false`.
 
 ## Building and testing
 

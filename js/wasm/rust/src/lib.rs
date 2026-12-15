@@ -19,7 +19,7 @@ use is_it_slop::{
 use serde::Serialize;
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 
-/// Options forwarded from JS into [`analyze_each_json`].
+/// Options forwarded from JS into `analyze_each_json`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AnalyzeOptions {
     /// Optional binary threshold override in `[0.0, 1.0]`.

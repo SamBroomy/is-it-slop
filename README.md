@@ -244,8 +244,11 @@ Inference runs on Burn's pure-Rust Flex CPU backend by default. The `metal` (App
 Flex copy of the model and uses it for small calls, where a GPU pass's launch cost dominates.
 The backend is selected at run time (`auto` picks the first available GPU, else Flex) with
 `Detector::with_backend`, `IS_IT_SLOP_BACKEND`, or the CLI's `--backend`; `--backend-info` prints
-the resolved backend and device. `vulkan` is experimental and excluded from `auto`. The CLI takes
-the same features.
+the resolved backend and device. A GPU build scores on Flex after a runtime device failure and
+retries the GPU after a cooldown (2 s doubling to 5 min); disable that with
+`CpuFallback::Disabled`, `--no-cpu-fallback`, or `IS_IT_SLOP_CPU_FALLBACK=0`. The CLI prints a
+fallback summary at the end of a run, and `Detector::fallback_report()` exposes the same details
+to Rust callers. `vulkan` is experimental and excluded from `auto`. The CLI takes the same features.
 
 ### Kotlin / JVM & Android
 

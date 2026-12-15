@@ -19,7 +19,8 @@ typedef enum IsItSlopStatus {
   IS_IT_SLOP_ERR_UNKNOWN = 6,
   IS_IT_SLOP_ERR_INVALID_DOCS_PER_FORWARD = 7,
   IS_IT_SLOP_ERR_INVALID_BACKEND = 8,
-  IS_IT_SLOP_ERR_BACKEND_UNAVAILABLE = 9
+  IS_IT_SLOP_ERR_BACKEND_UNAVAILABLE = 9,
+  IS_IT_SLOP_ERR_INVALID_CPU_FALLBACK = 10
 } IsItSlopStatus;
 
 typedef enum IsItSlopBackend {
@@ -31,6 +32,11 @@ typedef enum IsItSlopBackend {
   IS_IT_SLOP_BACKEND_WGPU = 5,
   IS_IT_SLOP_BACKEND_VULKAN = 6
 } IsItSlopBackend;
+
+typedef enum IsItSlopCpuFallback {
+  IS_IT_SLOP_CPU_FALLBACK_ENABLED = 0,
+  IS_IT_SLOP_CPU_FALLBACK_DISABLED = 1
+} IsItSlopCpuFallback;
 
 typedef enum IsItSlopClassification {
   IS_IT_SLOP_CLASS_HUMAN = 0,
@@ -70,6 +76,9 @@ typedef struct IsItSlopOptions {
   /* Inference backend; IS_IT_SLOP_BACKEND_AUTO picks the first available GPU,
    * else Flex. */
   IsItSlopBackend backend;
+  /* Runtime accelerator failure fallback: enabled uses Flex with cooldown
+   * retry, disabled panics instead. */
+  IsItSlopCpuFallback cpu_fallback;
 } IsItSlopOptions;
 
 typedef struct IsItSlopChunk {

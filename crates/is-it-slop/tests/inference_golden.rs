@@ -218,7 +218,16 @@ fn assert_matches(case: &Case, got: &Analysis<'_>, how: &str) {
 
 #[test]
 fn shipped_model_reproduces_the_golden_outputs() {
-    let predictor = Detector::new();
+    // On an accelerated build every golden call runs straight on the selected device: a GPU
+    // failure must fail the test, and small calls must not take the CPU routing path.
+    let cpu_fallback = if cfg!(accelerated) {
+        is_it_slop::CpuFallback::Disabled
+    } else {
+        is_it_slop::CpuFallback::Enabled
+    };
+    let predictor = Detector::new().with_cpu_fallback(cpu_fallback);
+    #[cfg(accelerated)]
+    let predictor = predictor.with_strategy(default_strategy());
     let path = fixture_path();
 
     if std::env::var_os("IS_IT_SLOP_UPDATE_GOLDEN").is_some() {
@@ -259,8 +268,7 @@ fn shipped_model_reproduces_the_golden_outputs() {
     for (case, got) in golden.cases.iter().zip(&each) {
         assert_matches(case, got.as_ref().expect("analyze_each"), "analyze_each");
     }
-    // Straight onto the primary backend under its own policy: on an accelerated build the calls
-    // above are small enough to be routed to the CPU, so this is the pass that exercises the GPU.
+    // Explicitly select the primary backend's policy for the whole batch as well.
     let primary = predictor
         .clone()
         .with_strategy(default_strategy())

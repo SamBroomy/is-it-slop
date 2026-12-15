@@ -256,6 +256,11 @@ pub struct Cli {
     #[arg(long, help_heading = HEADING_INFERENCE)]
     pub backend_info: bool,
 
+    /// Never fall back to Flex if the selected accelerator fails; panic instead (env:
+    /// `IS_IT_SLOP_CPU_FALLBACK`)
+    #[arg(long, help_heading = HEADING_INFERENCE)]
+    pub no_cpu_fallback: bool,
+
     /// Documents buffered before each inference pass (use 1 for line-by-line streaming)
     #[arg(
         long,
@@ -426,17 +431,23 @@ pub fn run(config: &Config) -> Result<u8> {
     };
     let (format, options) = config.render.sink_options(input);
     let mut sink = format.sink(options);
-    let detector = config.classify.detector(config.backend);
+    let detector = config
+        .classify
+        .detector(config.backend, config.cpu_fallback);
 
     let stdout = io::stdout();
     let mut out = stdout.lock();
-    match drive(
+    let result = drive(
         input,
         &detector,
         sink.as_mut(),
         &mut out,
         config.batch_size.get(),
-    ) {
+    );
+    if let Some(report) = detector.fallback_report() {
+        eprintln!("warning: {report}");
+    }
+    match result {
         Ok(summary) => Ok(summary.exit_code(config.exit)),
         // A consumer such as `head` closed the pipe: it got what it asked for.
         Err(e) if is_broken_pipe(&e) => Ok(0),
@@ -624,7 +635,7 @@ mod tests {
             }
             for classify in classifies {
                 let items: Vec<Item<'_>> = classify
-                    .detector(Backend::Auto)
+                    .detector(Backend::Auto, is_it_slop::CpuFallback::Enabled)
                     .analyze_each(&texts)
                     .into_iter()
                     .map(|result| result.map_err(anyhow::Error::from))

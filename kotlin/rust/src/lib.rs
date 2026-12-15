@@ -43,7 +43,7 @@ use std::{
 };
 
 use is_it_slop::{
-    Analysis, BRANCH_SPLIT_GAP, Backend, Basis, Classification, DOC_AI_THRESHOLD,
+    Analysis, BRANCH_SPLIT_GAP, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD, Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION,
     SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, ThresholdError, Verdict,
     available_backends as slop_available, tuning::Concurrency,
@@ -57,7 +57,7 @@ use jni::{
     sys::{jboolean, jbyteArray, jfloat, jint, jstring},
 };
 
-/// Options passed from Kotlin into [`analyze_each_bytes`].
+/// Options passed from Kotlin into `analyze_each_bytes`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AnalyzeOptions {
     /// Optional binary threshold override in `[0.0, 1.0]`.
@@ -68,6 +68,8 @@ pub struct AnalyzeOptions {
     pub concurrent: Option<bool>,
     /// Inference backend to use; defaults to `auto`.
     pub backend: Backend,
+    /// Whether a runtime accelerator failure falls back to Flex; defaults to enabled.
+    pub cpu_fallback: CpuFallback,
     /// Whether to encode CRF sentence-aligned hotspots.
     pub spans: bool,
     /// Maximum number of top AI-leaning sentences to encode (`0` omits them).
@@ -242,7 +244,9 @@ fn parse_backend(name: &str) -> Result<Backend, BindingError> {
 }
 
 fn detector(options: AnalyzeOptions) -> Result<Detector, BindingError> {
-    let mut detector = Detector::new().with_backend(options.backend);
+    let mut detector = Detector::new()
+        .with_backend(options.backend)
+        .with_cpu_fallback(options.cpu_fallback);
     if let Some(t) = options.threshold {
         let thr = Threshold::try_new(t)?;
         detector = detector.with_threshold(thr);
@@ -320,7 +324,7 @@ fn read_texts(
 }
 
 /// `NativeBridge.analyzeEach(texts, hasThreshold, threshold, hasDocsPerForward, docsPerForward,
-/// hasConcurrent, concurrent, spans, topSentences, backend): ByteArray`
+/// hasConcurrent, concurrent, spans, topSentences, backend, cpuFallback): ByteArray`
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEach<'local>(
     mut env: EnvUnowned<'local>,
@@ -335,6 +339,7 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEac
     spans: jboolean,
     top_sentences: jint,
     backend: JString<'local>,
+    cpu_fallback: jboolean,
 ) -> jbyteArray {
     env.with_env(|env| -> jni::errors::Result<jbyteArray> {
         Ok(guarded(env, std::ptr::null_mut(), |env| {
@@ -346,6 +351,11 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEac
                     .then(|| usize::try_from(docs_per_forward.max(0)).unwrap_or(0)),
                 concurrent: has_concurrent.then_some(concurrent),
                 backend: parse_backend(&backend_name)?,
+                cpu_fallback: if cpu_fallback {
+                    CpuFallback::Enabled
+                } else {
+                    CpuFallback::Disabled
+                },
                 spans,
                 top_sentences: usize::try_from(top_sentences.max(0)).unwrap_or(0),
             };

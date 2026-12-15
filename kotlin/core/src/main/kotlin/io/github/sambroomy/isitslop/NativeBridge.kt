@@ -39,6 +39,7 @@ internal object NativeBridge {
         spans: Boolean,
         topSentences: Int,
         backend: String,
+        cpuFallback: Boolean,
     ): ByteArray
 
     @JvmStatic

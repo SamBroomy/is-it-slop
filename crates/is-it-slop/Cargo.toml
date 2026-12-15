@@ -21,13 +21,16 @@ rayon = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tracing = { workspace = true }
+# Only accelerated builds emit fallback warnings/recovery at runtime; tests use it for the
+# policy-path fallback tests.
+tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
 approx = { workspace = true }
 criterion = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tracing = { workspace = true }
 
 [[bench]]
 name = "inference"
@@ -54,7 +57,7 @@ flex-simd = ["burn/simd"]
 flex-rayon = ["burn/rayon"]
 # The accelerator backends enable kernel fusion (+10% on CUDA, fewer launches); autotune is left
 # off: it re-tunes every run and made CUDA 6x slower on varying batch shapes. Flex ignores fusion.
-gpu-fusion = ["burn/fusion"]
+gpu-fusion = ["burn/fusion", "dep:tracing"]
 wgpu = ["burn/wgpu", "gpu-fusion"]
 metal = ["burn/metal", "gpu-fusion"]
 vulkan = ["burn/vulkan", "gpu-fusion"]

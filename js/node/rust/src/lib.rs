@@ -16,7 +16,7 @@
 use std::num::NonZeroUsize;
 
 use is_it_slop::{
-    Analysis, BRANCH_SPLIT_GAP, Backend, Basis, Classification, DOC_AI_THRESHOLD,
+    Analysis, BRANCH_SPLIT_GAP, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD, Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION,
     SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, Verdict, available_backends as slop_available,
     tuning::Concurrency,
@@ -36,6 +36,8 @@ pub struct NativeAnalyzeOptions {
     pub concurrent: Option<bool>,
     /// Inference backend name (`"auto"`, `"flex"`, `"cuda"`, ...); unset keeps the default.
     pub backend: Option<String>,
+    /// Whether a runtime accelerator failure falls back to Flex; unset keeps the default (`true`).
+    pub cpu_fallback: Option<bool>,
     /// Whether to include CRF sentence-aligned hotspots.
     pub spans: Option<bool>,
     /// Maximum number of top AI-leaning sentences to include (`0` omits them).
@@ -317,7 +319,14 @@ fn parse_backend(name: Option<&str>) -> NapiResult<Backend> {
 }
 
 fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
-    let mut detector = Detector::new().with_backend(parse_backend(opts.backend.as_deref())?);
+    let cpu_fallback = if opts.cpu_fallback == Some(false) {
+        CpuFallback::Disabled
+    } else {
+        CpuFallback::Enabled
+    };
+    let mut detector = Detector::new()
+        .with_backend(parse_backend(opts.backend.as_deref())?)
+        .with_cpu_fallback(cpu_fallback);
     if let Some(t) = opts.threshold {
         #[expect(
             clippy::cast_possible_truncation,

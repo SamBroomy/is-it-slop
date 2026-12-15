@@ -19,7 +19,6 @@ use rayon::prelude::*;
 #[cfg(feature = "parallel")]
 use rayon::slice::ParallelSlice; // For par_chunks
 use regex_automata::{Anchored, Input, meta::Regex};
-use tracing::{debug, instrument};
 
 use super::{TokenId, VOCAB_SIZE};
 
@@ -136,9 +135,7 @@ const MIN_TEXTS_FOR_PARALLEL: usize = 1_000;
 const MIN_BYTES_FOR_PARALLEL: usize = 1_000_000;
 
 #[cfg(feature = "parallel")]
-#[instrument(level = "debug", skip(texts), fields(num_texts = texts.len()))]
 fn tokenize_texts_par(texts: &[&str]) -> Vec<Vec<TokenId>> {
-    debug!(num_texts = texts.len(), "Using parallel tokenization");
     let tokenizer = &*TOKENIZER;
 
     // Use chunking to reduce thread synchronization overhead
@@ -154,9 +151,7 @@ fn tokenize_texts_par(texts: &[&str]) -> Vec<Vec<TokenId>> {
     token_chunks.into_iter().flatten().collect()
 }
 
-#[instrument(level = "debug", skip(texts), fields(num_texts = texts.len()))]
 fn tokenize_texts(texts: &[&str]) -> Vec<Vec<TokenId>> {
-    debug!(num_texts = texts.len(), "Using sequential tokenization");
     texts.iter().map(|text| TOKENIZER.encode(text)).collect()
 }
 
@@ -229,7 +224,6 @@ pub fn decode(tokens: &[TokenId]) -> Vec<u8> {
 }
 
 #[cfg(feature = "parallel")]
-#[instrument(level = "debug", skip(texts), fields(num_texts = texts.len(), use_parallel = should_use_parallel(texts)))]
 fn tokenize_strs(texts: &[&str]) -> Vec<Vec<TokenId>> {
     if should_use_parallel(texts) {
         tokenize_texts_par(texts)
@@ -239,7 +233,6 @@ fn tokenize_strs(texts: &[&str]) -> Vec<Vec<TokenId>> {
 }
 
 #[cfg(not(feature = "parallel"))]
-#[instrument(level = "debug", skip(texts), fields(num_texts = texts.len()))]
 fn tokenize_strs(texts: &[&str]) -> Vec<Vec<TokenId>> {
     tokenize_texts(texts)
 }

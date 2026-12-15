@@ -333,12 +333,14 @@ def analyze(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
+    cpu_fallback: bool = True,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> Analysis:
     """Analyse one text and return its calibrated scores, verdict, and diagnostics.
 
     `docs_per_forward` (at least 1) and `concurrent` tune batch scheduling: they change speed, never results.
+    `cpu_fallback=False` disables falling back to Flex after an accelerator failure.
 
     Returns:
         Analysis: Calibrated probabilities, verdict, branches, shares, chunks, and optional spans.
@@ -356,6 +358,7 @@ def analyze(
             docs_per_forward=docs_per_forward,
             concurrent=concurrent,
             backend=backend,
+            cpu_fallback=cpu_fallback,
             spans=spans,
             top_sentences=top_sentences,
         )
@@ -369,6 +372,7 @@ def classify(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
+    cpu_fallback: bool = True,
 ) -> Classification:
     """Classify one text and return its `Classification`.
 
@@ -381,7 +385,14 @@ def classify(
     """  # ruff: ignore[docstring-extraneous-exception]
     _validate_options(threshold=threshold, docs_per_forward=docs_per_forward)
     return Classification(
-        _classify(text, threshold=threshold, docs_per_forward=docs_per_forward, concurrent=concurrent, backend=backend)
+        _classify(
+            text,
+            threshold=threshold,
+            docs_per_forward=docs_per_forward,
+            concurrent=concurrent,
+            backend=backend,
+            cpu_fallback=cpu_fallback,
+        )
     )
 
 
@@ -392,6 +403,7 @@ def analyze_batch(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
+    cpu_fallback: bool = True,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[Analysis]:
@@ -412,6 +424,7 @@ def analyze_batch(
         docs_per_forward=docs_per_forward,
         concurrent=concurrent,
         backend=backend,
+        cpu_fallback=cpu_fallback,
         spans=spans,
         top_sentences=top_sentences,
     )
@@ -425,6 +438,7 @@ def analyze_each(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
+    cpu_fallback: bool = True,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[Analysis | None]:
@@ -444,6 +458,7 @@ def analyze_each(
         docs_per_forward=docs_per_forward,
         concurrent=concurrent,
         backend=backend,
+        cpu_fallback=cpu_fallback,
         spans=spans,
         top_sentences=top_sentences,
     )

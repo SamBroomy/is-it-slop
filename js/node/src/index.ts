@@ -14,6 +14,8 @@ export interface AnalyzeOptions {
   concurrent?: boolean;
   /** Inference backend (`"auto"`, `"flex"`, `"cuda"`, ...). Defaults to `"auto"`. */
   backend?: string;
+  /** Allow Flex fallback after a runtime accelerator failure. Defaults to `true`. */
+  cpuFallback?: boolean;
   /** Include sentence-aligned CRF hotspots (`Analysis.hotspots`). Defaults to `false`. */
   spans?: boolean;
   /** Number of highest-scoring AI-leaning sentences to return. Defaults to `0`. */
@@ -22,7 +24,7 @@ export interface AnalyzeOptions {
 
 export type ClassifyOptions = Pick<
   AnalyzeOptions,
-  "threshold" | "docsPerForward" | "concurrent" | "backend"
+  "threshold" | "docsPerForward" | "concurrent" | "backend" | "cpuFallback"
 >;
 
 /** Sliding window score covering `text.slice(start, end)` (UTF-16 code units). */
@@ -96,6 +98,7 @@ interface NativeOptions {
   docsPerForward: number | undefined;
   concurrent: boolean | undefined;
   backend: string | undefined;
+  cpuFallback: boolean | undefined;
   spans: boolean;
   topSentences: number;
 }
@@ -183,6 +186,7 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
     docsPerForward,
     concurrent,
     backend,
+    cpuFallback,
     spans = false,
     topSentences = 0,
   } = options ?? {};
@@ -213,6 +217,12 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
   if (hasBackend && typeof backend !== "string") {
     throw new TypeError(`backend must be a string, got ${typeof backend}`);
   }
+  const hasCpuFallback = cpuFallback !== undefined && cpuFallback !== null;
+  if (hasCpuFallback && typeof cpuFallback !== "boolean") {
+    throw new TypeError(
+      `cpuFallback must be a boolean, got ${typeof cpuFallback}`,
+    );
+  }
   if (typeof spans !== "boolean") {
     throw new TypeError(`spans must be a boolean, got ${typeof spans}`);
   }
@@ -231,6 +241,7 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
     docsPerForward: hasDocsPerForward ? docsPerForward : undefined,
     concurrent: hasConcurrent ? concurrent : undefined,
     backend: hasBackend ? backend : undefined,
+    cpuFallback: hasCpuFallback ? cpuFallback : undefined,
     spans,
     topSentences,
   };
@@ -345,5 +356,6 @@ export function classify(
     docsPerForward: options?.docsPerForward,
     concurrent: options?.concurrent,
     backend: options?.backend,
+    cpuFallback: options?.cpuFallback,
   }).classification;
 }

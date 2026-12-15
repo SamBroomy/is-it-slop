@@ -92,6 +92,58 @@ struct StrategyOverrides {
     concurrency: Option<tuning::Concurrency>,
 }
 
+/// What happens when a valid accelerator fails at run time (out of memory, a lost device).
+///
+/// This only controls failure fallback; intentional CPU routing for small accelerator calls (and
+/// future CPU scoring while an accelerator warms up) is a separate policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum CpuFallback {
+    /// Score on the Flex CPU model while the accelerator cools down, then probe it again after
+    /// 2 s, doubling per consecutive failure up to a 5 min cap (the default).
+    #[default]
+    Enabled,
+    /// Treat a runtime accelerator failure as fatal instead of falling back to Flex.
+    Disabled,
+}
+
+/// What a process's accelerator fallback did after a runtime device failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FallbackReport {
+    /// The accelerator that failed.
+    pub backend: Backend,
+    /// Total failed accelerator forward passes since process start.
+    pub failures: u64,
+    /// Groups scored on Flex because of a failure or cooldown.
+    pub cpu_groups: u64,
+    /// Consecutive failures still blocking the accelerator; `0` means it recovered.
+    pub consecutive_failures: u32,
+    /// First line of the most recent device error.
+    pub last_error: Option<String>,
+    /// Time until the next accelerator probe while cooling down.
+    pub retry_in: Option<std::time::Duration>,
+}
+
+impl std::fmt::Display for FallbackReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} failed {} time(s); {} group(s) scored on flex",
+            self.backend, self.failures, self.cpu_groups
+        )?;
+        if let Some(error) = &self.last_error {
+            write!(f, " (last error: {error})")?;
+        }
+        if let Some(retry_in) = self.retry_in {
+            write!(f, "; next retry in {}s", retry_in.as_secs().max(1))?;
+        } else if self.consecutive_failures == 0 {
+            write!(f, "; the device recovered")?;
+        }
+        Ok(())
+    }
+}
+
 /// Entry point for analysing text.
 ///
 /// A `Detector` is cheap configuration: the model is a process-wide cache per backend, so creating
@@ -117,6 +169,7 @@ pub struct Detector {
     strategy: Option<tuning::Strategy>,
     strategy_overrides: StrategyOverrides,
     backend: Backend,
+    cpu_fallback: CpuFallback,
 }
 
 impl Detector {
@@ -144,6 +197,23 @@ impl Detector {
     pub const fn with_backend(mut self, backend: Backend) -> Self {
         self.backend = backend;
         self
+    }
+
+    /// Choose whether a runtime accelerator failure falls back to Flex; the default is
+    /// [`CpuFallback::Enabled`].
+    ///
+    /// With [`CpuFallback::Disabled`], an accelerator that fails after it was chosen panics
+    /// instead of falling back.
+    #[must_use]
+    pub const fn with_cpu_fallback(mut self, cpu_fallback: CpuFallback) -> Self {
+        self.cpu_fallback = cpu_fallback;
+        self
+    }
+
+    /// Whether a running accelerator may fall back to Flex after a device failure.
+    #[must_use]
+    pub const fn cpu_fallback(&self) -> CpuFallback {
+        self.cpu_fallback
     }
 
     /// Schedule batches with `strategy` instead of the resolved backend's own; see [`tuning`].
@@ -185,6 +255,30 @@ impl Detector {
     #[must_use]
     pub fn backend_info(&self) -> BackendInfo {
         backend::resolve(self.backend).info()
+    }
+
+    /// A summary of accelerator fallback events for this detector's resolved backend since
+    /// process start, or `None` if no accelerator failure has been observed.
+    ///
+    /// Always `None` in a Flex-only build. The report is process-wide and persists after the
+    /// device recovers so callers can tell what happened during a run.
+    #[must_use]
+    #[cfg_attr(
+        not(accelerated),
+        expect(
+            clippy::missing_const_for_fn,
+            reason = "accelerated builds resolve the backend and read mutable fallback state"
+        )
+    )]
+    pub fn fallback_report(&self) -> Option<FallbackReport> {
+        #[cfg(accelerated)]
+        {
+            pipeline::fallback_report(backend::resolve(self.backend).backend)
+        }
+        #[cfg(not(accelerated))]
+        {
+            None
+        }
     }
 
     /// The full strategy to use on `backend`, or `None` for automatic routing.
@@ -255,7 +349,7 @@ impl Detector {
         } else {
             let resolved = backend::resolve(self.backend);
             let strategy = self.strategy_for(resolved.backend);
-            pipeline::infer_each(&valid, &resolved, strategy)
+            pipeline::infer_each(&valid, &resolved, strategy, self.cpu_fallback)
         }
         .into_iter();
         texts
@@ -343,6 +437,19 @@ mod tests {
                 .with_threshold(Threshold::new(0.7))
                 .threshold(),
             Some(Threshold::new(0.7))
+        );
+        assert_eq!(Detector::new().cpu_fallback(), CpuFallback::Enabled);
+        assert_eq!(
+            Detector::new()
+                .with_cpu_fallback(CpuFallback::Disabled)
+                .cpu_fallback(),
+            CpuFallback::Disabled
+        );
+        assert!(
+            Detector::new()
+                .with_backend(Backend::Flex)
+                .fallback_report()
+                .is_none()
         );
     }
 

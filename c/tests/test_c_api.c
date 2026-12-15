@@ -34,6 +34,7 @@ static void test_backends(void) {
 
   IsItSlopOptions opts = is_it_slop_options_default();
   assert(opts.backend == IS_IT_SLOP_BACKEND_AUTO);
+  assert(opts.cpu_fallback == IS_IT_SLOP_CPU_FALLBACK_ENABLED);
   opts.backend = IS_IT_SLOP_BACKEND_FLEX;
   IsItSlopAnalysis *a = NULL;
   assert(is_it_slop_analyze("hello", 5, &opts, &a) == IS_IT_SLOP_OK);
@@ -65,6 +66,16 @@ static void test_backends(void) {
                 "invalid backend") == 0);
   assert(strcmp(is_it_slop_status_message(IS_IT_SLOP_ERR_BACKEND_UNAVAILABLE),
                 "backend unavailable") == 0);
+  assert(strcmp(is_it_slop_status_message(IS_IT_SLOP_ERR_INVALID_CPU_FALLBACK),
+                "invalid cpu_fallback") == 0);
+
+  opts.backend = IS_IT_SLOP_BACKEND_FLEX;
+  opts.cpu_fallback = IS_IT_SLOP_CPU_FALLBACK_DISABLED;
+  assert(is_it_slop_analyze("hello", 5, &opts, &a) == IS_IT_SLOP_OK);
+  is_it_slop_analysis_free(a);
+  opts.cpu_fallback = (IsItSlopCpuFallback)99;
+  assert(is_it_slop_analyze("hello", 5, &opts, &a) ==
+         IS_IT_SLOP_ERR_INVALID_CPU_FALLBACK);
 }
 
 static void test_single_and_options(void) {
