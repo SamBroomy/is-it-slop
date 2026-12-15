@@ -26,7 +26,7 @@ bench-matrix backend="flex" args="":
         flex-rayon) features="--features flex-rayon"; name="flex" ;;
         *) features="--features {{ backend }}" ;;
     esac
-    CUDARC_CUDA_VERSION="${CUDARC_CUDA_VERSION:-13040}" cargo bench -q -p is-it-slop --bench matrix $features -- --backend "$name" {{ args }}
+    cargo bench -q -p is-it-slop --bench matrix $features -- --backend "$name" {{ args }}
 
 # Render PNG plots from one or more bench_matrix CSV files
 [no-cd]
@@ -39,23 +39,21 @@ bench-gpu backend="cuda":
     IS_IT_SLOP_BACKEND={{ backend }} cargo bench -p is-it-slop --bench inference --features {{ backend }}
 
 # Run inference tests (including golden parity) on a GPU backend
-# CUDARC_CUDA_VERSION defaults to 13040 because cudarc 0.19 supports up to the CUDA 13.4 series;
-# override it if your CUDA toolkit is older.
 [no-cd]
 test-gpu backend="cuda":
-    CUDARC_CUDA_VERSION="${CUDARC_CUDA_VERSION:-13040}" IS_IT_SLOP_BACKEND={{ backend }} cargo test -p is-it-slop --features {{ backend }}
+    IS_IT_SLOP_BACKEND={{ backend }} cargo test -p is-it-slop --features {{ backend }}
 
 # Run the inference tests on every backend in `backends` (defaults: those that run natively on Linux
 # with an NVIDIA GPU; `rocm` needs AMD, `metal` needs macOS)
 [no-cd]
 test-backends backends="cuda vulkan wgpu":
-    for backend in {{ backends }}; do echo "== $backend"; CUDARC_CUDA_VERSION="${CUDARC_CUDA_VERSION:-13040}" IS_IT_SLOP_BACKEND="$backend" cargo test -q -p is-it-slop --features "$backend" || exit 1; done
+    for backend in {{ backends }}; do echo "== $backend"; IS_IT_SLOP_BACKEND="$backend" cargo test -q -p is-it-slop --features "$backend" || exit 1; done
 
 # Criterion inference benchmarks for each backend in `backends`; groups are named by backend, so the
 # HTML report in target/criterion compares them
 [no-cd]
 bench-backends backends="flex cuda vulkan wgpu":
-    for backend in {{ backends }}; do echo "== $backend"; features=$([ "$backend" = flex ] || echo "--features $backend"); CUDARC_CUDA_VERSION="${CUDARC_CUDA_VERSION:-13040}" IS_IT_SLOP_BACKEND="$backend" cargo bench -p is-it-slop --bench inference $features || exit 1; done
+    for backend in {{ backends }}; do echo "== $backend"; features=$([ "$backend" = flex ] || echo "--features $backend"); IS_IT_SLOP_BACKEND="$backend" cargo bench -p is-it-slop --bench inference $features || exit 1; done
 
 # Latency by document count (criterion) and cold start per backend, quiet machine; results in target/criterion
 [no-cd]
@@ -65,6 +63,6 @@ threshold backends="flex cuda vulkan wgpu":
     for backend in {{ backends }}; do
         echo "== $backend"
         features=""; [ "$backend" = flex ] || features="--features $backend"
-        CUDARC_CUDA_VERSION="${CUDARC_CUDA_VERSION:-13040}" IS_IT_SLOP_BACKEND="$backend" cargo bench -p is-it-slop --bench inference $features -- input_size
-        CUDARC_CUDA_VERSION="${CUDARC_CUDA_VERSION:-13040}" IS_IT_SLOP_BACKEND="$backend" cargo bench -p is-it-slop --bench cold_start $features
+        IS_IT_SLOP_BACKEND="$backend" cargo bench -p is-it-slop --bench inference $features -- input_size
+        IS_IT_SLOP_BACKEND="$backend" cargo bench -p is-it-slop --bench cold_start $features
     done
