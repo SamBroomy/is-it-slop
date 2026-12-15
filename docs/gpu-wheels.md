@@ -25,7 +25,7 @@ The binding crates expose `cuda`, `metal`, `rocm`, `wgpu` and `vulkan` passthrou
 | C archive | Windows arm64 | `wgpu` |
 | C archive | macOS x86_64/arm64 | `metal` |
 | Kotlin Android AAR | Android arm64/armv7/x86/x86_64 | `flex,wgpu` |
-| Kotlin/JVM `:core` JAR | Maven Central (bytecode only) | No native library bundled; expects host-built library on `java.library.path` |
+| Kotlin/JVM `:core` JAR | Linux x86_64/aarch64, macOS x86_64/arm64, Windows x86_64/arm64 | Same platform features as Node/C; bundles native libraries in the JAR |
 | WASM | wasm32-unknown-unknown | `flex` + SIMD128 |
 
 CUDA and ROCm are Linux/Windows builds only; ROCm is not enabled on Windows, and on Linux arm64 ROCm is omitted because cubecl-hip fails to compile there (`c_char` is unsigned on aarch64). On Linux x86_64, `cuda,rocm,wgpu` covers NVIDIA (CUDA preferred), AMD (ROCm preferred) and other Vulkan/DX12 GPUs via wgpu; any machine without a usable driver falls back to Flex. Linux arm64 gets CUDA and wgpu. On macOS, Metal is the accelerator and wgpu is unnecessary. On Windows arm64 no CUDA/ROCm build is practical here, so wgpu is the only accelerator. WASM remains synchronous Flex; Vulkan/wgpu are not compiled there.
@@ -37,7 +37,7 @@ CUDA and ROCm are Linux/Windows builds only; ROCm is not enabled on Windows, and
 
 ## Kotlin/JVM packaging
 
-The `:core` JVM JAR is bytecode only: it expects `libis_it_slop_kotlin` on `java.library.path`, which is why `:android` ships an AAR with the native `.so` files but `:core` does not yet include them. The usual JVM pattern is to put platform native libraries in the JAR under resources (one artifact, with a loader that detects OS/arch, extracts the right file to a temporary directory and calls `System.load`), or to publish per-platform native artifacts/classifiers and have the loader pick them. Bundling resources into `:core` is the simplest user experience (one Maven dependency, works with Gradle/Maven without users setting `java.library.path`); it requires building host native libraries for Linux x86_64/aarch64, macOS x86_64/arm64 and Windows x86_64/arm64 in CI, then adding them to the JAR. Per-platform classifier artifacts are also standard for larger libraries but require users or Gradle variant metadata to select the right classifier. Publishing the current bytecode-only `:core` JAR without a native library is not useful as a standalone JVM package.
+The `:core` JVM JAR bundles native libraries under `native/<os>-<arch>/` for Linux x86_64/aarch64, macOS x86_64/arm64 and Windows x86_64/arm64, with the same platform features as the Node/C artifacts. `NativeBridge` detects the platform, extracts the matching library from the JAR to a temporary directory and loads it; local source builds and unsupported platforms still resolve `libis_it_slop_kotlin` through `java.library.path`. `kotlin-release.yaml` builds the native libraries in a platform matrix and stages them into Gradle with `-PisItSlopNativeDir=...` before packaging and publishing; the publish job verifies every platform resource is present. The Android AAR remains a separate artifact with its own `.so` files and wgpu support.
 
 ## Testing GPU builds without hardware
 

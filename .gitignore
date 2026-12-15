@@ -68,6 +68,7 @@
 !/docs/benchmarks/**/*.csv
 !/docs/benchmarks/**/*.png
 !/docs/gpu-wheels.md
+!/docs/publishing.md
 
 # Kotlin/JVM & Android library (everything lives under /kotlin; see kotlin/README.md)
 !/kotlin/README.md

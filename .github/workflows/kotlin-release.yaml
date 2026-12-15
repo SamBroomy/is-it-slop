@@ -29,8 +29,69 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
+  native:
+    name: JVM native library (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x86_64, runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu, zig: ".2.28", features: "cuda,rocm,wgpu" }
+          - { platform: linux-aarch64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, zig: ".2.28", features: "cuda,wgpu" }
+          - { platform: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin, features: "metal" }
+          - { platform: macos-aarch64, runner: macos-latest, target: aarch64-apple-darwin, features: "metal" }
+          - { platform: windows-x86_64, runner: windows-latest, target: x86_64-pc-windows-msvc, features: "cuda,wgpu" }
+          - { platform: windows-aarch64, runner: windows-11-arm, target: aarch64-pc-windows-msvc, features: "wgpu" }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Install zig and cargo-zigbuild
+        if: ${{ matrix.zig }}
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - uses: mlugg/setup-zig@v2
+        if: ${{ matrix.zig }}
+      - name: Build (Linux)
+        if: ${{ contains(matrix.platform, 'linux') }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ZIG: ${{ matrix.zig }}
+          FEATURES: ${{ matrix.features }}
+        run: cargo zigbuild --profile dist --locked -p is-it-slop-kotlin --target "${TARGET}${ZIG}" --features "$FEATURES"
+      - name: Build (macOS/Windows)
+        if: ${{ !contains(matrix.platform, 'linux') }}
+        run: cargo build --profile dist --locked -p is-it-slop-kotlin --target ${{ matrix.target }} --features ${{ matrix.features }}
+      - name: Stage native library
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          case "$TARGET" in
+            *darwin*) lib="libis_it_slop_kotlin.dylib" ;;
+            *windows*) lib="is_it_slop_kotlin.dll" ;;
+            *) lib="libis_it_slop_kotlin.so" ;;
+          esac
+          mkdir -p "jvm-native/native/$PLATFORM"
+          cp "target/$TARGET/dist/$lib" "jvm-native/native/$PLATFORM/$lib"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jvm-native-${{ matrix.platform }}
+          path: jvm-native
+
   publish:
     name: Build, attach and publish
+    needs: native
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -60,11 +121,40 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: jvm-native-*
+          path: jvm-artifacts
+
+      - name: Arrange JVM native libraries
+        shell: bash
+        run: |
+          mkdir -p jvm-native
+          for dir in jvm-artifacts/jvm-native-*; do
+            platform="${dir##*/jvm-native-}"
+            file=$(find "$dir" -type f \( -name 'libis_it_slop_kotlin.so' -o -name 'libis_it_slop_kotlin.dylib' -o -name 'is_it_slop_kotlin.dll' \) | head -n 1)
+            test -n "$file"
+            mkdir -p "jvm-native/native/$platform"
+            cp "$file" "jvm-native/native/$platform/"
+          done
+
       - name: Build AAR
         working-directory: kotlin
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
         run: ./gradlew :android:assembleRelease
+
+      - name: Build JVM JAR with bundled native libraries
+        working-directory: kotlin
+        run: ./gradlew :core:jar -PisItSlopNativeDir="${{ github.workspace }}/jvm-native"
+
+      - name: Verify JVM native libraries are bundled
+        shell: bash
+        run: |
+          jar=kotlin/core/build/libs/core.jar
+          for platform in linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64 windows-x86_64 windows-aarch64; do
+            unzip -l "$jar" "native/$platform/*" | grep -q "native/$platform/" || { echo "missing $platform in $jar"; exit 1; }
+          done
 
       - name: Attach AAR to the release
         if: github.event_name == 'release' || inputs.publish
@@ -81,4 +171,4 @@ jobs:
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: ./gradlew :core:publishAndReleaseToMavenCentral :android:publishAndReleaseToMavenCentral --no-configuration-cache
+        run: ./gradlew :core:publishAndReleaseToMavenCentral :android:publishAndReleaseToMavenCentral --no-configuration-cache -PisItSlopNativeDir="${{ github.workspace }}/jvm-native"

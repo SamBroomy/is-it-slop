@@ -2,7 +2,7 @@
 
 Multi-module Gradle build exposing the embedded Rust `is-it-slop` detector to both pure Kotlin/JVM applications and Android apps:
 
-- `:core` (`io.github.sambroomy:is-it-slop`) — pure Kotlin/JVM API (`IsItSlop`, `Analysis`, `Chunk`, `Hotspot`, `SentenceScore`, `Classification`, `Basis`, `Strength`, `Verdict`). The JVM JAR contains only bytecode and expects the host-built `libis_it_slop_kotlin` shared library on `java.library.path` (`-Djava.library.path=...`).
+- `:core` (`io.github.sambroomy:is-it-slop`) — Kotlin/JVM API (`IsItSlop`, `Analysis`, `Chunk`, `Hotspot`, `SentenceScore`, `Classification`, `Basis`, `Strength`, `Verdict`). Release JARs bundle `libis_it_slop_kotlin` for Linux x86_64/aarch64, macOS x86_64/arm64 and Windows x86_64/arm64 and extract the matching library at runtime; local source builds fall back to `java.library.path` (see [`docs/publishing.md`](../docs/publishing.md)).
 - `:android` (`io.github.sambroomy:is-it-slop-android`) — self-contained Android AAR bundling the full Kotlin API and `libis_it_slop_kotlin.so` for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`.
 - `rust/` (`is-it-slop-kotlin`) — shared JNI bridge crate built for host JVM tests or cross-compiled via `cargo-ndk` for Android.
 
@@ -31,7 +31,7 @@ All `start`/`end` offsets are UTF-16 code units matching `String.substring(start
 
 Each `Analysis` also has `threshold` (the option it was made with, or `null`), `tokenProbabilities` (per-token CRF AI probabilities, `tokenCount` long), and `classificationAt(threshold)` / `isAiAt(threshold)` to reclassify it at another threshold without running the model again.
 
-The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` (run passes on a thread pool) parameters tune batch scheduling; `null` keeps the library default. They change speed, never results. The optional `backend: Backend?` parameter selects the backend (`Backend.Auto`, `Flex`, `Cuda`, ...); `IsItSlop.availableBackends()` lists the backends this build can run on this machine. Default source builds are Flex-only; the Android AAR compiles wgpu (Vulkan/GLES) as well, with Flex as the fallback until runtime validation on Android hardware/emulator is complete (see [`docs/gpu-wheels.md`](../docs/gpu-wheels.md)). `cpuFallback` (default `true`) disables falling back to Flex after a runtime accelerator failure when `false`; `waitForDevice` (default `false`) waits for the accelerator instead of scoring on Flex while it warms up.
+The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` (run passes on a thread pool) parameters tune batch scheduling; `null` keeps the library default. They change speed, never results. The optional `backend: Backend?` parameter selects the backend (`Backend.Auto`, `Flex`, `Cuda`, ...); `IsItSlop.availableBackends()` lists the backends this build can run on this machine. Default source builds and the host JVM library are Flex-only unless platform features are enabled; release JVM JARs and the Android AAR compile the platform accelerator features (the Android AAR includes wgpu/Vulkan with Flex fallback) (see [`docs/gpu-wheels.md`](../docs/gpu-wheels.md)). `cpuFallback` (default `true`) disables falling back to Flex after a runtime accelerator failure when `false`; `waitForDevice` (default `false`) waits for the accelerator instead of scoring on Flex while it warms up.
 
 ## Building and testing
 

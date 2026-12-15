@@ -181,18 +181,23 @@
           # mkShellNoCC avoids injecting Nix's cc-wrapper/glibc over host CUDA and system linkers on non-NixOS Linux.
           default = pkgs.mkShellNoCC {
             packages = basePackages;
+          };
+
+          # Cross-target C/C++ toolchains are only needed when checking other triples; keep them out
+          # of the everyday shells (large closure) and use `nix develop .#cross`.
+          cross = pkgs.mkShellNoCC {
+            packages = basePackages;
             shellHook = crossShellHook;
           };
 
           kotlin = pkgs.mkShellNoCC {
             packages = basePackages ++ kotlinPackages;
             JAVA_HOME = "${pkgs.jdk17.home}";
-            shellHook = crossShellHook;
           };
 
           js = pkgs.mkShellNoCC {
             packages = basePackages ++ jsPackages;
-            shellHook = crossShellHook + checkRustTargetsHook "wasm32-unknown-unknown";
+            shellHook = checkRustTargetsHook "wasm32-unknown-unknown";
           };
 
           # Everything needed to build and test Rust, Python, C, Kotlin/JVM, JS/WASM, and JS/Node locally
@@ -200,7 +205,7 @@
           bindings = pkgs.mkShellNoCC {
             packages = basePackages ++ kotlinPackages ++ jsPackages;
             JAVA_HOME = "${pkgs.jdk17.home}";
-            shellHook = crossShellHook + checkRustTargetsHook "wasm32-unknown-unknown";
+            shellHook = checkRustTargetsHook "wasm32-unknown-unknown";
           };
 
           android = androidPkgs.mkShellNoCC {
@@ -218,9 +223,7 @@
             ANDROID_NDK_HOME = "${androidSdkRoot}/ndk/${ndkVersion}";
             GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidSdkRoot}/build-tools/${buildToolsVersion}/aapt2";
 
-            shellHook =
-              crossShellHook
-              + checkRustTargetsHook "aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android";
+            shellHook = checkRustTargetsHook "aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android";
           };
         }
       );

@@ -17,6 +17,11 @@ kotlin {
     jvmToolchain(17)
 }
 
+// Release packaging stages per-platform native libraries under native/<os>-<arch>/.
+providers.gradleProperty("isItSlopNativeDir").orNull?.let { dir ->
+    kotlin.sourceSets["main"].resources.srcDir(file(dir))
+}
+
 val cargoBuildHost by tasks.registering(Exec::class) {
     workingDir = repoRoot
     commandLine("cargo", "build", "--release", "-p", "is-it-slop-kotlin")

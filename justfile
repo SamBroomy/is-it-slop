@@ -68,6 +68,11 @@ pre-release:
     cargo package -p is-it-slop-preprocessing -p is-it-slop-model -p is-it-slop -p is-it-slop-cli --no-verify --allow-dirty
     @echo "All pre-release checks passed."
 
+# Check one cross target in the dedicated Nix shell (e.g. just cross-check aarch64-unknown-linux-gnu "wgpu")
+[group('dev')]
+cross-check target="aarch64-unknown-linux-gnu" features="wgpu":
+    nix develop .#cross -c cargo check -p is-it-slop --target {{ target }} --features {{ features }}
+
 # Show workspace and model versions
 [group('dev')]
 show-versions:

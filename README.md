@@ -351,3 +351,6 @@ just eval::evaluate --data-dir data/6.0.0
 ## License
 
 [MIT](./LICENSE)
+
+
+Package registries and release channels are listed in [`docs/publishing.md`](docs/publishing.md).
