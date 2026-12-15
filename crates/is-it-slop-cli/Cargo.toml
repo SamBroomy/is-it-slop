@@ -26,10 +26,9 @@ dirs = { workspace = true }
 owo-colors = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-semver = { workspace = true, optional = true }
+semver = { workspace = true }
 supports-color = { workspace = true }
 tracing-subscriber = { workspace = true }
-which = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
@@ -37,8 +36,6 @@ tempfile = { workspace = true }
 
 [features]
 default = []
-# Enable self-update for standalone binaries (not package manager installs).
-self-update = ["semver"]
 # Inference backend forwarding features.
 flex-rayon = ["is-it-slop/flex-rayon"]
 wgpu = ["is-it-slop/wgpu"]
@@ -52,7 +49,7 @@ ndarray = ["is-it-slop/ndarray"]
 accelerate = ["is-it-slop/accelerate"]
 apple-amx = ["is-it-slop/apple-amx"]
 
-all-testable = ["self-update"]
+all-testable = []
 
 [lints]
 workspace = true
@@ -95,7 +92,3 @@ upgrade-guid = "F4FF7E9F-4CBB-42D1-8599-531F42778C6F"
 path-guid = "1A828EDD-65FB-4699-9365-BC3DC9439215"
 license = false
 eula = false
-
-# Release binaries update themselves from GitHub Releases; see `src/self_update.rs`.
-[package.metadata.dist]
-features = ["self-update"]

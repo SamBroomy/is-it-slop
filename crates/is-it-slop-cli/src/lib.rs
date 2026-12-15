@@ -39,10 +39,8 @@ use owo_colors::OwoColorize;
 pub mod agent;
 pub mod config;
 pub mod input;
-#[cfg(not(feature = "self-update"))]
 pub mod install_source;
 pub mod output;
-#[cfg(feature = "self-update")]
 pub mod self_update;
 
 use config::{Config, Environment};
@@ -311,6 +309,19 @@ impl DetailOptions {
 const HEADING_INPUT: &str = "Input";
 const HEADING_OUTPUT: &str = "Output";
 const HEADING_CLASSIFICATION: &str = "Classification";
+
+/// Run a parsed command line and return the process exit code. `install_source` is asked only for
+/// `self update`, so a host whose executable is not the CLI (the Python and Node.js launchers)
+/// can say how it was installed.
+#[must_use]
+pub fn dispatch(cli: &Cli, install_source: impl FnOnce() -> install_source::InstallSource) -> u8 {
+    match &cli.command {
+        Some(Commands::Self_(SelfNamespace {
+            command: SelfCommand::Update { allow_downgrade },
+        })) => self_update::run_update(install_source(), *allow_downgrade),
+        None => execute(cli),
+    }
+}
 
 /// Validate the command line, run it, and return the process exit code. Usage errors print
 /// like clap's own and exit 2; other setup errors print and exit 1, or 2 under --exit-status,
