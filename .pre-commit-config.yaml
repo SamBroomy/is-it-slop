@@ -118,7 +118,7 @@ repos:
       - id: cargo-clippy
         name: cargo clippy
         description: Run cargo clippy with fixes (multiple feature sets)
-        entry: cargo clippy --fix --allow-staged --all-targets --workspace -- -D warnings
+        entry: cargo clippy --fix --allow-dirty --allow-staged --all-targets --workspace -- -D warnings
         language: system
         files: '(\.rs$|Cargo\.toml$|Cargo\.lock$)'
         types_or: [rust, toml]
