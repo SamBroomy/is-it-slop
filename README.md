@@ -182,8 +182,7 @@ $ is-it-slop --wait-for-device "Your text"       # block for the accelerator ins
 $ is-it-slop -f texts.jsonl -i jsonl -o jsonl --batch-size 256 --threads 2 --readers 4
 ```
 
-`--backend` and the library also honour `IS_IT_SLOP_BACKEND`; `--no-cpu-fallback` honours
-`IS_IT_SLOP_CPU_FALLBACK=0`; `--wait-for-device` honours `IS_IT_SLOP_WARMUP=wait`.
+`--backend` and the library also honour `IS_IT_SLOP_BACKEND`; `--no-cpu-fallback` honours `IS_IT_SLOP_CPU_FALLBACK=0`; `--wait-for-device` honours `IS_IT_SLOP_WARMUP=wait`.
 
 #### How the options fit together
 
@@ -251,20 +250,7 @@ for spot in analysis.hotspots() {
 }
 ```
 
-Inference runs on Burn's pure-Rust Flex CPU backend by default. The `cuda`, `rocm`, `metal`,
-`wgpu` and `vulkan` cargo features add an accelerator; a GPU build keeps a Flex copy of the model.
-`auto` picks the first available accelerator (CUDA, ROCm, Metal, wgpu), else Flex; select one with
-`Detector::with_backend`, `IS_IT_SLOP_BACKEND`, or the CLI's `--backend`, and inspect it with
-`--backend-info`. While an accelerator prepares, the default `WarmupPolicy::AllowCpu` scores on
-Flex and switches to the device once ready; `WarmupPolicy::WaitForDevice` (CLI
-`--wait-for-device`, env `IS_IT_SLOP_WARMUP=wait`) blocks and then always uses the device.
-`Detector::warm_up()` eagerly prepares the model. A GPU build scores on Flex after a runtime device
-failure and retries the GPU after a cooldown (2 s doubling to 5 min); disable that with
-`CpuFallback::Disabled`, `--no-cpu-fallback`, or `IS_IT_SLOP_CPU_FALLBACK=0`. The CLI prints a
-fallback summary at the end of a run, and `Detector::fallback_report()` exposes the same details
-to Rust callers. `vulkan` is experimental and excluded from `auto`; `wgpu` is included below the
-native backends. The CLI takes the same features. Prebuilt language wheels are Flex-only; future
-GPU wheel packaging is described in [`docs/gpu-wheels.md`](docs/gpu-wheels.md).
+Inference runs on Burn's pure-Rust Flex CPU backend by default. The `cuda`, `rocm`, `metal`, `wgpu` and `vulkan` cargo features add an accelerator; a GPU build keeps a Flex copy of the model. `auto` picks the first available accelerator (CUDA, ROCm, Metal, wgpu), else Flex; select one with `Detector::with_backend`, `IS_IT_SLOP_BACKEND`, or the CLI's `--backend`, and inspect it with `--backend-info`. While an accelerator prepares, the default `WarmupPolicy::AllowCpu` scores on Flex and switches to the device once ready; `WarmupPolicy::WaitForDevice` (CLI `--wait-for-device`, env `IS_IT_SLOP_WARMUP=wait`) blocks and then always uses the device. `Detector::warm_up()` eagerly prepares the model. A GPU build scores on Flex after a runtime device failure and retries the GPU after a cooldown (2 s doubling to 5 min); disable that with `CpuFallback::Disabled`, `--no-cpu-fallback`, or `IS_IT_SLOP_CPU_FALLBACK=0`. The CLI prints a fallback summary at the end of a run, and `Detector::fallback_report()` exposes the same details to Rust callers. `vulkan` is experimental and excluded from `auto`; `wgpu` is included below the native backends. The CLI takes the same features. Prebuilt language wheels are Flex-only; future Platform GPU builds (combined backends in one artifact per platform) are described in [`docs/gpu-wheels.md`](docs/gpu-wheels.md).
 
 ### Kotlin / JVM & Android
 
@@ -321,11 +307,7 @@ Scored on the 23,892-document holdout of `data/6.0.0`: whole sources and generat
 
 ### Training
 
-The model is trained in PyTorch ([`python/training`](python/training/README.md)) on the splits
-built by [`python/curation`](python/curation/README.md). Training mixes in same-domain CutMix: a
-span of a document is replaced by a span from the other class, and the per-token head learns which
-tokens came from where. `training export` writes the weights, the configs and the calibration to
-`crates/is-it-slop-model/model/`, and the Rust tests check that Burn reproduces PyTorch's outputs.
+The model is trained in PyTorch ([`python/training`](python/training/README.md)) on the splits built by [`python/curation`](python/curation/README.md). Training mixes in same-domain CutMix: a span of a document is replaced by a span from the other class, and the per-token head learns which tokens came from where. `training export` writes the weights, the configs and the calibration to `crates/is-it-slop-model/model/`, and the Rust tests check that Burn reproduces PyTorch's outputs.
 
 The f32 weights and the training data are attached to the GitHub releases (`model-v<version>`), and the generated synthetic hard-negative mirrors and AI-edited passages are hosted on Hugging Face at [`BobBurgers/is-it-slop-synthetic`](https://huggingface.co/datasets/BobBurgers/is-it-slop-synthetic).
 

@@ -16,17 +16,9 @@ Once installed, run the binary as `is-it-slop`:
 is-it-slop "Your text here"
 ```
 
-`--backend BACKEND` (or `IS_IT_SLOP_BACKEND`) selects `auto`, `flex`, `cuda`, `rocm`, `metal`, `wgpu`
-or `vulkan`; `--backend-info` prints the resolved backend and device. `--no-cpu-fallback` (or
-`IS_IT_SLOP_CPU_FALLBACK=0`) makes a runtime accelerator failure fatal instead of falling back to
-Flex with cooldown retry.
+`--backend BACKEND` (or `IS_IT_SLOP_BACKEND`) selects `auto`, `flex`, `cuda`, `rocm`, `metal`, `wgpu` or `vulkan`; `--backend-info` prints the resolved backend and device. `--no-cpu-fallback` (or `IS_IT_SLOP_CPU_FALLBACK=0`) makes a runtime accelerator failure fatal instead of falling back to Flex with cooldown retry.
 
-For large runs the pipeline reads, batches and scores in parallel with bounded queues and keeps
-input order: `--batch-size N` sets documents per pass (default 256, `1` streams line by line),
-`--threads N` sets inference workers (default 1 on Flex, 2 on accelerators) and `--readers N`
-sets input readers (default up to 4 for multiple inputs). On GPU builds the accelerator prepares
-in the background while Flex scores (`--wait-for-device`, or `IS_IT_SLOP_WARMUP=wait`, blocks
-until it is ready and then always uses the device).
+For large runs the pipeline reads, batches and scores in parallel with bounded queues and keeps input order: `--batch-size N` sets documents per pass (default 256, `1` streams line by line), `--threads N` sets inference workers (default 1 on Flex, 2 on accelerators) and `--readers N` sets input readers (default up to 4 for multiple inputs). On GPU builds the accelerator prepares in the background while Flex scores (`--wait-for-device`, or `IS_IT_SLOP_WARMUP=wait`, blocks until it is ready and then always uses the device).
 
 See the [main repository](https://github.com/SamBroomy/is-it-slop) for full usage and other installation methods.
 

@@ -38,8 +38,7 @@ let encoded = encoder.encode_batch(&texts, &[0.0, 1.0]);
 
 > Two cleaners ensure that the model learns actual patterns rather than overfitting to specific dataset quirks (which there are a lot that I could find and still likely missed many).
 
-**Encoding:**
-Token ids are the embedding rows (`joint-32k` has no out-of-vocabulary tokens). They fill fixed-size chunk grids — padded, never back-filled — that the model consumes directly.
+**Encoding:** Token ids are the embedding rows (`joint-32k` has no out-of-vocabulary tokens). They fill fixed-size chunk grids — padded, never back-filled — that the model consumes directly.
 
 ## For AI Text Detection
 
