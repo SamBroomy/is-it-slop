@@ -19,14 +19,14 @@
 
 `is-it-slop` is a small, fast, and accurate text classifier that detects AI-generated text. A small convolutional network over BPE tokens, run natively in Rust with Burn.
 
-**No transformers, no GPU, no Python runtime required. Just a single ~18 MB Rust binary with embedded model artifacts.**
+**No transformers, no Python runtime, and no GPU required. Just a single ~18 MB Rust binary with embedded model artifacts; GPU acceleration is optional.**
 
 > Inspired by [Magika](https://github.com/google/magika) for serving a small, fast model in Rust.
 
 ## Features
 
-- **Fast**: Rust-based multi-threaded preprocessing and inference, one document per forward pass and documents scored concurrently
-- **Small**: an 8.7 MB model, no GPU or transformers needed
+- **Fast**: Rust-based multi-threaded preprocessing and inference; Flex scores single documents concurrently, while optional GPU builds batch on CUDA, ROCm, Metal, Vulkan or wgpu
+- **Small**: an 8.7 MB model with no transformer stack; GPU acceleration is optional
 - **Portable**: Single ~18 MB binary with embedded model and no Python runtime required
 - **Accurate**: 0.993 AUC on the validation split and 0.979 on a holdout of benchmarks the model never saw (nine sources, many generators)
 - **Long documents and mixed text**: reads every 256-token chunk, and reports the share of tokens that look AI, human or neither, with the spans behind them
@@ -171,7 +171,19 @@ $ is-it-slop -f essay.txt --spans
 
 # Colour: auto (default, honours NO_COLOR), always, never
 $ is-it-slop "Your text" --color never
+
+# Backend selection and accelerator controls
+$ is-it-slop --backend-info
+$ is-it-slop --backend cuda "Your text"          # auto, flex, cuda, rocm, metal, wgpu, vulkan
+$ is-it-slop --no-cpu-fallback "Your text"       # fail instead of falling back with cooldown
+$ is-it-slop --wait-for-device "Your text"       # block for the accelerator instead of warming on CPU
+
+# Pipeline tuning for batches (defaults: 256 per pass, 1 Flex or 2 accelerator workers, up to 4 readers)
+$ is-it-slop -f texts.jsonl -i jsonl -o jsonl --batch-size 256 --threads 2 --readers 4
 ```
+
+`--backend` and the library also honour `IS_IT_SLOP_BACKEND`; `--no-cpu-fallback` honours
+`IS_IT_SLOP_CPU_FALLBACK=0`; `--wait-for-device` honours `IS_IT_SLOP_WARMUP=wait`.
 
 #### How the options fit together
 
@@ -239,20 +251,20 @@ for spot in analysis.hotspots() {
 }
 ```
 
-Inference runs on Burn's pure-Rust Flex CPU backend by default. The `metal` (Apple GPUs), `wgpu`
-(any GPU wgpu drives), `vulkan`, `cuda` and `rocm` cargo features add a GPU; a GPU build keeps a
-Flex copy of the model and uses it for small calls, where a GPU pass's launch cost dominates.
-The backend is selected at run time (`auto` picks the first available GPU, else Flex) with
-`Detector::with_backend`, `IS_IT_SLOP_BACKEND`, or the CLI's `--backend`; `--backend-info` prints
-the resolved backend and device. A GPU build scores on Flex after a runtime device failure and
-retries the GPU after a cooldown (2 s doubling to 5 min); disable that with
+Inference runs on Burn's pure-Rust Flex CPU backend by default. The `cuda`, `rocm`, `metal`,
+`wgpu` and `vulkan` cargo features add an accelerator; a GPU build keeps a Flex copy of the model.
+`auto` picks the first available accelerator (CUDA, ROCm, Metal, wgpu), else Flex; select one with
+`Detector::with_backend`, `IS_IT_SLOP_BACKEND`, or the CLI's `--backend`, and inspect it with
+`--backend-info`. While an accelerator prepares, the default `WarmupPolicy::AllowCpu` scores on
+Flex and switches to the device once ready; `WarmupPolicy::WaitForDevice` (CLI
+`--wait-for-device`, env `IS_IT_SLOP_WARMUP=wait`) blocks and then always uses the device.
+`Detector::warm_up()` eagerly prepares the model. A GPU build scores on Flex after a runtime device
+failure and retries the GPU after a cooldown (2 s doubling to 5 min); disable that with
 `CpuFallback::Disabled`, `--no-cpu-fallback`, or `IS_IT_SLOP_CPU_FALLBACK=0`. The CLI prints a
 fallback summary at the end of a run, and `Detector::fallback_report()` exposes the same details
-to Rust callers. While an accelerator is preparing, the default `WarmupPolicy::AllowCpu` scores
-on Flex and switches to the device once ready; `WarmupPolicy::WaitForDevice` (CLI
-`--wait-for-device`, env `IS_IT_SLOP_WARMUP=wait`) blocks and then always uses the device.
-`Detector::warm_up()` eagerly prepares the model. `vulkan` is experimental and excluded from
-`auto`. The CLI takes the same features.
+to Rust callers. `vulkan` is experimental and excluded from `auto`; `wgpu` is included below the
+native backends. The CLI takes the same features. Prebuilt language wheels are Flex-only; future
+GPU wheel packaging is described in [`docs/gpu-wheels.md`](docs/gpu-wheels.md).
 
 ### Kotlin / JVM & Android
 

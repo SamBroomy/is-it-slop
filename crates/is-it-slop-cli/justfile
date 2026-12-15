@@ -66,7 +66,7 @@ bench backends="flex cuda vulkan wgpu" runs="10":
     long=$(head -n 1 "$corpus" | jq -r .text)
     for backend in {{ backends }}; do
         features=$([ "$backend" = flex ] || echo "--features $backend")
-        cargo build -q --profile dist -p is-it-slop-cli --bin is-it-slop $features
+        CUDARC_CUDA_VERSION="${CUDARC_CUDA_VERSION:-13040}" cargo build -q --profile dist -p is-it-slop-cli --bin is-it-slop $features
         cp target/dist/is-it-slop "$out/is-it-slop-$backend"
     done
     printf '%s' "$long" > "$out/long.txt"

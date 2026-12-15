@@ -8,7 +8,7 @@ Python bindings for the is-it-slop AI text detection library, written and served
 
 ## Features
 
-- **Fast inference**: Rust-backed, runs the model natively on the CPU — no runtime downloads or system dependencies
+- **Fast inference**: Rust-backed, runs natively on the CPU with Flex by default — no runtime downloads or system dependencies
 - **Pre-trained model**: Embedded at compile time, no downloads required
 - **Simple API**: Single function call for predictions
 - **Batch processing**: Efficient multi-text inference
@@ -126,7 +126,7 @@ Analyse a single text (raises `ValueError` if blank, `threshold` is outside `[0.
 - `spans`: When `True`, populates `hotspots` with sentence-aligned stretches decoded as `AI`, `AI-assisted`, or `Human`.
 - `top_sentences`: When `> 0`, populates `top_ai_sentences` with up to that many highest AI-scoring sentences from the pre-CRF token head.
 - `docs_per_forward`, `concurrent`: Batch scheduling: texts per forward pass (at least `1`) and whether passes run on a thread pool. Unset ones keep the library default. They change speed, never results.
-- `backend`: Inference backend name (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or `"vulkan"`). `None` uses `"auto"` (and `IS_IT_SLOP_BACKEND` if set). `available_backends()` lists the backends this build can run on this machine.
+- `backend`: Inference backend name (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or `"vulkan"`). `None` uses `"auto"` (and `IS_IT_SLOP_BACKEND` if set). `available_backends()` lists the backends this build can run on this machine. Prebuilt PyPI wheels are Flex-only; future GPU wheels keep the same API (see [`docs/gpu-wheels.md`](../../docs/gpu-wheels.md)).
 - `cpu_fallback`: When `False` (`True` by default), a runtime accelerator failure panics instead of scoring on Flex with cooldown retry.
 - `wait_for_device`: When `True` (`False` by default), block until the accelerator is ready instead of scoring on Flex while it warms up.
 
@@ -148,7 +148,7 @@ Return the inference backends this build can run on this machine (always include
 
 **`warm_up() -> None`**
 
-Load the embedded model eagerly so the first real call is fast.
+Load the embedded model eagerly (and prepare the selected accelerator when compiled in) so the first real call is fast.
 
 ### `Analysis` and `Classification`
 
@@ -199,7 +199,7 @@ print(f"Model version: {MODEL_VERSION}")
 1. **Text Cleaning**: Normalizes HTML entities, encoding artifacts, and whitespace
 2. **Tokenization**: A 32k-token byte-level BPE (`joint-32k`)
 3. **Encoding**: Tiles the token ids into 256-token chunks — no truncation, however long the document
-4. **Inference**: One forward pass of the ConvLexV2 network (Burn, CPU); its document head aggregates the chunks itself, and a 3-class per-token head decoded through a Potts CRF with sentence-boundary snapping gives the AI, AI-assisted, and human shares
+4. **Inference**: One forward pass of the ConvLexV2 network (Burn; Flex CPU by default, optional accelerator builds); its document head aggregates the chunks itself, and a 3-class per-token head decoded through a Potts CRF with sentence-boundary snapping gives the AI, AI-assisted, and human shares
 5. **Calibration**: The document logit is temperature-scaled, with a higher temperature for short texts, so the reported probability is meaningful
 
 The same Rust encoding runs at training and inference time, so the two can never drift.
@@ -220,7 +220,7 @@ The standalone Rust binary has slightly faster startup but requires the Rust too
 
 Pre-built wheels available for:
 
-- **Linux**: x86_64, aarch64 (manylinux_2_28)
+- **Linux**: x86_64, aarch64 (manylinux_2_28 and musllinux_1_2)
 - **macOS**: Apple Silicon (ARM64), Intel (x86_64)
 - **Windows**: x86_64
 

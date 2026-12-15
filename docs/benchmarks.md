@@ -45,8 +45,9 @@ Requested counts are prefixes of these fixed, shuffled samples, so 1, 2, ... 16,
 
 ## Warm throughput: default policy
 
-Documents/second with `batches=auto` (accelerated builds route calls under 8 documents to Flex;
-counts at or above 8 use the backend default).
+Documents/second with `batches=auto`. These measurements predate the Phase 5 warm-up engine and
+used the Phase 2 small-call guard (accelerated builds routed calls under 8 documents to Flex);
+the current warm routing policy is in Decisions below.
 
 | Backend | Corpus | 1 | 8 | 64 | 512 | 2048 | 16,384 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -129,7 +130,9 @@ and loses throughput.
 
 ## CPU/GPU crossover and cold start
 
-Warm call shown in ms (auto policy vs explicit batch 8/sequential forced on the device):
+Warm call shown in ms (Phase 2 auto policy, which routed calls under 8 documents to Flex, versus
+explicit batch 8/sequential forced on the device; the Phase 5 engine keeps the cold-start routing
+and changes the warm policy as described in Decisions):
 
 | Backend/corpus | 1 doc auto (CPU) | 1 doc device | 4 docs auto (CPU) | 4 docs device |
 | --- | ---: | ---: | ---: | ---: |
@@ -197,10 +200,27 @@ a future ramp-off/overflow policy:
 1. **CUDA shape compilation** costs ~0.4-0.6 s per new sequence shape (wgpu 0-0.09 s). Keeping
    shapes stable or routing a new-shape tail to CPU may win on CUDA when shapes change every call
    (for example real streaming CLI batches with varying lengths).
-2. **Overlapping CPU work with a busy GPU** is not tested by these sequential measurements; CPU
-   scoring of overflow/tails while the GPU processes a batch could improve end-to-end throughput
-   even though the CPU is slower per document. Benchmark that in the pipeline phase before adding
-   a ramp-off policy.
+2. **Overlapping CPU work with a busy GPU** is not tested by these sequential measurements; the
+   Phase 5 pipeline overlaps readers, batching and inference workers, but a CPU overflow/tail policy
+   still needs an end-to-end measurement before changing the scheduling policy.
+
+## CLI wall time (whole process)
+
+`just cli::bench` on 2026-12-15, dist-profile binaries, hyperfine with 2 warm-ups and 10 runs
+(mean wall time, cold process including model/accelerator start-up; scenarios are one short text,
+one long text, and the 128-row `crates/is-it-slop/benches/corpus.jsonl` through `-i jsonl -o jsonl`).
+`--backend` forces the backend for every scenario, so a one-shot accelerator run also pays the
+device warm-up before the process exits; Flex is the no-device baseline.
+
+| Scenario | flex | cuda | vulkan | wgpu |
+| --- | ---: | ---: | ---: | ---: |
+| short | 70 ms | 1345 ms | 1189 ms | 752 ms |
+| long | 170 ms | 1367 ms | 1195 ms | 749 ms |
+| corpus (128 docs) | 985 ms | 1731 ms | 1513 ms | 1164 ms |
+
+Peak RSS was 51/324/353/354 MiB (short) and 476/745/785/779 MiB (corpus) for flex/cuda/vulkan/wgpu.
+For a one-shot small input, use `auto` (which stays on Flex without starting an accelerator) or
+plain Flex; the warm throughput matrix above is the right comparison for long-lived workers.
 
 ## Decisions
 
@@ -209,12 +229,20 @@ a future ramp-off/overflow policy:
   isolated runs but regresses mixed calls at smaller counts because of padding/memory; batch 32/64
   and concurrent large batches lose or fail.
 - **Metal** keeps 64 from the earlier M-series measurements until the M5 runs this matrix.
-- **`CPU_UP_TO = 8` remains for now as a cold-start guard.** It keeps a one-shot cold GPU call off
-  the device (Flex ~80 ms vs CUDA ~1.2 s / wgpu ~0.5 s). Warm, the GPU wins even at one document,
-  so the warm-up engine should serve cold calls on CPU while the device initializes and route warm
-  calls (including one document) to the device, rather than keeping a permanent small-call cutoff.
-- `autotune`, `capture`/CUDA graphs and custom CubeCL kernels remain deferred until after this
-  baseline; `x86-v4`/`apple-amx` wait for suitable hardware.
+- **Warm-up routing (Phase 5):** the CPU model is prepared synchronously and accelerator preparation
+  runs on a background thread. `WarmupPolicy::AllowCpu` (default) scores on Flex until the device is
+  ready, then uses `cpu_route_limit` (Metal: 8 documents; CUDA/ROCm/wgpu/Vulkan: 1 document).
+  `WarmupPolicy::WaitForDevice` blocks and always uses the device. An automatic first call under
+  8 documents stays on Flex without starting the accelerator, avoiding a cold device load for a
+  one-shot tiny run. The earlier `CPU_UP_TO = 8` guard is gone.
+- **Failure fallback** (Phase 3) is separate from warm-up routing: a runtime device error scores
+  the group on Flex and retries the device after a 2 s cooldown, doubling to 5 min; disable with
+  `CpuFallback::Disabled` / `--no-cpu-fallback`.
+- **Ramp-off/overflow:** the Phase 5 CLI pipeline overlaps reading, batching and writing through
+  bounded channels; a count-based tail policy is still deferred until CUDA shape compilation and
+  CPU/GPU overlap are measured end to end.
+- `autotune`, `capture`/CUDA graphs and custom CubeCL kernels remain deferred; `x86-v4`/`apple-amx`
+  wait for suitable hardware.
 
 ## Reproduce
 
