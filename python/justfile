@@ -26,10 +26,10 @@ fmt-check:
     uv run --no-sync ruff check --select I .
     uv run --no-sync ruff format --check .
 
-# Type-check Python packages with ty
+# Type-check Python packages with the same ty hook used by commits
 [no-cd]
 typecheck:
-    uv run --locked ty check
+    prek run ty --all-files
 
 # Build bindings and run inference Python tests
 [no-cd]
@@ -39,6 +39,5 @@ test: build
 # Check Ruff lints and formatting across Python packages
 [no-cd]
 lint:
-    uv run --no-sync ruff check .
-    uv run --no-sync ruff check --select I .
-    uv run --no-sync ruff format --check
+    uv run --no-sync ruff check --force-exclude .
+    uv run --no-sync ruff format --check --force-exclude .
