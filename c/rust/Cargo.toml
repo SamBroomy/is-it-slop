@@ -16,5 +16,12 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 [dependencies]
 is-it-slop = { workspace = true, features = ["flex-simd", "parallel"] }
 
+[features]
+cuda = ["is-it-slop/cuda"]
+metal = ["is-it-slop/metal"]
+rocm = ["is-it-slop/rocm"]
+wgpu = ["is-it-slop/wgpu"]
+vulkan = ["is-it-slop/vulkan"]
+
 [lints]
 workspace = true

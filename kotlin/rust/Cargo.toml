@@ -18,5 +18,12 @@ is-it-slop = { workspace = true, features = ["flex-simd", "parallel"] }
 jni = { workspace = true }
 thiserror = { workspace = true }
 
+[features]
+cuda = ["is-it-slop/cuda"]
+metal = ["is-it-slop/metal"]
+rocm = ["is-it-slop/rocm"]
+wgpu = ["is-it-slop/wgpu"]
+vulkan = ["is-it-slop/vulkan"]
+
 [lints]
 workspace = true

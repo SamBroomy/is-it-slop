@@ -20,6 +20,13 @@ is-it-slop-cli = { workspace = true }
 napi = { version = "3", default-features = false, features = ["napi4"] }
 napi-derive = "3"
 
+[features]
+cuda = ["is-it-slop/cuda"]
+metal = ["is-it-slop/metal"]
+rocm = ["is-it-slop/rocm"]
+wgpu = ["is-it-slop/wgpu"]
+vulkan = ["is-it-slop/vulkan"]
+
 [build-dependencies]
 napi-build = "2"
 
