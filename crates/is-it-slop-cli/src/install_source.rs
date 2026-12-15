@@ -101,11 +101,12 @@ impl InstallSource {
         let Ok(exe) = std::env::current_exe() else {
             return Self::Unknown;
         };
-        let exe = exe.canonicalize().unwrap_or(exe);
-        let home = dirs::home_dir();
+        let exe = simplify(exe.canonicalize().unwrap_or(exe));
+        let home = dirs::home_dir().map(|home| simplify(home.canonicalize().unwrap_or(home)));
         let cargo_home = std::env::var_os("CARGO_HOME")
             .map(PathBuf::from)
-            .or_else(|| home.as_ref().map(|home| home.join(".cargo")));
+            .or_else(|| home.as_ref().map(|home| home.join(".cargo")))
+            .map(|path| simplify(path.canonicalize().unwrap_or(path)));
         Self::classify(&exe, home.as_deref(), cargo_home.as_deref(), system_owner)
     }
 
@@ -156,6 +157,25 @@ impl InstallSource {
             Self::Unknown
         }
     }
+}
+
+/// Strip the `\\?\` prefix that Windows canonicalization adds, so canonical paths compare
+/// equal to `dirs::home_dir()` and `CARGO_HOME` paths.
+#[cfg(windows)]
+fn simplify(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    path
+}
+
+#[cfg(not(windows))]
+const fn simplify(path: PathBuf) -> PathBuf {
+    path
 }
 
 fn has_component(path: &Path, name: &str) -> bool {
