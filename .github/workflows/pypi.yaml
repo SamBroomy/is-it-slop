@@ -35,26 +35,33 @@ jobs:
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             manylinux: manylinux_2_28
+            features: cuda,rocm,wgpu
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-musl
             manylinux: musllinux_1_2
+            features: cuda,rocm,wgpu
           - runner: ubuntu-24.04
             target: aarch64-unknown-linux-gnu
             manylinux: manylinux_2_28
+            features: cuda,rocm,wgpu
           - runner: ubuntu-24.04
             target: aarch64-unknown-linux-musl
             manylinux: musllinux_1_2
+            features: cuda,rocm,wgpu
           # Windows runners
           - runner: windows-latest
             target: x86_64-pc-windows-msvc
             manylinux: null
+            features: cuda,wgpu
           # macOS runners
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             manylinux: null
+            features: metal
           - runner: macos-latest
             target: aarch64-apple-darwin
             manylinux: null
+            features: metal
         python-crate:
           - path: python/is-it-slop
             name: is-it-slop
@@ -72,7 +79,7 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
-          args: --profile dist --out dist --interpreter 3.10 3.11 3.12 3.13 3.14
+          args: --profile dist --features ${{ matrix.platform.features }} --out dist --interpreter 3.10 3.11 3.12 3.13 3.14
           sccache: true
           manylinux: ${{ matrix.platform.manylinux }}
           working-directory: ${{ matrix.python-crate.path }}
@@ -81,16 +88,13 @@ jobs:
             if command -v apt-get &> /dev/null; then
               # Debian/Ubuntu (not used in manylinux containers)
               apt-get update
-              apt-get install -y libssl-dev pkg-config
+              apt-get install -y libssl-dev pkg-config g++
             elif command -v dnf &> /dev/null; then
               # manylinux_2_28 (AlmaLinux 8)
-              dnf install -y openssl-devel pkgconfig
-            # elif command -v yum &> /dev/null; then
-            #   # manylinux2014 (CentOS 7)
-            #   yum install -y openssl-devel pkgconfig
-            # elif command -v apk &> /dev/null; then
-            #   # musllinux (Alpine)
-            #   apk add openssl-dev pkgconfig
+              dnf install -y openssl-devel pkgconfig gcc-c++
+            elif command -v apk &> /dev/null; then
+              # musllinux (Alpine)
+              apk add --no-cache openssl-dev pkgconfig g++
             fi
       - name: Upload wheels
         uses: actions/upload-artifact@v7

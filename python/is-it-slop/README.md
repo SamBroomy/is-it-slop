@@ -126,7 +126,7 @@ Analyse a single text (raises `ValueError` if blank, `threshold` is outside `[0.
 - `spans`: When `True`, populates `hotspots` with sentence-aligned stretches decoded as `AI`, `AI-assisted`, or `Human`.
 - `top_sentences`: When `> 0`, populates `top_ai_sentences` with up to that many highest AI-scoring sentences from the pre-CRF token head.
 - `docs_per_forward`, `concurrent`: Batch scheduling: texts per forward pass (at least `1`) and whether passes run on a thread pool. Unset ones keep the library default. They change speed, never results.
-- `backend`: Inference backend name (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or `"vulkan"`). `None` uses `"auto"` (and `IS_IT_SLOP_BACKEND` if set). `available_backends()` lists the backends this build can run on this machine. Prebuilt PyPI wheels are Flex-only; future GPU wheels build the platform backend set into the same package and keep the same API (see [`docs/gpu-wheels.md`](../../docs/gpu-wheels.md)).
+- `backend`: Inference backend name (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or `"vulkan"`). `None` uses `"auto"` (and `IS_IT_SLOP_BACKEND` if set). `available_backends()` lists the backends this build can run on this machine. Default source builds are Flex-only; release wheels compile the platform backend set into the same package and keep the same API (see [`docs/gpu-wheels.md`](../../docs/gpu-wheels.md)).
 - `cpu_fallback`: When `False` (`True` by default), a runtime accelerator failure panics instead of scoring on Flex with cooldown retry.
 - `wait_for_device`: When `True` (`False` by default), block until the accelerator is ready instead of scoring on Flex while it warms up.
 

@@ -1,29 +1,41 @@
 # Platform GPU builds
 
-Published Python, Node, Kotlin and C artifacts are currently Flex-only. The intended approach for GPU support is one artifact per platform with the relevant accelerator backends compiled in, not separate backend wheels or extras. Binary size is not a concern for language bindings, and one combined artifact keeps installation, versioning and the runtime API simple.
+The release workflows now build one artifact per platform with the relevant accelerator backends compiled in, instead of separate backend wheels or extras. Earlier published artifacts are Flex-only; the next release will carry the platform feature sets below. Binary size is not a concern for language bindings, and one combined artifact keeps installation, versioning and the runtime API simple.
 
-The Rust crate and CLI already compile multiple backends together and choose one at run time. `auto` probes the compiled backends in order (`cuda`, `rocm`, `metal`, `wgpu`, then `flex`); `available_backends()` reports what the current machine can actually run. The native bindings already expose `backend`, `available_backends()`, `cpu_fallback` and the warm-up controls; WASM stays Flex-only.
+The Rust crate and CLI already compile multiple backends together and choose one at run time. `auto` probes the compiled backends in order (`cuda`, `rocm`, `metal`, `wgpu`, then `flex`); `available_backends()` reports what the current machine can actually run. The native bindings expose `backend`, `available_backends()`, `cpu_fallback` and the warm-up controls; WASM stays Flex-only.
 
-## What it would look like
+## Binding matrix
 
-Add backend passthrough features to each native binding crate (`cuda`, `metal`, `rocm`, `wgpu`, `vulkan` forwarding to the core crate; already added to Python, Node, Kotlin/JNI and C). Local and default builds remain Flex-only. The release workflows then pass a platform feature set when building the usual artifact:
+The binding crates expose `cuda`, `metal`, `rocm`, `wgpu` and `vulkan` passthrough features to the core crate. Local and default builds remain Flex-only; the release workflows pass the platform feature set below.
 
-| Target | Compiled backends | Runtime behavior |
+| Binding | Platform targets | Features compiled in |
 | --- | --- | --- |
-| Linux x86_64 (glibc), Windows x86_64 | `cuda`, `wgpu` | NVIDIA driver gives CUDA and wgpu; other GPUs use wgpu; no GPU uses Flex |
-| Linux aarch64, Linux musl, Windows arm64 | `wgpu` (add `cuda` only when that target has a CUDA build toolchain) | wgpu where a graphics driver exists, else Flex |
-| macOS x86_64 and arm64 | `metal` | Metal accelerator, else Flex |
-| Android AAR | Flex | CUDA/Metal do not exist; mobile wgpu/Vulkan needs validation first |
-| JVM desktop native library (if shipped separately) | Same OS/arch split as above | Same `available_backends()` behavior |
-| WASM | Flex + SIMD | unchanged |
+| Python wheel | Linux x86_64/aarch64, glibc and musl | `cuda,rocm,wgpu` |
+| Python wheel | Windows x86_64 | `cuda,wgpu` |
+| Python wheel | macOS x86_64/arm64 | `metal` |
+| Node addon | Linux x64/arm64, glibc and musl | `cuda,rocm,wgpu` |
+| Node addon | Windows x64 | `cuda,wgpu` |
+| Node addon | Windows arm64 | `wgpu` |
+| Node addon | macOS x64/arm64 | `metal` |
+| C archive | Linux x86_64/aarch64, glibc and musl | `cuda,rocm,wgpu` |
+| C archive | Windows x86_64 | `cuda,wgpu` |
+| C archive | Windows arm64 | `wgpu` |
+| C archive | macOS x86_64/arm64 | `metal` |
+| Kotlin Android AAR | Android arm64/armv7/x86/x86_64 | `flex` only for now |
+| Kotlin JVM host library | Built locally, not published as a prebuilt native library | Same OS/arch split if added |
+| WASM | wasm32-unknown-unknown | `flex` + SIMD128 |
 
-A single `all` feature is not portable: CUDA builds need a CUDA toolkit on the build machine and target Linux/Windows, ROCm needs the AMD toolchain, and Metal/Vulkan SDK requirements differ by host. Enabling both `cuda` and `wgpu` on the same Linux/Windows build works and is the useful "all GPUs" build; macOS only needs Metal. Because compilation happens per wheel/addon/archive, the platform matrix above is just CI build flags.
+CUDA and ROCm are Linux/Windows builds only; ROCm is not enabled on Windows. On Linux, `cuda,rocm,wgpu` covers NVIDIA (CUDA preferred), AMD (ROCm preferred) and other Vulkan/DX12 GPUs via wgpu; any machine without a usable driver falls back to Flex. On macOS, Metal is the accelerator and wgpu is unnecessary. On Windows arm64 no CUDA/ROCm build is practical here, so wgpu is the only accelerator. WASM remains synchronous Flex; Vulkan/wgpu are not compiled there.
 
-## Effort and tradeoffs
+## Android and WASM research
 
-- Requesting the feature flags in the binding crates is done; changing the release workflows to pass them per target is small but needs testing because each build runner needs the right toolchain (CUDA toolkit at build time; the runtime only needs the driver). Local/self-hosted validation on a driver machine and a no-driver machine is still required.
+- Android: Burn's wgpu documentation lists Vulkan and OpenGL as supported on Android, and CubeCL's wgpu runtime reports the same platform support. The Rust path should therefore compile for Android, but device initialization, shader compilation, GPU limits and fallback behavior have not been validated on an Android device or emulator here. The AAR stays Flex-only until a `wgpu` build is smoke-tested on a real Android Vulkan driver; the Kotlin/JNI crate already accepts `--features wgpu` for that test.
+- WASM: Burn's wgpu backend supports WebGPU only on WASM (Linux/Windows/macOS/Android rows are No for WebGpu), and requires the async `init_async` path plus a browser/runtime with WebGPU enabled. The current WASM API is synchronous and runs in browsers, Node, Bun, Deno and edge runtimes without a GPU; switching would make initialization async and exclude runtimes without WebGPU. Stay Flex + SIMD for WASM.
+
+## Build and runtime notes
+
+- CUDA and ROCm use runtime driver loading through Burn/CubeCL; release runners do not need GPU hardware. Run the workflows in dry-run mode first to confirm the container/toolchain side (CUDA/ROCm bindings compile without a toolkit, but the CUDA/LLVM build scripts should be checked on each runner image).
+- A single `all` feature is not portable because CUDA targets Linux/Windows, ROCm is Linux-only, and Metal is Apple-only; the platform table above is applied by CI build flags instead.
 - Artifacts get larger: local dist CLI builds measure roughly 82 MB with CUDA, 39 MB with wgpu and 18 MB with Flex alone. That is acceptable for Python/Node/Kotlin/C packages, though CI build time and package caches grow.
 - Cold start is unchanged for Flex and `auto` still falls back to Flex when no GPU driver is present; accelerator initialization only happens when that backend is selected. GPU builds keep the Flex fallback and warm-up policy already exposed by the bindings.
-- Release checks: run golden outputs within the existing accelerated tolerance, verify `available_backends()` reports the true machine set (Metal on macOS, CUDA/wgpu on Linux/Windows, Flex with no driver), test `cpu_fallback` and warm-up behavior, and keep the Flex-only wheel path available for unsupported targets.
-
-Until the release workflows enable these features, published artifacts remain Flex-only; this document records the direction for replacing the earlier separate-wheel plan.
+- Release checks: run golden outputs within the existing accelerated tolerance, verify `available_backends()` reports the true machine set (Metal on macOS, CUDA/ROCm/wgpu on Linux/Windows where drivers exist, Flex with no driver), test `cpu_fallback` and warm-up behavior, and keep the Flex-only path working on no-driver machines.

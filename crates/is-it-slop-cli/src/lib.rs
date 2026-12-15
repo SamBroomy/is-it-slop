@@ -269,7 +269,7 @@ pub struct Cli {
     #[arg(long, help_heading = HEADING_INFERENCE)]
     pub wait_for_device: bool,
 
-    /// Inference worker threads (default: 1 on Flex, 2 on accelerators)
+    /// Inference worker threads (default: up to 8 on Flex, 2 on accelerators)
     #[arg(long, value_name = "N", help_heading = HEADING_INFERENCE)]
     pub threads: Option<NonZeroUsize>,
 
@@ -509,10 +509,17 @@ struct PipelineConfig {
     options: SinkOptions,
 }
 
-/// Flex already parallelizes a batch over rayon; an accelerator benefits from a second worker
-/// overlapping the next batch's encoding with the device pass.
+/// Flex already parallelizes a batch over rayon; a few outer workers overlap batching/encoding
+/// with its rayon work (measured ~10% on 2k mixed docs; 8 is within noise of all 24 logical CPUs).
+/// An accelerator benefits from a second worker overlapping the next batch with the device pass.
 fn default_threads(backend: Backend) -> usize {
-    if backend == Backend::Flex { 1 } else { 2 }
+    if backend == Backend::Flex {
+        thread::available_parallelism()
+            .map_or(1, NonZeroUsize::get)
+            .min(8)
+    } else {
+        2
+    }
 }
 
 /// Reading is sequential within one stream; several input files can be read in parallel.
