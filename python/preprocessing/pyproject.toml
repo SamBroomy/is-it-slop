@@ -1,13 +1,13 @@
 [project]
-name = "is-it-slop-preprocessing"
-dynamic = ["version"]
-description = "The is-it-slop text cleaner and tokenizer, for building training data (internal)."
-authors = [
+name            = "is-it-slop-preprocessing"
+dynamic         = ["version"]
+description     = "The is-it-slop text cleaner and tokenizer, for building training data (internal)."
+authors         = [
     { name = "SamBroomy", email = "36888606+SamBroomy@users.noreply.github.com" },
 ]
 requires-python = ">=3.12"
-keywords = ["pyo3", "rust", "text-cleaning", "tokenization"]
-classifiers = [
+keywords        = ["pyo3", "rust", "text-cleaning", "tokenization"]
+classifiers     = [
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -16,27 +16,27 @@ classifiers = [
     "Topic :: Text Processing",
     "Typing :: Typed",
 ]
-license = { text = "MIT" }
-readme = { file = "./README.md", content-type = "text/markdown" }
+license         = { text = "MIT" }
+readme          = { file = "./README.md", content-type = "text/markdown" }
 
 dependencies = []
-
-[dependency-groups]
-dev = ["pytest>=9.2.0"]
 
 [project.urls]
 Repository = "https://github.com/SamBroomy/is-it-slop"
 
+[dependency-groups]
+dev = ["pytest>=9.2.0"]
+
 [build-system]
-requires = ["maturin>=1.10,<2.0"]
+requires      = ["maturin>=1.10,<2.0"]
 build-backend = "maturin"
 
 [tool.maturin]
-bindings = "pyo3"
-python-source = "src"
+bindings      = "pyo3"
 manifest-path = "rust/Cargo.toml"
-module-name = "is_it_slop_preprocessing._is_it_slop_preprocessing_rust_bindings"
-profile = "release"
+module-name   = "is_it_slop_preprocessing._is_it_slop_preprocessing_rust_bindings"
+profile       = "release"
+python-source = "src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

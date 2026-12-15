@@ -1,3 +1,4 @@
+<!-- markdownlint-disable MD041 -->
 <div align=center>
 <img src="https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/assets/pink-307853.svg" alt="pigs love slop" width="350"/>
 
@@ -15,7 +16,7 @@
 
 # is-it-slop
 
-***Unsure if the article you just read was AI generated slop?***
+_**Unsure if the article you just read was AI generated slop?**_
 
 `is-it-slop` is a small, fast, and accurate text classifier that detects AI-generated text. A small convolutional network over BPE tokens, run natively in Rust with Burn.
 
@@ -184,7 +185,7 @@ $ is-it-slop -f texts.jsonl -i jsonl -o jsonl --batch-size 256 --threads 2 --rea
 
 `--backend` and the library also honour `IS_IT_SLOP_BACKEND`; `--no-cpu-fallback` honours `IS_IT_SLOP_CPU_FALLBACK=0`; `--wait-for-device` honours `IS_IT_SLOP_WARMUP=wait`.
 
-#### How the options fit together
+### How the options fit together
 
 A run is four independent stages, and each takes its own options:
 
@@ -338,10 +339,16 @@ js/
 # Build
 cargo build --release -p is-it-slop --features cli
 
+# Format every source
+just fmt
+
+# Lint every source (pre-commit stage hooks)
+just lint
+
 # Test
 just test
 
-# Full CI check (fmt + clippy + tests)
+# Full local CI (lint, pre-push hooks, Python tests)
 just check
 
 # Evaluate the embedded model on a dataset

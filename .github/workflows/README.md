@@ -6,7 +6,7 @@
 pull request
   └─ CI (ci.yaml)
        changes ── which areas the diff touches (rust, python, js, c, kotlin)
-       lint ───── prek: every pre-commit hook except the ones that build code
+       lint ───── just lint (prek commit-stage hooks)
          ├─ rust    (_rust.yaml)    clippy, tests, docs, crate size; CLI on macOS and Windows
          ├─ python  (_python.yaml)  bindings on 3.10-3.14 (Linux) and 3.14 (macOS, Windows); training packages
          ├─ js      (_js.yaml)      WASM and Node.js
@@ -53,7 +53,7 @@ Release binding jobs pass platform backend features to the Rust crates (see `doc
 
 Require the `CI passed` status (`ci-ok`) in branch protection. Adding a language job only means adding it to `ci.yaml` and to `ci-ok`'s `needs`.
 
-The lint job runs `prek run --all-files` in the flake's dev shell and fails if a hook changed a file. Clippy, docs, `uv sync` and `ty` are skipped there because the language workflows run them.
+The lint job syncs the Python workspace, runs `just lint` in the flake's dev shell (the prek commit-stage hooks, using the pinned nightly rustfmt), and fails if a hook changed a file. The language workflows run the heavier pre-push checks (`just clippy`, `just test-rust`, `just cargo-docs`, `just python::typecheck`, and so on).
 
 `release.yml` is generated: change `dist-workspace.toml` and run `dist generate`, never edit it by hand (CI fails on drift). release-plz creates the release, so dist runs with `create-release = false` and only uploads to it.
 

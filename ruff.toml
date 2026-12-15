@@ -1,19 +1,19 @@
 line-length = 120
-show-fixes = true
-src = ["python/"]
+show-fixes  = true
+src         = ["python/"]
 # exclude = ["python/**/tests/**", "python/**/test_*.py"]
 
 [lint]
 preview = true
-select = ["ALL"]
-ignore = [
+select  = ["ALL"]
+ignore  = [
     # --- modules ---
-    "CPY",                   # Flake8-copyright
-    "non-empty-init-module", # non-empty-init-module
+    "CPY",  # Flake8-copyright
+    "non-empty-init-module",  # non-empty-init-module
     # # --- specific rules ---
     # "ASYNC240", # Async functions should not use pathlib.Path methods
     # "N999",     # Invalid module name
-    "missing-trailing-comma", # Commas should be used to separate items in a list
+    "missing-trailing-comma",  # Commas should be used to separate items in a list
     # "D100",     # Missing docstring in public module
     # "D101",     # Missing docstring in public class
     # "D102",     # Missing docstring in public method
@@ -21,8 +21,8 @@ ignore = [
     # "D104",     # Missing docstring in public package
     # "D105",     # Missing docstring in magic method
     # "D107",     # Missing docstring in __init__
-    "incorrect-blank-line-before-class", # 1 blank line required before class docstring
-    "multi-line-summary-second-line",    # Multi-line docstring closing quotes should be on a separate line
+    "incorrect-blank-line-before-class",  # 1 blank line required before class docstring
+    "multi-line-summary-second-line",  # Multi-line docstring closing quotes should be on a separate line
     # "D401",   # First line should be in imperative mood
     # "DOC201", # Return is not documented in the docstring
     # "DOC501", # Raised exception missing from docstring
@@ -31,27 +31,28 @@ ignore = [
     # "TRY003", # Try/except block does not specify the exception type
     # "T201", # Use of print detected
 ]
+
 [lint.isort]
 split-on-trailing-comma = false
 
 [lint.per-file-ignores]
-"python/curation/src/**" = [
-    "docstring-missing-returns",   # one-line summaries plus type hints say enough here
+"python/curation/src/**"              = [
+    "docstring-missing-returns",  # one-line summaries plus type hints say enough here
     "docstring-missing-exception",
 ]
-"python/curation/hybrid_eval/*.py" = [
-    "docstring-missing-returns", # one-line summaries plus type hints say enough here
-    "print",                     # a command line script reports on stdout
+"python/curation/hybrid_eval/*.py"    = [
+    "docstring-missing-returns",  # one-line summaries plus type hints say enough here
+    "print",  # a command line script reports on stdout
 ]
 "python/curation/src/curation/cli.py" = [
-    "print", # the command line reports its result on stdout
+    "print",  # the command line reports its result on stdout
 ]
-"python/training/src/**" = [
-    "docstring-missing-returns",     # one-line summaries plus type hints say enough here
+"python/training/src/**"              = [
+    "docstring-missing-returns",  # one-line summaries plus type hints say enough here
     "docstring-missing-exception",
-    "print",                         # the commands report progress on stdout
-    "magic-value-comparison",        # thresholds and bounds of the evaluation are named where they matter
-    "too-many-locals",               # training and evaluation loops hold many tensors
+    "print",  # the commands report progress on stdout
+    "magic-value-comparison",  # thresholds and bounds of the evaluation are named where they matter
+    "too-many-locals",  # training and evaluation loops hold many tensors
     "too-many-statements",
     "too-many-arguments",
     "too-many-positional-arguments",
@@ -59,14 +60,14 @@ split-on-trailing-comma = false
     "too-many-nested-blocks",
     "complex-structure",
 ]
-"scripts/**" = ["docstring-missing-returns", "print"]
-"python/training/bench_corpus.py" = [
+"scripts/**"                          = ["docstring-missing-returns", "print"]
+"python/training/bench_corpus.py"     = [
     "docstring-missing-returns",
     "docstring-missing-exception",
     "print",
     "raise-vanilla-args",
 ]
-"python/training/plot_bench.py" = [
+"python/training/plot_bench.py"       = [
     "docstring-missing-returns",
     "print",
     "too-many-arguments",
@@ -77,47 +78,46 @@ split-on-trailing-comma = false
     "complex-structure",
 ]
 # Standalone fixture generator for the Rust parity tests (PEP 723 script, not part of the workspace).
-"crates/**/tests/parity/*.py" = [
+"crates/**/tests/parity/*.py"         = [
     "undocumented-public-function",
     "missing-return-type-public-function",
     "missing-type-function-argument",
-    "import-outside-top-level",            # the reference code is imported after its path is set
+    "import-outside-top-level",  # the reference code is imported after its path is set
     "print",
     "too-many-locals",
 ]
-"python/**/tests/**" = [
-    "implicit-namespace-package",         # test folders are not packages (one pytest run covers several)
-    "import-outside-top-level",           # tests import what they exercise lazily
-    "undocumented-public-module",         # Missing docstring in public module
-    "undocumented-public-class",          # Missing docstring in public class
-    "undocumented-public-method",         # Missing docstring in public method
-    "undocumented-public-function",       # Missing docstring in public function
-    "undocumented-public-package",        # Missing docstring in public package
-    "docstring-missing-returns",          # Return is not documented in the docstring
-    "commented-out-code",                 # Commented-out code
-    "shebang-not-executable",             # Shebang is present but file is not executableetected
-    "boolean-positional-value-in-call",   # Boolean position value in function
-    "invalid-argument-name",              # Argument name should be lowercase
-    "non-lowercase-variable-in-function", # Variable in function should be lowercase
-    "too-many-locals",                    # Too many branches in function
-    "too-many-statements",                # Too many statements in function
-    "magic-value-comparison",             # Magic value
-    "print",                              # Use of print detected
-    "assert",                             # Use of assert detected
-    "suspicious-pickle-usage",            # Use of unsafe pickle load detected
-    "suspicious-pickle-import",           # Use of insecure pickle module
+"python/**/tests/**"                  = [
+    "implicit-namespace-package",  # test folders are not packages (one pytest run covers several)
+    "import-outside-top-level",  # tests import what they exercise lazily
+    "undocumented-public-module",  # Missing docstring in public module
+    "undocumented-public-class",  # Missing docstring in public class
+    "undocumented-public-method",  # Missing docstring in public method
+    "undocumented-public-function",  # Missing docstring in public function
+    "undocumented-public-package",  # Missing docstring in public package
+    "docstring-missing-returns",  # Return is not documented in the docstring
+    "commented-out-code",  # Commented-out code
+    "shebang-not-executable",  # Shebang is present but file is not executableetected
+    "boolean-positional-value-in-call",  # Boolean position value in function
+    "invalid-argument-name",  # Argument name should be lowercase
+    "non-lowercase-variable-in-function",  # Variable in function should be lowercase
+    "too-many-locals",  # Too many branches in function
+    "too-many-statements",  # Too many statements in function
+    "magic-value-comparison",  # Magic value
+    "print",  # Use of print detected
+    "assert",  # Use of assert detected
+    "suspicious-pickle-usage",  # Use of unsafe pickle load detected
+    "suspicious-pickle-import",  # Use of insecure pickle module
     "float-equality-comparison",
     "no-self-use",
     "pytest-raises-too-broad",
-    "any-type",                           # helpers over a module loaded by path have no importable types
-    "raise-vanilla-args",                 # test doubles raise with short literal messages
+    "any-type",  # helpers over a module loaded by path have no importable types
+    "raise-vanilla-args",  # test doubles raise with short literal messages
     "raw-string-in-exception",
 ]
 
-
 [format]
-docstring-code-format = true
-preview = true
+docstring-code-format     = true
+preview                   = true
 skip-magic-trailing-comma = true
 
 [lint.pylint]

@@ -1,0 +1,36 @@
+# Tombi configuration: TOML formatter and schema-aware linter.
+# https://tombi-toml.github.io/tombi/docs/configuration
+
+# TOML 1.0 has no multi-line inline tables, so the formatter keeps them on one line.
+toml-version = "v1.0.0"
+
+[files]
+exclude = [
+    ".direnv/**",
+    ".venv/**",
+    "target/**",
+    "js/**/node_modules/**",
+    "kotlin/**/build/**",
+]
+
+# The formatter keeps comments, quotes and date-time delimiters as written.
+[format.rules]
+comment-style                   = "preserve"
+date-time-delimiter             = "preserve"
+group-blank-lines-limit         = 1
+indent-style                    = "space"
+indent-width                    = 4
+key-value-equals-sign-alignment = true
+string-quote-style              = "preserve"
+
+# SchemaStore's Cargo schema asks for TOML 1.1, whose multiline inline tables
+# other tools in this repo cannot parse. Keep Cargo.toml on TOML 1.0.
+[[schemas]]
+toml-version = "v1.0.0"
+path         = "tombi://www.schemastore.org/cargo.json"
+include      = ["**/Cargo.toml"]
+
+# ruff.toml's schema in SchemaStore lags behind the pinned Ruff release.
+[[overrides]]
+files.include = ["ruff.toml"]
+lint.enabled  = false

@@ -8,6 +8,11 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Structural linter, not packaged in nixpkgs; built from upstream Cargo.lock.
+    deslop-please = {
+      url = "github:deterministic-machines/deslop-please";
+      flake = false;
+    };
   };
 
   outputs =
@@ -15,6 +20,7 @@
       self,
       nixpkgs,
       rust-overlay,
+      deslop-please,
       ...
     }:
     let
@@ -96,25 +102,43 @@
       devShells = forAllSystems (
         { system, pkgs }:
         let
-          # Base tooling + lightweight linters for every binding so pre-commit works in `default`.
+          deslopPlease = pkgs.rustPlatform.buildRustPackage {
+            pname = "deslop-please";
+            version = (fromTOML (builtins.readFile "${deslop-please}/Cargo.toml")).package.version;
+            src = deslop-please;
+            cargoLock.lockFile = "${deslop-please}/Cargo.lock";
+            doCheck = false;
+          };
+
+          # Base tooling + file linters for every language; heavy build/test checks are in prek stages.
           basePackages = with pkgs; [
             rustup
             just
             uv
             pkg-config
-            taplo
-            cargo-shear
-            cargo-audit
             prek
             powershell
             shellcheck
             actionlint
+            nixfmt
+            statix
+            deadnix
+            nixf
+            tombi
+            yamllint
+            yamlfmt
+            markdownlint-cli2
             biome
             typescript
             ktlint
             clang-tools
             cppcheck
             wasm-tools
+            cargo-shear
+            cargo-nextest
+            cargo-hack
+            cargo-deny
+            deslopPlease
           ];
 
           kotlinPackages = with pkgs; [

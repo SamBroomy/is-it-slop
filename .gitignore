@@ -41,13 +41,21 @@
 !/.cargo/config.toml
 !/python/**/README.md
 !.pre-commit-config.yaml
+!prek.toml
 !/.github/workflows/**/*.yaml
 # dist generates release.yml and calls its custom jobs by `<name>.yml`.
 !/.github/workflows/**/*.yml
 !/.github/workflows/**/*.md
 !release-plz.toml
 !/crates/**/CHANGELOG.md
-!.taplo.toml
+!tombi.toml
+!.editorconfig
+!.markdownlint-cli2.yaml
+!.yamlfmt.yaml
+!.yamllint.yaml
+!.clang-format
+!.deslop-please.allow
+!.zed/settings.json
 !.vscode/settings.json
 !assets/*.svg
 !assets/*.png

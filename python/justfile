@@ -13,13 +13,33 @@ build:
 wheels:
     uv run --directory python/is-it-slop maturin build --release
 
+# Format Python sources with Ruff (imports and formatter)
+[no-cd]
+fmt:
+    uv run --no-sync ruff check --fix --unsafe-fixes .
+    uv run --no-sync ruff check --select I --fix .
+    uv run --no-sync ruff format .
+
+# Check Python formatting
+[no-cd]
+fmt-check:
+    uv run --no-sync ruff check --select I .
+    uv run --no-sync ruff format --check .
+
+# Type-check Python packages with ty
+[no-cd]
+typecheck:
+    uv run --locked ty check
+
 # Build bindings and run inference Python tests
 [no-cd]
 test: build
     uv run --directory python/is-it-slop pytest tests/ -v
 
-# Check Ruff lints and ty types across Python packages
+# Check Ruff lints, formatting and ty types across Python packages
 [no-cd]
 lint:
-    uv run --no-sync ruff check
+    uv run --no-sync ruff check .
+    uv run --no-sync ruff check --select I .
+    uv run --no-sync ruff format --check .
     uv run --no-sync ty check

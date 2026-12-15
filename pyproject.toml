@@ -1,14 +1,6 @@
 # Workspace root: the code lives in the members under python/; this file ties them together and
 # holds the tooling shared across the repo.
 
-[tool.uv.workspace]
-members = [
-    "python/is-it-slop",
-    "python/preprocessing",
-    "python/curation",
-    "python/training",
-]
-
 [dependency-groups]
 dev = [
     "maturin>=1.16.0",
@@ -29,3 +21,11 @@ include = ["python/training/**"]
 
 [tool.ty.overrides.rules]
 import-not-found = "ignore"
+
+[tool.uv.workspace]
+members = [
+    "python/is-it-slop",
+    "python/preprocessing",
+    "python/curation",
+    "python/training",
+]

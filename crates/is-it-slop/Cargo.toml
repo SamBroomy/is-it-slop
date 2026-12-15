@@ -1,57 +1,26 @@
 [package]
-name = "is-it-slop"
-version.workspace = true
-edition.workspace = true
-authors.workspace = true
-license.workspace = true
-description.workspace = true
-repository.workspace = true
-readme.workspace = true
-keywords.workspace = true
-categories.workspace = true
+name                   = "is-it-slop"
+version.workspace      = true
+authors.workspace      = true
+edition.workspace      = true
 rust-version.workspace = true
-exclude = ["benches/**", "tests/fixtures/**"]
-
-[dependencies]
-is-it-slop-model = { workspace = true }
-is-it-slop-preprocessing = { workspace = true }
-
-burn = { workspace = true, features = ["std", "flex", "safetensors"] }
-rayon = { workspace = true, optional = true }
-serde = { workspace = true, optional = true }
-serde_json = { workspace = true }
-thiserror = { workspace = true }
-# Only accelerated builds emit fallback warnings/recovery at runtime; tests use it for the
-# policy-path fallback tests.
-tracing = { workspace = true, optional = true }
-
-[dev-dependencies]
-anyhow = { workspace = true }
-approx = { workspace = true }
-clap = { workspace = true }
-criterion = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-tracing = { workspace = true }
-
-[[bench]]
-name = "inference"
-harness = false
-
-[[bench]]
-name = "cold_start"
-harness = false
-
-[[bench]]
-name = "matrix"
-harness = false
+description.workspace  = true
+readme.workspace       = true
+repository.workspace   = true
+license.workspace      = true
+keywords.workspace     = true
+categories.workspace   = true
+exclude                = ["benches/**", "tests/fixtures/**"]
 
 [features]
-default = ["flex-simd", "parallel"]
-# Multi-threaded CPU batch inference and preprocessing via rayon. Disable for single-threaded
-# targets such as wasm32-unknown-unknown.
-parallel = ["dep:rayon", "is-it-slop-preprocessing/parallel"]
-serde = ["dep:serde"]
+default      = ["flex-simd", "parallel"]
+# The feature set CI builds, tests and docs with. `--all-features` is never a valid build of this
+# crate: the backends are mutually exclusive platform choices, and `vulkan` needs the Vulkan SDK on
+# macOS.
+all-testable = ["flex-simd", "parallel", "serde"]
+apple-amx    = ["burn/apple-amx"]
+cuda         = ["burn/cuda", "gpu-fusion"]
+flex-rayon   = ["burn/rayon"]
 # Inference backends. Flex (burn's pure-Rust CPU backend) is always compiled; GPU backends are
 # compiled feature-by-feature and selected at run time (see `backend::Backend`). A build with any
 # GPU backend keeps a Flex model for small calls and fallback. Only Flex runs in CI; wgpu and
@@ -59,21 +28,52 @@ serde = ["dep:serde"]
 # Flex CPU features: `flex-simd` is on by default (~9% faster); `flex-rayon` is off because it
 # loses on the one-document-per-pass CPU strategy (~25x slower for whole-batch passes). `apple-amx`
 # is a no-op off aarch64.
-flex-simd = ["burn/simd"]
-flex-rayon = ["burn/rayon"]
+flex-simd    = ["burn/simd"]
 # The accelerator backends enable kernel fusion (+10% on CUDA, fewer launches); autotune is left
 # off: it re-tunes every run and made CUDA 6x slower on varying batch shapes. Flex ignores fusion.
-gpu-fusion = ["burn/fusion", "dep:tracing"]
-wgpu = ["burn/wgpu", "gpu-fusion"]
-metal = ["burn/metal", "gpu-fusion"]
-vulkan = ["burn/vulkan", "gpu-fusion"]
-cuda = ["burn/cuda", "gpu-fusion"]
-rocm = ["burn/rocm", "gpu-fusion"]
-apple-amx = ["burn/apple-amx"]
-# The feature set CI builds, tests and docs with. `--all-features` is never a valid build of this
-# crate: the backends are mutually exclusive platform choices, and `vulkan` needs the Vulkan SDK on
-# macOS.
-all-testable = ["flex-simd", "parallel", "serde"]
+gpu-fusion   = ["dep:tracing", "burn/fusion"]
+metal        = ["burn/metal", "gpu-fusion"]
+# Multi-threaded CPU batch inference and preprocessing via rayon. Disable for single-threaded
+# targets such as wasm32-unknown-unknown.
+parallel     = ["dep:rayon", "is-it-slop-preprocessing/parallel"]
+rocm         = ["burn/rocm", "gpu-fusion"]
+serde        = ["dep:serde"]
+vulkan       = ["burn/vulkan", "gpu-fusion"]
+wgpu         = ["burn/wgpu", "gpu-fusion"]
+
+[[bench]]
+harness = false
+name    = "inference"
+
+[[bench]]
+harness = false
+name    = "cold_start"
+
+[[bench]]
+harness = false
+name    = "matrix"
+
+[dependencies]
+is-it-slop-model         = { workspace = true }
+is-it-slop-preprocessing = { workspace = true }
+
+burn       = { workspace = true, features = ["flex", "safetensors", "std"] }
+rayon      = { workspace = true, optional = true }
+serde      = { workspace = true, optional = true }
+serde_json = { workspace = true }
+thiserror  = { workspace = true }
+# Only accelerated builds emit fallback warnings/recovery at runtime; tests use it for the
+# policy-path fallback tests.
+tracing    = { workspace = true, optional = true }
+
+[dev-dependencies]
+anyhow     = { workspace = true }
+approx     = { workspace = true }
+clap       = { workspace = true }
+criterion  = { workspace = true }
+serde      = { workspace = true }
+serde_json = { workspace = true }
+tracing    = { workspace = true }
 
 [lints]
 workspace = true

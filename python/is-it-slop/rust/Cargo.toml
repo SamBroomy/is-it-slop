@@ -1,34 +1,34 @@
 [package]
-name = "is-it-slop-python"
-description = "PyO3 bindings for the is-it-slop Python package"
-version.workspace = true
-edition.workspace = true
+name                   = "is-it-slop-python"
+version.workspace      = true
+authors.workspace      = true
+edition.workspace      = true
 rust-version.workspace = true
-authors.workspace = true
-license.workspace = true
-repository.workspace = true
-publish = false
-
-[lib]
-name = "_is_it_slop_rust_bindings"
-crate-type = ["cdylib"]
-test = false
-doctest = false
-
-[dependencies]
-clap = { workspace = true }
-is-it-slop = { workspace = true, features = ["flex-simd", "parallel"] }
-is-it-slop-cli = { workspace = true }
-pyo3 = { workspace = true }
+description            = "PyO3 bindings for the is-it-slop Python package"
+repository.workspace   = true
+license.workspace      = true
+publish                = false
 
 [features]
-default = []
+default      = []
 all-testable = []
-cuda = ["is-it-slop/cuda"]
-metal = ["is-it-slop/metal"]
-rocm = ["is-it-slop/rocm"]
-wgpu = ["is-it-slop/wgpu"]
-vulkan = ["is-it-slop/vulkan"]
+cuda         = ["is-it-slop/cuda"]
+metal        = ["is-it-slop/metal"]
+rocm         = ["is-it-slop/rocm"]
+vulkan       = ["is-it-slop/vulkan"]
+wgpu         = ["is-it-slop/wgpu"]
+
+[lib]
+crate-type = ["cdylib"]
+doctest    = false
+name       = "_is_it_slop_rust_bindings"
+test       = false
+
+[dependencies]
+clap           = { workspace = true }
+is-it-slop     = { workspace = true, features = ["flex-simd", "parallel"] }
+is-it-slop-cli = { workspace = true }
+pyo3           = { workspace = true }
 
 [lints]
 workspace = true

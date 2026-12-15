@@ -1,29 +1,29 @@
 [package]
-name = "is-it-slop-kotlin"
-version.workspace = true
-edition.workspace = true
-authors.workspace = true
-license.workspace = true
-repository.workspace = true
+name                   = "is-it-slop-kotlin"
+version.workspace      = true
+authors.workspace      = true
+edition.workspace      = true
 rust-version.workspace = true
-description = "JNI bindings for the Kotlin/JVM and Android libraries of is-it-slop."
-publish = false
+description            = "JNI bindings for the Kotlin/JVM and Android libraries of is-it-slop."
+repository.workspace   = true
+license.workspace      = true
+publish                = false
+
+[features]
+cuda   = ["is-it-slop/cuda"]
+metal  = ["is-it-slop/metal"]
+rocm   = ["is-it-slop/rocm"]
+vulkan = ["is-it-slop/vulkan"]
+wgpu   = ["is-it-slop/wgpu"]
 
 [lib]
-name = "is_it_slop_kotlin"
 crate-type = ["cdylib", "rlib"]
+name       = "is_it_slop_kotlin"
 
 [dependencies]
 is-it-slop = { workspace = true, features = ["flex-simd", "parallel"] }
-jni = { workspace = true }
-thiserror = { workspace = true }
-
-[features]
-cuda = ["is-it-slop/cuda"]
-metal = ["is-it-slop/metal"]
-rocm = ["is-it-slop/rocm"]
-wgpu = ["is-it-slop/wgpu"]
-vulkan = ["is-it-slop/vulkan"]
+jni        = { workspace = true }
+thiserror  = { workspace = true }
 
 [lints]
 workspace = true

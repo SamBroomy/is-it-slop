@@ -22,7 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Other
 
-- *(is-it-slop)* release v0.5.0-beta.4
+- _(is-it-slop)_ release v0.5.0-beta.4
 - fix PyPI metadata and comprehensive README updates
 
 ## [0.5.0-beta.5](https://github.com/SamBroomy/is-it-slop/compare/v0.5.0-beta.4...v0.5.0-beta.5) - 2026-02-18

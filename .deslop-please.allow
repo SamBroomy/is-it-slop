@@ -1,0 +1,7 @@
+# Existing architectural debt suppressed by `deslop-please --allow`.
+# Fixing an entry here never fails CI; new issues not listed here fail.
+time-in-test is_it_slop::pipeline::fallback::tests::failure_starts_cooldown_and_success_recovers
+time-in-test is_it_slop::pipeline::fallback::tests::initial_attempt_uses_the_device
+time-in-test is_it_slop::pipeline::fallback::tests::policy_path_falls_back_and_recovers_on_a_mock_backend
+time-in-test is_it_slop::pipeline::fallback::tests::repeated_failures_back_off_to_the_cap
+time-in-test is_it_slop::pipeline::fallback::tests::successful_pre_probe_calls_clear_the_failure_state

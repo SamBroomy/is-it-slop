@@ -1,55 +1,16 @@
 [package]
-name = "is-it-slop-cli"
-version.workspace = true
-edition.workspace = true
-authors.workspace = true
-license.workspace = true
-description = "Command-line tool to detect AI-generated slop text."
-repository.workspace = true
-homepage = "https://github.com/SamBroomy/is-it-slop"
-readme = "README.md"
-keywords.workspace = true
-categories.workspace = true
+name                   = "is-it-slop-cli"
+version.workspace      = true
+authors.workspace      = true
+edition.workspace      = true
 rust-version.workspace = true
-
-[[bin]]
-name = "is-it-slop"
-path = "src/main.rs"
-doc = false
-
-[dependencies]
-is-it-slop = { workspace = true, features = ["flex-simd", "parallel", "serde"] }
-
-anyhow = { workspace = true }
-clap = { workspace = true }
-crossbeam-channel = { workspace = true }
-dirs = { workspace = true }
-owo-colors = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-semver = { workspace = true }
-supports-color = { workspace = true }
-tracing-subscriber = { workspace = true }
-
-[dev-dependencies]
-serde_json = { workspace = true }
-tempfile = { workspace = true }
-
-[features]
-default = []
-# Inference backend forwarding features.
-flex-rayon = ["is-it-slop/flex-rayon"]
-wgpu = ["is-it-slop/wgpu"]
-metal = ["is-it-slop/metal"]
-vulkan = ["is-it-slop/vulkan"]
-cuda = ["is-it-slop/cuda"]
-rocm = ["is-it-slop/rocm"]
-apple-amx = ["is-it-slop/apple-amx"]
-
-all-testable = []
-
-[lints]
-workspace = true
+description            = "Command-line tool to detect AI-generated slop text."
+readme                 = "README.md"
+homepage               = "https://github.com/SamBroomy/is-it-slop"
+repository.workspace   = true
+license.workspace      = true
+keywords.workspace     = true
+categories.workspace   = true
 
 # Matches the archives `dist` uploads (see dist-workspace.toml): tarballs nest the binary in a
 # `{ name }-{ target }/` folder, Windows zips do not.
@@ -68,10 +29,10 @@ bin-dir = "{ bin }{ binary-ext }"
 
 # `.github/workflows/build-deb.yml` packages the binaries `dist` built, with `cargo deb --no-build`.
 [package.metadata.deb]
-name = "is-it-slop"
-section = "utils"
+name                 = "is-it-slop"
+section              = "utils"
 extended-description = "Scores text for how likely it is to be AI-generated, with a small model embedded in the binary."
-assets = [
+assets               = [
     [
         "target/release/is-it-slop",
         "usr/bin/",
@@ -86,6 +47,45 @@ assets = [
 
 [package.metadata.wix]
 upgrade-guid = "F4FF7E9F-4CBB-42D1-8599-531F42778C6F"
-path-guid = "1A828EDD-65FB-4699-9365-BC3DC9439215"
-license = false
-eula = false
+path-guid    = "1A828EDD-65FB-4699-9365-BC3DC9439215"
+license      = false
+eula         = false
+
+[features]
+default    = []
+apple-amx  = ["is-it-slop/apple-amx"]
+cuda       = ["is-it-slop/cuda"]
+# Inference backend forwarding features.
+flex-rayon = ["is-it-slop/flex-rayon"]
+metal      = ["is-it-slop/metal"]
+rocm       = ["is-it-slop/rocm"]
+vulkan     = ["is-it-slop/vulkan"]
+wgpu       = ["is-it-slop/wgpu"]
+
+all-testable = []
+
+[[bin]]
+doc  = false
+name = "is-it-slop"
+path = "src/main.rs"
+
+[dependencies]
+is-it-slop = { workspace = true, features = ["flex-simd", "parallel", "serde"] }
+
+anyhow             = { workspace = true }
+clap               = { workspace = true }
+crossbeam-channel  = { workspace = true }
+dirs               = { workspace = true }
+owo-colors         = { workspace = true }
+semver             = { workspace = true }
+serde              = { workspace = true }
+serde_json         = { workspace = true }
+supports-color     = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tempfile   = { workspace = true }
+
+[lints]
+workspace = true

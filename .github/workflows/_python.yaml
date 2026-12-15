@@ -58,10 +58,11 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
+      - uses: taiki-e/install-action@just
       - name: Type check and test
         run: |
           uv sync --all-packages --locked -q
-          uv run ty check
+          just python::typecheck
           uv run pytest python/preprocessing/tests python/curation/tests python/training/tests -q
       - name: Minimize uv cache
         run: uv cache prune --ci

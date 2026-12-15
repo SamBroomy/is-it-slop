@@ -22,17 +22,17 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-nextest,cargo-hack
       - name: Clippy
-        run: cargo clippy --all-targets --workspace --features all-testable --locked -- -D warnings
-      - name: Minimal feature checks
-        run: |
-          cargo check -p is-it-slop --no-default-features --locked
-          cargo check -p is-it-slop-preprocessing --no-default-features --locked
+        run: just clippy
+      - name: Feature checks
+        run: just feature-checks
       - name: Tests
-        run: cargo test --workspace --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --exclude is-it-slop-node --features all-testable --locked
+        run: just test-rust
       - name: Docs
-        run: cargo doc --workspace --no-deps --features all-testable --locked
-      - uses: taiki-e/install-action@just
+        run: just cargo-docs
       - name: Published crates stay under crates.io's size limit
         run: just package-size
 

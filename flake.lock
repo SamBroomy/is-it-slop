@@ -1,5 +1,21 @@
 {
   "nodes": {
+    "deslop-please": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796673059,
+        "narHash": "sha256-6473r/tSthtnpYL3xcJYvvPmdIoaHWGjaFvg7CZfQAQ=",
+        "owner": "deterministic-machines",
+        "repo": "deslop-please",
+        "rev": "18337978d886e819c96e540740fe81cf1ec11c1f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "deterministic-machines",
+        "repo": "deslop-please",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1796090349,
@@ -18,6 +34,7 @@
     },
     "root": {
       "inputs": {
+        "deslop-please": "deslop-please",
         "nixpkgs": "nixpkgs",
         "rust-overlay": "rust-overlay"
       }

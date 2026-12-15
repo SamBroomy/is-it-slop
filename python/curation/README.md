@@ -24,7 +24,7 @@ A source whose credentials are missing is skipped, and the build ends by saying 
 ## How it works
 
 1. Every source is plain files (parquet, csv, ndjson, JSON arrays, gzipped ndjson) read lazily into one schema: `text`, `label` (0 human, 1 AI), `group`, `generator`, `domain`, `attack`. A source's repairs (below) are applied here, before anything is hashed.
-2. Rows are picked *before* any text is held in memory: a first pass hashes each row and ranks rows within each label. `take` says how many rows of the source to use; `[settings]` cuts them into train / test / validation (70 / 15 / 15) **inside every (label, domain, generator) cell of every source**, so each split has the same mix of sources, domains and generators. Rows that share a `group` (variants of one source document, the answers to one question) rank together and land in the same split.
+2. Rows are picked _before_ any text is held in memory: a first pass hashes each row and ranks rows within each label. `take` says how many rows of the source to use; `[settings]` cuts them into train / test / validation (70 / 15 / 15) **inside every (label, domain, generator) cell of every source**, so each split has the same mix of sources, domains and generators. Rows that share a `group` (variants of one source document, the answers to one question) rank together and land in the same split.
 3. Only the picked rows are materialised. Their style features are measured (see "Style features"), then they are cleaned with the Rust training cleaner (`is_it_slop_preprocessing`), which also strips markdown.
 4. Exact duplicates, label conflicts and normalised or shared-prefix overlap between splits are removed with joins; `dataset_metadata.json` records what each guard removed.
 
@@ -53,7 +53,7 @@ Every row carries about 35 `f_*` columns (Float32): length, sentence and word sh
 
 ### Repairs
 
-Sources are repaired for *how they were collected*, never for what their authors wrote:
+Sources are repaired for _how they were collected_, never for what their authors wrote:
 
 | Option | Fixes |
 | --- | --- |
@@ -74,7 +74,7 @@ Features that say "AI" without being about the writing (paragraph breaks, markdo
 
 ## Adding a source
 
-1. Human text must be *certainly* human: before late 2022 (ChatGPT), or human by construction. Text from later needs a filter or a reason and its own source, so it can be dropped on its own. Be more suspicious of newer datasets: most of them are AI.
+1. Human text must be _certainly_ human: before late 2022 (ChatGPT), or human by construction. Text from later needs a filter or a reason and its own source, so it can be dropped on its own. Be more suspicious of newer datasets: most of them are AI.
 2. Prefer raw single-class sources (all human, or all AI) over mixed ones: you know where they come from. If a mixed source repeats one of them, the raw one wins.
 3. Run `just curation::build x --only <source> --limit-per-source 5000`, then look at the `format_leaks` section of the metadata for artefacts and fix them with a repair or drop the source.
 

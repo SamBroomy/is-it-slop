@@ -1,14 +1,17 @@
 [package]
-name = "is-it-slop-preprocessing"
-version.workspace = true
-edition.workspace = true
-authors.workspace = true
-license.workspace = true
-description = "Preprocessing for is-it-slop: text cleaning, BPE tokenization, and chunking."
-repository.workspace = true
-readme = "README.md"
+name                   = "is-it-slop-preprocessing"
+version.workspace      = true
+authors.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+description            = "Preprocessing for is-it-slop: text cleaning, BPE tokenization, and chunking."
+readme                 = "README.md"
+repository.workspace   = true
+license.workspace      = true
+keywords.workspace     = true
+categories.workspace   = true
 # Explicit, because the build fails without these files: assets/ holds the embedded tokenizer dictionary that build.rs compiles.
-include = [
+include                = [
     "src/**",
     "build.rs",
     "tests/**",
@@ -16,33 +19,30 @@ include = [
     "assets/**",
     "CHANGELOG.md",
 ]
-keywords.workspace = true
-categories.workspace = true
-rust-version.workspace = true
-
-[dependencies]
-bpe = { workspace = true }
-rayon = { workspace = true, optional = true }
-regex = { workspace = true }
-regex-automata = { workspace = true }
-rmp-serde = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-thiserror = { workspace = true }
-
-[build-dependencies]
-bpe = { workspace = true, features = ["tiktoken"] }
-flate2 = { workspace = true }
-rmp-serde = { workspace = true }
-serde = { workspace = true }
 
 [features]
-default = ["parallel"]
-# Multi-threaded cleaning and tokenization via rayon.
-parallel = ["dep:rayon"]
-# Training-only dataset artifact cleaner. Off by default so inference binaries do not compile it.
-training = ["regex/unicode-perl"]
+default      = ["parallel"]
 all-testable = ["parallel", "training"]
+# Multi-threaded cleaning and tokenization via rayon.
+parallel     = ["dep:rayon"]
+# Training-only dataset artifact cleaner. Off by default so inference binaries do not compile it.
+training     = ["regex/unicode-perl"]
+
+[dependencies]
+bpe            = { workspace = true }
+rayon          = { workspace = true, optional = true }
+regex          = { workspace = true }
+regex-automata = { workspace = true }
+rmp-serde      = { workspace = true }
+serde          = { workspace = true }
+serde_json     = { workspace = true }
+thiserror      = { workspace = true }
+
+[build-dependencies]
+bpe       = { workspace = true, features = ["tiktoken"] }
+flate2    = { workspace = true }
+rmp-serde = { workspace = true }
+serde     = { workspace = true }
 
 [lints]
 workspace = true

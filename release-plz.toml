@@ -1,68 +1,66 @@
 [workspace]
 # Use a single tag without package name prefix
-git_tag_name = "v{{ version }}"
+git_tag_name        = "v{{ version }}"
 dependencies_update = true
-semver_check = true
+semver_check        = true
 # All packages share the same version
-allow_dirty = false
-changelog_update = true
-
+allow_dirty         = false
+changelog_update    = true
 
 [[package]]
-name = "is-it-slop-preprocessing"
-version_group = "main"
-release = true
+name               = "is-it-slop-preprocessing"
+version_group      = "main"
+release            = true
 git_release_enable = false
-git_tag_enable = false
+git_tag_enable     = false
 
 [[package]]
-name = "is-it-slop-model"
-version_group = "main"
-release = true
+name               = "is-it-slop-model"
+version_group      = "main"
+release            = true
 git_release_enable = false
-git_tag_enable = false
+git_tag_enable     = false
 
 [[package]]
-name = "is-it-slop"
-version_group = "main"
-release = true
+name               = "is-it-slop"
+version_group      = "main"
+release            = true
 git_release_enable = true
 
 [[package]]
-name = "is-it-slop-cli"
-version_group = "main"
-release = true
+name               = "is-it-slop-cli"
+version_group      = "main"
+release            = true
 git_release_enable = false
-git_tag_enable = false
+git_tag_enable     = false
 
 [[package]]
-name = "is-it-slop-eval"
+name    = "is-it-slop-eval"
 release = false
 
 [[package]]
-name = "is-it-slop-c"
+name    = "is-it-slop-c"
 release = false
 
 [[package]]
-name = "is-it-slop-kotlin"
+name    = "is-it-slop-kotlin"
 release = false
 
 [[package]]
-name = "is-it-slop-wasm"
+name    = "is-it-slop-wasm"
 release = false
 
 [[package]]
-name = "is-it-slop-node"
+name    = "is-it-slop-node"
 release = false
 
 [[package]]
-name = "is-it-slop-python"
+name    = "is-it-slop-python"
 release = false
 
 [[package]]
-name = "is-it-slop-preprocessing-python"
+name    = "is-it-slop-preprocessing-python"
 release = false
-
 
 [changelog]
 protect_breaking_commits = true

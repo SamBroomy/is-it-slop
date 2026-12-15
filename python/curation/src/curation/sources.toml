@@ -25,95 +25,95 @@
 # that needs a filter or a reason, and sits in its own source so it can be dropped on its own.
 
 [settings]
-seed = 42
-train = 0.70
-test = 0.15
-validation = 0.15
-prefix_chars = 200 # a test/validation/holdout row sharing this many leading characters with an earlier split is dropped
+seed         = 42
+train        = 0.70
+test         = 0.15
+validation   = 0.15
+prefix_chars = 200  # a test/validation/holdout row sharing this many leading characters with an earlier split is dropped
 
 # ---------------------------------------------------------------------------------------------
 # Human text
 # ---------------------------------------------------------------------------------------------
 
 [[source]]
-name = "english_quotes"
-loader = "files"
-repo = "Abirate/english_quotes"
-files = ["quotes.jsonl"]
+name        = "english_quotes"
+loader      = "files"
+repo        = "Abirate/english_quotes"
+files       = ["quotes.jsonl"]
 text_column = "quote"
-label = 0
-domain = "quotes"
-take = "all"
+label       = 0
+domain      = "quotes"
+take        = "all"
 
 [[source]]
-name = "newswire"
-loader = "files"
-repo = "dell-research-harvard/newswire" # public-domain US newswire articles, 1878-1977
-files = ["*_data_clean.json"]
+name        = "newswire"
+loader      = "files"
+repo        = "dell-research-harvard/newswire"  # public-domain US newswire articles, 1878-1977
+files       = ["*_data_clean.json"]
 text_column = "cleaned_article"
-label = 0
+label       = 0
+domain      = "news"
+take        = 50000
+
+[[source]]
+name       = "rotten_tomatoes"
+loader     = "files"
+repo       = "cornell-movie-review-data/rotten_tomatoes"
+files      = ["*.parquet"]
+label      = 0
+domain     = "movie_review"
+take       = 7500
+detokenise = true  # pre-tokenised: "the film 's ..."
+
+[[source]]
+name   = "ag_news"
+loader = "files"
+repo   = "fancyzhx/ag_news"
+files  = ["data/*.parquet"]
+label  = 0
 domain = "news"
-take = 50000
+take   = 20000
 
 [[source]]
-name = "rotten_tomatoes"
+name   = "imdb"
 loader = "files"
-repo = "cornell-movie-review-data/rotten_tomatoes"
-files = ["*.parquet"]
-label = 0
+repo   = "stanfordnlp/imdb"
+files  = ["plain_text/*.parquet"]
+label  = 0
 domain = "movie_review"
-take = 7500
-detokenise = true                                  # pre-tokenised: "the film 's ..."
-
-[[source]]
-name = "ag_news"
-loader = "files"
-repo = "fancyzhx/ag_news"
-files = ["data/*.parquet"]
-label = 0
-domain = "news"
-take = 20000
-
-[[source]]
-name = "imdb"
-loader = "files"
-repo = "stanfordnlp/imdb"
-files = ["plain_text/*.parquet"]
-label = 0
-domain = "movie_review"
-take = 10000
+take   = 10000
 
 # Split out of ivy_panda_essays so student/learner essays (ASAP2 + PERSUADE) are not drowned out by Ivy Panda's 128k rows.
 [[source]]
-name = "human-student-essays"
-loader = "files"
-repo = "artfultom/human-essays"
-files = { "asap2 essays" = "asap2_essays.csv", "persuade essays" = "persuade_essays.csv" }
-label = 0
-domain = "student_essay"
+name       = "human-student-essays"
+loader     = "files"
+repo       = "artfultom/human-essays"
+files      = { "asap2 essays" = "asap2_essays.csv", "persuade essays" = "persuade_essays.csv" }
+label      = 0
+domain     = "student_essay"
 detokenise = true
-min_chars = 200
-take = 30000
+min_chars  = 200
+take       = 30000
 
 [[source]]
-name = "ivy-panda-essays"
-loader = "files"
-repo = "artfultom/human-essays"
-files = ["ivy_panda_essays.csv"]
-label = 0
-domain = "essay"
-detokenise = true                                                                               # 72% of rows carry spaced punctuation (" , ", " . ")
-remove_pattern = "(?s)^Table of Contents\\n.*?\\n\\n|\\n\\n(?:Works Cited|References)\\n\\n.*$" # strip scraping TOC and trailing bibliography
-min_chars = 200
-take = 25000
+name           = "ivy-panda-essays"
+loader         = "files"
+repo           = "artfultom/human-essays"
+files          = ["ivy_panda_essays.csv"]
+label          = 0
+domain         = "essay"
+detokenise     = true  # 72% of rows carry spaced punctuation (" , ", " . ")
+remove_pattern = "(?s)^Table of Contents\\n.*?\\n\\n|\\n\\n(?:Works Cited|References)\\n\\n.*$"  # strip scraping TOC and trailing bibliography
+min_chars      = 200
+take           = 25000
 
 # Human text from before ChatGPT (Dec 2022), or filtered. Each of these is certainly or very probably human.
 
 [[source]]
-name = "stackexchange"
-loader = "stackexchange"
-repo = "HuggingFaceH4/stack-exchange-preferences"
-sites = [
+name          = "stackexchange"
+loader        = "stackexchange"
+repo          = "HuggingFaceH4/stack-exchange-preferences"
+sites         = [
     "english.stackexchange.com",
     "history.stackexchange.com",
     "law.stackexchange.com",
@@ -145,19 +145,19 @@ sites = [
     "outdoors.stackexchange.com",
     "pets.stackexchange.com",
     "gardening.stackexchange.com",
-] # prose-heavy sites; the best-scored answer to each question asked before ChatGPT, no code
-before = "2022/12/01"
+]  # prose-heavy sites; the best-scored answer to each question asked before ChatGPT, no code
+before        = "2022/12/01"
 domain_column = "site"
-min_score = 1
-min_chars = 200
-take = 60000
+min_score     = 1
+min_chars     = 200
+take          = 60000
 
 # Pre-ChatGPT human code and technical Q&A explanations: balances code replies in AI chat and Dolci pools.
 [[source]]
-name = "stackexchange-code"
-loader = "stackexchange"
-repo = "HuggingFaceH4/stack-exchange-preferences"
-sites = [
+name       = "stackexchange-code"
+loader     = "stackexchange"
+repo       = "HuggingFaceH4/stack-exchange-preferences"
+sites      = [
     "codereview.stackexchange.com",
     "softwareengineering.stackexchange.com",
     "unix.stackexchange.com",
@@ -170,19 +170,19 @@ sites = [
     "cs.stackexchange.com",
     "tex.stackexchange.com",
 ]
-before = "2022/12/01"
+before     = "2022/12/01"
 allow_code = true
-domain = "code"
-min_score = 1
-min_chars = 200
-take = 30000
+domain     = "code"
+min_score  = 1
+min_chars  = 200
+take       = 30000
 
 # Pre-ChatGPT human math and STEM Q&A explanations (with LaTeX): balances math/science replies in AI pools.
 [[source]]
-name = "stackexchange-math"
-loader = "stackexchange"
-repo = "HuggingFaceH4/stack-exchange-preferences"
-sites = [
+name       = "stackexchange-math"
+loader     = "stackexchange"
+repo       = "HuggingFaceH4/stack-exchange-preferences"
+sites      = [
     "math.stackexchange.com",
     "mathoverflow.net",
     "stats.stackexchange.com",
@@ -191,100 +191,100 @@ sites = [
     "biology.stackexchange.com",
     "electronics.stackexchange.com",
 ]
-before = "2022/12/01"
+before     = "2022/12/01"
 allow_code = true
-domain = "math"
-min_score = 1
-min_chars = 200
-take = 15000
+domain     = "math"
+min_score  = 1
+min_chars  = 200
+take       = 15000
 
 [[source]]
-name = "arxiv-abstracts"
-loader = "files"
-repo = "gfissore/arxiv-abstracts-2021" # a 2021 snapshot: all human
-files = ["arxiv-abstracts.jsonl.gz"]
-text_column = "abstract"
-label = 0
-domain = "abstract"
-unwrap_lines = true                    # the abstracts are hard-wrapped at about 80 characters
-min_chars = 200
-take = 30000
+name         = "arxiv-abstracts"
+loader       = "files"
+repo         = "gfissore/arxiv-abstracts-2021"  # a 2021 snapshot: all human
+files        = ["arxiv-abstracts.jsonl.gz"]
+text_column  = "abstract"
+label        = 0
+domain       = "abstract"
+unwrap_lines = true  # the abstracts are hard-wrapped at about 80 characters
+min_chars    = 200
+take         = 30000
 
 [[source]]
-name = "oasst2-prompter"
-loader = "files"
-repo = "OpenAssistant/oasst2"
-files = ["data/*.parquet"]
-keep = { lang = [
+name      = "oasst2-prompter"
+loader    = "files"
+repo      = "OpenAssistant/oasst2"
+files     = ["data/*.parquet"]
+keep      = { lang = [
     "en",
 ], role = [
     "prompter",
 ], deleted = [
     false,
-] } # volunteers writing prompts (2023)
-label = 0
-domain = "chat_prompt"
+] }  # volunteers writing prompts (2023)
+label     = 0
+domain    = "chat_prompt"
 min_chars = 30
-take = "all"
+take      = "all"
 
 # OFF (2026-11 analysis, ~/handoff/audit/oasst-*.txt): written by volunteers in an assistant register. A classifier trained
 # without any oasst2 data scores it P(AI)=0.74 (77% of rows above 0.5; real human sources 0.06-0.50), a language model finds
 # it more predictable than every AI group, and even trained as human it is called AI 60% of the time on the holdout.
 # Whatever the volunteers' intent, it behaves like AI text, so it is not used as human text.
 [[source]]
-name = "oasst2-assistant"
-loader = "files"
-repo = "OpenAssistant/oasst2"
-files = ["data/*.parquet"]
-keep = { lang = ["en"], role = ["assistant"], deleted = [false] }
-label = 0
-domain = "chat_assistant"
+name         = "oasst2-assistant"
+loader       = "files"
+repo         = "OpenAssistant/oasst2"
+files        = ["data/*.parquet"]
+keep         = { lang = ["en"], role = ["assistant"], deleted = [false] }
+label        = 0
+domain       = "chat_assistant"
 drop_pattern = "(?i)\\b(as an ai|as a language model|language model|i'?m sorry,? but|i apologi[sz]e|openai|chatgpt|gpt-?[34]|large language)\\b"
-min_chars = 100
-enabled = false
-take = 20000
+min_chars    = 100
+enabled      = false
+take         = 20000
 
 # ---------------------------------------------------------------------------------------------
 # AI text only
 # ---------------------------------------------------------------------------------------------
 
 [[source]]
-name = "llm-generated-essays"
-loader = "files"
-repo = "artfultom/llm-generated-essays"
-files = { "one prompt" = "*_essays_[123].csv", "two prompts" = "*_essays_[45].csv" }
-label = 1
+name             = "llm-generated-essays"
+loader           = "files"
+repo             = "artfultom/llm-generated-essays"
+files            = { "one prompt" = "*_essays_[123].csv", "two prompts" = "*_essays_[45].csv" }
+label            = 1
 generator_column = "model"
-domain = "essay"
-take = "all"
+domain           = "essay"
+take             = "all"
 
 [[source]]
-name = "General-Knowledge"
-loader = "files"
-repo = "MuskumPillerum/General-Knowledge"
-files = ["output.json"]
+name        = "General-Knowledge"
+loader      = "files"
+repo        = "MuskumPillerum/General-Knowledge"
+files       = ["output.json"]
 text_column = "Answer"
-label = 1
-domain = "general_knowledge"
-take = 10000                              # capped: the answers are formulaic
+label       = 1
+domain      = "general_knowledge"
+take        = 10000  # capped: the answers are formulaic
 
 [[source]]
-name = "search-arena-24k"
-loader = "arena"
-repo = "lmarena-ai/search-arena-24k"
-files = ["data/search-arena-chat-24k.parquet"]
-sides = [["messages_a", "model_a"], ["messages_b", "model_b"]]
-where = { languages = ["English"] }
+name         = "search-arena-24k"
+loader       = "arena"
+repo         = "lmarena-ai/search-arena-24k"
+files        = ["data/search-arena-chat-24k.parquet"]
+sides        = [["messages_a", "model_a"], ["messages_b", "model_b"]]
+where        = { languages = ["English"] }
 drop_pattern = "[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-domain = "chat"
-take = 38000
+domain       = "chat"
+take         = 38000
 
 [[source]]
-name = "arena-expert-5k"
-loader = "arena"
-repo = "lmarena-ai/arena-expert-5k"
-files = ["data/train-*.parquet"]
-sides = [
+name         = "arena-expert-5k"
+loader       = "arena"
+repo         = "lmarena-ai/arena-expert-5k"
+files        = ["data/train-*.parquet"]
+sides        = [
     [
         "conversation_a",
         "model_a",
@@ -293,125 +293,125 @@ sides = [
         "conversation_b",
         "model_b",
     ],
-] # stringified numpy repr
-where = { language = ["en"] }
+]  # stringified numpy repr
+where        = { language = ["en"] }
 drop_pattern = "[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-domain = "chat"
-take = "all"
+domain       = "chat"
+take         = "all"
 
 [[source]]
-name = "arena-human-preference-140k"
-loader = "arena"
-repo = "lmarena-ai/arena-human-preference-140k"
-files = ["data/train-*.parquet"]
-sides = [["conversation_a", "model_a"], ["conversation_b", "model_b"]]
-where = { language = ["en"] }
+name         = "arena-human-preference-140k"
+loader       = "arena"
+repo         = "lmarena-ai/arena-human-preference-140k"
+files        = ["data/train-*.parquet"]
+sides        = [["conversation_a", "model_a"], ["conversation_b", "model_b"]]
+where        = { language = ["en"] }
 drop_pattern = "[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-domain = "chat"
-take = 62000
+domain       = "chat"
+take         = 62000
 
 [[source]]
-name = "WildChat-1M"
-loader = "chat"
-repo = "allenai/WildChat-1M"                                                                      # real users talking to GPT-3.5 / GPT-4 in 2023
-files = ["data/train-*.parquet"]
+name         = "WildChat-1M"
+loader       = "chat"
+repo         = "allenai/WildChat-1M"  # real users talking to GPT-3.5 / GPT-4 in 2023
+files        = ["data/train-*.parquet"]
 conversation = "conversation"
 model_column = "model"
-where = { language = ["English"], toxic = [false] }
+where        = { language = ["English"], toxic = [false] }
 drop_pattern = "[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-domain = "chat"
-min_chars = 100
-take = 50000
+domain       = "chat"
+min_chars    = 100
+take         = 50000
 
 # Newest generation. The uploaders' claims about the model are not verified (see ~/handoff/dataset-candidates.md);
 # what matters here is that all of this text is AI.
 [[source]]
-name = "opus5.5-doctor-patient"
-loader = "chat"
-repo = "nisten/opus5-5-doctor-patient-conversations-all-human-diseases"
-files = ["opus5-5diseaseconversations.jsonl"]
-conversation = "conversation"
-roles = [
+name           = "opus5.5-doctor-patient"
+loader         = "chat"
+repo           = "nisten/opus5-5-doctor-patient-conversations-all-human-diseases"
+files          = ["opus5-5diseaseconversations.jsonl"]
+conversation   = "conversation"
+roles          = [
     "user",
     "assistant",
-] # both sides of the simulated consultation were written by the model
-generator = "claude-opus-5.5"
-domain = "medical_dialogue"
+]  # both sides of the simulated consultation were written by the model
+generator      = "claude-opus-5.5"
+domain         = "medical_dialogue"
 remove_pattern = "\\s*\\((?:PMID:\\s*\\d+(?:[;,]\\s*)?)+\\)|\\bPMID:\\s*\\d+"
-min_chars = 100
-take = 20000
+min_chars      = 100
+take           = 20000
 
 [[source]]
-name = "opus5.5-doctor-summaries"
-loader = "files"
-repo = "nisten/opus5-5-doctor-patient-conversations-all-human-diseases"
-files = ["opus5-5diseaseconversations.jsonl"]
-text_column = "executive_summary"
-label = 1
-generator = "claude-opus-5.5"
-domain = "medical_summary"
+name           = "opus5.5-doctor-summaries"
+loader         = "files"
+repo           = "nisten/opus5-5-doctor-patient-conversations-all-human-diseases"
+files          = ["opus5-5diseaseconversations.jsonl"]
+text_column    = "executive_summary"
+label          = 1
+generator      = "claude-opus-5.5"
+domain         = "medical_summary"
 remove_pattern = "\\s*\\((?:PMID:\\s*\\d+(?:[;,]\\s*)?)+\\)|\\bPMID:\\s*\\d+"
-min_chars = 200
-take = "all"
+min_chars      = 200
+take           = "all"
 
 [[source]]
-name = "creative-writing-sonnet4.6"
-loader = "chat"
-repo = "Crownelius/Creative-Writing-Sonnet4.6-Cleaned"
-files = ["data/train.jsonl"]
+name         = "creative-writing-sonnet4.6"
+loader       = "chat"
+repo         = "Crownelius/Creative-Writing-Sonnet4.6-Cleaned"
+files        = ["data/train.jsonl"]
 conversation = "messages"
-generator = "claude-sonnet-4.6"
-domain = "fiction"
-min_chars = 500
-take = "all"
+generator    = "claude-sonnet-4.6"
+domain       = "fiction"
+min_chars    = 500
+take         = "all"
 
 [[source]]
-name = "creative-writing-kimi-k2.5"
-loader = "chat"
-strip_think = true                                    # the replies start with the model's <think> trace
-repo = "Crownelius/Creative-Writing-KimiK2.5-Cleaned"
-files = ["data/train.jsonl"]
+name         = "creative-writing-kimi-k2.5"
+loader       = "chat"
+strip_think  = true  # the replies start with the model's <think> trace
+repo         = "Crownelius/Creative-Writing-KimiK2.5-Cleaned"
+files        = ["data/train.jsonl"]
 conversation = "messages"
-generator = "kimi-k2.5"
-domain = "fiction"
-min_chars = 500
-take = "all"
+generator    = "kimi-k2.5"
+domain       = "fiction"
+min_chars    = 500
+take         = "all"
 
 [[source]]
-name = "creative-writing-qwen3.5-plus"
-loader = "files"
-repo = "Crownelius/Creative-Writing-Qwen3.5Plus-2000x"
-files = ["dataset.jsonl"]
+name        = "creative-writing-qwen3.5-plus"
+loader      = "files"
+repo        = "Crownelius/Creative-Writing-Qwen3.5Plus-2000x"
+files       = ["dataset.jsonl"]
 text_column = "response"
-label = 1
-generator = "unverified-qwen"                          # the card says Qwen 2.5 72B, the repo name says Qwen3.5-Plus and the row metadata says glm5_farmer: AI either way
-domain = "fiction"
-min_chars = 500
-take = "all"
+label       = 1
+generator   = "unverified-qwen"  # the card says Qwen 2.5 72B, the repo name says Qwen3.5-Plus and the row metadata says glm5_farmer: AI either way
+domain      = "fiction"
+min_chars   = 500
+take        = "all"
 
 [[source]]
-name = "creative-writing-gemini-3-pro"
-loader = "files"
-repo = "Crownelius/Creative-Writing-Gemini3Pro-2700x"
-files = ["dataset.jsonl"]
+name        = "creative-writing-gemini-3-pro"
+loader      = "files"
+repo        = "Crownelius/Creative-Writing-Gemini3Pro-2700x"
+files       = ["dataset.jsonl"]
 text_column = "response"
-label = 1
-generator = "unverified-gemini"                       # the card says Gemini 1.5 Pro, the repo name says Gemini 3 Pro and the row metadata says glm5_farmer: AI either way
-domain = "fiction"
-min_chars = 500
-take = "all"
+label       = 1
+generator   = "unverified-gemini"  # the card says Gemini 1.5 Pro, the repo name says Gemini 3 Pro and the row metadata says glm5_farmer: AI either way
+domain      = "fiction"
+min_chars   = 500
+take        = "all"
 
 # ---------------------------------------------------------------------------------------------
 # Mixed human/AI sources
 # ---------------------------------------------------------------------------------------------
 
 [[source]]
-name = "raid"
-loader = "files"
-repo = "liamdugan/raid"
-files = ["train.csv"]
-text_column = "generation"
-keep = { model = [
+name               = "raid"
+loader             = "files"
+repo               = "liamdugan/raid"
+files              = ["train.csv"]
+text_column        = "generation"
+keep               = { model = [
     "human",
     "gpt4",
     "cohere-chat",
@@ -420,231 +420,231 @@ keep = { model = [
     "llama-chat",
     "mistral-chat",
 ] }
-label_column = "model"
-human_value = "human"
-generator_column = "model"
-domain_column = "domain"
-domain_map = { abstracts = "abstract" }
-attack_column = "attack"
-group_column = "source_id" # every model/attack variant of one source document stays in one split
-take = { each = 50000 }
-flatten_paragraphs = true # human text has no paragraph breaks, the AI text does
+label_column       = "model"
+human_value        = "human"
+generator_column   = "model"
+domain_column      = "domain"
+domain_map         = { abstracts = "abstract" }
+attack_column      = "attack"
+group_column       = "source_id"  # every model/attack variant of one source document stays in one split
+take               = { each = 50000 }
+flatten_paragraphs = true  # human text has no paragraph breaks, the AI text does
 
 # Two files, each with its own documented generator (see the dataset card).
 holdout_generators = [
     "cohere-chat",
-] # never trained on: these rows and as many human rows go to the holdout
-holdout_cap = 1000
+]  # never trained on: these rows and as many human rows go to the holdout
+holdout_cap        = 1000
 
 [[source]]
-name = "human_vs_machine-wiki"
-loader = "files"
-repo = "NicolaiSivesind/human-vs-machine"
-files = ["wiki-labeled.csv"]
-label_column = "label"
-generator = "text-curie-001"
-domain = "wiki"
-requires = "hf_token"                     # gated dataset
-take = { each = 13500 }
+name               = "human_vs_machine-wiki"
+loader             = "files"
+repo               = "NicolaiSivesind/human-vs-machine"
+files              = ["wiki-labeled.csv"]
+label_column       = "label"
+generator          = "text-curie-001"
+domain             = "wiki"
+requires           = "hf_token"  # gated dataset
+take               = { each = 13500 }
 flatten_paragraphs = true
 
 [[source]]
-name = "human_vs_machine-abstracts"
-loader = "files"
-repo = "NicolaiSivesind/human-vs-machine"
-files = ["research-abstracts-labeled.csv"]
-label_column = "label"
-generator = "gpt-3.5-turbo-0301"
-domain = "abstract"
-requires = "hf_token"
-take = { each = 13500 }
+name               = "human_vs_machine-abstracts"
+loader             = "files"
+repo               = "NicolaiSivesind/human-vs-machine"
+files              = ["research-abstracts-labeled.csv"]
+label_column       = "label"
+generator          = "gpt-3.5-turbo-0301"
+domain             = "abstract"
+requires           = "hf_token"
+take               = { each = 13500 }
 flatten_paragraphs = true
 
 [[source]]
-name = "daigt-v2-train-dataset"
-loader = "kaggle"
-handle = "thedrcat/daigt-v2-train-dataset"
-file = "train_v2_drcat_02.csv"
-label_column = "label"
-generator_column = "source"                # the model for AI rows (human rows are blanked)
-domain = "student_essay"
-requires = "kaggle"
-take = { 0 = 25000, 1 = "all" }
+name             = "daigt-v2-train-dataset"
+loader           = "kaggle"
+handle           = "thedrcat/daigt-v2-train-dataset"
+file             = "train_v2_drcat_02.csv"
+label_column     = "label"
+generator_column = "source"  # the model for AI rows (human rows are blanked)
+domain           = "student_essay"
+requires         = "kaggle"
+take             = { 0 = 25000, 1 = "all" }
 
 [[source]]
-name = "AI-and-Human-Generated-Text"
-loader = "files"
-repo = "Ateeqq/AI-and-Human-Generated-Text"
-files = ["train.csv", "test.csv"]
-text_column = "abstract"
-label_column = "label"
-generator = "gpt-3"
-domain = "abstract"
-trim_fragments = "start"                    # 44% of the AI text starts mid-sentence, 1% of the human text
-take = "all"
+name           = "AI-and-Human-Generated-Text"
+loader         = "files"
+repo           = "Ateeqq/AI-and-Human-Generated-Text"
+files          = ["train.csv", "test.csv"]
+text_column    = "abstract"
+label_column   = "label"
+generator      = "gpt-3"
+domain         = "abstract"
+trim_fragments = "start"  # 44% of the AI text starts mid-sentence, 1% of the human text
+take           = "all"
 
 [[source]]
-name = "AI_Human_generated_movie_reviews"
-loader = "files"
-repo = "Milkyway-islander/AI_Human_generated_movie_reviews"
-files = ["data/*.parquet"]
-label_column = "labels"
+name             = "AI_Human_generated_movie_reviews"
+loader           = "files"
+repo             = "Milkyway-islander/AI_Human_generated_movie_reviews"
+files            = ["data/*.parquet"]
+label_column     = "labels"
 generator_column = "models"
-domain = "movie_review"
-take = "all"
+domain           = "movie_review"
+take             = "all"
 
 [[source]]
-name = "human_vs_ai_sentences"
-loader = "files"
-repo = "shahxeebhassan/human_vs_ai_sentences"
-files = ["complete_dataset.csv"]
+name         = "human_vs_ai_sentences"
+loader       = "files"
+repo         = "shahxeebhassan/human_vs_ai_sentences"
+files        = ["complete_dataset.csv"]
 label_column = "label"
-take = { each = 7500 }
+take         = { each = 7500 }
 
 [[source]]
-name = "MAGE"
-loader = "files"
-repo = "yaful/MAGE" # human and 27 older models over 10 domains; the text is normalised (ASCII)
-files = ["train.csv", "valid.csv", "test.csv"]
-label_column = "label"
-human_value = 1 # MAGE labels human text 1 and machine text 0
-generator_column = "src"
-generator_regex = "_machine_(?:continuation|topical|specified)_(.+)$"
-domain_column = "src"
-domain_regex = "^(.+?)_(?:human|machine)"
-domain_map = { eli5 = "reddit_eli5", wp = "fiction" }
-min_chars = 100
-take = { each = 40000 }
+name               = "MAGE"
+loader             = "files"
+repo               = "yaful/MAGE"  # human and 27 older models over 10 domains; the text is normalised (ASCII)
+files              = ["train.csv", "valid.csv", "test.csv"]
+label_column       = "label"
+human_value        = 1  # MAGE labels human text 1 and machine text 0
+generator_column   = "src"
+generator_regex    = "_machine_(?:continuation|topical|specified)_(.+)$"
+domain_column      = "src"
+domain_regex       = "^(.+?)_(?:human|machine)"
+domain_map         = { eli5 = "reddit_eli5", wp = "fiction" }
+min_chars          = 100
+take               = { each = 40000 }
 holdout_generators = [
     "gpt-3.5-trubo",
-] # never trained on: these rows and as many human rows go to the holdout
-holdout_cap = 800
+]  # never trained on: these rows and as many human rows go to the holdout
+holdout_cap        = 800
 
 [[source]]
-name = "HC3"
-loader = "answers"
-repo = "Hello-SimpleAI/HC3"                                                                                                                                     # human answers vs ChatGPT (Dec 2022) to the same questions
-files = { finance = "finance.jsonl", medicine = "medicine.jsonl", open_qa = "open_qa.jsonl", reddit_eli5 = "reddit_eli5.jsonl", wiki_csai = "wiki_csai.jsonl" }
-human = "human_answers"
-ai = "chatgpt_answers"
-generator = "gpt-3.5-turbo"
-domain_column = "dataset"
-domain_regex = "^HC3/(.+)$"
-domain_map = { wiki_csai = "wiki" }
-strip_url_placeholders = true                                                                                                                                   # Reddit ELI5 human answers use [anchor] (URL_0)
-detokenise = true                                                                                                                                               # the human answers come pre-tokenised ("it 's", "there .")
-flatten_paragraphs = true                                                                                                                                       # the human answers in two of the five subsets have no paragraph breaks
-trim_fragments = "end"                                                                                                                                          # half of the human medicine answers end without punctuation
-min_chars = 100
-take = { each = 25000 }
+name                   = "HC3"
+loader                 = "answers"
+repo                   = "Hello-SimpleAI/HC3"  # human answers vs ChatGPT (Dec 2022) to the same questions
+files                  = { finance = "finance.jsonl", medicine = "medicine.jsonl", open_qa = "open_qa.jsonl", reddit_eli5 = "reddit_eli5.jsonl", wiki_csai = "wiki_csai.jsonl" }
+human                  = "human_answers"
+ai                     = "chatgpt_answers"
+generator              = "gpt-3.5-turbo"
+domain_column          = "dataset"
+domain_regex           = "^HC3/(.+)$"
+domain_map             = { wiki_csai = "wiki" }
+strip_url_placeholders = true  # Reddit ELI5 human answers use [anchor] (URL_0)
+detokenise             = true  # the human answers come pre-tokenised ("it 's", "there .")
+flatten_paragraphs     = true  # the human answers in two of the five subsets have no paragraph breaks
+trim_fragments         = "end"  # half of the human medicine answers end without punctuation
+min_chars              = 100
+take                   = { each = 25000 }
 
 [[source]]
-name = "detection-pile"
-loader = "files"
-repo = "artem9k/ai-text-detection-pile"                                                                                     # human web text, stories and older machine text; generators unknown
-files = ["data/*.parquet"]
-label_column = "source"
-human_value = "human"
+name                   = "detection-pile"
+loader                 = "files"
+repo                   = "artem9k/ai-text-detection-pile"  # human web text, stories and older machine text; generators unknown
+files                  = ["data/*.parquet"]
+label_column           = "source"
+human_value            = "human"
 strip_url_placeholders = true
-remove_pattern = "(?im)^(?:story continues below advertisement|advertisement(?:\\s+continue reading the main story)?)\\s*$"
-detokenise = true                                                                                                           # some of the human stories use PTB quotes (`` '')
-trim_fragments = "end"                                                                                                      # 30% of the human text ends mid-sentence (cut at a length limit), 4% of the AI text
-min_chars = 200
-take = { each = 60000 }
+remove_pattern         = "(?im)^(?:story continues below advertisement|advertisement(?:\\s+continue reading the main story)?)\\s*$"
+detokenise             = true  # some of the human stories use PTB quotes (`` '')
+trim_fragments         = "end"  # 30% of the human text ends mid-sentence (cut at a length limit), 4% of the AI text
+min_chars              = 200
+take                   = { each = 60000 }
 
 # ---------------------------------------------------------------------------------------------
 # AI-vs-human continuation pairs (one human and one AI text per row)
 # ---------------------------------------------------------------------------------------------
 
 [[source]]
-name = "ai-vs-human"
-loader = "pairs"
-repo = "ilyasoulk/ai-vs-human"
-files = ["data/*.parquet"]
-generator = "gpt-3.5-turbo"
-domain = "cnn_dailymail"
-trim_fragments = "start"          # both sides are continuations: many begin mid-sentence
-ascii_quotes = true               # one side uses curly quotes, the other does not
-detokenise = true                 # the human side keeps the Daily Mail "By . Name ." byline spacing
-remove_pattern = "[\u00bb\u2022]" # Daily Mail "read more" and bullet characters on the human side
-take = "all"
+name               = "ai-vs-human"
+loader             = "pairs"
+repo               = "ilyasoulk/ai-vs-human"
+files              = ["data/*.parquet"]
+generator          = "gpt-3.5-turbo"
+domain             = "cnn_dailymail"
+trim_fragments     = "start"  # both sides are continuations: many begin mid-sentence
+ascii_quotes       = true  # one side uses curly quotes, the other does not
+detokenise         = true  # the human side keeps the Daily Mail "By . Name ." byline spacing
+remove_pattern     = "[\u00bb\u2022]"  # Daily Mail "read more" and bullet characters on the human side
+take               = "all"
 flatten_paragraphs = true
 
 [[source]]
-name = "ai-vs-human-HuggingFaceTB-SmolLM2-360M-Instruct"
-loader = "pairs"
-repo = "zcamz/ai-vs-human-HuggingFaceTB-SmolLM2-360M-Instruct"
-files = ["data/*.parquet"]
-generator = "SmolLM2-360M-Instruct"
-domain = "cnn_dailymail"
-trim_fragments = "start"                                       # both sides are continuations: many begin mid-sentence
-ascii_quotes = true                                            # one side uses curly quotes, the other does not
-detokenise = true                                              # the human side keeps the Daily Mail "By . Name ." byline spacing
-take = "all"
+name               = "ai-vs-human-HuggingFaceTB-SmolLM2-360M-Instruct"
+loader             = "pairs"
+repo               = "zcamz/ai-vs-human-HuggingFaceTB-SmolLM2-360M-Instruct"
+files              = ["data/*.parquet"]
+generator          = "SmolLM2-360M-Instruct"
+domain             = "cnn_dailymail"
+trim_fragments     = "start"  # both sides are continuations: many begin mid-sentence
+ascii_quotes       = true  # one side uses curly quotes, the other does not
+detokenise         = true  # the human side keeps the Daily Mail "By . Name ." byline spacing
+take               = "all"
 flatten_paragraphs = true
 
 [[source]]
-name = "ai-vs-human-HuggingFaceTB-SmolLM2-1.7B-Instruct"
-loader = "pairs"
-repo = "zcamz/ai-vs-human-HuggingFaceTB-SmolLM2-1.7B-Instruct"
-files = ["data/*.parquet"]
-generator = "SmolLM2-1.7B-Instruct"
-domain = "cnn_dailymail"
-trim_fragments = "start"                                       # both sides are continuations: many begin mid-sentence
-ascii_quotes = true                                            # one side uses curly quotes, the other does not
-detokenise = true                                              # the human side keeps the Daily Mail "By . Name ." byline spacing
-take = "all"
+name               = "ai-vs-human-HuggingFaceTB-SmolLM2-1.7B-Instruct"
+loader             = "pairs"
+repo               = "zcamz/ai-vs-human-HuggingFaceTB-SmolLM2-1.7B-Instruct"
+files              = ["data/*.parquet"]
+generator          = "SmolLM2-1.7B-Instruct"
+domain             = "cnn_dailymail"
+trim_fragments     = "start"  # both sides are continuations: many begin mid-sentence
+ascii_quotes       = true  # one side uses curly quotes, the other does not
+detokenise         = true  # the human side keeps the Daily Mail "By . Name ." byline spacing
+take               = "all"
 flatten_paragraphs = true
 
 [[source]]
-name = "ai-vs-human-Qwen-Qwen2.5-1.5B-Instruct"
-loader = "pairs"
-repo = "zcamz/ai-vs-human-Qwen-Qwen2.5-1.5B-Instruct"
-files = ["data/*.parquet"]
-generator = "Qwen2.5-1.5B-Instruct"
-domain = "cnn_dailymail"
-trim_fragments = "start"                              # both sides are continuations: many begin mid-sentence
-ascii_quotes = true                                   # one side uses curly quotes, the other does not
-detokenise = true                                     # the human side keeps the Daily Mail "By . Name ." byline spacing
-take = "all"
+name               = "ai-vs-human-Qwen-Qwen2.5-1.5B-Instruct"
+loader             = "pairs"
+repo               = "zcamz/ai-vs-human-Qwen-Qwen2.5-1.5B-Instruct"
+files              = ["data/*.parquet"]
+generator          = "Qwen2.5-1.5B-Instruct"
+domain             = "cnn_dailymail"
+trim_fragments     = "start"  # both sides are continuations: many begin mid-sentence
+ascii_quotes       = true  # one side uses curly quotes, the other does not
+detokenise         = true  # the human side keeps the Daily Mail "By . Name ." byline spacing
+take               = "all"
 flatten_paragraphs = true
 
 [[source]]
-name = "ai-vs-human-google-gemma-2-2b-it"
-loader = "pairs"
-repo = "zcamz/ai-vs-human-google-gemma-2-2b-it"
-files = ["data/*.parquet"]
-generator = "gemma-2-2b-it"
-domain = "cnn_dailymail"
-trim_fragments = "start"                        # both sides are continuations: many begin mid-sentence
-ascii_quotes = true                             # one side uses curly quotes, the other does not
-detokenise = true                               # the human side keeps the Daily Mail "By . Name ." byline spacing
-take = "all"
+name               = "ai-vs-human-google-gemma-2-2b-it"
+loader             = "pairs"
+repo               = "zcamz/ai-vs-human-google-gemma-2-2b-it"
+files              = ["data/*.parquet"]
+generator          = "gemma-2-2b-it"
+domain             = "cnn_dailymail"
+trim_fragments     = "start"  # both sides are continuations: many begin mid-sentence
+ascii_quotes       = true  # one side uses curly quotes, the other does not
+detokenise         = true  # the human side keeps the Daily Mail "By . Name ." byline spacing
+take               = "all"
 flatten_paragraphs = true
 
 [[source]]
-name = "ai-vs-human-meta-llama-Llama-3.2-1B-Instruct"
-loader = "pairs"
-repo = "zcamz/ai-vs-human-meta-llama-Llama-3.2-1B-Instruct"
-files = ["data/*.parquet"]
-generator = "Llama-3.2-1B-Instruct"
-domain = "cnn_dailymail"
-trim_fragments = "start"                                    # both sides are continuations: many begin mid-sentence
-ascii_quotes = true                                         # one side uses curly quotes, the other does not
-detokenise = true                                           # the human side keeps the Daily Mail "By . Name ." byline spacing
-take = "all"
+name               = "ai-vs-human-meta-llama-Llama-3.2-1B-Instruct"
+loader             = "pairs"
+repo               = "zcamz/ai-vs-human-meta-llama-Llama-3.2-1B-Instruct"
+files              = ["data/*.parquet"]
+generator          = "Llama-3.2-1B-Instruct"
+domain             = "cnn_dailymail"
+trim_fragments     = "start"  # both sides are continuations: many begin mid-sentence
+ascii_quotes       = true  # one side uses curly quotes, the other does not
+detokenise         = true  # the human side keeps the Daily Mail "By . Name ." byline spacing
+take               = "all"
 flatten_paragraphs = true
 
 [[source]]
-name = "ai-vs-human-meta-llama-Llama-3.1-8B-Instruct"
-loader = "pairs"
-repo = "ilyasoulk/ai-vs-human-meta-llama-Llama-3.1-8B-Instruct"
-files = ["data/*.parquet"]
-generator = "Llama-3.1-8B-Instruct"
-domain = "openwebtext"
-trim_fragments = "start"                                        # both sides are continuations: many begin mid-sentence
-ascii_quotes = true                                             # one side uses curly quotes, the other does not
-take = "all"
+name               = "ai-vs-human-meta-llama-Llama-3.1-8B-Instruct"
+loader             = "pairs"
+repo               = "ilyasoulk/ai-vs-human-meta-llama-Llama-3.1-8B-Instruct"
+files              = ["data/*.parquet"]
+generator          = "Llama-3.1-8B-Instruct"
+domain             = "openwebtext"
+trim_fragments     = "start"  # both sides are continuations: many begin mid-sentence
+ascii_quotes       = true  # one side uses curly quotes, the other does not
+take               = "all"
 flatten_paragraphs = true
 
 # ---------------------------------------------------------------------------------------------
@@ -652,13 +652,13 @@ flatten_paragraphs = true
 # ---------------------------------------------------------------------------------------------
 
 [[source]]
-name = "AI-human-text"
-loader = "files"
-repo = "andythetechnerd03/AI-human-text"
-files = ["data/*.parquet"]
+name         = "AI-human-text"
+loader       = "files"
+repo         = "andythetechnerd03/AI-human-text"
+files        = ["data/*.parquet"]
 label_column = "generated"
-enabled = false
-take = "all"
+enabled      = false
+take         = "all"
 
 # ---------------------------------------------------------------------------------------------
 # Added 2026-11: matched human/AI sets with named current models, and more human domains
@@ -668,170 +668,170 @@ take = "all"
 # gemini-3.6, qwen3.6, kimi-k3 and gpt-6-class models written about the same documents. Wikipedia, Stack Overflow
 # and the blogs are left out: their human text cannot be dated before late 2022.
 [[source]]
-name = "human-vs-ai-50k"
-loader = "files"
-repo = "rasbt/human-vs-ai-50k"
-files = ["data/*.parquet"]
-keep = { source_collection = ["pmc", "plos", "arxiv", "openstax", "gutenberg"] }
-label_column = "label"
-generator_column = "generator_model"
-domain_column = "source_collection"
-domain_map = { arxiv = "abstract" }
-flatten_paragraphs = true                                                        # the human chunks have no paragraph breaks and the AI text does
-trim_fragments = "both"                                                          # the human chunks begin and end mid-sentence
-min_chars = 200
-detokenise = true                                                                # PMC citation numbers are spaced ("world, 1 , 2") on the human side only
-take = "all"
+name               = "human-vs-ai-50k"
+loader             = "files"
+repo               = "rasbt/human-vs-ai-50k"
+files              = ["data/*.parquet"]
+keep               = { source_collection = ["pmc", "plos", "arxiv", "openstax", "gutenberg"] }
+label_column       = "label"
+generator_column   = "generator_model"
+domain_column      = "source_collection"
+domain_map         = { arxiv = "abstract" }
+flatten_paragraphs = true  # the human chunks have no paragraph breaks and the AI text does
+trim_fragments     = "both"  # the human chunks begin and end mid-sentence
+min_chars          = 200
+detokenise         = true  # PMC citation numbers are spaced ("world, 1 , 2") on the human side only
+take               = "all"
 
 # M4GT (inside the COLING 2025 shared-task English set): human vs GPT-4/4o, Llama 3, Gemma 2, Mixtral and older models.
 # The set also repackages MAGE and HC3, which are used directly above, so only the M4GT rows are read.
 holdout_generators = [
     "moonshotai/kimi-k3",
     "sol-medium",
-] # never trained on: these rows and as many human rows go to the holdout
-holdout_cap = 800
+]  # never trained on: these rows and as many human rows go to the holdout
+holdout_cap        = 800
 
 [[source]]
-name = "m4gt"
-loader = "files"
-repo = "Jinyan1/COLING_2025_MGT_en"
-files = ["data/*.parquet"]
-keep = { source = ["m4gt"] }
-label_column = "label"
-generator_column = "model"
-domain_column = "sub_source"
-domain_map = { wikipedia = "wiki", arxiv = "abstract" }
-strip_url_placeholders = true                           # Reddit human posts carry [text](_URL_0_) placeholders
-unwrap_lines = true                                     # the arXiv and PeerRead human text is hard-wrapped
-min_chars = 200
-detokenise = true
-trim_fragments = "end"                                  # a quarter of the human text ends mid-sentence
-take = { each = 40000 }
+name                   = "m4gt"
+loader                 = "files"
+repo                   = "Jinyan1/COLING_2025_MGT_en"
+files                  = ["data/*.parquet"]
+keep                   = { source = ["m4gt"] }
+label_column           = "label"
+generator_column       = "model"
+domain_column          = "sub_source"
+domain_map             = { wikipedia = "wiki", arxiv = "abstract" }
+strip_url_placeholders = true  # Reddit human posts carry [text](_URL_0_) placeholders
+unwrap_lines           = true  # the arXiv and PeerRead human text is hard-wrapped
+min_chars              = 200
+detokenise             = true
+trim_fragments         = "end"  # a quarter of the human text ends mid-sentence
+take                   = { each = 40000 }
 
 # Ghostbuster (2023): human essays, Reuters news and WritingPrompts stories vs ChatGPT and Claude.
 holdout_generators = [
     "gpt4o",
     "gemma2-9b-it",
-] # never trained on: these rows and as many human rows go to the holdout
-holdout_cap = 800
+]  # never trained on: these rows and as many human rows go to the holdout
+holdout_cap        = 800
 
 [[source]]
-name = "ghostbuster-essay"
-loader = "files"
-repo = "acmc/ghostbuster_essay"
-files = ["data/*.parquet"]
-label_column = "generated"
-generator_column = "model"
-domain = "essay"
-min_chars = 200
-detokenise = true
-normalise_breaks = true         # the human text marks paragraphs with one newline, the AI text with two
-ascii_punctuation = true        # the human essays keep curly quotes and dashes the AI side lost
-take = { 0 = "all", 1 = 1200 }
-holdout = true
+name              = "ghostbuster-essay"
+loader            = "files"
+repo              = "acmc/ghostbuster_essay"
+files             = ["data/*.parquet"]
+label_column      = "generated"
+generator_column  = "model"
+domain            = "essay"
+min_chars         = 200
+detokenise        = true
+normalise_breaks  = true  # the human text marks paragraphs with one newline, the AI text with two
+ascii_punctuation = true  # the human essays keep curly quotes and dashes the AI side lost
+take              = { 0 = "all", 1 = 1200 }
+holdout           = true
 
 [[source]]
-name = "ghostbuster-reuter"
-loader = "files"
-repo = "acmc/ghostbuster_reuter"
-files = ["data/*.parquet"]
-label_column = "generated"
-generator_column = "model"
-domain = "news"
-min_chars = 200
-detokenise = true
-normalise_breaks = true
+name              = "ghostbuster-reuter"
+loader            = "files"
+repo              = "acmc/ghostbuster_reuter"
+files             = ["data/*.parquet"]
+label_column      = "generated"
+generator_column  = "model"
+domain            = "news"
+min_chars         = 200
+detokenise        = true
+normalise_breaks  = true
 ascii_punctuation = true
-take = { 0 = "all", 1 = 1200 }
-holdout = true
+take              = { 0 = "all", 1 = 1200 }
+holdout           = true
 
 [[source]]
-name = "ghostbuster-wp"
-loader = "files"
-repo = "acmc/ghostbuster_wp"
-files = ["data/*.parquet"]
-label_column = "generated"
-generator_column = "model"
-domain = "fiction"
-min_chars = 200
-detokenise = true
-normalise_breaks = true
+name              = "ghostbuster-wp"
+loader            = "files"
+repo              = "acmc/ghostbuster_wp"
+files             = ["data/*.parquet"]
+label_column      = "generated"
+generator_column  = "model"
+domain            = "fiction"
+min_chars         = 200
+detokenise        = true
+normalise_breaks  = true
 ascii_punctuation = true
-take = { 0 = "all", 1 = 1200 }
-holdout = true
+take              = { 0 = "all", 1 = 1200 }
+holdout           = true
 
 # AI half only (the human half is withheld, text is null): replies to r/ELI5 questions and r/AITA posts written by
 # gpt-5.6, gemini-3.7, glm-5.3, grok-4.6, qwen3.8, deepseek-v4 and nemotron-3.5, with the usual tells post-processed away.
 [[source]]
-name = "eli5-modern-models"
-loader = "files"
-repo = "mild-rgb/eli5-human-vs-ai"
-files = ["dataset.jsonl"]
-keep = { label = ["ai"] }
-label = 1
-group_column = "q_id"
+name             = "eli5-modern-models"
+loader           = "files"
+repo             = "mild-rgb/eli5-human-vs-ai"
+files            = ["dataset.jsonl"]
+keep             = { label = ["ai"] }
+label            = 1
+group_column     = "q_id"
 generator_column = "model"
-domain = "reddit_eli5"
-min_chars = 200
-take = "all"
+domain           = "reddit_eli5"
+min_chars        = 200
+take             = "all"
 
 [[source]]
-name = "aita-modern-models"
-loader = "files"
-repo = "mild-rgb/aita-human-vs-ai"
-files = ["dataset.jsonl"]
-keep = { label = ["ai"] }
-label = 1
-group_column = "q_id"
+name             = "aita-modern-models"
+loader           = "files"
+repo             = "mild-rgb/aita-human-vs-ai"
+files            = ["dataset.jsonl"]
+keep             = { label = ["ai"] }
+label            = 1
+group_column     = "q_id"
 generator_column = "generator"
-domain = "reddit_aita"
-min_chars = 200
-take = "all"
-holdout = true
+domain           = "reddit_aita"
+min_chars        = 200
+take             = "all"
+holdout          = true
 
 # The human halves of the two sets above, recovered from the public originals the benchmark was drawn from
 # (the benchmark withholds their text). A row is kept only when the original matches its recorded word count
 # (and, for ELI5, score) exactly: ELI5 answers are r/explainlikeimfive up to 2019, AITA posts are r/AmItheAsshole
 # up to 2018 (scruples), so both are certainly human.
 [[source]]
-name = "eli5-human"
-loader = "recovered_human"
-repo = "mild-rgb/eli5-human-vs-ai"
-files = ["dataset.jsonl"]
-recover = "eli5"
-label = 0
+name         = "eli5-human"
+loader       = "recovered_human"
+repo         = "mild-rgb/eli5-human-vs-ai"
+files        = ["dataset.jsonl"]
+recover      = "eli5"
+label        = 0
 group_column = "q_id"
-domain = "reddit_eli5"
-min_chars = 200
-take = "all"
+domain       = "reddit_eli5"
+min_chars    = 200
+take         = "all"
 
 [[source]]
-name = "aita-human"
-loader = "recovered_human"
-repo = "mild-rgb/aita-human-vs-ai"
-files = ["dataset.jsonl"]
-recover = "scruples"
-label = 0
+name         = "aita-human"
+loader       = "recovered_human"
+repo         = "mild-rgb/aita-human-vs-ai"
+files        = ["dataset.jsonl"]
+recover      = "scruples"
+label        = 0
 group_column = "q_id"
-domain = "reddit_aita"
-min_chars = 200
-take = "all"
-holdout = true
+domain       = "reddit_aita"
+min_chars    = 200
+take         = "all"
+holdout      = true
 
 # Human short stories from r/WritingPrompts (2018 and earlier): the human counterpart of the AI fiction (creative-writing, ghostbuster-wp).
 [[source]]
-name = "writingprompts"
-loader = "files"
-repo = "euclaise/writingprompts"
-files = ["data/*.parquet"]
-text_column = "story"
-label = 0
-domain = "fiction"
-detokenise = true                # pre-tokenised: `` quotes '' and "world 's"
-normalise_breaks = true          # paragraphs are marked with a single newline
-trim_fragments = "end"
-min_chars = 500
-take = 25000
+name             = "writingprompts"
+loader           = "files"
+repo             = "euclaise/writingprompts"
+files            = ["data/*.parquet"]
+text_column      = "story"
+label            = 0
+domain           = "fiction"
+detokenise       = true  # pre-tokenised: `` quotes '' and "world 's"
+normalise_breaks = true  # paragraphs are marked with a single newline
+trim_fragments   = "end"
+min_chars        = 500
+take             = 25000
 
 # ---------------------------------------------------------------------------------------------
 # 5.4.0: newer models with per-row provenance (API logs recording model and provider).
@@ -840,233 +840,233 @@ take = 25000
 # ---------------------------------------------------------------------------------------------
 
 [[source]]
-name = "opus5.5-dolci"
-loader = "files"
-repo = "asparius/dolci-instruct-sft-opus5.5"                                                                                                         # claude-opus-5-5 via the Anthropic API, Ai2 Dolci prompts
-files = ["train.jsonl"]
-label = 1
-generator = "claude-opus-5.5"
+name          = "opus5.5-dolci"
+loader        = "files"
+repo          = "asparius/dolci-instruct-sft-opus5.5"  # claude-opus-5-5 via the Anthropic API, Ai2 Dolci prompts
+files         = ["train.jsonl"]
+label         = 1
+generator     = "claude-opus-5.5"
 domain_column = "domain"
-domain_map = { Chat = "chat", Coding = "code", Math = "math", Science = "science", Reasoning = "reasoning", "Precise IF" = "chat", Other = "other" }
-keep = { finish_reason = ["end_turn"] }
-exclude = { domain = ["Multilingual"] }
-strip_think = true
-drop_pattern = "[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-min_chars = 100
-take = "all"
+domain_map    = { Chat = "chat", Coding = "code", Math = "math", Science = "science", Reasoning = "reasoning", "Precise IF" = "chat", Other = "other" }
+keep          = { finish_reason = ["end_turn"] }
+exclude       = { domain = ["Multilingual"] }
+strip_think   = true
+drop_pattern  = "[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
+min_chars     = 100
+take          = "all"
 
 [[source]]
-name = "opus4.7-dolci"
-loader = "files"
-repo = "asparius/dolci-instruct-sft-opus4.7"                                                                                                         # claude-opus-4-7, same prompts (21% carry <think> traces)
-files = ["data/train-00000-of-00001.parquet"]
-label = 1
-generator = "claude-opus-4.7"
+name          = "opus4.7-dolci"
+loader        = "files"
+repo          = "asparius/dolci-instruct-sft-opus4.7"  # claude-opus-4-7, same prompts (21% carry <think> traces)
+files         = ["data/train-00000-of-00001.parquet"]
+label         = 1
+generator     = "claude-opus-4.7"
 domain_column = "domain"
-domain_map = { Chat = "chat", Coding = "code", Math = "math", Science = "science", Reasoning = "reasoning", "Precise IF" = "chat", Other = "other" }
-keep = { finish_reason = ["end_turn"] }
-exclude = { domain = ["Multilingual"] }
-strip_think = true
-drop_pattern = "[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-min_chars = 100
-take = "all"
+domain_map    = { Chat = "chat", Coding = "code", Math = "math", Science = "science", Reasoning = "reasoning", "Precise IF" = "chat", Other = "other" }
+keep          = { finish_reason = ["end_turn"] }
+exclude       = { domain = ["Multilingual"] }
+strip_think   = true
+drop_pattern  = "[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
+min_chars     = 100
+take          = "all"
 
 [[source]]
-name = "kimi-k3-chat"
-loader = "chat"
-repo = "jcudit/kimi-k3-general-chat-traces"                                                       # moonshotai/Kimi-K3 via DeepInfra, oasst2 prompts
-files = ["data/train-00000-of-00001.parquet"]
+name         = "kimi-k3-chat"
+loader       = "chat"
+repo         = "jcudit/kimi-k3-general-chat-traces"  # moonshotai/Kimi-K3 via DeepInfra, oasst2 prompts
+files        = ["data/train-00000-of-00001.parquet"]
 conversation = "messages"
-generator = "kimi-k3"
-where = { finish_reason = ["stop"] }
+generator    = "kimi-k3"
+where        = { finish_reason = ["stop"] }
 drop_pattern = "[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-domain = "chat"
-min_chars = 100
-take = "all"
+domain       = "chat"
+min_chars    = 100
+take         = "all"
 
 [[source]]
-name = "coai-training-ai"
-loader = "files"
-repo = "coai/ai-text-detection-training" # arXiv abstracts rewritten by gpt-5-nano, haiku-4.5, gemini-3-flash, gpt-oss-120b
-files = [
+name             = "coai-training-ai"
+loader           = "files"
+repo             = "coai/ai-text-detection-training"  # arXiv abstracts rewritten by gpt-5-nano, haiku-4.5, gemini-3-flash, gpt-oss-120b
+files            = [
     "data/train-00000-of-00001.parquet",
-] # AI rows only: the human abstracts are undated, so not certainly human
-label = 1
+]  # AI rows only: the human abstracts are undated, so not certainly human
+label            = 1
 generator_column = "model_name"
-domain = "abstract"
-keep = { label = [1] }
-min_chars = 200
-take = "all"
+domain           = "abstract"
+keep             = { label = [1] }
+min_chars        = 200
+take             = "all"
 
 # Ai2 Dolci DPO pool: responses of named open and API models to the same prompt families (odc-by).
 # Reasoning variants are skipped (their traces are mixed into the answers). Non-English sub-datasets are excluded.
 
 [[source]]
-name = "dolci-gpt-oss-120b"
-loader = "files"
-repo = "allenai/Dolci-DPO-Model-Response-Pool"
-files = ["gpt-120b/data.parquet"]
-text_column = "response"
-label = 1
-generator = "gpt-oss-120b"
-domain = "chat"
-exclude = { dataset = [
+name         = "dolci-gpt-oss-120b"
+loader       = "files"
+repo         = "allenai/Dolci-DPO-Model-Response-Pool"
+files        = ["gpt-120b/data.parquet"]
+text_column  = "response"
+label        = 1
+generator    = "gpt-oss-120b"
+domain       = "chat"
+exclude      = { dataset = [
     "Wildchat-1m-gpt-4.1-regeneration-not-english",
     "tulu_v3.9_aya_100k",
 ] }
 drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>|[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-min_chars = 200
-take = 8000
+min_chars    = 200
+take         = 8000
 
 [[source]]
-name = "dolci-gpt-oss-20b"
-loader = "files"
-repo = "allenai/Dolci-DPO-Model-Response-Pool"
-files = ["gpt-20b/data.parquet"]
-text_column = "response"
-label = 1
-generator = "gpt-oss-20b"
-domain = "chat"
-exclude = { dataset = [
+name         = "dolci-gpt-oss-20b"
+loader       = "files"
+repo         = "allenai/Dolci-DPO-Model-Response-Pool"
+files        = ["gpt-20b/data.parquet"]
+text_column  = "response"
+label        = 1
+generator    = "gpt-oss-20b"
+domain       = "chat"
+exclude      = { dataset = [
     "Wildchat-1m-gpt-4.1-regeneration-not-english",
     "tulu_v3.9_aya_100k",
 ] }
 drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>|[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-min_chars = 200
-take = 8000
+min_chars    = 200
+take         = 8000
 
 [[source]]
-name = "dolci-gpt-4.1"
-loader = "files"
-repo = "allenai/Dolci-DPO-Model-Response-Pool"
-files = ["gpt-4.1-2025-04-14/data.parquet"]
-text_column = "response"
-label = 1
-generator = "gpt-4.1"
-domain = "chat"
-exclude = { dataset = [
+name         = "dolci-gpt-4.1"
+loader       = "files"
+repo         = "allenai/Dolci-DPO-Model-Response-Pool"
+files        = ["gpt-4.1-2025-04-14/data.parquet"]
+text_column  = "response"
+label        = 1
+generator    = "gpt-4.1"
+domain       = "chat"
+exclude      = { dataset = [
     "Wildchat-1m-gpt-4.1-regeneration-not-english",
     "tulu_v3.9_aya_100k",
 ] }
 drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>|[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-min_chars = 200
-take = 8000
+min_chars    = 200
+take         = 8000
 
 [[source]]
-name = "dolci-gemma3-27b"
-loader = "files"
-repo = "allenai/Dolci-DPO-Model-Response-Pool"
-files = ["gemma3-27b/data.parquet"]
-text_column = "response"
-label = 1
-generator = "gemma-3-27b"
-domain = "chat"
-exclude = { dataset = [
+name         = "dolci-gemma3-27b"
+loader       = "files"
+repo         = "allenai/Dolci-DPO-Model-Response-Pool"
+files        = ["gemma3-27b/data.parquet"]
+text_column  = "response"
+label        = 1
+generator    = "gemma-3-27b"
+domain       = "chat"
+exclude      = { dataset = [
     "Wildchat-1m-gpt-4.1-regeneration-not-english",
     "tulu_v3.9_aya_100k",
 ] }
 drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>|[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-min_chars = 200
-take = 8000
+min_chars    = 200
+take         = 8000
 
 [[source]]
-name = "dolci-gemma3-4b"
-loader = "files"
-repo = "allenai/Dolci-DPO-Model-Response-Pool"
-files = ["gemma3-4b/data.parquet"]
-text_column = "response"
-label = 1
-generator = "gemma-3-4b"
-domain = "chat"
-exclude = { dataset = [
+name         = "dolci-gemma3-4b"
+loader       = "files"
+repo         = "allenai/Dolci-DPO-Model-Response-Pool"
+files        = ["gemma3-4b/data.parquet"]
+text_column  = "response"
+label        = 1
+generator    = "gemma-3-4b"
+domain       = "chat"
+exclude      = { dataset = [
     "Wildchat-1m-gpt-4.1-regeneration-not-english",
     "tulu_v3.9_aya_100k",
 ] }
 drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>|[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-min_chars = 200
-take = 8000
+min_chars    = 200
+take         = 8000
 
 [[source]]
-name = "dolci-mistral-24b"
-loader = "files"
-repo = "allenai/Dolci-DPO-Model-Response-Pool"
-files = ["mistral-24b/data.parquet"]
-text_column = "response"
-label = 1
-generator = "mistral-24b"
-domain = "chat"
-exclude = { dataset = [
+name         = "dolci-mistral-24b"
+loader       = "files"
+repo         = "allenai/Dolci-DPO-Model-Response-Pool"
+files        = ["mistral-24b/data.parquet"]
+text_column  = "response"
+label        = 1
+generator    = "mistral-24b"
+domain       = "chat"
+exclude      = { dataset = [
     "Wildchat-1m-gpt-4.1-regeneration-not-english",
     "tulu_v3.9_aya_100k",
 ] }
 drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>|[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-min_chars = 200
-take = 8000
+min_chars    = 200
+take         = 8000
 
 [[source]]
-name = "dolci-phi4-mini"
-loader = "files"
-repo = "allenai/Dolci-DPO-Model-Response-Pool"
-files = ["phi4-mini-instruct/data.parquet"]
-text_column = "response"
-label = 1
-generator = "phi-4-mini"
-domain = "chat"
-exclude = { dataset = [
+name         = "dolci-phi4-mini"
+loader       = "files"
+repo         = "allenai/Dolci-DPO-Model-Response-Pool"
+files        = ["phi4-mini-instruct/data.parquet"]
+text_column  = "response"
+label        = 1
+generator    = "phi-4-mini"
+domain       = "chat"
+exclude      = { dataset = [
     "Wildchat-1m-gpt-4.1-regeneration-not-english",
     "tulu_v3.9_aya_100k",
 ] }
 drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>|[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-min_chars = 200
-take = 8000
+min_chars    = 200
+take         = 8000
 
 [[source]]
-name = "dolci-qwen3-32b"
-loader = "files"
-repo = "allenai/Dolci-DPO-Model-Response-Pool"
-files = ["qwen3-no_reasoning-32b/data.parquet"]
-text_column = "response"
-label = 1
-generator = "qwen3-32b"
-domain = "chat"
-exclude = { dataset = [
+name         = "dolci-qwen3-32b"
+loader       = "files"
+repo         = "allenai/Dolci-DPO-Model-Response-Pool"
+files        = ["qwen3-no_reasoning-32b/data.parquet"]
+text_column  = "response"
+label        = 1
+generator    = "qwen3-32b"
+domain       = "chat"
+exclude      = { dataset = [
     "Wildchat-1m-gpt-4.1-regeneration-not-english",
     "tulu_v3.9_aya_100k",
 ] }
 drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>|[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-min_chars = 200
-take = 8000
+min_chars    = 200
+take         = 8000
 
 [[source]]
-name = "dolci-olmo2-32b"
-loader = "files"
-repo = "allenai/Dolci-DPO-Model-Response-Pool"
-files = ["olmo2-32b/data.parquet"]
-text_column = "response"
-label = 1
-generator = "olmo-2-32b"
-domain = "chat"
-exclude = { dataset = [
+name         = "dolci-olmo2-32b"
+loader       = "files"
+repo         = "allenai/Dolci-DPO-Model-Response-Pool"
+files        = ["olmo2-32b/data.parquet"]
+text_column  = "response"
+label        = 1
+generator    = "olmo-2-32b"
+domain       = "chat"
+exclude      = { dataset = [
     "Wildchat-1m-gpt-4.1-regeneration-not-english",
     "tulu_v3.9_aya_100k",
 ] }
 drop_pattern = "(?s)<think>|</think>|<\\|channel\\|>|[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-min_chars = 200
-take = 8000
+min_chars    = 200
+take         = 8000
 
 # Human web text, certain by date: the FineWeb crawls of months before ChatGPT (Dec 2022). License is
 # CC BY-NC-SA 4.0 (non-commercial). Pangram's own labels are ignored on purpose (a detector's opinion).
 # Non-prose e-commerce/SEO/truncated formats are excluded so the model does not learn product copy = human.
 [[source]]
-name = "wildai-web-pre-chatgpt"
-loader = "files"
-repo = "pangram/WildAI-monthly"
-files = ["monthly_sample/part-*.parquet"]
-label = 0
+name          = "wildai-web-pre-chatgpt"
+loader        = "files"
+repo          = "pangram/WildAI-monthly"
+files         = ["monthly_sample/part-*.parquet"]
+label         = 0
 domain_column = "format"
-domain_map = { "News Article" = "news", "News (Org.)" = "news", "Creative Writing" = "fiction", "User Review" = "reviews" }
-group_column = "id"
-keep = { month = [
+domain_map    = { "News Article" = "news", "News (Org.)" = "news", "Creative Writing" = "fiction", "User Review" = "reviews" }
+group_column  = "id"
+keep          = { month = [
     "2021-01",
     "2021-02",
     "2021-03",
@@ -1088,54 +1088,54 @@ keep = { month = [
     "2022-10",
     "2022-11",
 ] }
-exclude = { format = [
+exclude       = { format = [
     "Product Page",
     "Content Listing",
     "Spam / Ads",
     "Truncated",
     "Structured Data",
 ] }
-min_chars = 300
-take = "all"
+min_chars     = 300
+take          = "all"
 
 # ---------------------------------------------------------------------------------------------
 # Holdout: small benchmark sets with named, current models. Never trained on or tuned against.
 # ---------------------------------------------------------------------------------------------
 
 [[source]]
-name = "coai-benchmark"
-loader = "files"
-repo = "coai/ai-text-detection-benchmark"    # arXiv abstracts: human vs GPT-5.2, Claude Sonnet/Opus 4.5, Gemini 3 Pro
-files = ["data/test-00000-of-00001.parquet"]
-label_column = "label"
+name             = "coai-benchmark"
+loader           = "files"
+repo             = "coai/ai-text-detection-benchmark"  # arXiv abstracts: human vs GPT-5.2, Claude Sonnet/Opus 4.5, Gemini 3 Pro
+files            = ["data/test-00000-of-00001.parquet"]
+label_column     = "label"
 generator_column = "model_name"
-domain_column = "domain"
-holdout = true
+domain_column    = "domain"
+holdout          = true
 
 [[source]]
-name = "textsight-2026"
-loader = "files"
-repo = "textsightai/ai-text-detection-benchmark-2026" # human vs claude-opus-5, haiku-4.5, gpt-4.1, gpt-oss-120b, qwen-3.8
-files = ["data/*.jsonl"]
-label_column = "label"
-human_value = "human"
+name             = "textsight-2026"
+loader           = "files"
+repo             = "textsightai/ai-text-detection-benchmark-2026"  # human vs claude-opus-5, haiku-4.5, gpt-4.1, gpt-oss-120b, qwen-3.8
+files            = ["data/*.jsonl"]
+label_column     = "label"
+human_value      = "human"
 generator_column = "source"
-domain_column = "genre"
-holdout = true
+domain_column    = "genre"
+holdout          = true
 
 # Newest-model benchmark (about 60 named generators, ~20 texts each: Opus 5/5.5, Fable 5, Sonnet 5, GPT-5.6, GPT-6,
 # Grok 4.5-4.7, Gemini 3.8, DeepSeek V4.1, Qwen 3.8, GLM 5.3 ...). Raw AI texts only (not the paraphrases or the
 # humanizer rows); human rows only from sets that predate ChatGPT and whose text is published.
 [[source]]
-name = "wasit-benchmark-2026-09"
-loader = "files"
-repo = "wasitaigeneratedcom/ai-detector-benchmark-2026-09"
-files = ["data/benchmark.parquet"]
-label_column = "label"
-human_value = "human"
+name             = "wasit-benchmark-2026-09"
+loader           = "files"
+repo             = "wasitaigeneratedcom/ai-detector-benchmark-2026-09"
+files            = ["data/benchmark.parquet"]
+label_column     = "label"
+human_value      = "human"
 generator_column = "generator"
-domain_column = "group"
-keep = { label = [
+domain_column    = "group"
+keep             = { label = [
     "ai",
     "human",
 ], text_available = [
@@ -1147,4 +1147,4 @@ keep = { label = [
     "human/learner",
     "human/speech",
 ] }
-holdout = true
+holdout          = true

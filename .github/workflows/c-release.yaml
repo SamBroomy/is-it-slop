@@ -35,14 +35,14 @@ jobs:
       matrix:
         include:
           # Linux is built with zig against glibc 2.28 (like the manylinux wheels), or against musl.
-          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04, zig: ".2.28", features: "cuda,rocm,wgpu", smoke: true }
-          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm, zig: ".2.28", features: "cuda,wgpu", smoke: true }
-          - { target: x86_64-unknown-linux-musl, runner: ubuntu-24.04, zig: "", features: "cuda,rocm,wgpu", smoke: false }
-          - { target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm, zig: "", features: "cuda,wgpu", smoke: false }
-          - { target: x86_64-apple-darwin, runner: macos-15-intel, features: "metal", smoke: true }
-          - { target: aarch64-apple-darwin, runner: macos-latest, features: "metal", smoke: true }
-          - { target: x86_64-pc-windows-msvc, runner: windows-latest, features: "cuda,wgpu", smoke: false }
-          - { target: aarch64-pc-windows-msvc, runner: windows-11-arm, features: "wgpu", smoke: false }
+          - {target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04, zig: ".2.28", features: "cuda,rocm,wgpu", smoke: true}
+          - {target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm, zig: ".2.28", features: "cuda,wgpu", smoke: true}
+          - {target: x86_64-unknown-linux-musl, runner: ubuntu-24.04, zig: "", features: "cuda,rocm,wgpu", smoke: false}
+          - {target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm, zig: "", features: "cuda,wgpu", smoke: false}
+          - {target: x86_64-apple-darwin, runner: macos-15-intel, features: "metal", smoke: true}
+          - {target: aarch64-apple-darwin, runner: macos-latest, features: "metal", smoke: true}
+          - {target: x86_64-pc-windows-msvc, runner: windows-latest, features: "cuda,wgpu", smoke: false}
+          - {target: aarch64-pc-windows-msvc, runner: windows-11-arm, features: "wgpu", smoke: false}
     steps:
       - uses: actions/checkout@v7
         with:
