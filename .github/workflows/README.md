@@ -93,7 +93,7 @@ Secrets:
 | `WINGET_TOKEN` | `publish-winget.yml` | Classic PAT with `public_repo` |
 | `NPM_TOKEN` | `npm-release.yaml` (environment `npm`) | npm automation token with publish rights on the packages above |
 | `AUR_SSH_PRIVATE_KEY` | `publish-aur.yml` | Private half of the AUR account's SSH key |
-| `MAVEN_CENTRAL_*`, `SIGNING_KEY*` | `android-release.yaml` | See the workflow header |
+| `MAVEN_CENTRAL_*`, `SIGNING_KEY*` | `kotlin-release.yaml` | See the workflow header |
 
 ## Checks that run locally
 

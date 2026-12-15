@@ -31,8 +31,25 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
+  version:
+    name: Resolve package version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG || github.ref }}
+          persist-credentials: false
+      - id: version
+        run: |
+          version="${TAG#v}"
+          if [ -z "$version" ]; then version=$(jq -r .version js/node/package.json); fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   addon:
     name: Addon for ${{ matrix.package }}
+    needs: version
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -50,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.TAG || github.ref }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -87,13 +104,14 @@ jobs:
         env:
           PACKAGE: ${{ matrix.package }}
           TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           out="../../target/$TARGET/dist"
           for built in "$out/libis_it_slop_node.so" "$out/libis_it_slop_node.dylib" "$out/is_it_slop_node.dll"; do
             [ -f "$built" ] && addon="$built"
           done
           test -n "${addon:-}"
-          node scripts/set-versions.mjs "${TAG#v}"
+          node scripts/set-versions.mjs "$VERSION"
           node scripts/platform-package.mjs "$PACKAGE" "$addon" "$RUNNER_TEMP/package"
       - name: Load the addon
         if: ${{ matrix.smoke }}
@@ -107,11 +125,12 @@ jobs:
 
   main:
     name: is-it-slop and is-it-slop-wasm
+    needs: version
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.TAG || github.ref }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -126,7 +145,9 @@ jobs:
       - run: npm install --global typescript@7
       - name: Set versions
         working-directory: js/node
-        run: node scripts/set-versions.mjs "${TAG#v}"
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: node scripts/set-versions.mjs "$VERSION"
       - name: Build is-it-slop-wasm
         run: just js::build-wasm
       - name: Compile is-it-slop
@@ -143,7 +164,7 @@ jobs:
 
   publish:
     name: Publish to npm
-    needs: [addon, main]
+    needs: [addon, main, version]
     if: github.event_name == 'release' || inputs.publish
     runs-on: ubuntu-24.04
     environment: npm
@@ -163,8 +184,9 @@ jobs:
       - name: Publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          version="${TAG#v}"
+          version="$VERSION"
           case "$version" in *-*) dist_tag=next ;; *) dist_tag=latest ;; esac
           publish() {
             if [ -d "$1" ]; then

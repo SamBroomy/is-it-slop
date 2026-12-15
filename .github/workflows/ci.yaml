@@ -45,7 +45,7 @@ jobs:
           fi
           touches() { printf '%s\n' "$changed" | grep -Eq "$1"; }
           # Every binding builds the Rust crates, so a change there, or to the CI itself, runs all.
-          shared='^(crates/|Cargo\.|rust-toolchain|clippy\.toml|rustfmt\.toml|\.github/workflows/(ci\.yaml|_))'
+          shared='^(crates/|\.cargo/|Cargo\.|rust-toolchain|clippy\.toml|rustfmt\.toml|\.github/workflows/(ci\.yaml|_))'
           for area in rust python js c kotlin; do
             case $area in
               rust) own='^(justfile|dist-workspace\.toml)' ;;
