@@ -1,3 +1,20 @@
+# Normalize text files to LF; never line-ending-normalize binary artifacts.
+* text=auto eol=lf
+
+*.png -text
+*.jpg -text
+*.jpeg -text
+*.webp -text
+*.gif -text
+*.pdf -text
+*.zip -text
+*.gz -text
+*.zst -text
+*.safetensors -text
+*.bin -text
+*.node -text
+*.wasm -text
+
 # Jupyter notebooks - auto-generated JSON, collapse in diffs
 notebooks/**/*.ipynb linguist-generated=true
 

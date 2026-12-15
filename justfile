@@ -305,7 +305,7 @@ package-size:
         test "$bytes" -lt 10000000
     done
 
-# Security, yank and source audit with cargo-deny
+# License, advisory, ban and source audit with cargo-deny
 [group('lint')]
 audit:
-    cargo deny check advisories sources -D yanked -D source-not-allowed
+    cargo deny check

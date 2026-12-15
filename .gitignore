@@ -21,6 +21,8 @@
 !flake.lock
 !.envrc
 !dist-workspace.toml
+!deny.toml
+!rust-analyzer.toml
 !/crates/is-it-slop-cli/wix/main.wxs
 !rust-toolchain.toml
 !rustfmt.toml

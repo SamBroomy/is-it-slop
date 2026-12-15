@@ -1,0 +1,6 @@
+# Keep editor auto-imports consistent with rustfmt's import grouping.
+[imports]
+granularity   = { enforce = true, group = "crate" }
+preferNoStd   = false
+preferPrelude = true
+prefix        = "crate"

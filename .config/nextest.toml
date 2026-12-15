@@ -1,7 +1,10 @@
-# Cargo nextest configuration. This profile keeps CI and local pre-push output quiet
-# while still reporting failures immediately and running every test.
+# Cargo nextest configuration. The ci profile hides passing tests, reports
+# failures immediately and again in the summary, runs every test, and bounds
+# hangs without retrying flaky tests.
 [profile.ci]
-status-level       = "skip"
-final-status-level = "slow"
-failure-output     = "immediate"
+status-level       = "fail"
+final-status-level = "fail"
+failure-output     = "immediate-final"
 fail-fast          = false
+retries            = 0
+slow-timeout       = { period = "60s", terminate-after = 4 }
