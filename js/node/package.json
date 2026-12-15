@@ -1,7 +1,7 @@
 {
   "name": "is-it-slop",
   "version": "0.7.0-alpha.1",
-  "description": "Native Node.js (N-API) bindings for is-it-slop with SIMD and rayon parallelism.",
+  "description": "is-it-slop for Node.js: native bindings and the is-it-slop command line tool.",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -11,8 +11,8 @@
     }
   },
   "files": [
+    "bin/",
     "dist/",
-    "is_it_slop_node.node",
     "README.md"
   ],
   "scripts": {
@@ -23,5 +23,28 @@
     "type": "git",
     "url": "https://github.com/SamBroomy/is-it-slop.git",
     "directory": "js/node"
-  }
+  },
+  "bin": {
+    "is-it-slop": "./bin/is-it-slop.js"
+  },
+  "optionalDependencies": {
+    "is-it-slop-linux-x64-gnu": "0.7.0-alpha.1",
+    "is-it-slop-linux-arm64-gnu": "0.7.0-alpha.1",
+    "is-it-slop-linux-x64-musl": "0.7.0-alpha.1",
+    "is-it-slop-linux-arm64-musl": "0.7.0-alpha.1",
+    "is-it-slop-darwin-x64": "0.7.0-alpha.1",
+    "is-it-slop-darwin-arm64": "0.7.0-alpha.1",
+    "is-it-slop-win32-x64": "0.7.0-alpha.1",
+    "is-it-slop-win32-arm64": "0.7.0-alpha.1"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "ai-detection",
+    "ai-text-detector",
+    "slop",
+    "cli",
+    "napi"
+  ]
 }

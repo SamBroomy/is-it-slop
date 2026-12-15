@@ -378,3 +378,22 @@ pub fn analyze_each_native(
     }
     Ok(out)
 }
+
+/// Run the command-line tool on `argv` (the program name first) and return its exit code. The
+/// `is-it-slop` executable that npm links calls this.
+#[napi]
+pub fn cli_main(argv: Vec<String>) -> u32 {
+    use clap::Parser;
+    use is_it_slop_cli::{
+        Cli, dispatch,
+        install_source::{InstallSource, Manager},
+    };
+
+    match Cli::try_parse_from(argv) {
+        Ok(cli) => u32::from(dispatch(&cli, || InstallSource::Managed(Manager::Npm))),
+        Err(error) => {
+            let _ = error.print();
+            u32::try_from(error.exit_code()).unwrap_or(2)
+        }
+    }
+}

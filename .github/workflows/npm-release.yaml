@@ -1,0 +1,184 @@
+name: npm Release
+
+# Builds the Node.js packages for a published release and publishes them to npm:
+#   is-it-slop           the Node.js API and the `is-it-slop` command line tool
+#   is-it-slop-<platform> one prebuilt addon per platform (js/node/platforms.json), installed by npm
+#                         as an optional dependency of is-it-slop
+#   is-it-slop-wasm      the WebAssembly build for browsers, Bun and Deno
+# All packages take their version from the release tag. Needs the `NPM_TOKEN` secret in the `npm`
+# environment (an automation token that can publish the packages).
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build (e.g. v0.7.0); empty builds the selected branch"
+        required: false
+        type: string
+      publish:
+        description: "Publish to npm; leave off for a dry run that only builds"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  addon:
+    name: Addon for ${{ matrix.package }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux is built with zig against glibc 2.28 (like the manylinux wheels), or against musl.
+          - { package: is-it-slop-linux-x64-gnu, runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu, zig: ".2.28", smoke: true }
+          - { package: is-it-slop-linux-arm64-gnu, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, zig: ".2.28", smoke: true }
+          - { package: is-it-slop-linux-x64-musl, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, zig: "", smoke: false }
+          - { package: is-it-slop-linux-arm64-musl, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, zig: "", smoke: false }
+          - { package: is-it-slop-darwin-x64, runner: macos-15-intel, target: x86_64-apple-darwin, smoke: true }
+          - { package: is-it-slop-darwin-arm64, runner: macos-latest, target: aarch64-apple-darwin, smoke: true }
+          - { package: is-it-slop-win32-x64, runner: windows-latest, target: x86_64-pc-windows-msvc, smoke: true }
+          - { package: is-it-slop-win32-arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc, smoke: true }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Install zig and cargo-zigbuild
+        if: ${{ contains(matrix.package, 'linux') }}
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - uses: mlugg/setup-zig@v2
+        if: ${{ contains(matrix.package, 'linux') }}
+      - name: Build the addon (Linux)
+        if: ${{ contains(matrix.package, 'linux') }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ZIG: ${{ matrix.zig }}
+        run: |
+          # musl links libc statically by default, which a cdylib cannot do.
+          case "$TARGET" in *musl) export RUSTFLAGS="-C target-feature=-crt-static" ;; esac
+          cargo zigbuild --profile dist --locked -p is-it-slop-node --target "${TARGET}${ZIG}"
+      - name: Build the addon
+        if: ${{ !contains(matrix.package, 'linux') }}
+        run: cargo build --profile dist --locked -p is-it-slop-node --target ${{ matrix.target }}
+      - name: Package the addon
+        shell: bash
+        working-directory: js/node
+        env:
+          PACKAGE: ${{ matrix.package }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          out="../../target/$TARGET/dist"
+          for built in "$out/libis_it_slop_node.so" "$out/libis_it_slop_node.dylib" "$out/is_it_slop_node.dll"; do
+            [ -f "$built" ] && addon="$built"
+          done
+          test -n "${addon:-}"
+          node scripts/set-versions.mjs "${TAG#v}"
+          node scripts/platform-package.mjs "$PACKAGE" "$addon" "$RUNNER_TEMP/package"
+      - name: Load the addon
+        if: ${{ matrix.smoke }}
+        shell: bash
+        run: |
+          node -e 'const m = { exports: {} }; process.dlopen(m, process.argv[1]); console.log("model", m.exports.modelVersion())' "$RUNNER_TEMP/package/is_it_slop_node.node"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-${{ matrix.package }}
+          path: ${{ runner.temp }}/package
+
+  main:
+    name: is-it-slop and is-it-slop-wasm
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,wasm-bindgen-cli@0.2.130
+      - run: npm install --global typescript@7
+      - name: Set versions
+        working-directory: js/node
+        run: node scripts/set-versions.mjs "${TAG#v}"
+      - name: Build is-it-slop-wasm
+        run: just js::build-wasm
+      - name: Compile is-it-slop
+        run: tsc -p js/node/tsconfig.json
+      - name: Pack both
+        run: |
+          mkdir packed
+          npm pack ./js/node ./js/wasm --pack-destination packed
+          ls -la packed
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-main
+          path: packed
+
+  publish:
+    name: Publish to npm
+    needs: [addon, main]
+    if: github.event_name == 'release' || inputs.publish
+    runs-on: ubuntu-24.04
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: npm-*
+          path: artifacts
+      # The platform packages go first so the main package's dependencies exist when it appears.
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          version="${TAG#v}"
+          case "$version" in *-*) dist_tag=next ;; *) dist_tag=latest ;; esac
+          publish() {
+            if [ -d "$1" ]; then
+              name=$(jq -r .name "$1/package.json")
+            else
+              name=$(tar -xzOf "$1" package/package.json | jq -r .name)
+            fi
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version is already published"
+            else
+              npm publish "$1" --access public --provenance --tag "$dist_tag"
+            fi
+          }
+          for dir in artifacts/npm-is-it-slop-*; do publish "$dir"; done
+          for tarball in artifacts/npm-main/is-it-slop-wasm-*.tgz artifacts/npm-main/is-it-slop-[0-9]*.tgz; do
+            publish "$tarball"
+          done

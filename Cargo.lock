@@ -4034,7 +4034,9 @@ dependencies = [
 name = "is-it-slop-node"
 version = "0.7.0-alpha.1"
 dependencies = [
+ "clap",
  "is-it-slop",
+ "is-it-slop-cli",
  "napi",
  "napi-build",
  "napi-derive",

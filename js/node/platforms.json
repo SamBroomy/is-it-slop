@@ -1,0 +1,54 @@
+[
+  {
+    "package": "is-it-slop-linux-x64-gnu",
+    "os": "linux",
+    "cpu": "x64",
+    "libc": "glibc",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  {
+    "package": "is-it-slop-linux-arm64-gnu",
+    "os": "linux",
+    "cpu": "arm64",
+    "libc": "glibc",
+    "target": "aarch64-unknown-linux-gnu"
+  },
+  {
+    "package": "is-it-slop-linux-x64-musl",
+    "os": "linux",
+    "cpu": "x64",
+    "libc": "musl",
+    "target": "x86_64-unknown-linux-musl"
+  },
+  {
+    "package": "is-it-slop-linux-arm64-musl",
+    "os": "linux",
+    "cpu": "arm64",
+    "libc": "musl",
+    "target": "aarch64-unknown-linux-musl"
+  },
+  {
+    "package": "is-it-slop-darwin-x64",
+    "os": "darwin",
+    "cpu": "x64",
+    "target": "x86_64-apple-darwin"
+  },
+  {
+    "package": "is-it-slop-darwin-arm64",
+    "os": "darwin",
+    "cpu": "arm64",
+    "target": "aarch64-apple-darwin"
+  },
+  {
+    "package": "is-it-slop-win32-x64",
+    "os": "win32",
+    "cpu": "x64",
+    "target": "x86_64-pc-windows-msvc"
+  },
+  {
+    "package": "is-it-slop-win32-arm64",
+    "os": "win32",
+    "cpu": "arm64",
+    "target": "aarch64-pc-windows-msvc"
+  }
+]

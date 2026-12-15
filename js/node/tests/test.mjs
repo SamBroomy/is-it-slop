@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   analyze,
   analyzeBatch,
@@ -164,4 +166,29 @@ test("scheduling options keep results", () => {
   assert.throws(() => analyze("hello", { docsPerForward: 0 }), RangeError);
   assert.throws(() => analyze("hello", { docsPerForward: 1.5 }), RangeError);
   assert.throws(() => classify("hello", { docsPerForward: 0 }), RangeError);
+});
+
+const BIN = fileURLToPath(new URL("../bin/is-it-slop.js", import.meta.url));
+
+test("the is-it-slop executable scores text", () => {
+  const out = execFileSync(process.execPath, [BIN, "-o", "score", HUMAN_TEXT], {
+    encoding: "utf8",
+  });
+  const score = Number(out.trim());
+  assert.ok(score >= 0 && score <= 1, out);
+});
+
+test("the is-it-slop executable reports usage errors", () => {
+  const run = spawnSync(process.execPath, [BIN, "--no-such-flag"], {
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 2);
+});
+
+test("self update points npm installs at npm", () => {
+  const run = spawnSync(process.execPath, [BIN, "self", "update"], {
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /npm update --global is-it-slop/);
 });
