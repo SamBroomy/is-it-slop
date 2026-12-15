@@ -89,7 +89,7 @@ repos:
       - id: ty-check
         name: ty check
         description: Type-check Python code with ty
-        entry: uv run --no-sync ty check
+        entry: uv run --locked ty check
         language: system
         files: '^(python|scripts)/.*\.pyi?$'
         types_or: [python, pyi]
