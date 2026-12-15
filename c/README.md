@@ -2,6 +2,18 @@
 
 C99-compatible ABI (`c/include/is_it_slop.h`) backed by `is-it-slop-c` (`cdylib` and `staticlib`). Usable directly from C, C++, Go (`cgo`), Swift, Zig, and any language with a C FFI.
 
+## Install
+
+Each release has one archive per target (`is-it-slop-c-<version>-<target>.tar.gz`, `.zip` on Windows) with a `.sha256` file, on the [releases page](https://github.com/SamBroomy/is-it-slop/releases). Targets: Linux x86_64 and aarch64 (glibc and musl), macOS x86_64 and arm64, Windows x86_64 and arm64 (MSVC).
+
+An archive holds `include/is_it_slop.h`, the shared and static libraries in `lib/`, and `lib/pkgconfig/is-it-slop.pc`:
+
+```bash
+tar xzf is-it-slop-c-0.7.0-x86_64-unknown-linux-gnu.tar.gz
+export PKG_CONFIG_PATH=$PWD/is-it-slop-c-0.7.0-x86_64-unknown-linux-gnu/lib/pkgconfig
+cc example.c $(pkg-config --cflags --libs is-it-slop) -o example
+```
+
 ## Building & Testing
 
 ```bash
