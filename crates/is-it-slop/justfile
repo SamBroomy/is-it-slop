@@ -9,6 +9,30 @@ default:
 bench:
     cargo bench -p is-it-slop --bench inference
 
+# Generate deterministic short/mixed/long JSONL corpora from the curated training split
+[no-cd]
+bench-corpus:
+    uv run --script python/training/bench_corpus.py --out-dir target/bench-corpus --rows 16384
+
+# Run the backend tuning matrix (`--mode warm|cold`); writes CSV rows with `--out`; other args go to the tool
+[no-cd]
+bench-matrix backend="flex" args="":
+    #!/usr/bin/env sh
+    set -eu
+    features=""
+    name="{{ backend }}"
+    case "{{ backend }}" in
+        flex) features="" ;;
+        flex-rayon) features="--features flex-rayon"; name="flex" ;;
+        *) features="--features {{ backend }}" ;;
+    esac
+    CUDARC_CUDA_VERSION="${CUDARC_CUDA_VERSION:-13040}" cargo bench -q -p is-it-slop --bench matrix $features -- --backend "$name" {{ args }}
+
+# Render PNG plots from one or more bench_matrix CSV files
+[no-cd]
+bench-plot input="docs/benchmarks/results.csv":
+    uv run --script python/training/plot_bench.py --input {{ input }} --out-dir docs/benchmarks/plots
+
 # Inference throughput on a GPU backend (`metal`, `wgpu`, `vulkan`, `cuda`, `rocm`)
 [no-cd]
 bench-gpu backend="cuda":

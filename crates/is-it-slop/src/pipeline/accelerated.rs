@@ -13,10 +13,17 @@
 //! WGSL path also caps a storage-buffer binding at 2 GB, so long documents are split by the
 //! per-pass token budget in `schedule` rather than only by the document count.
 //!
-//! The launch cost also means a small call is faster on the CPU, so calls below [`CPU_UP_TO`] run
-//! on the Flex model under the CPU policy. Latency of one call in ms on an Apple M-series machine
-//! (`input_size` group): 1 document 6.1 Metal / 3.6 Flex, 4 documents 7.5 / 5.0, 8 documents
-//! 8.9 / 9.0. Flex ties Metal at 8 documents; a discrete GPU crosses lower.
+//! Current defaults and the benchmark method are in `docs/benchmarks.md`: Metal keeps 64 per pass
+//! and CUDA/ROCm/WGPU/Vulkan use 8, all sequential. Larger batches pad more within each
+//! length-sorted group, which cost 10-50% at smaller call sizes on CUDA/WGPU despite occasional
+//! wins at 2048 documents; concurrent passes contend and can exhaust device memory.
+//!
+//! On an Apple M-series machine one call took 6.1 ms Metal / 3.6 ms Flex for 1 document, 7.5 / 5.0
+//! for 4, and 8.9 / 9.0 for 8. On discrete GPUs warm calls win from one document, but a fresh
+//! process pays the cold device start first.
 
 /// Calls with fewer documents than this run on Flex instead of the accelerator.
+///
+/// This guards the cold-start path (a fresh CUDA process spends ~1.2 s and wgpu ~0.5 s on the
+/// first device pass, while Flex is ready in ~80 ms). Warm, the device wins even at one document.
 pub(crate) const CPU_UP_TO: usize = 8;

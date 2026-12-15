@@ -3932,8 +3932,10 @@ dependencies = [
 name = "is-it-slop"
 version = "0.7.0-alpha.1"
 dependencies = [
+ "anyhow",
  "approx",
  "burn",
+ "clap",
  "criterion",
  "is-it-slop-model",
  "is-it-slop-preprocessing",

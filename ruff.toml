@@ -60,6 +60,22 @@ split-on-trailing-comma = false
     "complex-structure",
 ]
 "scripts/**" = ["docstring-missing-returns", "print"]
+"python/training/bench_corpus.py" = [
+    "docstring-missing-returns",
+    "docstring-missing-exception",
+    "print",
+    "raise-vanilla-args",
+]
+"python/training/plot_bench.py" = [
+    "docstring-missing-returns",
+    "print",
+    "too-many-arguments",
+    "too-many-positional-arguments",
+    "too-many-locals",
+    "too-many-statements",
+    "too-many-branches",
+    "complex-structure",
+]
 # Standalone fixture generator for the Rust parity tests (PEP 723 script, not part of the workspace).
 "crates/**/tests/parity/*.py" = [
     "undocumented-public-function",

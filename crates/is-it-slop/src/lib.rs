@@ -528,6 +528,28 @@ mod tests {
     }
 
     #[test]
+    fn backend_default_strategies_match_the_benchmark_policy() {
+        use tuning::{Concurrency, Strategy};
+
+        assert_eq!(
+            pipeline::strategy_for(Backend::Flex),
+            Strategy::new(1, Concurrency::Concurrent)
+        );
+        assert_eq!(
+            pipeline::strategy_for(Backend::Metal),
+            Strategy::new(64, Concurrency::Sequential)
+        );
+        for backend in [Backend::Cuda, Backend::Rocm, Backend::Wgpu, Backend::Vulkan] {
+            assert_eq!(
+                pipeline::strategy_for(backend),
+                Strategy::new(8, Concurrency::Sequential),
+                "{} default strategy",
+                backend.name()
+            );
+        }
+    }
+
+    #[test]
     fn flex_backend_can_be_selected_explicitly() {
         let info = Detector::new().with_backend(Backend::Flex).backend_info();
         assert_eq!(info.backend, Backend::Flex);

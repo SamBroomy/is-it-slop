@@ -63,6 +63,10 @@
 !/crates/is-it-slop-eval/tests/fixtures/*.json
 !/crates/is-it-slop/benches/corpus.jsonl
 !/crates/is-it-slop/tests/fixtures/*.json
+# Benchmark methodology, records and plots
+!/docs/benchmarks.md
+!/docs/benchmarks/**/*.csv
+!/docs/benchmarks/**/*.png
 
 # Kotlin/JVM & Android library (everything lives under /kotlin; see kotlin/README.md)
 !/kotlin/README.md
