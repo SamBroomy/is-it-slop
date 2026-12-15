@@ -281,6 +281,10 @@ fn analyze_each_bytes<T: AsRef<str>>(
     Ok(buf)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "JNI boundary converts Rust panics into a Java exception"
+)]
 fn guarded<R>(
     env: &mut Env<'_>,
     null: R,

@@ -570,6 +570,10 @@ unsafe fn read_utf8<'a>(ptr: *const c_char, len: usize) -> Result<&'a str, IsItS
     str::from_utf8(bytes).map_err(|_err| IsItSlopStatus::InvalidUtf8)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "C FFI boundary converts Rust panics into an error status"
+)]
 fn guarded(body: impl FnOnce() -> IsItSlopStatus) -> IsItSlopStatus {
     catch_unwind(AssertUnwindSafe(body)).unwrap_or(IsItSlopStatus::Panic)
 }

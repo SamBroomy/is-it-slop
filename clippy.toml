@@ -13,3 +13,6 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests  = true
 allow-print-in-tests  = true
+
+# FFI boundaries may opt in with `#[expect(clippy::disallowed_methods, reason = "...")]`.
+disallowed-methods = ["std::panic::catch_unwind"]

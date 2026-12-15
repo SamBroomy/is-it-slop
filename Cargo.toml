@@ -118,6 +118,7 @@ allow_attributes                = "warn"  # prefer [`expect`] over `allow`
 allow_attributes_without_reason = "warn"  # every suppression must say why
 clone_on_ref_ptr                = "warn"  # `Rc::clone(&x)` makes cheap clones visible
 dbg_macro                       = "deny"
+disallowed_methods              = "deny"  # catch_unwind only at FFI boundaries; see clippy.toml
 expect_used                     = "allow"  # `expect("reason")` is the sanctioned panic
 fn_params_excessive_bools       = "warn"  # use an enum or two methods instead
 map_err_ignore                  = "warn"  # don't drop the upstream error in `map_err`
