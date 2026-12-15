@@ -21,7 +21,7 @@ targets               = [
 ]
 tap                   = "SamBroomy/homebrew-is-it-slop"
 formula               = "is-it-slop"
-install-path          = "~/.local/bin"
+install-path          = ["$XDG_BIN_HOME/", "$XDG_DATA_HOME/../bin", "~/.local/bin"]
 install-updater       = false
 create-release        = false
 pr-run-mode           = "plan"

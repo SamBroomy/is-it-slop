@@ -70,7 +70,7 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@v32
       - name: Rust nightly for rustfmt
-        run: nix develop -c rustup toolchain install nightly-2026-10-25 --profile minimal --component rustfmt
+        run: nix develop -c rustup toolchain install nightly-2026-12-14 --profile minimal --component rustfmt
       # Commit-stage hooks shared with local `just lint`; heavy checks run in language workflows.
       - name: Sync Python environment
         run: nix develop -c just python::uv-sync

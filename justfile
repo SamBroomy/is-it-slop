@@ -15,7 +15,7 @@ mod pytraining 'python/training'
 mod eval 'crates/is-it-slop-eval'
 mod install-test 'install-tests'
 
-nightly := "nightly-2026-10-25"
+nightly := "nightly-2026-12-14"
 
 # Print start/success/failure banners around a command, preserving its exit code.
 step := '''
@@ -167,7 +167,7 @@ lint-toml:
 # Format YAML files
 [group('format')]
 fmt-yaml:
-    yamlfmt
+    yamlfmt -conf .config/yamlfmt.yaml
 
 # Lint YAML files and GitHub Actions workflows
 [group('lint')]
@@ -175,20 +175,20 @@ fmt-yaml:
 lint-yaml:
     files={{ yaml-files }}
     [ -n "$files" ] || exit 0
-    yamllint --strict -c .yamllint.yaml $files
-    yamlfmt -lint
+    yamllint --strict -c .config/yamllint.yaml $files
+    yamlfmt -conf .config/yamlfmt.yaml -lint
     workflows=$(printf '%s\n' $files | grep '^\.github/workflows/' || true)
     [ -z "$workflows" ] || actionlint $workflows
 
 # Format Markdown files
 [group('format')]
 fmt-markdown:
-    markdownlint-cli2 --fix
+    rumdl fmt
 
 # Lint Markdown files
 [group('lint')]
 lint-markdown:
-    markdownlint-cli2
+    rumdl check
 
 # Lint shell scripts
 [group('lint')]

@@ -50,10 +50,10 @@
 !/crates/**/CHANGELOG.md
 !/.config/tombi.toml
 !/.config/nextest.toml
+!/.config/rumdl.toml
+!/.config/yamllint.yaml
+!/.config/yamlfmt.yaml
 !.editorconfig
-!.markdownlint-cli2.yaml
-!.yamlfmt.yaml
-!.yamllint.yaml
 !.clang-format
 !.zed/settings.json
 !.vscode/settings.json

@@ -1,0 +1,28 @@
+# Rumdl configuration: Rust Markdown linter and formatter.
+# https://rumdl.dev
+
+[global]
+exclude           = [
+    ".direnv/**",
+    ".venv/**",
+    "target/**",
+    "**/node_modules/**",
+    "kotlin/**/build/**",
+]
+respect-gitignore = true
+disable           = ["table-column-style", "line-length", "commands-show-output"]
+
+[no-hard-tabs]
+code-blocks = false
+
+[no-duplicate-heading]
+siblings-only = true
+
+[no-inline-html]
+allowed-elements = ["div", "img"]
+
+[emphasis-style]
+style = "underscore"
+
+[strong-style]
+style = "asterisk"

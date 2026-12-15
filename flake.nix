@@ -127,7 +127,7 @@
             tombi
             yamllint
             yamlfmt
-            markdownlint-cli2
+            rumdl
             biome
             typescript
             ktlint
