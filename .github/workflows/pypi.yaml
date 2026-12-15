@@ -81,6 +81,7 @@ jobs:
           target: ${{ matrix.platform.target }}
           args: --profile dist --features ${{ matrix.platform.features }} --out dist --interpreter 3.10 3.11 3.12 3.13 3.14
           sccache: true
+          rust-toolchain: 1.100.1
           manylinux: ${{ matrix.platform.manylinux }}
           working-directory: ${{ matrix.python-crate.path }}
           before-script-linux: |
@@ -126,7 +127,7 @@ jobs:
         with:
           command: sdist
           args: --out dist
-          rust-toolchain: stable
+          rust-toolchain: 1.100.1
           working-directory: ${{ matrix.python-crate.path }}
       - name: Upload sdist
         uses: actions/upload-artifact@v7

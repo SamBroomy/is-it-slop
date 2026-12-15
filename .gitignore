@@ -48,7 +48,8 @@
 !/.github/workflows/**/*.md
 !release-plz.toml
 !/crates/**/CHANGELOG.md
-!tombi.toml
+!/.config/tombi.toml
+!/.config/nextest.toml
 !.editorconfig
 !.markdownlint-cli2.yaml
 !.yamlfmt.yaml

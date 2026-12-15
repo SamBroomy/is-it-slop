@@ -45,7 +45,7 @@ jobs:
           fi
           touches() { printf '%s\n' "$changed" | grep -Eq "$1"; }
           # Every binding builds the Rust crates, so a change there, or to the CI itself, runs all.
-          shared='^(crates/|\.cargo/|Cargo\.|rust-toolchain|clippy\.toml|rustfmt\.toml|prek\.toml|\.editorconfig|tombi\.toml|justfile|\.github/workflows/(ci\.yaml|_))'
+          shared='^(crates/|\.cargo/|Cargo\.|rust-toolchain|clippy\.toml|rustfmt\.toml|prek\.toml|\.editorconfig|\.config/|justfile|\.github/workflows/(ci\.yaml|_))'
           for area in rust python js c kotlin; do
             case $area in
               rust) own='^(justfile|dist-workspace\.toml)' ;;
@@ -73,7 +73,7 @@ jobs:
         run: nix develop -c rustup toolchain install nightly-2026-10-25 --profile minimal --component rustfmt
       # Commit-stage hooks shared with local `just lint`; heavy checks run in language workflows.
       - name: Sync Python environment
-        run: nix develop -c uv sync --all-packages --locked -q
+        run: nix develop -c just python::uv-sync
       - name: Run just lint
         run: nix develop -c just lint
       # Several hooks may rewrite files and still exit 0, so a changed tree is a failure.

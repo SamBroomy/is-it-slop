@@ -53,7 +53,7 @@ Release binding jobs pass platform backend features to the Rust crates (see `doc
 
 Require the `CI passed` status (`ci-ok`) in branch protection. Adding a language job only means adding it to `ci.yaml` and to `ci-ok`'s `needs`.
 
-The lint job syncs the Python workspace, runs `just lint` in the flake's dev shell (the prek commit-stage hooks, including the upstream ty-pre-commit hook, and the pinned nightly rustfmt), and fails if a hook changed a file. The language workflows run the heavier pre-push checks (`just clippy`, `just test-rust`, `just cargo-docs`, and so on); ty is checked once in the lint job through the same hook local commits run.
+The lint job syncs the Python workspace, runs `just lint` in the flake's dev shell (the prek commit-stage hooks, including the local ty hook, and the pinned nightly rustfmt), and fails if a hook changed a file. The language workflows run the heavier pre-push checks (`just clippy`, `just test-rust`, `just cargo-docs`, `just python::typecheck`, and so on).
 
 `release.yml` is generated: change `dist-workspace.toml` and run `dist generate`, never edit it by hand (CI fails on drift). release-plz creates the release, so dist runs with `create-release = false` and only uploads to it.
 

@@ -38,7 +38,6 @@ step() {
 ls-files := "git ls-files --cached --others --exclude-standard --deduplicate"
 on-disk := "while IFS= read -r f; do if [ -f \"$f\" ]; then echo \"$f\"; fi; done"
 nix-files := "$(" + ls-files + " '*.nix' | " + on-disk + ")"
-toml-files := "$(" + ls-files + " '*.toml' | " + on-disk + ")"
 yaml-files := "$(" + ls-files + " '*.yaml' '*.yml' | " + on-disk + " | grep -vx .github/workflows/release.yml || true)"
 just-files := "$(" + ls-files + " 'justfile' '*/justfile' '*.just' | " + on-disk + ")"
 shell-files := "$(" + ls-files + " '*.sh' | " + on-disk + ")"
@@ -156,20 +155,14 @@ lint-deslop:
 
 # Format TOML files
 [group('format')]
-[script]
 fmt-toml:
-    files={{ toml-files }}
-    [ -n "$files" ] || exit 0
-    tombi format $files
+    tombi format
 
 # Check TOML formatting and lint TOML against schemas
 [group('lint')]
-[script]
 lint-toml:
-    files={{ toml-files }}
-    [ -n "$files" ] || exit 0
-    tombi format --check $files
-    tombi lint $files
+    tombi format --check
+    tombi lint
 
 # Format YAML files
 [group('format')]
@@ -241,7 +234,7 @@ lint-bindings:
 # Run Rust tests with nextest (excluding PyO3/N-API cdylib crates, tested via their runtimes)
 [group('dev')]
 test-rust-nextest:
-    cargo nextest run --workspace --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --exclude is-it-slop-node --features all-testable --locked
+    cargo nextest run --profile ci --workspace --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --exclude is-it-slop-node --features all-testable --locked
 
 # Run Rust documentation tests
 [group('dev')]

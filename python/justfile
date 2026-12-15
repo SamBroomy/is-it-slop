@@ -26,10 +26,20 @@ fmt-check:
     uv run --no-sync ruff check --select I .
     uv run --no-sync ruff format --check .
 
-# Type-check Python packages with the same ty hook used by commits
+# Type-check the whole Python workspace with ty via uv check
 [no-cd]
 typecheck:
-    prek run ty --all-files
+    uv check --quiet --preview-features=check-command --locked --isolated
+
+# Check uv.lock is up to date
+[no-cd]
+uv-lock:
+    uv lock --check
+
+# Sync the Python workspace with the locked dependencies
+[no-cd]
+uv-sync:
+    uv sync --locked --all-packages
 
 # Build bindings and run inference Python tests
 [no-cd]

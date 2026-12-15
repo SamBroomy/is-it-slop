@@ -1,0 +1,7 @@
+# Cargo nextest configuration. This profile keeps CI and local pre-push output quiet
+# while still reporting failures immediately and running every test.
+[profile.ci]
+status-level       = "skip"
+final-status-level = "slow"
+failure-output     = "immediate"
+fail-fast          = false
