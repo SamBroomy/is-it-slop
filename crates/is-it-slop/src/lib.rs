@@ -60,7 +60,13 @@ mod backend;
 mod buckets;
 mod calibration;
 mod classification;
+#[cfg(accelerated)]
+mod engine;
 mod error;
+#[cfg(accelerated)]
+type EngineGuard = engine::Guard;
+#[cfg(not(accelerated))]
+type EngineGuard = ();
 mod model;
 mod pipeline;
 mod threshold;
@@ -92,10 +98,22 @@ struct StrategyOverrides {
     concurrency: Option<tuning::Concurrency>,
 }
 
+/// How an accelerated backend behaves while its model and first kernels are being prepared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum WarmupPolicy {
+    /// Prepare the CPU model synchronously and score on Flex while the accelerator is not ready
+    /// yet; switch to the accelerator once it is ready (the default).
+    #[default]
+    AllowCpu,
+    /// Block until the accelerator is ready, then always score on it.
+    WaitForDevice,
+}
+
 /// What happens when a valid accelerator fails at run time (out of memory, a lost device).
 ///
-/// This only controls failure fallback; intentional CPU routing for small accelerator calls (and
-/// future CPU scoring while an accelerator warms up) is a separate policy.
+/// This only controls failure fallback; intentional CPU routing for small accelerator calls and
+/// [`WarmupPolicy`] are separate controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum CpuFallback {
@@ -170,6 +188,8 @@ pub struct Detector {
     strategy_overrides: StrategyOverrides,
     backend: Backend,
     cpu_fallback: CpuFallback,
+    warmup: WarmupPolicy,
+    _engine: EngineGuard,
 }
 
 impl Detector {
@@ -214,6 +234,47 @@ impl Detector {
     #[must_use]
     pub const fn cpu_fallback(&self) -> CpuFallback {
         self.cpu_fallback
+    }
+
+    /// Choose how an accelerator behaves while it is being prepared; the default is
+    /// [`WarmupPolicy::AllowCpu`].
+    #[must_use]
+    pub const fn with_warmup_policy(mut self, warmup: WarmupPolicy) -> Self {
+        self.warmup = warmup;
+        self
+    }
+
+    /// The warm-up policy currently set.
+    #[must_use]
+    pub const fn warmup_policy(&self) -> WarmupPolicy {
+        self.warmup
+    }
+
+    /// Prepare the resolved backend's model eagerly, blocking until an accelerator is ready.
+    ///
+    /// On a Flex-only build (or a Flex detector) this loads the embedded CPU model. On an
+    /// accelerated detector it loads the CPU model and waits for the accelerator's model and
+    /// default-shape kernels, so later calls can use the device without the first-call start-up
+    /// cost.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the explicitly selected backend is unavailable or the accelerator fails to
+    /// initialize.
+    pub fn warm_up(&self) {
+        let resolved = backend::resolve(self.backend);
+        #[cfg(accelerated)]
+        if resolved.backend.is_accelerated() {
+            let _ = model::flex_model();
+            if let Err(error) = pipeline::wait_for_device(resolved.backend, &resolved.device) {
+                panic!(
+                    "the {} backend failed to initialize: {error}",
+                    resolved.backend.name()
+                );
+            }
+            return;
+        }
+        let _ = model::model_for(resolved.backend);
     }
 
     /// Schedule batches with `strategy` instead of the resolved backend's own; see [`tuning`].
@@ -349,7 +410,14 @@ impl Detector {
         } else {
             let resolved = backend::resolve(self.backend);
             let strategy = self.strategy_for(resolved.backend);
-            pipeline::infer_each(&valid, &resolved, strategy, self.cpu_fallback)
+            pipeline::infer_each(
+                &valid,
+                &resolved,
+                strategy,
+                self.cpu_fallback,
+                self.warmup,
+                self.backend,
+            )
         }
         .into_iter();
         texts
@@ -439,6 +507,13 @@ mod tests {
             Some(Threshold::new(0.7))
         );
         assert_eq!(Detector::new().cpu_fallback(), CpuFallback::Enabled);
+        assert_eq!(Detector::new().warmup_policy(), WarmupPolicy::AllowCpu);
+        assert_eq!(
+            Detector::new()
+                .with_warmup_policy(WarmupPolicy::WaitForDevice)
+                .warmup_policy(),
+            WarmupPolicy::WaitForDevice
+        );
         assert_eq!(
             Detector::new()
                 .with_cpu_fallback(CpuFallback::Disabled)

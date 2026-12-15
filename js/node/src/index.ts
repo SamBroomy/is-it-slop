@@ -16,6 +16,8 @@ export interface AnalyzeOptions {
   backend?: string;
   /** Allow Flex fallback after a runtime accelerator failure. Defaults to `true`. */
   cpuFallback?: boolean;
+  /** Wait for the accelerator before scoring instead of using Flex while it warms up. Defaults to `false`. */
+  waitForDevice?: boolean;
   /** Include sentence-aligned CRF hotspots (`Analysis.hotspots`). Defaults to `false`. */
   spans?: boolean;
   /** Number of highest-scoring AI-leaning sentences to return. Defaults to `0`. */
@@ -24,7 +26,12 @@ export interface AnalyzeOptions {
 
 export type ClassifyOptions = Pick<
   AnalyzeOptions,
-  "threshold" | "docsPerForward" | "concurrent" | "backend" | "cpuFallback"
+  | "threshold"
+  | "docsPerForward"
+  | "concurrent"
+  | "backend"
+  | "cpuFallback"
+  | "waitForDevice"
 >;
 
 /** Sliding window score covering `text.slice(start, end)` (UTF-16 code units). */
@@ -99,6 +106,7 @@ interface NativeOptions {
   concurrent: boolean | undefined;
   backend: string | undefined;
   cpuFallback: boolean | undefined;
+  waitForDevice: boolean | undefined;
   spans: boolean;
   topSentences: number;
 }
@@ -187,6 +195,7 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
     concurrent,
     backend,
     cpuFallback,
+    waitForDevice,
     spans = false,
     topSentences = 0,
   } = options ?? {};
@@ -223,6 +232,13 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
       `cpuFallback must be a boolean, got ${typeof cpuFallback}`,
     );
   }
+  const hasWaitForDevice =
+    waitForDevice !== undefined && waitForDevice !== null;
+  if (hasWaitForDevice && typeof waitForDevice !== "boolean") {
+    throw new TypeError(
+      `waitForDevice must be a boolean, got ${typeof waitForDevice}`,
+    );
+  }
   if (typeof spans !== "boolean") {
     throw new TypeError(`spans must be a boolean, got ${typeof spans}`);
   }
@@ -242,6 +258,7 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
     concurrent: hasConcurrent ? concurrent : undefined,
     backend: hasBackend ? backend : undefined,
     cpuFallback: hasCpuFallback ? cpuFallback : undefined,
+    waitForDevice: hasWaitForDevice ? waitForDevice : undefined,
     spans,
     topSentences,
   };
@@ -357,5 +374,6 @@ export function classify(
     concurrent: options?.concurrent,
     backend: options?.backend,
     cpuFallback: options?.cpuFallback,
+    waitForDevice: options?.waitForDevice,
   }).classification;
 }

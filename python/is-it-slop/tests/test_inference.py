@@ -230,6 +230,7 @@ class TestBatchInference:
         assert analyze(text, cpu_fallback=False).ai_probability == base.ai_probability
         assert classify(text, cpu_fallback=False) == base.classification
         assert analyze_batch([text], cpu_fallback=False)[0].ai_probability == base.ai_probability
+        assert analyze(text, wait_for_device=True).ai_probability == base.ai_probability
         each = analyze_each([text], cpu_fallback=False)[0]
         assert each is not None
         assert each.ai_probability == base.ai_probability

@@ -334,13 +334,16 @@ def analyze(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool = True,
+    wait_for_device: bool = False,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> Analysis:
     """Analyse one text and return its calibrated scores, verdict, and diagnostics.
 
     `docs_per_forward` (at least 1) and `concurrent` tune batch scheduling: they change speed, never results.
-    `cpu_fallback=False` disables falling back to Flex after an accelerator failure.
+    `cpu_fallback=False` disables falling back to Flex after an accelerator failure;
+    `wait_for_device=True` blocks until the accelerator is ready instead of scoring on Flex while it
+    warms up.
 
     Returns:
         Analysis: Calibrated probabilities, verdict, branches, shares, chunks, and optional spans.
@@ -359,6 +362,7 @@ def analyze(
             concurrent=concurrent,
             backend=backend,
             cpu_fallback=cpu_fallback,
+            wait_for_device=wait_for_device,
             spans=spans,
             top_sentences=top_sentences,
         )
@@ -373,6 +377,7 @@ def classify(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool = True,
+    wait_for_device: bool = False,
 ) -> Classification:
     """Classify one text and return its `Classification`.
 
@@ -392,6 +397,7 @@ def classify(
             concurrent=concurrent,
             backend=backend,
             cpu_fallback=cpu_fallback,
+            wait_for_device=wait_for_device,
         )
     )
 
@@ -404,6 +410,7 @@ def analyze_batch(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool = True,
+    wait_for_device: bool = False,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[Analysis]:
@@ -425,6 +432,7 @@ def analyze_batch(
         concurrent=concurrent,
         backend=backend,
         cpu_fallback=cpu_fallback,
+        wait_for_device=wait_for_device,
         spans=spans,
         top_sentences=top_sentences,
     )
@@ -439,6 +447,7 @@ def analyze_each(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool = True,
+    wait_for_device: bool = False,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[Analysis | None]:
@@ -459,6 +468,7 @@ def analyze_each(
         concurrent=concurrent,
         backend=backend,
         cpu_fallback=cpu_fallback,
+        wait_for_device=wait_for_device,
         spans=spans,
         top_sentences=top_sentences,
     )

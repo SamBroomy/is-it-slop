@@ -3959,6 +3959,7 @@ version = "0.7.0-alpha.1"
 dependencies = [
  "anyhow",
  "clap",
+ "crossbeam-channel",
  "dirs 7.0.0",
  "is-it-slop",
  "owo-colors 4.4.2",

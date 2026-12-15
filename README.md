@@ -248,7 +248,11 @@ the resolved backend and device. A GPU build scores on Flex after a runtime devi
 retries the GPU after a cooldown (2 s doubling to 5 min); disable that with
 `CpuFallback::Disabled`, `--no-cpu-fallback`, or `IS_IT_SLOP_CPU_FALLBACK=0`. The CLI prints a
 fallback summary at the end of a run, and `Detector::fallback_report()` exposes the same details
-to Rust callers. `vulkan` is experimental and excluded from `auto`. The CLI takes the same features.
+to Rust callers. While an accelerator is preparing, the default `WarmupPolicy::AllowCpu` scores
+on Flex and switches to the device once ready; `WarmupPolicy::WaitForDevice` (CLI
+`--wait-for-device`, env `IS_IT_SLOP_WARMUP=wait`) blocks and then always uses the device.
+`Detector::warm_up()` eagerly prepares the model. `vulkan` is experimental and excluded from
+`auto`. The CLI takes the same features.
 
 ### Kotlin / JVM & Android
 

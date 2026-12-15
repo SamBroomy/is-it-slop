@@ -22,6 +22,7 @@ is-it-slop = { workspace = true, features = ["flex-simd", "parallel", "serde"] }
 
 anyhow = { workspace = true }
 clap = { workspace = true }
+crossbeam-channel = { workspace = true }
 dirs = { workspace = true }
 owo-colors = { workspace = true }
 serde = { workspace = true }

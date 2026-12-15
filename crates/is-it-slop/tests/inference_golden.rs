@@ -227,7 +227,9 @@ fn shipped_model_reproduces_the_golden_outputs() {
     };
     let predictor = Detector::new().with_cpu_fallback(cpu_fallback);
     #[cfg(accelerated)]
-    let predictor = predictor.with_strategy(default_strategy());
+    let predictor = predictor
+        .with_warmup_policy(is_it_slop::WarmupPolicy::WaitForDevice)
+        .with_strategy(default_strategy());
     let path = fixture_path();
 
     if std::env::var_os("IS_IT_SLOP_UPDATE_GOLDEN").is_some() {

@@ -54,6 +54,17 @@ pub(crate) fn run_for(
         .unwrap_or_else(|failure| panic!("the {} backend failed: {failure}", backend.name()))
 }
 
+/// Load the model's kernels for the default pass shape on `backend` without reading any real input.
+#[cfg(accelerated)]
+pub(crate) fn prewarm(backend: Backend, device: &Device, model: &ConvLex) -> Result<(), String> {
+    let batch = super::strategy_for(backend).docs_per_forward;
+    let chunk = vec![0u16; ENCODER.chunk_size()];
+    let docs: Vec<&[u16]> = (0..batch).map(|_| chunk.as_slice()).collect();
+    run_with(model, device, &docs)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 /// Fallback report for `backend`, or `None` when it is Flex or has never failed.
 #[cfg(accelerated)]
 pub(crate) fn fallback_report(backend: Backend) -> Option<crate::FallbackReport> {

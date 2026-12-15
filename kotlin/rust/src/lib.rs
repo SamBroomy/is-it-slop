@@ -45,7 +45,7 @@ use std::{
 use is_it_slop::{
     Analysis, BRANCH_SPLIT_GAP, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD, Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION,
-    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, ThresholdError, Verdict,
+    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, ThresholdError, Verdict, WarmupPolicy,
     available_backends as slop_available, tuning::Concurrency,
 };
 use jni::{
@@ -70,6 +70,8 @@ pub struct AnalyzeOptions {
     pub backend: Backend,
     /// Whether a runtime accelerator failure falls back to Flex; defaults to enabled.
     pub cpu_fallback: CpuFallback,
+    /// Whether to wait for the accelerator before scoring; defaults to allowing CPU while warming.
+    pub warmup: WarmupPolicy,
     /// Whether to encode CRF sentence-aligned hotspots.
     pub spans: bool,
     /// Maximum number of top AI-leaning sentences to encode (`0` omits them).
@@ -246,7 +248,8 @@ fn parse_backend(name: &str) -> Result<Backend, BindingError> {
 fn detector(options: AnalyzeOptions) -> Result<Detector, BindingError> {
     let mut detector = Detector::new()
         .with_backend(options.backend)
-        .with_cpu_fallback(options.cpu_fallback);
+        .with_cpu_fallback(options.cpu_fallback)
+        .with_warmup_policy(options.warmup);
     if let Some(t) = options.threshold {
         let thr = Threshold::try_new(t)?;
         detector = detector.with_threshold(thr);
@@ -340,6 +343,7 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEac
     top_sentences: jint,
     backend: JString<'local>,
     cpu_fallback: jboolean,
+    wait_for_device: jboolean,
 ) -> jbyteArray {
     env.with_env(|env| -> jni::errors::Result<jbyteArray> {
         Ok(guarded(env, std::ptr::null_mut(), |env| {
@@ -356,6 +360,11 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEac
                 } else {
                     CpuFallback::Disabled
                 },
+                warmup: if wait_for_device {
+                    WarmupPolicy::WaitForDevice
+                } else {
+                    WarmupPolicy::AllowCpu
+                },
                 spans,
                 top_sentences: usize::try_from(top_sentences.max(0)).unwrap_or(0),
             };
@@ -365,6 +374,22 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEac
         }))
     })
     .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// `NativeBridge.warmUp(): Unit`
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_warmUp<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    env.with_env(|env| -> jni::errors::Result<()> {
+        guarded(env, (), |_env| {
+            Detector::new().warm_up();
+            Ok(())
+        });
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>();
 }
 
 /// `NativeBridge.availableBackends(): String`

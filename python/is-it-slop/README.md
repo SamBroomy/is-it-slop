@@ -118,7 +118,7 @@ is-it-slop --help
 
 ### Functions
 
-**`analyze(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=True, spans=False, top_sentences=0) -> Analysis`**
+**`analyze(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=True, wait_for_device=False, spans=False, top_sentences=0) -> Analysis`**
 
 Analyse a single text (raises `ValueError` if blank, `threshold` is outside `[0.0, 1.0]`, or `backend` is unknown/unavailable).
 
@@ -128,16 +128,17 @@ Analyse a single text (raises `ValueError` if blank, `threshold` is outside `[0.
 - `docs_per_forward`, `concurrent`: Batch scheduling: texts per forward pass (at least `1`) and whether passes run on a thread pool. Unset ones keep the library default. They change speed, never results.
 - `backend`: Inference backend name (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or `"vulkan"`). `None` uses `"auto"` (and `IS_IT_SLOP_BACKEND` if set). `available_backends()` lists the backends this build can run on this machine.
 - `cpu_fallback`: When `False` (`True` by default), a runtime accelerator failure panics instead of scoring on Flex with cooldown retry.
+- `wait_for_device`: When `True` (`False` by default), block until the accelerator is ready instead of scoring on Flex while it warms up.
 
-**`classify(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=True) -> Classification`**
+**`classify(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=True, wait_for_device=False) -> Classification`**
 
 Return only the `Classification` verdict for one text.
 
-**`analyze_batch(texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=True, spans=False, top_sentences=0) -> list[Analysis]`**
+**`analyze_batch(texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=True, wait_for_device=False, spans=False, top_sentences=0) -> list[Analysis]`**
 
 Analyse multiple texts at once, all or nothing (raises `ValueError` if empty or any text is blank).
 
-**`analyze_each(texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=True, spans=False, top_sentences=0) -> list[Analysis | None]`**
+**`analyze_each(texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=True, wait_for_device=False, spans=False, top_sentences=0) -> list[Analysis | None]`**
 
 Analyse multiple texts in input order. Blank texts yield `None` in place instead of failing the batch; an empty iterable returns `[]`.
 

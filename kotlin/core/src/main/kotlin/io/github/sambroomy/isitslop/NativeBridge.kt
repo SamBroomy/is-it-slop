@@ -40,7 +40,11 @@ internal object NativeBridge {
         topSentences: Int,
         backend: String,
         cpuFallback: Boolean,
+        waitForDevice: Boolean,
     ): ByteArray
+
+    @JvmStatic
+    external fun warmUp()
 
     @JvmStatic
     external fun availableBackends(): String

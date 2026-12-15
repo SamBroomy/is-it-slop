@@ -18,8 +18,8 @@ use std::num::NonZeroUsize;
 use is_it_slop::{
     Analysis, BRANCH_SPLIT_GAP, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD, Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION,
-    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, Verdict, available_backends as slop_available,
-    tuning::Concurrency,
+    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, Verdict, WarmupPolicy,
+    available_backends as slop_available, tuning::Concurrency,
 };
 use napi::bindgen_prelude::Result as NapiResult;
 use napi_derive::napi;
@@ -38,6 +38,8 @@ pub struct NativeAnalyzeOptions {
     pub backend: Option<String>,
     /// Whether a runtime accelerator failure falls back to Flex; unset keeps the default (`true`).
     pub cpu_fallback: Option<bool>,
+    /// Whether to wait for the accelerator before scoring; unset keeps the default (`false`).
+    pub wait_for_device: Option<bool>,
     /// Whether to include CRF sentence-aligned hotspots.
     pub spans: Option<bool>,
     /// Maximum number of top AI-leaning sentences to include (`0` omits them).
@@ -324,9 +326,15 @@ fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
     } else {
         CpuFallback::Enabled
     };
+    let warmup = if opts.wait_for_device == Some(true) {
+        WarmupPolicy::WaitForDevice
+    } else {
+        WarmupPolicy::AllowCpu
+    };
     let mut detector = Detector::new()
         .with_backend(parse_backend(opts.backend.as_deref())?)
-        .with_cpu_fallback(cpu_fallback);
+        .with_cpu_fallback(cpu_fallback)
+        .with_warmup_policy(warmup);
     if let Some(t) = opts.threshold {
         #[expect(
             clippy::cast_possible_truncation,
@@ -402,7 +410,7 @@ pub fn branch_split_gap() -> f64 {
 /// Eagerly load the embedded model and tokenizer.
 #[napi]
 pub fn warm_up() {
-    let _ = Detector::new().analyze("warm up");
+    Detector::new().warm_up();
 }
 
 /// Analyze each text in parallel using rayon, returning `None` for blank entries.

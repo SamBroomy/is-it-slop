@@ -154,7 +154,7 @@ impl Location {
 }
 
 /// The run's documents: every location, framed the same way, in command-line order.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Input {
     locations: Vec<Location>,
     framing: Framing,
@@ -213,6 +213,24 @@ impl Input {
     #[must_use]
     pub fn is_multi(&self) -> bool {
         self.framing != Framing::Text || self.locations.len() > 1
+    }
+
+    /// How many separate locations (argument, files or stdin) this input reads.
+    #[must_use]
+    pub const fn location_count(&self) -> usize {
+        self.locations.len()
+    }
+
+    /// Split the input into one single-location input per location, in input order.
+    #[must_use]
+    pub fn split_locations(&self) -> Vec<Self> {
+        self.locations
+            .iter()
+            .map(|location| Self {
+                locations: vec![location.clone()],
+                framing: self.framing,
+            })
+            .collect()
     }
 
     /// The documents, in order. A location that cannot be opened, read or parsed yields an

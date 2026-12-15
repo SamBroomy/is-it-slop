@@ -98,6 +98,7 @@ def analyze(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool = True,
+    wait_for_device: bool = False,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> AnalysisResult: ...
@@ -109,6 +110,7 @@ def classify(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool = True,
+    wait_for_device: bool = False,
 ) -> str: ...
 def analyze_batch(
     texts: Iterable[str],
@@ -118,6 +120,7 @@ def analyze_batch(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool = True,
+    wait_for_device: bool = False,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[AnalysisResult]: ...
@@ -129,6 +132,7 @@ def analyze_each(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool = True,
+    wait_for_device: bool = False,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[AnalysisResult | None]: ...

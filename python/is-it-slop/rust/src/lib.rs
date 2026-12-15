@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 use is_it_slop::{
     Analysis, BRANCH_SPLIT_GAP, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
     Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, Verdict,
-    available_backends, tuning::Concurrency,
+    WarmupPolicy, available_backends, tuning::Concurrency,
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 
@@ -305,10 +305,12 @@ fn detector(
     concurrent: Option<bool>,
     backend: Option<&str>,
     cpu_fallback: CpuFallback,
+    warmup: WarmupPolicy,
 ) -> PyResult<Detector> {
     let mut detector = Detector::new()
         .with_backend(parse_backend(backend)?)
-        .with_cpu_fallback(cpu_fallback);
+        .with_cpu_fallback(cpu_fallback)
+        .with_warmup_policy(warmup);
     if let Some(threshold) = threshold {
         detector = detector.with_threshold(parse_threshold(threshold)?);
     }
@@ -346,12 +348,12 @@ fn collect_texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
 #[pyfunction]
 fn warm_up(py: Python<'_>) {
     py.detach(|| {
-        let _ = Detector::new().analyze("warm up");
+        Detector::new().warm_up();
     });
 }
 
 #[pyfunction]
-#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=true, spans=false, top_sentences=0))]
+#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=true, wait_for_device=false, spans=false, top_sentences=0))]
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "a keyword-only Python flag; the Python wrapper names it at every call"
@@ -369,6 +371,7 @@ fn analyze(
     concurrent: Option<bool>,
     backend: Option<String>,
     cpu_fallback: bool,
+    wait_for_device: bool,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<AnalysisResult> {
@@ -377,12 +380,18 @@ fn analyze(
     } else {
         CpuFallback::Disabled
     };
+    let warmup = if wait_for_device {
+        WarmupPolicy::WaitForDevice
+    } else {
+        WarmupPolicy::AllowCpu
+    };
     let detector = detector(
         threshold,
         docs_per_forward,
         concurrent,
         backend.as_deref(),
         fallback,
+        warmup,
     )?;
     py.detach(|| {
         let analysis = detector.analyze(text).map_err(|e| analysis_error(&e))?;
@@ -395,9 +404,10 @@ fn analyze(
 }
 
 #[pyfunction]
-#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=true))]
+#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=true, wait_for_device=false))]
 #[expect(
     clippy::fn_params_excessive_bools,
+    clippy::too_many_arguments,
     clippy::needless_pass_by_value,
     reason = "PyO3 extracts the keyword-only Python arguments by value"
 )]
@@ -409,11 +419,17 @@ fn classify(
     concurrent: Option<bool>,
     backend: Option<String>,
     cpu_fallback: bool,
+    wait_for_device: bool,
 ) -> PyResult<String> {
     let fallback = if cpu_fallback {
         CpuFallback::Enabled
     } else {
         CpuFallback::Disabled
+    };
+    let warmup = if wait_for_device {
+        WarmupPolicy::WaitForDevice
+    } else {
+        WarmupPolicy::AllowCpu
     };
     let detector = detector(
         threshold,
@@ -421,6 +437,7 @@ fn classify(
         concurrent,
         backend.as_deref(),
         fallback,
+        warmup,
     )?;
     py.detach(|| {
         detector
@@ -431,7 +448,7 @@ fn classify(
 }
 
 #[pyfunction]
-#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=true, spans=false, top_sentences=0))]
+#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=true, wait_for_device=false, spans=false, top_sentences=0))]
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "a keyword-only Python flag; the Python wrapper names it at every call"
@@ -449,6 +466,7 @@ fn analyze_batch(
     concurrent: Option<bool>,
     backend: Option<String>,
     cpu_fallback: bool,
+    wait_for_device: bool,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<Vec<AnalysisResult>> {
@@ -457,12 +475,18 @@ fn analyze_batch(
     } else {
         CpuFallback::Disabled
     };
+    let warmup = if wait_for_device {
+        WarmupPolicy::WaitForDevice
+    } else {
+        WarmupPolicy::AllowCpu
+    };
     let detector = detector(
         threshold,
         docs_per_forward,
         concurrent,
         backend.as_deref(),
         fallback,
+        warmup,
     )?;
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
@@ -482,7 +506,7 @@ fn analyze_batch(
 }
 
 #[pyfunction]
-#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=true, spans=false, top_sentences=0))]
+#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=true, wait_for_device=false, spans=false, top_sentences=0))]
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "a keyword-only Python flag; the Python wrapper names it at every call"
@@ -500,6 +524,7 @@ fn analyze_each(
     concurrent: Option<bool>,
     backend: Option<String>,
     cpu_fallback: bool,
+    wait_for_device: bool,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<Vec<Option<AnalysisResult>>> {
@@ -508,12 +533,18 @@ fn analyze_each(
     } else {
         CpuFallback::Disabled
     };
+    let warmup = if wait_for_device {
+        WarmupPolicy::WaitForDevice
+    } else {
+        WarmupPolicy::AllowCpu
+    };
     let detector = detector(
         threshold,
         docs_per_forward,
         concurrent,
         backend.as_deref(),
         fallback,
+        warmup,
     )?;
     let texts = collect_texts(texts)?;
     if texts.is_empty() {

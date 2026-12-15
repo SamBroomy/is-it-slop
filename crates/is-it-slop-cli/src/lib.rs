@@ -21,9 +21,11 @@
 //! ```
 
 use std::{
+    collections::BTreeMap,
     io::{self, Write},
     num::NonZeroUsize,
     path::PathBuf,
+    thread,
 };
 
 use anyhow::Result;
@@ -34,6 +36,7 @@ use clap::{
         styling::{AnsiColor, Effects},
     },
 };
+use crossbeam_channel::{Receiver, Sender, bounded};
 use owo_colors::OwoColorize;
 
 pub mod agent;
@@ -45,8 +48,8 @@ pub mod self_update;
 
 use config::{Config, Environment};
 use input::{Document, DocumentId, Framing, Input, SourceError};
-use is_it_slop::{Backend, Detector, Threshold};
-use output::{ColorChoice, Detail, Item, OutputFormat, RunSummary, Sink};
+use is_it_slop::{Backend, Classification, Detector, Threshold};
+use output::{ColorChoice, Detail, OutputFormat, RunSummary, Sink, SinkOptions};
 
 const AFTER_LONG_HELP: &str = "\
 \u{1b}[1;33mVerdicts:\u{1b}[0m
@@ -261,6 +264,20 @@ pub struct Cli {
     #[arg(long, help_heading = HEADING_INFERENCE)]
     pub no_cpu_fallback: bool,
 
+    /// Wait for the accelerator before scoring instead of using Flex while it warms up (env:
+    /// `IS_IT_SLOP_WARMUP=allow-cpu|wait`)
+    #[arg(long, help_heading = HEADING_INFERENCE)]
+    pub wait_for_device: bool,
+
+    /// Inference worker threads (default: 1 on Flex, 2 on accelerators)
+    #[arg(long, value_name = "N", help_heading = HEADING_INFERENCE)]
+    pub threads: Option<NonZeroUsize>,
+
+    /// Input reader threads for multiple input files (default: up to 4 when several files are
+    /// given)
+    #[arg(long, value_name = "N", help_heading = HEADING_INFERENCE)]
+    pub readers: Option<NonZeroUsize>,
+
     /// Documents buffered before each inference pass (use 1 for line-by-line streaming)
     #[arg(
         long,
@@ -433,7 +450,14 @@ pub fn run(config: &Config) -> Result<u8> {
     let mut sink = format.sink(options);
     let detector = config
         .classify
-        .detector(config.backend, config.cpu_fallback);
+        .detector(config.backend, config.cpu_fallback, config.warmup);
+    let backend = detector.backend_info().backend;
+    let threads = config
+        .threads
+        .map_or_else(|| default_threads(backend), NonZeroUsize::get);
+    let readers = config
+        .readers
+        .map_or_else(|| default_readers(input), NonZeroUsize::get);
 
     let stdout = io::stdout();
     let mut out = stdout.lock();
@@ -442,7 +466,13 @@ pub fn run(config: &Config) -> Result<u8> {
         &detector,
         sink.as_mut(),
         &mut out,
-        config.batch_size.get(),
+        PipelineConfig {
+            batch_size: config.batch_size.get(),
+            threads,
+            readers,
+            format,
+            options,
+        },
     );
     if let Some(report) = detector.fallback_report() {
         eprintln!("warning: {report}");
@@ -469,84 +499,388 @@ pub const BATCH_SIZE: usize = 256;
 
 const DEFAULT_BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(BATCH_SIZE).expect("BATCH_SIZE > 0");
 
-/// Stream documents through the model in batches, handing each result to the sink in input
-/// order as soon as its batch is scored.
+/// One run's threading and output settings.
+#[derive(Debug, Clone, Copy)]
+struct PipelineConfig {
+    batch_size: usize,
+    threads: usize,
+    readers: usize,
+    format: OutputFormat,
+    options: SinkOptions,
+}
+
+/// Flex already parallelizes a batch over rayon; an accelerator benefits from a second worker
+/// overlapping the next batch's encoding with the device pass.
+fn default_threads(backend: Backend) -> usize {
+    if backend == Backend::Flex { 1 } else { 2 }
+}
+
+/// Reading is sequential within one stream; several input files can be read in parallel.
+fn default_readers(input: &Input) -> usize {
+    let locations = input.location_count();
+    if locations <= 1 {
+        1
+    } else {
+        thread::available_parallelism()
+            .map_or(1, NonZeroUsize::get)
+            .min(locations)
+            .min(4)
+    }
+}
+
+#[derive(Debug)]
+enum BatchInput {
+    Document(Document),
+    SourceError(SourceError),
+}
+
+impl From<Result<Document, SourceError>> for BatchInput {
+    fn from(item: Result<Document, SourceError>) -> Self {
+        match item {
+            Ok(document) => Self::Document(document),
+            Err(error) => Self::SourceError(error),
+        }
+    }
+}
+
+struct Batch {
+    seq: usize,
+    items: Vec<BatchInput>,
+}
+
+enum WorkerItem {
+    Ok {
+        classification: Classification,
+        bytes: Vec<u8>,
+    },
+    Err {
+        id: DocumentId,
+        error: anyhow::Error,
+    },
+}
+
+struct BatchResult {
+    seq: usize,
+    items: Vec<WorkerItem>,
+}
+
+enum LoadItem {
+    Item(Result<Document, SourceError>),
+    End,
+}
+
+/// Run the reader -> batcher -> inference workers -> ordered writer pipeline.
+///
+/// Every queue is bounded: readers backpressure on their location channel, the batcher on the
+/// batch queue, and workers on the result queue. `permit_tx`/`permit_rx` bounds all dispatched
+/// batches (including those waiting for order) so out-of-order completion cannot grow memory.
 fn drive(
     input: &Input,
     detector: &Detector,
     sink: &mut dyn Sink,
     out: &mut dyn Write,
-    batch_size: usize,
+    config: PipelineConfig,
 ) -> Result<RunSummary> {
-    let mut run = Run {
-        detector,
-        sink,
-        out,
-        summary: RunSummary::default(),
-        pending: Vec::with_capacity(batch_size),
-    };
-    run.sink.begin(run.out)?;
-    for document in input.documents() {
-        match document {
-            Ok(document) => {
-                run.pending.push(document);
-                if run.pending.len() == batch_size {
-                    run.score_pending()?;
-                    run.out.flush()?;
+    let PipelineConfig {
+        batch_size,
+        threads,
+        readers,
+        format,
+        options,
+    } = config;
+    let threads = threads.max(1);
+    let queue = threads * 2 + 1;
+    let (batch_tx, batch_rx) = bounded::<Batch>(queue);
+    let (result_tx, result_rx) = bounded::<BatchResult>(queue);
+    let (permit_tx, permit_rx) = bounded::<()>(queue);
+    for _ in 0..queue {
+        let _ = permit_tx.try_send(());
+    }
+
+    let mut worker_handles = Vec::with_capacity(threads);
+    for index in 0..threads {
+        let rx = batch_rx.clone();
+        let tx = result_tx.clone();
+        let worker_detector = detector.clone();
+        let handle = thread::Builder::new()
+            .name(format!("is-it-slop-infer-{index}"))
+            .spawn(move || inference_worker(&worker_detector, format, options, &rx, &tx))
+            .map_err(|error| anyhow::anyhow!("spawning inference worker: {error}"))?;
+        worker_handles.push(handle);
+    }
+    let locations = input.split_locations();
+    let producer_tx = batch_tx.clone();
+    let producer = thread::Builder::new()
+        .name("is-it-slop-batch".to_owned())
+        .spawn(move || produce_batches(&locations, batch_size, readers, &producer_tx, &permit_rx))
+        .map_err(|error| anyhow::anyhow!("spawning batch thread: {error}"))?;
+    drop(batch_tx);
+    drop(result_tx);
+
+    let mut pending: BTreeMap<usize, BatchResult> = BTreeMap::new();
+    let mut next_seq = 0usize;
+    let mut summary = RunSummary::default();
+    let mut write_error: Option<anyhow::Error> = sink.begin(out).err().map(Into::into);
+    if write_error.is_none() {
+        while let Ok(result) = result_rx.recv() {
+            pending.insert(result.seq, result);
+            while let Some(result) = pending.remove(&next_seq) {
+                let step: Result<()> = (|| {
+                    for item in result.items {
+                        match item {
+                            WorkerItem::Ok {
+                                classification,
+                                bytes,
+                            } => {
+                                sink.emit_pre_rendered(out, &bytes)?;
+                                summary.record_classification(classification);
+                            }
+                            WorkerItem::Err { id, error } => {
+                                out.flush()?;
+                                sink.emit_error(out, &id, &error)?;
+                                summary.record_error();
+                            }
+                        }
+                    }
+                    out.flush()?;
+                    Ok(())
+                })();
+                if let Err(error) = step {
+                    write_error = Some(error);
+                    break;
+                }
+                let _ = permit_tx.send(());
+                next_seq += 1;
+            }
+            if write_error.is_some() {
+                break;
+            }
+        }
+    }
+    drop(result_rx);
+
+    if write_error.is_none() {
+        match producer.join() {
+            Ok(Ok(total)) => {
+                if next_seq != total || !pending.is_empty() {
+                    write_error = Some(anyhow::anyhow!(
+                        "inference pipeline lost {} result batch(es)",
+                        total.saturating_sub(next_seq) + pending.len()
+                    ));
                 }
             }
-            Err(SourceError { id, error }) => {
-                // Flush first so the failure lands where the source produced it.
-                run.score_pending()?;
-                run.emit(&id, &Err(error))?;
-                run.out.flush()?;
+            Ok(Err(error)) => write_error = Some(error),
+            Err(_) => write_error = Some(anyhow::anyhow!("input pipeline thread panicked")),
+        }
+        for handle in worker_handles {
+            if handle.join().is_err() && write_error.is_none() {
+                write_error = Some(anyhow::anyhow!("an inference worker panicked"));
             }
         }
+    } else {
+        drop(permit_tx);
+        drop(producer);
+        drop(worker_handles);
     }
-    run.score_pending()?;
-    run.sink.finish(run.out, &run.summary)?;
-    run.out.flush()?;
-    Ok(run.summary)
+
+    if let Some(error) = write_error {
+        return Err(error);
+    }
+    sink.finish(out, &summary)?;
+    out.flush()?;
+    Ok(summary)
 }
 
-/// One run's moving parts: the batch waiting to be scored and where results go.
-struct Run<'a> {
-    detector: &'a Detector,
-    sink: &'a mut dyn Sink,
-    out: &'a mut dyn Write,
-    summary: RunSummary,
-    pending: Vec<Document>,
+fn produce_batches(
+    locations: &[Input],
+    batch_size: usize,
+    readers: usize,
+    batch_tx: &Sender<Batch>,
+    permit_rx: &Receiver<()>,
+) -> Result<usize> {
+    let count = locations.len();
+    if count == 0 {
+        return Ok(0);
+    }
+    let capacity = if count == 1 {
+        batch_size
+    } else {
+        batch_size.min(4)
+    };
+    let mut senders = Vec::with_capacity(count);
+    let mut receivers = Vec::with_capacity(count);
+    for _ in 0..count {
+        let (tx, rx) = bounded(capacity);
+        senders.push(Some(tx));
+        receivers.push(Some(rx));
+    }
+    let spawn_limit = readers.max(1).min(count);
+    let mut next_spawn = 0usize;
+    let mut handles = Vec::with_capacity(count);
+    while next_spawn < spawn_limit {
+        spawn_reader(next_spawn, locations, &mut senders, &mut handles)?;
+        next_spawn += 1;
+    }
+    let mut batch = Vec::with_capacity(batch_size);
+    let mut seq = 0usize;
+    for (location, receiver) in receivers.iter_mut().enumerate() {
+        let receiver = receiver.take().expect("each location has a receiver");
+        loop {
+            match receiver.recv() {
+                Ok(LoadItem::Item(item)) => {
+                    batch.push(BatchInput::from(item));
+                    if batch.len() == batch_size {
+                        dispatch_batch(&mut batch, batch_size, &mut seq, batch_tx, permit_rx)?;
+                    }
+                }
+                Ok(LoadItem::End) => break,
+                Err(_) => {
+                    anyhow::bail!(
+                        "input reader for location {} stopped unexpectedly",
+                        location + 1
+                    )
+                }
+            }
+        }
+        if next_spawn < count {
+            spawn_reader(next_spawn, locations, &mut senders, &mut handles)?;
+            next_spawn += 1;
+        }
+    }
+    if !batch.is_empty() {
+        dispatch_batch(&mut batch, batch_size, &mut seq, batch_tx, permit_rx)?;
+    }
+    drop(receivers);
+    drop(senders);
+    for handle in handles {
+        if handle.join().is_err() {
+            anyhow::bail!("an input reader thread panicked");
+        }
+    }
+    Ok(seq)
 }
 
-impl Run<'_> {
-    fn score_pending(&mut self) -> Result<()> {
-        // Swapped out so the buffer keeps its capacity across batches.
-        let mut batch = std::mem::take(&mut self.pending);
-        let texts: Vec<&str> = batch.iter().map(|d| d.text.as_str()).collect();
-        let results = self.detector.analyze_each(&texts);
-        for (document, result) in batch.iter().zip(results) {
-            self.emit(&document.id, &result.map_err(Into::into))?;
-        }
-        drop(texts);
-        batch.clear();
-        self.pending = batch;
-        Ok(())
-    }
+fn spawn_reader(
+    index: usize,
+    locations: &[Input],
+    senders: &mut [Option<Sender<LoadItem>>],
+    handles: &mut Vec<thread::JoinHandle<()>>,
+) -> Result<()> {
+    let sender = senders[index]
+        .take()
+        .expect("each location reader is spawned once");
+    let input = locations[index].clone();
+    let handle = thread::Builder::new()
+        .name(format!("is-it-slop-read-{index}"))
+        .spawn(move || {
+            for item in input.documents() {
+                if sender.send(LoadItem::Item(item)).is_err() {
+                    return;
+                }
+            }
+            let _ = sender.send(LoadItem::End);
+        })
+        .map_err(|error| anyhow::anyhow!("spawning input reader: {error}"))?;
+    handles.push(handle);
+    Ok(())
+}
 
-    fn emit(&mut self, id: &DocumentId, item: &Item<'_>) -> Result<()> {
-        match item {
-            Ok(analysis) => self.sink.emit(self.out, id, analysis)?,
-            Err(error) => self.sink.emit_error(self.out, id, error)?,
+fn dispatch_batch(
+    batch: &mut Vec<BatchInput>,
+    batch_size: usize,
+    seq: &mut usize,
+    batch_tx: &Sender<Batch>,
+    permit_rx: &Receiver<()>,
+) -> Result<()> {
+    permit_rx
+        .recv()
+        .map_err(|_stopped| anyhow::anyhow!("pipeline stopped before dispatching a batch"))?;
+    let items = std::mem::replace(batch, Vec::with_capacity(batch_size));
+    batch_tx
+        .send(Batch { seq: *seq, items })
+        .map_err(|_stopped| anyhow::anyhow!("inference workers stopped"))?;
+    *seq += 1;
+    Ok(())
+}
+
+fn inference_worker(
+    detector: &Detector,
+    format: OutputFormat,
+    options: SinkOptions,
+    receiver: &Receiver<Batch>,
+    sender: &Sender<BatchResult>,
+) {
+    while let Ok(batch) = receiver.recv() {
+        let seq = batch.seq;
+        let items = process_batch(detector, format, options, batch);
+        if sender.send(BatchResult { seq, items }).is_err() {
+            break;
         }
-        self.summary.record(item);
-        Ok(())
     }
+}
+
+fn process_batch(
+    detector: &Detector,
+    format: OutputFormat,
+    options: SinkOptions,
+    batch: Batch,
+) -> Vec<WorkerItem> {
+    let items = batch.items;
+    let mut outcomes: Vec<Option<WorkerItem>> = (0..items.len()).map(|_| None).collect();
+    {
+        let texts: Vec<&str> = items
+            .iter()
+            .filter_map(|item| match item {
+                BatchInput::Document(document) => Some(document.text.as_str()),
+                BatchInput::SourceError(_) => None,
+            })
+            .collect();
+        let mut results = detector.analyze_each(&texts).into_iter();
+        for (index, item) in items.iter().enumerate() {
+            let BatchInput::Document(document) = item else {
+                continue;
+            };
+            let result = results.next().expect("one result per document");
+            outcomes[index] = Some(match result {
+                Ok(analysis) => {
+                    let mut bytes = Vec::new();
+                    let mut sink = format.sink(options);
+                    match sink.emit(&mut bytes, &document.id, &analysis) {
+                        Ok(()) => WorkerItem::Ok {
+                            classification: analysis.classification(),
+                            bytes,
+                        },
+                        Err(error) => WorkerItem::Err {
+                            id: document.id.clone(),
+                            error: anyhow::Error::new(error),
+                        },
+                    }
+                }
+                Err(error) => WorkerItem::Err {
+                    id: document.id.clone(),
+                    error: anyhow::Error::new(error),
+                },
+            });
+        }
+    }
+    for (index, item) in items.into_iter().enumerate() {
+        if let BatchInput::SourceError(source) = item {
+            outcomes[index] = Some(WorkerItem::Err {
+                id: source.id,
+                error: source.error,
+            });
+        }
+    }
+    outcomes
+        .into_iter()
+        .map(|item| item.expect("every batch item is either a document or a source error"))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use config::{Classify, Render, tests::every_command_line};
-    use output::ExitPolicy;
+    use output::{ExitPolicy, Item};
 
     use super::*;
 
@@ -635,7 +969,11 @@ mod tests {
             }
             for classify in classifies {
                 let items: Vec<Item<'_>> = classify
-                    .detector(Backend::Auto, is_it_slop::CpuFallback::Enabled)
+                    .detector(
+                        Backend::Auto,
+                        is_it_slop::CpuFallback::Enabled,
+                        is_it_slop::WarmupPolicy::AllowCpu,
+                    )
                     .analyze_each(&texts)
                     .into_iter()
                     .map(|result| result.map_err(anyhow::Error::from))

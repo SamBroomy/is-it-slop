@@ -29,7 +29,7 @@ use super::input::DocumentId;
 pub type Item<'t> = Result<Analysis<'t>, anyhow::Error>;
 
 /// Writes results in one output format.
-pub trait Sink {
+pub trait Sink: Send {
     /// Called once before the first item.
     ///
     /// # Errors
@@ -63,6 +63,15 @@ pub trait Sink {
         id: &DocumentId,
         error: &anyhow::Error,
     ) -> io::Result<()>;
+
+    /// Write one item whose bytes were rendered by a worker (without array punctuation).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if writing to `out` fails.
+    fn emit_pre_rendered(&mut self, out: &mut dyn Write, bytes: &[u8]) -> io::Result<()> {
+        out.write_all(bytes)
+    }
 
     /// Called once after the last item.
     ///
@@ -207,16 +216,26 @@ pub struct RunSummary {
 }
 
 impl RunSummary {
+    /// Count one successful classification.
+    pub const fn record_classification(&mut self, classification: Classification) {
+        match classification {
+            Classification::AI => self.ai += 1,
+            Classification::Human => self.human += 1,
+            Classification::Mixed => self.mixed += 1,
+            _ => self.uncertain += 1,
+        }
+    }
+
+    /// Count one failed document.
+    pub const fn record_error(&mut self) {
+        self.errors += 1;
+    }
+
     /// Count one document's outcome.
     pub fn record(&mut self, item: &Item<'_>) {
         match item {
-            Ok(analysis) => match analysis.classification() {
-                Classification::AI => self.ai += 1,
-                Classification::Human => self.human += 1,
-                Classification::Mixed => self.mixed += 1,
-                _ => self.uncertain += 1,
-            },
-            Err(_) => self.errors += 1,
+            Ok(analysis) => self.record_classification(analysis.classification()),
+            Err(_) => self.record_error(),
         }
     }
 

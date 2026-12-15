@@ -8,7 +8,7 @@
 use std::{ffi::OsStr, num::NonZeroUsize};
 
 use clap::{CommandFactory, ValueEnum, error::ErrorKind};
-use is_it_slop::{Backend, CpuFallback, Detector, Threshold};
+use is_it_slop::{Backend, CpuFallback, Detector, Threshold, WarmupPolicy};
 
 use crate::{
     Cli,
@@ -113,10 +113,16 @@ pub struct View {
 impl Classify {
     /// A detector that decides verdicts this way on `backend` with `cpu_fallback`.
     #[must_use]
-    pub fn detector(self, backend: Backend, cpu_fallback: CpuFallback) -> Detector {
+    pub fn detector(
+        self,
+        backend: Backend,
+        cpu_fallback: CpuFallback,
+        warmup: WarmupPolicy,
+    ) -> Detector {
         let detector = Detector::new()
             .with_backend(backend)
-            .with_cpu_fallback(cpu_fallback);
+            .with_cpu_fallback(cpu_fallback)
+            .with_warmup_policy(warmup);
         match self {
             Self::FourWay => detector,
             Self::Binary(threshold) => detector.with_threshold(threshold),
@@ -214,6 +220,12 @@ pub struct Config {
     pub backend: Backend,
     /// Whether a runtime accelerator failure falls back to Flex.
     pub cpu_fallback: CpuFallback,
+    /// How the accelerator behaves while it is being prepared.
+    pub warmup: WarmupPolicy,
+    /// Inference worker threads; `None` sizes them for the backend.
+    pub threads: Option<NonZeroUsize>,
+    /// Input reader threads; `None` sizes them for the input.
+    pub readers: Option<NonZeroUsize>,
 }
 
 /// The threshold `-o binary` uses when `--threshold` is not given: where the calibrated
@@ -259,6 +271,26 @@ impl Config {
             cli.no_cpu_fallback.then_some(CpuFallback::Disabled),
             std::env::var_os("IS_IT_SLOP_CPU_FALLBACK").as_deref(),
         )?;
+        let warmup = resolve_warmup(
+            cli.wait_for_device,
+            std::env::var_os("IS_IT_SLOP_WARMUP").as_deref(),
+        )?;
+        if let Some(threads) = cli.threads
+            && threads.get() > 256
+        {
+            return Err(usage(
+                ErrorKind::InvalidValue,
+                "--threads must be between 1 and 256",
+            ));
+        }
+        if let Some(readers) = cli.readers
+            && readers.get() > 256
+        {
+            return Err(usage(
+                ErrorKind::InvalidValue,
+                "--readers must be between 1 and 256",
+            ));
+        }
 
         Ok(Self {
             input,
@@ -272,6 +304,9 @@ impl Config {
             batch_size: cli.batch_size,
             backend,
             cpu_fallback,
+            warmup,
+            threads: cli.threads,
+            readers: cli.readers,
         })
     }
 
@@ -356,6 +391,35 @@ fn resolve_cpu_fallback(
         _ => Err(usage(
             ErrorKind::InvalidValue,
             &format!("IS_IT_SLOP_CPU_FALLBACK must be 0/false or 1/true, got `{value}`"),
+        )),
+    }
+}
+
+/// Resolve the accelerator warm-up policy: `--wait-for-device` wins, else
+/// `IS_IT_SLOP_WARMUP` accepts `allow-cpu` or `wait`, else Flex may serve calls while warming.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "private helper; the CLI flag wins over the environment value"
+)]
+fn resolve_warmup(flag: bool, env_value: Option<&OsStr>) -> Result<WarmupPolicy, clap::Error> {
+    if flag {
+        return Ok(WarmupPolicy::WaitForDevice);
+    }
+    let Some(value) = env_value else {
+        return Ok(WarmupPolicy::AllowCpu);
+    };
+    let Some(value) = value.to_str() else {
+        return Err(usage(
+            ErrorKind::InvalidValue,
+            "IS_IT_SLOP_WARMUP must be allow-cpu or wait",
+        ));
+    };
+    match value.trim().to_ascii_lowercase().as_str() {
+        "allow-cpu" | "allow_cpu" | "cpu" => Ok(WarmupPolicy::AllowCpu),
+        "wait" | "wait-for-device" | "device" => Ok(WarmupPolicy::WaitForDevice),
+        _ => Err(usage(
+            ErrorKind::InvalidValue,
+            &format!("IS_IT_SLOP_WARMUP must be allow-cpu or wait, got `{value}`"),
         )),
     }
 }
@@ -563,6 +627,53 @@ pub(crate) mod tests {
         let cli = Cli::try_parse_from(["is-it-slop", "--backend", "cuda", "hello"]).unwrap();
         let error = Config::from_cli(&cli, env).unwrap_err();
         assert!(error.to_string().contains("backend `cuda` is unavailable"));
+    }
+
+    #[test]
+    fn warmup_defaults_allow_cpu_and_flag_or_env_selects_wait() {
+        assert_eq!(resolve_warmup(false, None).unwrap(), WarmupPolicy::AllowCpu);
+        for allow in ["allow-cpu", "ALLOW_CPU", "cpu", " allow-cpu "] {
+            assert_eq!(
+                resolve_warmup(false, Some(OsStr::new(allow))).unwrap(),
+                WarmupPolicy::AllowCpu,
+                "{allow:?}"
+            );
+        }
+        for wait in ["wait", "wait-for-device", "DEVICE"] {
+            assert_eq!(
+                resolve_warmup(false, Some(OsStr::new(wait))).unwrap(),
+                WarmupPolicy::WaitForDevice,
+                "{wait:?}"
+            );
+        }
+        assert_eq!(
+            resolve_warmup(true, Some(OsStr::new("allow-cpu"))).unwrap(),
+            WarmupPolicy::WaitForDevice
+        );
+        assert!(resolve_warmup(false, Some(OsStr::new("sometimes"))).is_err());
+    }
+
+    #[test]
+    fn threads_and_readers_parse_and_validate_bounds() {
+        let env = Environment {
+            agent_harness: false,
+            stdin_is_terminal: true,
+            stdout_supports_color: false,
+        };
+        let cli = Cli::try_parse_from(["is-it-slop", "--threads", "3", "--readers", "2", "hello"])
+            .unwrap();
+        let config = Config::from_cli(&cli, env).unwrap();
+        assert_eq!(config.threads.map(NonZeroUsize::get), Some(3));
+        assert_eq!(config.readers.map(NonZeroUsize::get), Some(2));
+        for argv in [
+            ["is-it-slop", "--threads", "257", "hello"],
+            ["is-it-slop", "--readers", "257", "hello"],
+        ] {
+            let cli = Cli::try_parse_from(argv).unwrap();
+            assert!(Config::from_cli(&cli, env).is_err(), "{argv:?}");
+        }
+        assert!(Cli::try_parse_from(["is-it-slop", "--threads", "0", "hello"]).is_err());
+        assert!(Cli::try_parse_from(["is-it-slop", "--readers", "0", "hello"]).is_err());
     }
 
     #[test]

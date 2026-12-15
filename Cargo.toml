@@ -54,6 +54,7 @@ bpe = "0.2.3"
 burn = { version = "0.22", default-features = false }
 jni = "0.22"
 clap = { version = "4.5.53", features = ["derive", "env"] }
+crossbeam-channel = "0.5.17"
 owo-colors = "4.3"
 supports-color = "3"
 parquet = "60"

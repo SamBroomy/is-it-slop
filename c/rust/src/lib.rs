@@ -22,7 +22,7 @@ use std::{
 use is_it_slop::{
     Analysis, BRANCH_SPLIT_GAP, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD, Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION,
-    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, Verdict, available_backends,
+    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, Verdict, WarmupPolicy, available_backends,
     tuning::Concurrency,
 };
 
@@ -52,6 +52,8 @@ pub enum IsItSlopStatus {
     BackendUnavailable = 9,
     /// `cpu_fallback` is not a known [`IsItSlopCpuFallback`] value.
     InvalidCpuFallback = 10,
+    /// `warmup_policy` is not a known [`IsItSlopWarmupPolicy`] value.
+    InvalidWarmupPolicy = 11,
 }
 
 /// Whether a runtime accelerator failure falls back to Flex.
@@ -62,6 +64,16 @@ pub enum IsItSlopCpuFallback {
     Enabled = 0,
     /// Panic instead of falling back.
     Disabled = 1,
+}
+
+/// How an accelerator behaves while it is being prepared.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IsItSlopWarmupPolicy {
+    /// Score on Flex while the accelerator warms up (the default).
+    AllowCpu = 0,
+    /// Wait for the accelerator before scoring.
+    WaitForDevice = 1,
 }
 
 /// Inference backend selected in [`IsItSlopOptions::backend`].
@@ -194,6 +206,8 @@ pub struct IsItSlopOptions {
     pub backend: c_int,
     /// One of the `IS_IT_SLOP_CPU_FALLBACK_*` / [`IsItSlopCpuFallback`] values; 0 is enabled.
     pub cpu_fallback: c_int,
+    /// One of the `IS_IT_SLOP_WARMUP_*` / [`IsItSlopWarmupPolicy`] values; 0 is allow CPU.
+    pub warmup_policy: c_int,
 }
 
 impl Default for IsItSlopOptions {
@@ -209,6 +223,7 @@ impl Default for IsItSlopOptions {
             top_sentences: 0,
             backend: 0,
             cpu_fallback: 0,
+            warmup_policy: 0,
         }
     }
 }
@@ -495,16 +510,27 @@ fn map_cpu_fallback(code: c_int) -> Option<CpuFallback> {
     }
 }
 
+fn map_warmup_policy(code: c_int) -> Option<WarmupPolicy> {
+    match code {
+        0 => Some(WarmupPolicy::AllowCpu),
+        1 => Some(WarmupPolicy::WaitForDevice),
+        _ => None,
+    }
+}
+
 fn build_detector(options: IsItSlopOptions) -> Result<Detector, IsItSlopStatus> {
     let backend = map_backend(options.backend).ok_or(IsItSlopStatus::InvalidBackend)?;
     let cpu_fallback =
         map_cpu_fallback(options.cpu_fallback).ok_or(IsItSlopStatus::InvalidCpuFallback)?;
+    let warmup =
+        map_warmup_policy(options.warmup_policy).ok_or(IsItSlopStatus::InvalidWarmupPolicy)?;
     if backend != Backend::Auto && !available_backends().contains(&backend) {
         return Err(IsItSlopStatus::BackendUnavailable);
     }
     let mut detector = Detector::new()
         .with_backend(backend)
-        .with_cpu_fallback(cpu_fallback);
+        .with_cpu_fallback(cpu_fallback)
+        .with_warmup_policy(warmup);
     if options.has_threshold {
         detector = detector.with_threshold(parse_threshold(options.threshold)?);
     }
@@ -622,7 +648,7 @@ pub extern "C" fn is_it_slop_branch_split_gap() -> f32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn is_it_slop_warm_up() -> IsItSlopStatus {
     guarded(|| {
-        let _ = Detector::new().analyze("warm up");
+        Detector::new().warm_up();
         IsItSlopStatus::Ok
     })
 }
@@ -980,6 +1006,7 @@ pub extern "C" fn is_it_slop_status_message(status: c_int) -> *const c_char {
         8 => c"invalid backend".as_ptr(),
         9 => c"backend unavailable".as_ptr(),
         10 => c"invalid cpu_fallback".as_ptr(),
+        11 => c"invalid warmup_policy".as_ptr(),
         _ => c"internal error".as_ptr(),
     }
 }

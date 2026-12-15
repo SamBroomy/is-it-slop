@@ -491,3 +491,126 @@ fn batch_size_one_streams_each_line_and_zero_is_rejected() {
     drop(stdin);
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn parallel_readers_and_workers_preserve_order_and_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = write_files(
+        dir.path(),
+        &[
+            ("a.txt", "First document in file a."),
+            ("b.txt", "Second document in file b."),
+            ("c.txt", "Third document in file c."),
+        ],
+    );
+    let missing = dir.path().join("missing.txt");
+    let missing = missing.to_str().unwrap();
+    let output = run(
+        &[
+            "-f",
+            &paths[0],
+            "-f",
+            missing,
+            "-f",
+            &paths[1],
+            "-f",
+            &paths[2],
+            "--threads",
+            "3",
+            "--readers",
+            "2",
+            "-o",
+            "jsonl",
+        ],
+        "",
+    );
+    assert_eq!(output.status.code(), Some(1), "one document failed");
+    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    let rows: Vec<serde_json::Value> = lines
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows[0]["id"], paths[0]);
+    assert_eq!(rows[0]["status"], "ok");
+    assert_eq!(rows[1]["id"], missing);
+    assert_eq!(rows[1]["status"], "error");
+    assert_eq!(rows[2]["id"], paths[1]);
+    assert_eq!(rows[3]["id"], paths[2]);
+}
+
+#[test]
+fn multiple_workers_keep_json_array_well_formed() {
+    let input = "one\ntwo\nthree\nfour\nfive\n";
+    let output = run(
+        &[
+            "--input",
+            "lines",
+            "--batch-size",
+            "1",
+            "--threads",
+            "3",
+            "-o",
+            "json",
+        ],
+        input,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(rows.len(), 5);
+    for (index, row) in rows.iter().enumerate() {
+        assert_eq!(row["id"], (index + 1).to_string());
+        assert_eq!(row["status"], "ok");
+    }
+}
+
+#[test]
+fn closed_stdout_exits_cleanly_while_workers_are_busy() {
+    use std::{
+        io::{BufRead, BufReader},
+        sync::mpsc,
+        time::Duration,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lines.txt");
+    let text = "Document number.\n".repeat(200);
+    std::fs::write(&path, text).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_is-it-slop"))
+        .args([
+            "--input",
+            "lines",
+            "-f",
+            path.to_str().unwrap(),
+            "--batch-size",
+            "1",
+            "--threads",
+            "2",
+            "-o",
+            "jsonl",
+            "--color",
+            "never",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("binary spawns");
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut first = String::new();
+        BufReader::new(stdout).read_line(&mut first).unwrap();
+        tx.send(first).unwrap();
+    });
+    let first = rx
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the first document flushes");
+    assert!(first.contains("\"status\":\"ok\""), "{first}");
+    // The reader thread dropped stdout after one line; the next write sees EPIPE.
+    let status = child.wait().expect("binary exits");
+    assert!(status.success(), "broken pipe must exit 0, got {status:?}");
+}

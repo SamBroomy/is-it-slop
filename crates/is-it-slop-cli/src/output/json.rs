@@ -53,6 +53,14 @@ impl Sink for Json {
         self.write_row(out, &error_row(id, error))
     }
 
+    fn emit_pre_rendered(&mut self, out: &mut dyn Write, bytes: &[u8]) -> io::Result<()> {
+        if self.written > 0 {
+            write!(out, ",")?;
+        }
+        self.written += 1;
+        out.write_all(bytes)
+    }
+
     fn finish(&mut self, out: &mut dyn Write, _summary: &RunSummary) -> io::Result<()> {
         writeln!(out, "]")
     }
