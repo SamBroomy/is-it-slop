@@ -261,7 +261,7 @@ Two packages expose the same TypeScript API (`analyze`, `analyzeBatch`, `analyze
 
 ## Upgrading
 
-If you installed with the install script or cargo-binstall, `is-it-slop self update` runs the latest release's installer (re-running the install command does the same).
+If you installed with the install script, `is-it-slop self update` runs the latest release's installer (re-running the install command does the same). For a package-manager install it prints that manager's upgrade command instead of replacing itself.
 
 Otherwise use your package manager's upgrade command:
 
@@ -272,7 +272,8 @@ brew upgrade is-it-slop                           # Homebrew
 scoop update is-it-slop                           # Scoop
 winget upgrade SamBroomy.IsItSlop                 # WinGet
 nix profile upgrade is-it-slop                    # Nix
-cargo install is-it-slop-cli --locked --force     # Cargo
+cargo install is-it-slop-cli --locked --force     # Cargo (or: cargo binstall is-it-slop-cli)
+npm update --global is-it-slop                    # npm
 ```
 
 ## How It Works

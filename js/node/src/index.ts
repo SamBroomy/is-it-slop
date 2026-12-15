@@ -105,6 +105,7 @@ interface NativeAddon {
   mixedMinShare(): number;
   branchSplitGap(): number;
   warmUp(): void;
+  cliMain(argv: string[]): number;
   analyzeEachNative(
     texts: string[],
     options: NativeOptions,
@@ -112,7 +113,42 @@ interface NativeAddon {
 }
 
 const require = createRequire(import.meta.url);
-const native = require("../is_it_slop_node.node") as NativeAddon;
+
+/** The npm package holding the prebuilt addon for this platform, e.g. `is-it-slop-linux-x64-gnu`. */
+function platformPackage(): string {
+  const { platform, arch } = process;
+  if (platform === "linux") {
+    // Node reports the glibc version it runs on; there is none on musl.
+    const glibc = process.report?.getReport().header.glibcVersionRuntime;
+    return `is-it-slop-linux-${arch}-${glibc ? "gnu" : "musl"}`;
+  }
+  return `is-it-slop-${platform}-${arch}`;
+}
+
+/** A build next to the package (`just js::build-node`), else the platform package npm installed. */
+function loadNative(): NativeAddon {
+  try {
+    return require("../is_it_slop_node.node") as NativeAddon;
+  } catch (error) {
+    if ((error as { code?: string }).code !== "MODULE_NOT_FOUND") {
+      throw error;
+    }
+  }
+  const name = platformPackage();
+  try {
+    return require(`${name}/is_it_slop_node.node`) as NativeAddon;
+  } catch (error) {
+    if ((error as { code?: string }).code !== "MODULE_NOT_FOUND") {
+      throw error;
+    }
+    throw new Error(
+      `is-it-slop has no prebuilt binary for ${process.platform}-${process.arch}: ` +
+        `the optional dependency ${name} is not installed (was it installed with --no-optional?)`,
+    );
+  }
+}
+
+const native = loadNative();
 
 export const MODEL_VERSION: string = native.modelVersion();
 export const DOC_AI_THRESHOLD: number = native.docAiThreshold();
@@ -215,6 +251,14 @@ function normalizeAnalysis(
     threshold: item.threshold ?? null,
   };
   return Object.assign(Object.create(analysisMethods), data);
+}
+
+/**
+ * Run the `is-it-slop` command line on `argv` (the program name first) and return its exit code.
+ * The package's `is-it-slop` executable calls this.
+ */
+export function cliMain(argv: readonly string[]): number {
+  return native.cliMain([...argv]);
 }
 
 /** Eagerly load the embedded model and tokenizer. */

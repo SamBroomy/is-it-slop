@@ -108,6 +108,7 @@
             prek
             powershell
             shellcheck
+            actionlint
             biome
             typescript
             ktlint

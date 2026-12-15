@@ -435,7 +435,7 @@ fn analyze_each(
 #[pyfunction]
 fn cli_main(py: Python<'_>) -> PyResult<()> {
     use clap::Parser;
-    use is_it_slop_cli::{Cli, Commands, SelfCommand, execute};
+    use is_it_slop_cli::{Cli, dispatch, install_source::InstallSource};
 
     // `sys.argv` rather than `std::env::args()`, which is empty in an extension module on musl.
     // Its first element is the script, which clap takes as the binary name.
@@ -446,25 +446,12 @@ fn cli_main(py: Python<'_>) -> PyResult<()> {
         PyErr::new::<pyo3::exceptions::PySystemExit, _>(e.exit_code())
     })?;
 
-    if let Some(command) = &cli.command {
-        match command {
-            Commands::Self_(namespace) => match namespace.command {
-                SelfCommand::Update { .. } => {
-                    eprintln!(
-                        "Error: The 'self update' command is not available for Python installations."
-                    );
-                    eprintln!();
-                    eprintln!("Please upgrade using your package manager:");
-                    eprintln!("  pip install --upgrade is-it-slop");
-                    eprintln!("  # or");
-                    eprintln!("  uv tool upgrade is-it-slop");
-                    return Err(PyErr::new::<pyo3::exceptions::PySystemExit, _>(1));
-                }
-            },
-        }
-    }
+    // The executable is the interpreter, so the environment `sys.prefix` points into says how the
+    // package was installed.
+    let prefix: String = py.import("sys")?.getattr("prefix")?.extract()?;
+    let source = || InstallSource::python(std::path::Path::new(&prefix));
 
-    match py.detach(|| execute(&cli)) {
+    match py.detach(|| dispatch(&cli, source)) {
         0 => Ok(()),
         code => Err(PyErr::new::<pyo3::exceptions::PySystemExit, _>(i32::from(
             code,

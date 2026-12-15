@@ -1,16 +1,12 @@
-//! Self-update functionality for standalone binaries.
-//!
-//! This module is only compiled when the `self-update` feature is enabled,
-//! which should only be used for standalone binary distributions (CI-built releases).
-//! Package manager installations (pip, homebrew, cargo install) should not enable this feature.
+//! `self update`: replace the binary only when dist's installer put it there; otherwise name the
+//! package manager that owns it and the command that updates it.
 
-use std::{
-    cmp::Ordering,
-    process::{Command, ExitCode},
-};
+use std::{cmp::Ordering, process::Command};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
+
+use crate::install_source::InstallSource;
 
 const RELEASES_URL: &str = "https://github.com/SamBroomy/is-it-slop/releases";
 const GITHUB_API_LATEST: &str = "https://api.github.com/repos/SamBroomy/is-it-slop/releases/latest";
@@ -76,16 +72,48 @@ fn decide(current: &str, latest_tag: &str) -> Result<UpdateDecision> {
     })
 }
 
-/// Run the self-update command.
+/// Run `self update` for an install of the given `source`.
 ///
-/// Fetches the latest release tag from GitHub and compares it to the current version: a newer
+/// Only a [`InstallSource::Standalone`] install updates itself. A package-manager install prints
+/// that manager's command, and an unknown one prints the installer to run by hand. Both exit
+/// with failure, since nothing was updated. Returns the exit code.
+#[must_use]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the CLI's --allow-downgrade flag maps directly onto this switch"
+)]
+pub fn run_update(source: InstallSource, allow_downgrade: bool) -> u8 {
+    match source {
+        InstallSource::Standalone => update_standalone(allow_downgrade),
+        InstallSource::Managed(manager) => {
+            eprintln!(
+                "is-it-slop was installed with {}, which also updates it:",
+                manager.name()
+            );
+            eprintln!("  {}", manager.update_command());
+            1
+        }
+        InstallSource::Unknown => {
+            eprintln!(
+                "Could not tell how is-it-slop was installed, so it will not replace itself."
+            );
+            eprintln!(
+                "Update it with the tool you installed it with, or install the latest release:"
+            );
+            print_manual_upgrade(None);
+            1
+        }
+    }
+}
+
+/// Fetch the latest release tag from GitHub and compare it to the current version: a newer
 /// release upgrades, an older one installs only when `allow_downgrade` is set, so an install
 /// ahead of the releases (or a pre-release) is never quietly rolled back.
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "the CLI's --allow-downgrade flag maps directly onto this switch"
 )]
-pub fn run_update(allow_downgrade: bool) -> ExitCode {
+fn update_standalone(allow_downgrade: bool) -> u8 {
     let current_version = env!("CARGO_PKG_VERSION");
     println!("Checking for updates...");
     println!("Current version: v{current_version}");
@@ -96,7 +124,7 @@ pub fn run_update(allow_downgrade: bool) -> ExitCode {
             eprintln!("Failed to check for updates: {e:#}");
             eprintln!();
             print_manual_upgrade(None);
-            return ExitCode::FAILURE;
+            return 1;
         }
     };
 
@@ -106,21 +134,21 @@ pub fn run_update(allow_downgrade: bool) -> ExitCode {
             eprintln!("Failed to compare versions: {e:#}");
             eprintln!();
             print_manual_upgrade(None);
-            return ExitCode::FAILURE;
+            return 1;
         }
     };
 
     match decision {
         UpdateDecision::UpToDate => {
             println!("Already up to date (v{current_version})");
-            return ExitCode::SUCCESS;
+            return 0;
         }
         UpdateDecision::Downgrade if !allow_downgrade => {
             eprintln!(
                 "Latest release {latest_tag} is older than the installed version v{current_version}."
             );
             eprintln!("Refusing to downgrade; re-run with --allow-downgrade to install it anyway.");
-            return ExitCode::FAILURE;
+            return 1;
         }
         UpdateDecision::Downgrade => {
             println!();
@@ -140,17 +168,17 @@ pub fn run_update(allow_downgrade: bool) -> ExitCode {
         Ok(exit_status) if exit_status.success() => {
             println!();
             println!("Installed {latest_tag}");
-            ExitCode::SUCCESS
+            0
         }
         Ok(exit_status) => {
             eprintln!("Update failed with exit code: {exit_status}");
-            ExitCode::FAILURE
+            1
         }
         Err(e) => {
             eprintln!("Error running update: {e}");
             eprintln!();
             print_manual_upgrade(Some(&latest_tag));
-            ExitCode::FAILURE
+            1
         }
     }
 }

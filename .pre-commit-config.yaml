@@ -71,6 +71,13 @@ repos:
         files: '\.sh$'
         types: [shell]
         stages: [pre-commit]
+      - id: actionlint
+        name: actionlint
+        description: Lint GitHub Actions workflows (dist's generated release.yml is excluded above)
+        entry: actionlint
+        language: system
+        files: '^\.github/workflows/.*\.ya?ml$'
+        stages: [pre-commit]
       - id: nix-fmt
         name: nix fmt
         description: Format Nix files with nixfmt
@@ -111,7 +118,7 @@ repos:
       - id: cargo-clippy
         name: cargo clippy
         description: Run cargo clippy with fixes (multiple feature sets)
-        entry: cargo clippy --fix --allow-staged --all-targets --workspace -- -D warnings
+        entry: cargo clippy --fix --allow-dirty --allow-staged --all-targets --workspace -- -D warnings
         language: system
         files: '(\.rs$|Cargo\.toml$|Cargo\.lock$)'
         types_or: [rust, toml]

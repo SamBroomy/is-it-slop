@@ -1,0 +1,42 @@
+name: JS
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  bindings:
+    name: WASM and Node.js bindings on Node ${{ matrix.node-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Maintenance LTS, active LTS and current. The addon is N-API, so one build serves every version.
+        node-version: ["22", "24", "26"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node-version }}
+      # wasm-bindgen-cli must match the wasm-bindgen version in Cargo.lock.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,wasm-bindgen-cli@0.2.130
+      # `just js::build-*` compiles the TypeScript wrappers; the flake pins the same major.
+      - name: Install the TypeScript compiler
+        run: npm install --global typescript@7
+      - name: Test the WASM package
+        run: just js::test-wasm
+      - name: Test the Node.js addon
+        run: just js::test-node

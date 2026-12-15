@@ -5,15 +5,15 @@ mod examples 'examples.just'
 default:
     @just --list
 
-# Build the standalone CLI in dist profile (with self-update enabled)
+# Build the standalone CLI in dist profile
 [no-cd]
 build:
-    cargo build --profile dist -p is-it-slop-cli --features self-update --bin is-it-slop
+    cargo build --profile dist -p is-it-slop-cli --bin is-it-slop
 
 # Install the standalone CLI into ~/.cargo/bin
 [no-cd]
 install:
-    cargo install --path crates/is-it-slop-cli --features self-update --force
+    cargo install --path crates/is-it-slop-cli --force
 
 # Run the CLI on a single text with verbose output
 [no-cd]
@@ -31,7 +31,7 @@ package TARGET:
     #!/usr/bin/env bash
     set -euo pipefail
     echo "Building for target: {{ TARGET }}"
-    cargo build --profile dist -p is-it-slop-cli --features self-update --target {{ TARGET }}
+    cargo build --profile dist -p is-it-slop-cli --target {{ TARGET }}
 
     if [[ "{{ TARGET }}" == *"windows"* ]]; then
         BINARY="is-it-slop.exe"

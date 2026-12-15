@@ -2,6 +2,20 @@
 
 Native Node-API (`napi-rs`) addon exposing the exact same TypeScript/JavaScript API as `is-it-slop-wasm`, backed by `is-it-slop` with native SIMD (`flex-simd`) and multi-threaded `rayon` batch inference (`parallel`).
 
+## Install
+
+```bash
+npm install is-it-slop          # the library
+npm install --global is-it-slop # also puts the `is-it-slop` command on your PATH
+npx is-it-slop "some text"      # or run the command without installing
+```
+
+npm installs the prebuilt addon for your platform (`is-it-slop-<platform>`, an optional dependency): Linux x64 and arm64 (glibc and musl), macOS x64 and arm64, and Windows x64 and arm64. Node.js 22 or newer.
+
+## Command line
+
+The package also ships the `is-it-slop` command line tool, the same one the Python package and the standalone binary provide. See `is-it-slop --help`. `is-it-slop self update` tells you to run `npm update --global is-it-slop`.
+
 ## Usage
 
 ```js

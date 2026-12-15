@@ -644,7 +644,7 @@ dependencies = [
  "rustc-hash 1.1.0",
  "shlex 1.3.0",
  "syn 2.0.119",
- "which 4.4.2",
+ "which",
 ]
 
 [[package]]
@@ -3991,7 +3991,6 @@ dependencies = [
  "supports-color",
  "tempfile",
  "tracing-subscriber",
- "which 8.0.7",
 ]
 
 [[package]]
@@ -4035,7 +4034,9 @@ dependencies = [
 name = "is-it-slop-node"
 version = "0.7.0-alpha.1"
 dependencies = [
+ "clap",
  "is-it-slop",
+ "is-it-slop-cli",
  "napi",
  "napi-build",
  "napi-derive",
@@ -7719,15 +7720,6 @@ dependencies = [
  "home",
  "once_cell",
  "rustix 0.38.44",
-]
-
-[[package]]
-name = "which"
-version = "8.0.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02dcfab1bfc27ac683a5d3575510a6790986484b7ff56ccfc0aece0ec490f7db"
-dependencies = [
- "libc",
 ]
 
 [[package]]

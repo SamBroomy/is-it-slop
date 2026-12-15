@@ -88,6 +88,7 @@
 !/c/compile_flags.txt
 !/c/include/*.h
 !/c/tests/*.c
+!/c/scripts/*.sh
 !/c/rust/Cargo.toml
 !/c/rust/**/*.rs
 
@@ -101,6 +102,9 @@
 !/js/**/src/*.d.ts
 !/js/**/types/**/*.d.ts
 !/js/**/tests/*.mjs
+!/js/node/bin/*.js
+!/js/node/scripts/*.mjs
+!/js/node/platforms.json
 !/js/**/rust/Cargo.toml
 !/js/**/rust/**/*.rs
 /js/**/dist/

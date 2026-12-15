@@ -88,7 +88,6 @@ criterion = { version = "0.8", default-features = false, features = [
 dirs = "7.0"
 flate2 = "1.1.5"
 tempfile = "3.23.0"
-which = "8.0"
 
 # Optimise dependencies in debug builds: unoptimised burn makes model inference, and so every
 # test that runs the model, minutes slower. Workspace crates stay unoptimised for fast rebuilds.
@@ -140,11 +139,6 @@ unused_import_braces = "warn"
 unused_qualifications = "warn"
 
 [workspace.lints.cargo]
-# `dirs` and `which` are used by `cli/install_source.rs`, which is compiled only
-# when the `self-update` feature is off. Cargo's unused-dependency lint cannot see
-# that `cfg`, so it false-positives for feature sets that enable `self-update`
-# (`all-testable`). `cargo-shear` in pre-commit still catches genuinely unused deps.
-unused_dependencies = "allow"
 # dist copies the CLI's `homepage` into the Homebrew formula, which wants one even when it equals `repository`.
 redundant_homepage = "allow"
 

@@ -6,9 +6,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to build and publish (e.g. v0.6.0)"
+        description: "Tag to build (e.g. v0.7.0); empty builds the selected branch"
         required: false
         type: string
+      publish:
+        description: "Publish to PyPI; leave off for a dry run that only builds"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -54,15 +59,15 @@ jobs:
           - path: python/is-it-slop
             name: is-it-slop
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
       - name: "Set up Python"
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version-file: ".python-version"
       - name: Rust Cache
-        uses: Swatinem/rust-cache@v2.9.1
+        uses: Swatinem/rust-cache@v2
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
@@ -104,14 +109,14 @@ jobs:
           - path: python/is-it-slop
             name: is-it-slop
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version-file: ".python-version"
       - name: Rust Cache
-        uses: Swatinem/rust-cache@v2.9.1
+        uses: Swatinem/rust-cache@v2
       - name: Build sdist
         uses: PyO3/maturin-action@v1
         with:
@@ -126,12 +131,12 @@ jobs:
           path: ${{ matrix.python-crate.path }}/dist
 
   # =============================================================================
-  # Publish to PyPI (only on tags, not dry run)
+  # Publish to PyPI (a published release, or a manual run with `publish` on)
   # =============================================================================
   publish-pypi:
     name: Publish to PyPI
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'release' || inputs.publish
     needs: [build-wheels, build-sdist]
     environment:
       name: pypi
@@ -150,13 +155,13 @@ jobs:
           echo "=== Artifacts to publish ==="
           ls -la dist/
           echo ""
-          echo "Total: $(ls dist/ | wc -l) files"
+          echo "Total: $(find dist -type f | wc -l) files"
       - name: Generate artifact attestation
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: "dist/*"
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: false
       - name: Publish to PyPI
