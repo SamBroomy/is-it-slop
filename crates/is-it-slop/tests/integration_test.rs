@@ -437,3 +437,46 @@ fn test_batch_classification() {
         ));
     }
 }
+
+/// A forced 16-document forward pass reproduces the default routing on every accelerated backend.
+#[cfg(accelerated)]
+#[test]
+fn accelerated_strategy_16_matches_default() {
+    use is_it_slop::tuning::{Concurrency, Strategy};
+
+    #[derive(serde::Deserialize)]
+    struct Record {
+        text: String,
+    }
+
+    let docs: Vec<String> = include_str!("../benches/corpus.jsonl")
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<Record>(line)
+                .expect("corpus record")
+                .text
+        })
+        .collect();
+    let expected: Vec<f32> = Detector::new()
+        .analyze_each(&docs)
+        .into_iter()
+        .map(|result| result.expect("default scores the corpus").ai_probability())
+        .collect();
+    let forced = Detector::new().with_strategy(Strategy::new(16, Concurrency::Sequential));
+    let got: Vec<f32> = forced
+        .analyze_each(&docs)
+        .into_iter()
+        .map(|result| {
+            result
+                .expect("16-doc passes score the corpus")
+                .ai_probability()
+        })
+        .collect();
+    assert_eq!(got.len(), expected.len());
+    for (i, (want, got)) in expected.iter().zip(&got).enumerate() {
+        assert!(
+            (want - got).abs() < 1e-3,
+            "document {i}: default {want}, 16-doc pass {got}"
+        );
+    }
+}

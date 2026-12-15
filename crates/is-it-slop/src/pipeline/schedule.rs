@@ -10,6 +10,14 @@ use rayon::prelude::*;
 use super::{MAX_CHUNKS_PER_DOCUMENT, Scored, forward::Forward};
 use crate::{calibration::RawScores, model::ENCODER};
 
+/// Token positions one forward pass may hold.
+///
+/// The widest activation is the per-token feature tensor: `[docs * chunks * 256, 5 * trunk]`,
+/// about 5.6 KiB per position at the shipped model. 262,144 positions is about 1.5 GiB, below
+/// wgpu's 2 GiB storage-buffer binding limit; a 16-document batch of 128-chunk documents
+/// (32,768 positions each) asked for 3 GiB and failed on wgpu.
+const MAX_TOKEN_POSITIONS_PER_PASS: usize = 262_144;
+
 /// Whether forward passes run one after another or concurrently on rayon's pool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Concurrency {
@@ -78,6 +86,33 @@ fn encode(text: &str) -> (EncodedText, bool) {
     (encoded, truncated)
 }
 
+/// Split `order` into pass ranges, capped by `docs_per_forward` and by the padded token budget.
+fn group_ranges(
+    order: &[usize],
+    positions: &[usize],
+    docs_per_forward: usize,
+    max_positions: usize,
+) -> Vec<std::ops::Range<usize>> {
+    debug_assert!(docs_per_forward >= 1, "a pass needs at least one document");
+    let mut groups = Vec::new();
+    let mut start = 0;
+    while start < order.len() {
+        let mut widest = positions[order[start]];
+        let mut end = start + 1;
+        while end < order.len() && end - start < docs_per_forward {
+            let next_widest = widest.max(positions[order[end]]);
+            if (end - start + 1) * next_widest > max_positions {
+                break;
+            }
+            widest = next_widest;
+            end += 1;
+        }
+        groups.push(start..end);
+        start = end;
+    }
+    groups
+}
+
 /// Score non-blank texts under `strategy`, one `forward` per group, results in input order.
 pub(crate) fn run(texts: &[&str], strategy: Strategy, forward: Forward) -> Vec<Scored> {
     // For single-document passes (the CPU default), fuse clean -> tokenize -> chunk -> forward per
@@ -108,7 +143,16 @@ pub(crate) fn run(texts: &[&str], strategy: Strategy, forward: Forward) -> Vec<S
     // Neighbours in length share a pass, so each pass pads as little as possible.
     let mut order: Vec<usize> = (0..docs.len()).collect();
     order.sort_by_key(|&i| docs[i].0.ids.len());
-    let groups: Vec<&[usize]> = order.chunks(strategy.docs_per_forward).collect();
+    let positions: Vec<usize> = docs.iter().map(|(encoded, _)| encoded.ids.len()).collect();
+    let groups: Vec<&[usize]> = group_ranges(
+        &order,
+        &positions,
+        strategy.docs_per_forward,
+        MAX_TOKEN_POSITIONS_PER_PASS,
+    )
+    .into_iter()
+    .map(|range| &order[range])
+    .collect();
     let score = |group: &[usize]| {
         let batch: Vec<&[u16]> = group.iter().map(|&i| docs[i].0.ids.as_slice()).collect();
         forward(&batch)
@@ -147,6 +191,28 @@ mod tests {
     use super::*;
     use crate::model::ENCODER;
 
+    #[test]
+    fn groups_respect_the_token_budget_and_doc_limit() {
+        let order: Vec<usize> = (0..8).collect();
+        assert_eq!(
+            group_ranges(&order, &[512; 8], 8, 1536),
+            vec![0..3, 3..6, 6..8],
+            "three 512-position documents fill 1536; a fourth would exceed it"
+        );
+        assert_eq!(
+            group_ranges(&order, &[1; 8], 4, 1536),
+            vec![0..4, 4..8],
+            "the document limit still applies when the budget is not reached"
+        );
+        let order = vec![0, 1, 3, 2, 4, 5];
+        let positions = vec![100, 200, 400, 300, 500, 600];
+        assert_eq!(
+            group_ranges(&order, &positions, 10, 900),
+            vec![0..3, 3..4, 4..5, 5..6],
+            "the widest document sets the padded cost of its pass"
+        );
+    }
+
     /// A forward pass that scores everything zero, shaped like the real one.
     fn zeros(docs: &[&[u16]]) -> Vec<RawScores> {
         let pad = ENCODER.pad_id();
@@ -182,5 +248,37 @@ mod tests {
             assert_eq!(long.encoded.spans.len(), tokens, "{strategy:?}");
             assert_eq!(long.raw.token_logits.len(), tokens);
         }
+    }
+
+    static PASSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    fn budget_forward(docs: &[&[u16]]) -> Vec<RawScores> {
+        PASSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let widest = docs.iter().map(|doc| doc.len()).max().expect("a pass");
+        assert!(
+            docs.len() * widest <= MAX_TOKEN_POSITIONS_PER_PASS,
+            "a pass of {} documents padded to {widest} tokens exceeds the budget",
+            docs.len()
+        );
+        zeros(docs)
+    }
+
+    #[test]
+    fn long_documents_split_into_budgeted_passes() {
+        use std::sync::atomic::Ordering;
+
+        PASSES.store(0, Ordering::Relaxed);
+        let long = "word ".repeat(40_000);
+        let texts = vec![long.as_str(); 16];
+        let scored = run(
+            &texts,
+            Strategy::new(16, Concurrency::Sequential),
+            budget_forward,
+        );
+        assert_eq!(scored.len(), 16);
+        assert!(
+            PASSES.load(Ordering::Relaxed) > 1,
+            "16 long documents should need more than one budgeted pass"
+        );
     }
 }

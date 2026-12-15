@@ -31,8 +31,9 @@ use super::{Concurrency, Scored, Strategy, cpu, forward, schedule};
 /// Several documents per forward pass, passes one after another: 64 on Metal, 8 elsewhere.
 ///
 /// On an RTX card (real training documents, 16,000 per run) 1 / 2 / 4 / 8 / 16 per pass gave
-/// 248 / 444 / 672 / 714 / 559 docs/s through the CLI, and 64 ran out of device memory. wgpu fails
-/// at 16 per pass on the same card.
+/// 248 / 444 / 672 / 714 / 559 docs/s through the CLI, and 64 ran out of device memory. wgpu's
+/// WGSL path also caps a storage-buffer binding at 2 GB, so long documents are split by the
+/// per-pass token budget in `schedule` rather than only by this count.
 pub(crate) const STRATEGY: Strategy = Strategy::new(
     if cfg!(feature = "metal") { 64 } else { 8 },
     Concurrency::Sequential,
