@@ -36,10 +36,9 @@ typecheck:
 test: build
     uv run --directory python/is-it-slop pytest tests/ -v
 
-# Check Ruff lints, formatting and ty types across Python packages
+# Check Ruff lints and formatting across Python packages
 [no-cd]
 lint:
     uv run --no-sync ruff check .
     uv run --no-sync ruff check --select I .
-    uv run --no-sync ruff format --check .
-    uv run --no-sync ty check
+    uv run --no-sync ruff format --check

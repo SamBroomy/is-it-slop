@@ -2,6 +2,8 @@
 # Domain-specific recipes live beside the code they operate on; run `just --list` or
 # `just --list <module>` (or `just <module>`) to explore them.
 
+set script-interpreter := ['bash', '-euo', 'pipefail']
+
 mod kotlin
 mod c
 mod js
@@ -58,9 +60,8 @@ install-pre-commit:
 
 # Format every source
 [group('format')]
+[script]
 fmt:
-    #!/usr/bin/env bash
-    set -euo pipefail
     {{ step }}
     step 'justfiles' just fmt-just
     step 'nix' just fmt-nix
@@ -75,18 +76,16 @@ fmt:
 
 # Format justfiles
 [group('format')]
+[script]
 fmt-just:
-    #!/usr/bin/env bash
-    set -euo pipefail
     files={{ just-files }}
     [ -n "$files" ] || exit 0
     for f in $files; do just --unstable --fmt --justfile "$f"; done
 
 # Check justfile formatting
 [group('lint')]
+[script]
 fmt-check-just:
-    #!/usr/bin/env bash
-    set -euo pipefail
     files={{ just-files }}
     [ -n "$files" ] || exit 0
     status=0
@@ -100,18 +99,16 @@ fmt-nix:
 
 # Check Nix formatting
 [group('lint')]
+[script]
 fmt-check-nix:
-    #!/usr/bin/env bash
-    set -euo pipefail
     files={{ nix-files }}
     [ -n "$files" ] || exit 0
     nixfmt --check $files
 
 # Lint Nix files with nixfmt, statix, deadnix and nixf-tidy
 [group('lint')]
+[script]
 lint-nix: fmt-check-nix
-    #!/usr/bin/env bash
-    set -euo pipefail
     files={{ nix-files }}
     [ -n "$files" ] || exit 0
     statix check
@@ -155,22 +152,20 @@ lint-cargo-shear:
 # Check structural lint rules with deslop-please
 [group('lint')]
 lint-deslop:
-    deslop-please --allow .deslop-please.allow
+    deslop-please
 
 # Format TOML files
 [group('format')]
+[script]
 fmt-toml:
-    #!/usr/bin/env bash
-    set -euo pipefail
     files={{ toml-files }}
     [ -n "$files" ] || exit 0
     tombi format $files
 
 # Check TOML formatting and lint TOML against schemas
 [group('lint')]
+[script]
 lint-toml:
-    #!/usr/bin/env bash
-    set -euo pipefail
     files={{ toml-files }}
     [ -n "$files" ] || exit 0
     tombi format --check $files
@@ -183,9 +178,8 @@ fmt-yaml:
 
 # Lint YAML files and GitHub Actions workflows
 [group('lint')]
+[script]
 lint-yaml:
-    #!/usr/bin/env bash
-    set -euo pipefail
     files={{ yaml-files }}
     [ -n "$files" ] || exit 0
     yamllint --strict -c .yamllint.yaml $files
@@ -205,9 +199,8 @@ lint-markdown:
 
 # Lint shell scripts
 [group('lint')]
+[script]
 lint-shell:
-    #!/usr/bin/env bash
-    set -euo pipefail
     files={{ shell-files }}
     [ -n "$files" ] || exit 0
     shellcheck -e SC3043 $files
@@ -219,18 +212,16 @@ lint:
 
 # Run all Rust and Python tests
 [group('dev')]
+[script]
 test:
-    #!/usr/bin/env bash
-    set -euo pipefail
     {{ step }}
     step 'Rust tests' just test-rust
     step 'Python tests' just python::test
 
 # Run binding test suites (Python, C, Kotlin Rust glue, JS WASM + Node; use `nix develop .#bindings` for JDK 17, Node, wasm-bindgen, and tsc)
 [group('dev')]
+[script]
 test-bindings:
-    #!/usr/bin/env bash
-    set -euo pipefail
     {{ step }}
     step 'Python tests' just python::test
     step 'C tests' just c::test
@@ -239,9 +230,8 @@ test-bindings:
 
 # Run lightweight linters across all bindings (all tools live in the default Nix shell)
 [group('lint')]
+[script]
 lint-bindings:
-    #!/usr/bin/env bash
-    set -euo pipefail
     {{ step }}
     step 'Python lint' just python::lint
     step 'C lint' just c::lint
@@ -260,18 +250,16 @@ test-rust-doc:
 
 # Run all Rust tests: nextest plus doctests
 [group('dev')]
+[script]
 test-rust:
-    #!/usr/bin/env bash
-    set -euo pipefail
     {{ step }}
     step 'nextest' just test-rust-nextest
     step 'doctests' just test-rust-doc
 
 # Full local checks: pre-commit hooks, pre-push hooks (except the network audit), and Python tests
 [group('dev')]
+[script]
 check:
-    #!/usr/bin/env bash
-    set -euo pipefail
     {{ step }}
     step 'pre-commit hooks' just lint
     step 'pre-push hooks' prek run --all-files --stage pre-push --skip cargo-deny
@@ -313,9 +301,8 @@ cargo-docs:
 
 # Check that each published crate fits crates.io's 10 MB limit (the model's weights are most of it)
 [group('release')]
+[script]
 package-size:
-    #!/usr/bin/env bash
-    set -euo pipefail
     for crate in is-it-slop-model is-it-slop-preprocessing is-it-slop; do
         files=$(cargo package -p "$crate" --list --allow-dirty)
         # Generated entries (Cargo.toml.orig, .cargo_vcs_info.json) are not files on disk.

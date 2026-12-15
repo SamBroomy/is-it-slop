@@ -1,5 +1,7 @@
 # CLI (`is-it-slop`) recipes. Run from repo root as `just cli::<recipe>`.
 
+set script-interpreter := ['bash', '-euo', 'pipefail']
+
 mod examples 'examples.just'
 
 default:
@@ -27,9 +29,8 @@ help:
 
 # Test binary packaging locally for a given target triple
 [no-cd]
+[script]
 package TARGET:
-    #!/usr/bin/env bash
-    set -euo pipefail
     echo "Building for target: {{ TARGET }}"
     cargo build --profile dist -p is-it-slop-cli --target {{ TARGET }}
 
@@ -56,9 +57,8 @@ is-the-essay-slop:
 # Whole-process CLI timings (model load included) for each backend in `backends`, with hyperfine.
 # `flex` is the default CPU backend. Results go to target/bench-cli/*.md.
 [no-cd]
+[script]
 bench backends="flex cuda vulkan wgpu" runs="10":
-    #!/bin/sh
-    set -eu
     out=target/bench-cli
     mkdir -p "$out"
     corpus=crates/is-it-slop/benches/corpus.jsonl

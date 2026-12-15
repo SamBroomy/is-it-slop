@@ -1,6 +1,8 @@
 # Evaluation of the trained model and release assets.
 # Run from repo root as `just eval::<recipe>`. Training itself is `just pytraining::train`.
 
+set script-interpreter := ['bash', '-euo', 'pipefail']
+
 default:
     @just --list
 
@@ -11,9 +13,8 @@ evaluate *args:
 
 # Package data/<version> into an uncompressed tarball for the GitHub release
 [no-cd]
+[script]
 package-training-data version:
-    #!/usr/bin/env bash
-    set -euo pipefail
     DATA_DIR="data/{{ version }}"
     for f in train.parquet test.parquet validation.parquet dataset_metadata.json; do
         if [ ! -f "${DATA_DIR}/${f}" ]; then
@@ -28,9 +29,8 @@ package-training-data version:
 
 # Create the GitHub release holding the f32 reference weights and the training data
 [no-cd]
+[script]
 create-release version weights:
-    #!/usr/bin/env bash
-    set -euo pipefail
     TAR_PATH="data/data-v{{ version }}.tar"
     if [ ! -f "{{ weights }}" ] || [ ! -f "${TAR_PATH}" ]; then
         echo "Need {{ weights }} and ${TAR_PATH}; run 'just eval::package-training-data {{ version }}' first."

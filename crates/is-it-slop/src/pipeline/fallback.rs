@@ -4,9 +4,11 @@
 //! sticky switch, a failure cools down briefly and then allows one caller at a time to probe the
 //! device again.
 
+#[cfg(accelerated)]
+use std::{sync::LazyLock, time::Instant};
 use std::{
     sync::{Mutex, MutexGuard},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use super::forward::ForwardError;
@@ -16,6 +18,15 @@ use crate::{Backend, FallbackReport, calibration::RawScores};
 pub(crate) const BASE_COOLDOWN: Duration = Duration::from_secs(2);
 /// Longest delay between probes, reached after repeated failures.
 pub(crate) const MAX_COOLDOWN: Duration = Duration::from_mins(5);
+
+#[cfg(accelerated)]
+static MONOTONIC_EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// Monotonic timestamp measured since a process-wide epoch.
+#[cfg(accelerated)]
+pub(crate) fn monotonic_now() -> Duration {
+    MONOTONIC_EPOCH.elapsed()
+}
 
 /// What a caller should do for one group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,9 +53,9 @@ struct State {
     consecutive_failures: u32,
     failures: u64,
     cpu_groups: u64,
-    last_failure: Option<Instant>,
+    last_failure: Option<Duration>,
     last_error: Option<String>,
-    next_retry: Option<Instant>,
+    next_retry: Option<Duration>,
     probe_in_flight: bool,
 }
 
@@ -74,7 +85,7 @@ impl FallbackState {
     }
 
     /// Decide whether this caller may use the accelerator, probe it, or must use the CPU.
-    pub(crate) fn attempt(&self, now: Instant) -> Attempt {
+    pub(crate) fn attempt(&self, now: Duration) -> Attempt {
         let mut state = self.lock();
         if state.consecutive_failures == 0 {
             return Attempt::Device;
@@ -104,7 +115,7 @@ impl FallbackState {
     }
 
     /// Record a failed accelerator call and schedule the next probe.
-    pub(crate) fn record_failure(&self, now: Instant, error: &str) -> Failure {
+    pub(crate) fn record_failure(&self, now: Duration, error: &str) -> Failure {
         let mut state = self.lock();
         let first_failure = state.consecutive_failures == 0;
         state.consecutive_failures = state.consecutive_failures.saturating_add(1);
@@ -128,7 +139,7 @@ impl FallbackState {
     }
 
     /// A snapshot for reporting after processing, or `None` if the device never failed.
-    pub(crate) fn report(&self, backend: Backend, now: Instant) -> Option<FallbackReport> {
+    pub(crate) fn report(&self, backend: Backend, now: Duration) -> Option<FallbackReport> {
         let state = self.lock();
         if state.failures == 0 {
             return None;
@@ -136,7 +147,7 @@ impl FallbackState {
         let retry_in = state
             .next_retry
             .filter(|_| state.consecutive_failures > 0)
-            .map(|next_retry| next_retry.saturating_duration_since(now));
+            .map(|next_retry| next_retry.saturating_sub(now));
         Some(FallbackReport {
             backend,
             failures: state.failures,
@@ -148,7 +159,7 @@ impl FallbackState {
     }
 
     #[cfg(test)]
-    fn snapshot(&self) -> (u32, Option<Instant>, Option<Instant>, bool) {
+    fn snapshot(&self) -> (u32, Option<Duration>, Option<Duration>, bool) {
         let state = self.lock();
         (
             state.consecutive_failures,
@@ -185,7 +196,7 @@ pub(crate) fn state(backend: Backend) -> &'static FallbackState {
 pub(crate) fn run(
     backend: Backend,
     state: &FallbackState,
-    now: impl Fn() -> Instant,
+    now: impl Fn() -> Duration,
     try_device: impl FnOnce() -> Result<Vec<RawScores>, ForwardError>,
     run_cpu: impl FnOnce() -> Vec<RawScores>,
 ) -> Vec<RawScores> {
@@ -238,10 +249,7 @@ fn cooldown(consecutive_failures: u32) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        cell::Cell,
-        time::{Duration, Instant},
-    };
+    use std::{cell::Cell, time::Duration};
 
     use burn::tensor::TensorReadError;
 
@@ -272,15 +280,15 @@ mod tests {
     #[test]
     fn initial_attempt_uses_the_device() {
         let state = FallbackState::new();
-        assert_eq!(state.attempt(Instant::now()), Attempt::Device);
+        assert_eq!(state.attempt(Duration::ZERO), Attempt::Device);
         assert_eq!(state.record_success(), None);
         assert_eq!(state.snapshot(), (0, None, None, false));
-        assert!(state.report(Backend::Cuda, Instant::now()).is_none());
+        assert!(state.report(Backend::Cuda, Duration::ZERO).is_none());
     }
 
     #[test]
     fn failure_starts_cooldown_and_success_recovers() {
-        let start = Instant::now();
+        let start = Duration::ZERO;
         let state = FallbackState::new();
 
         let failure = state.record_failure(start, "lost device");
@@ -321,7 +329,7 @@ mod tests {
     #[test]
     fn repeated_failures_back_off_to_the_cap() {
         let state = FallbackState::new();
-        let mut now = Instant::now();
+        let mut now = Duration::ZERO;
         let expected = [2, 4, 8, 16, 32, 64, 128, 256, 300, 300];
         let mut last_failure = None;
 
@@ -364,7 +372,7 @@ mod tests {
 
     #[test]
     fn successful_pre_probe_calls_clear_the_failure_state() {
-        let start = Instant::now();
+        let start = Duration::ZERO;
         let state = FallbackState::new();
         state.record_failure(start, "boom");
         assert_eq!(state.record_success(), Some(1));
@@ -376,7 +384,7 @@ mod tests {
     #[test]
     fn policy_path_falls_back_and_recovers_on_a_mock_backend() {
         let state = FallbackState::new();
-        let now = Cell::new(Instant::now());
+        let now = Cell::new(Duration::ZERO);
         let clock = || now.get();
         let device_calls = Cell::new(0);
         let cpu_calls = Cell::new(0);

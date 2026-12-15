@@ -54,7 +54,6 @@
 !.yamlfmt.yaml
 !.yamllint.yaml
 !.clang-format
-!.deslop-please.allow
 !.zed/settings.json
 !.vscode/settings.json
 !assets/*.svg

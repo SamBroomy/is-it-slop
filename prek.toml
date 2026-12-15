@@ -26,6 +26,13 @@ hooks = [
 ]
 
 [[repos]]
+repo  = "https://github.com/astral-sh/ty-pre-commit"
+rev   = "v1.4.0"
+hooks = [
+    { id = "ty", args = ["--isolated"] },
+]
+
+[[repos]]
 repo  = "local"
 hooks = [
     { id = "just-fmt", name = "just fmt", description = "Check justfile formatting", entry = "just fmt-check-just", language = "system", files = '(^|/)justfile$|\.just$', pass_filenames = false },
@@ -36,7 +43,7 @@ hooks = [
     { id = "tombi", name = "tombi", description = "Check TOML formatting and schema lint", entry = "just lint-toml", language = "system", files = '\.toml$', pass_filenames = false },
     { id = "markdownlint", name = "markdownlint-cli2", description = "Lint Markdown", entry = "just lint-markdown", language = "system", files = '\.md$', pass_filenames = false },
     { id = "yaml", name = "yaml lint", description = "Check YAML formatting and lint", entry = "just lint-yaml", language = "system", files = '\.ya?ml$', exclude = '^\.github/workflows/release\.yml$', pass_filenames = false },
-    { id = "python-lint", name = "python lint", description = "Check Python formatting, Ruff lints and ty types", entry = "just python::lint", language = "system", files = '^(python|scripts)/.*\.pyi?$', types_or = ["python", "pyi"], pass_filenames = false },
+    { id = "python-lint", name = "python lint", description = "Check Python formatting and Ruff lints", entry = "just python::lint", language = "system", files = '^(python|scripts)/.*\.pyi?$', types_or = ["python", "pyi"], pass_filenames = false },
     { id = "deslop-please", name = "deslop-please", description = "Check structural lint rules", entry = "just lint-deslop", language = "system", files = '(\.rs$|Cargo\.toml$|\.(ts|mts|js|mjs|pyi?|kt)$)', pass_filenames = false },
     { id = "cargo-shear", name = "cargo shear", description = "Find unused Rust dependencies", entry = "just lint-cargo-shear", language = "system", files = '(^|/)Cargo\.toml$', types = ["toml"], pass_filenames = false },
     { id = "js-lint", name = "js lint", description = "Lint and type-check JS/TS bindings", entry = "just js::lint", language = "system", files = '^js/.*\.(ts|mts|js|mjs|json)$', exclude = '^js/(wasm/pkg|[^/]+/(dist|node_modules))/', pass_filenames = false },
@@ -44,7 +51,6 @@ hooks = [
     { id = "c-lint", name = "c lint", description = "Check C formatting and static analysis", entry = "just c::lint", language = "system", files = '^c/.*\.[ch]$', pass_filenames = false },
     { id = "uv-lock", name = "uv lock check", description = "Check uv.lock is up to date", entry = "uv lock --check", language = "system", files = '(^|/)(pyproject\.toml|uv\.lock)$', pass_filenames = false },
     { id = "uv-sync", name = "uv sync", description = "Sync the Python workspace with the locked dependencies", entry = "uv sync --locked --all-packages", language = "system", files = '(^|/)(pyproject\.toml|uv\.lock)$', pass_filenames = false, stages = ["pre-push", "manual"] },
-    { id = "ty-check", name = "ty check", description = "Type-check Python code with ty", entry = "just python::typecheck", language = "system", files = '^(python|scripts)/.*\.pyi?$', types_or = ["python", "pyi"], pass_filenames = false, stages = ["pre-push", "manual"], groups = ["light"] },
     { id = "cargo-clippy", name = "cargo clippy", description = "Run Clippy over the workspace", entry = "just clippy", language = "system", files = '(\.rs$|Cargo\.toml$|Cargo\.lock$)', types_or = ["rust", "toml"], pass_filenames = false, stages = ["pre-push", "manual"], groups = ["light"] },
     { id = "cargo-hack-features", name = "feature checks", description = "Check feature powersets and no-default builds", entry = "just feature-checks", language = "system", files = '(\.rs$|Cargo\.toml$|Cargo\.lock$)', types_or = ["rust", "toml"], pass_filenames = false, stages = ["pre-push", "manual"], groups = ["light"] },
     { id = "cargo-nextest", name = "cargo nextest", description = "Run the Rust test suite with nextest", entry = "just test-rust-nextest", language = "system", files = '(\.rs$|Cargo\.toml$|Cargo\.lock$)', types_or = ["rust", "toml"], pass_filenames = false, stages = ["pre-push", "manual"], groups = ["light"] },

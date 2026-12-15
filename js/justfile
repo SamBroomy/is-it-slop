@@ -2,6 +2,7 @@
 # Run from the repo root as `just js::<recipe>` (`nix develop .#js` or `.#bindings` provides all tools).
 
 set working-directory := '.'
+set script-interpreter := ['bash', '-euo', 'pipefail']
 
 # Show available JS/TS recipes
 default:
@@ -9,9 +10,8 @@ default:
 
 # Build the WebAssembly package (`js/wasm/pkg/` + compiled `js/wasm/dist/`) with WASM SIMD128
 [group('wasm')]
+[script]
 build-wasm:
-    #!/usr/bin/env sh
-    set -eu
     RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" \
         cargo build --release --target wasm32-unknown-unknown -p is-it-slop-wasm
     if command -v wasm-bindgen >/dev/null 2>&1; then
@@ -32,9 +32,8 @@ test-wasm: build-wasm
 
 # Build the native Node.js addon (`js/node/is_it_slop_node.node` + compiled `js/node/dist/`)
 [group('node')]
+[script]
 build-node:
-    #!/usr/bin/env sh
-    set -eu
     cargo build --release -p is-it-slop-node
     if [ -f ../target/release/libis_it_slop_node.so ]; then
         cp ../target/release/libis_it_slop_node.so node/is_it_slop_node.node

@@ -1,8 +1,5 @@
 //! One forward pass over a group of encoded documents.
 
-#[cfg(accelerated)]
-use std::time::Instant;
-
 use burn::tensor::{DataError, Device, Int, Tensor, TensorReadError};
 use is_it_slop_model::ConvLex;
 
@@ -44,7 +41,7 @@ pub(crate) fn run_for(
         return fallback::run(
             backend,
             fallback::state(backend),
-            Instant::now,
+            fallback::monotonic_now,
             || run_with(model_for(backend), device, docs),
             || run_group_on_cpu(docs),
         );
@@ -71,7 +68,7 @@ pub(crate) fn fallback_report(backend: Backend) -> Option<crate::FallbackReport>
     if !backend.is_accelerated() {
         return None;
     }
-    fallback::state(backend).report(backend, Instant::now())
+    fallback::state(backend).report(backend, fallback::monotonic_now())
 }
 
 /// A group meant for the device, scored on Flex the way the CPU policy would: one document per

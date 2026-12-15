@@ -7,7 +7,7 @@ dev = [
     "prek>=0.6.0",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
-    "ty>=1.0.0",
+    "ty>=1.4.0",
 ]
 
 # Standalone scripts that declare their own dependencies (PEP 723), outside the workspace environment.
