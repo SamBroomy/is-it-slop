@@ -368,7 +368,7 @@ pub fn dispatch(cli: &Cli, install_source: impl FnOnce() -> install_source::Inst
     }
 }
 
-/// Why `backend` cannot be used by this build on this machine, or `None` if it can.
+/// Why `backend` cannot be used by this build on this host, or `None` if it can.
 pub(crate) fn backend_unavailable(backend: Backend) -> Option<String> {
     if backend == Backend::Auto {
         return None;
@@ -493,8 +493,7 @@ fn is_broken_pipe(error: &anyhow::Error) -> bool {
 
 /// Documents handed to the detector per pass; the backend's scheduling strategy decides how
 /// a pass is spread over forwards and threads. Bounds memory and how much output waits on the
-/// model at once. 256 is the knee of the window sweep on the CPU backend (97% of the plateau,
-/// ~85 ms to first output) and holds four of the GPU backend's 64-document passes.
+/// model at once; 256 also holds four of the accelerator backends' 64-document passes.
 pub const BATCH_SIZE: usize = 256;
 
 const DEFAULT_BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(BATCH_SIZE).expect("BATCH_SIZE > 0");
@@ -509,9 +508,9 @@ struct PipelineConfig {
     options: SinkOptions,
 }
 
-/// Flex already parallelizes a batch over rayon; a few outer workers overlap batching/encoding
-/// with its rayon work (measured ~10% on 2k mixed docs; 8 is within noise of all 24 logical CPUs).
-/// An accelerator benefits from a second worker overlapping the next batch with the device pass.
+/// Flex parallelizes a batch over rayon; a few outer workers overlap batching and encoding with
+/// its rayon work while keeping thread and memory use bounded. An accelerator benefits from a
+/// second worker overlapping the next batch with the device pass.
 fn default_threads(backend: Backend) -> usize {
     if backend == Backend::Flex {
         thread::available_parallelism()

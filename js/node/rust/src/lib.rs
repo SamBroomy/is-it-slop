@@ -355,7 +355,7 @@ fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
     Ok(detector.with_strategy_overrides(docs_per_forward, opts.concurrent.map(Concurrency::from)))
 }
 
-/// Return the inference backends this build can run on this machine.
+/// Return the inference backends this build can run on this host.
 #[must_use]
 #[napi]
 pub fn available_backends() -> Vec<String> {

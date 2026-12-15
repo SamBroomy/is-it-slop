@@ -317,7 +317,7 @@ def warm_up() -> None:
 
 
 def available_backends() -> list[str]:
-    """List the inference backends this build can run on this machine.
+    """List the inference backends this build can run on this host.
 
     Returns:
         list[str]: Backend names in preference order (always includes ``"flex"``).

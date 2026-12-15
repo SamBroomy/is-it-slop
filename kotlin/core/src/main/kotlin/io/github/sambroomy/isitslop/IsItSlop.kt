@@ -171,7 +171,7 @@ object IsItSlop {
     val BRANCH_SPLIT_GAP: Float by lazy { runNative { NativeBridge.branchSplitGap() } }
 
     /**
-     * The inference backends this build can run on this machine.
+     * The inference backends this build can run on this host.
      */
     fun availableBackends(): List<Backend> =
         runNative {

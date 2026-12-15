@@ -299,7 +299,7 @@ export function cliMain(argv: readonly string[]): number {
   return native.cliMain([...argv]);
 }
 
-/** Return the inference backends this build can run on this machine. */
+/** Return the inference backends this build can run on this host. */
 export function availableBackends(): string[] {
   return native.availableBackends();
 }

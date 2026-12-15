@@ -19,7 +19,7 @@ Each ecosystem has a standard distribution channel. This table records what we p
 
 ## Python
 
-PyPI hosts source and prebuilt wheels. Unlike cargo, users expect a wheel for their interpreter and platform, with a source distribution as the fallback for anything not covered. The Python extension is built for each CPython version (it is not abi3), so the wheel matrix covers the supported Python versions and platforms; `uv` and `pip` both consume the same PyPI packages, and the console script in the wheel provides the CLI. Release wheels now compile the platform GPU backends and fall back to Flex on machines without drivers.
+PyPI hosts source and prebuilt wheels. Unlike cargo, users expect a wheel for their interpreter and platform, with a source distribution as the fallback for anything not covered. The Python extension is built for each CPython version (it is not abi3), so the wheel matrix covers the supported Python versions and platforms; `uv` and `pip` both consume the same PyPI packages, and the console script in the wheel provides the CLI. Release wheels compile the platform GPU backends and fall back to Flex on machines without drivers.
 
 ## JavaScript, TypeScript and WebAssembly
 
@@ -27,7 +27,7 @@ npm is effectively the single JavaScript/TypeScript registry: npm, pnpm, yarn an
 
 ## Java, Kotlin and Android
 
-Maven Central is the central registry for JVM and Android libraries; Gradle and Maven both resolve from it. JVM libraries are JARs of bytecode with Maven metadata declaring transitive dependencies (Kotlin stdlib and coroutines); Android libraries are AARs with Android resources and native `.so` files. Publishing requires a Central Portal user token and a GPG signing key. The Kotlin API is usable from Java, though it is idiomatic Kotlin and brings the Kotlin runtime/coroutines transitively; keep the published artifact as Kotlin rather than maintaining a separate Java API. Android and JVM use the same registry but different coordinates and artifact formats (`is-it-slop-android` AAR versus `is-it-slop` JAR). The JVM JAR now bundles native libraries for the desktop platforms and extracts the matching one at runtime; the Android AAR bundles its own `.so` files and includes wgpu with Flex fallback.
+Maven Central is the central registry for JVM and Android libraries; Gradle and Maven both resolve from it. JVM libraries are JARs of bytecode with Maven metadata declaring transitive dependencies (Kotlin stdlib and coroutines); Android libraries are AARs with Android resources and native `.so` files. Publishing requires a Central Portal user token and a GPG signing key. The Kotlin API is usable from Java, though it is idiomatic Kotlin and brings the Kotlin runtime/coroutines transitively; keep the published artifact as Kotlin rather than maintaining a separate Java API. Android and JVM use the same registry but different coordinates and artifact formats (`is-it-slop-android` AAR versus `is-it-slop` JAR). The JVM JAR bundles native libraries for the desktop platforms and extracts the matching one at runtime; the Android AAR bundles its own `.so` files and includes wgpu with Flex fallback.
 
 ## C and C ABI
 

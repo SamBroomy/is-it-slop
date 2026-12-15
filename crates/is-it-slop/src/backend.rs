@@ -26,7 +26,7 @@ use burn::tensor::DeviceType;
 /// An inference backend, either an explicit choice or automatic selection.
 ///
 /// The variants are compiled in only when the matching cargo feature is enabled; use
-/// [`available_backends`] to see which ones this build can actually run on this machine.
+/// [`available_backends`] to see which ones this build can actually run on this host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum Backend {
@@ -119,7 +119,7 @@ pub struct BackendInfo {
     pub device: String,
 }
 
-/// The backends this build can run on this machine, in preference order.
+/// The backends this build can run on this host, in preference order.
 ///
 /// [`Backend::Flex`] is always last. [`Backend::Vulkan`] is listed when it is compiled and a
 /// Vulkan device is found but it is experimental and not part of automatic selection.
