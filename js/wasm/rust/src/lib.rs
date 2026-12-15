@@ -321,7 +321,7 @@ pub fn branch_split_gap() -> f32 {
 /// Eagerly initialize the embedded model and tokenizer.
 #[wasm_bindgen]
 pub fn warm_up() {
-    let _ = Detector::new().analyze("warm up");
+    Detector::new().warm_up();
 }
 
 /// Analyze a JSON-encoded `string[]` and return a JSON-encoded `(Analysis | null)[]`.

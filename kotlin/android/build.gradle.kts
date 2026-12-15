@@ -42,7 +42,16 @@ android {
 val cargoNdk by tasks.registering(Exec::class) {
     workingDir = repoRoot
     val args = abis.flatMap { listOf("-t", it) } +
-        listOf("-o", rustJniLibs.get().asFile.path, "build", "--release", "-p", "is-it-slop-kotlin")
+        listOf(
+            "-o",
+            rustJniLibs.get().asFile.path,
+            "build",
+            "--release",
+            "-p",
+            "is-it-slop-kotlin",
+            "--features",
+            "wgpu",
+        )
     commandLine(listOf("cargo", "ndk") + args)
     inputs.files(fileTree(repoRoot.resolve("crates")) { include("**/*.rs", "**/Cargo.toml") })
     inputs.files(fileTree(rootDir.resolve("rust")) { include("**/*.rs", "Cargo.toml") })

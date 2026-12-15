@@ -43,11 +43,11 @@ jobs:
           - runner: ubuntu-24.04
             target: aarch64-unknown-linux-gnu
             manylinux: manylinux_2_28
-            features: cuda,rocm,wgpu
+            features: cuda,wgpu
           - runner: ubuntu-24.04
             target: aarch64-unknown-linux-musl
             manylinux: musllinux_1_2
-            features: cuda,rocm,wgpu
+            features: cuda,wgpu
           # Windows runners
           - runner: windows-latest
             target: x86_64-pc-windows-msvc

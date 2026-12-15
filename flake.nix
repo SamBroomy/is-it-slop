@@ -143,6 +143,21 @@
             fi
           '';
 
+          # Cross C/C++ compilers for cross-target `cargo check` / tests on x86_64 Linux.
+          # cc-rs looks for the target-prefixed compiler in C/C++ build scripts, not just rustc's target.
+          crossShellHook =
+            pkgs.lib.optionalString (pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isx86_64)
+              ''
+                export CC_aarch64_unknown_linux_gnu="${pkgs.pkgsCross.aarch64-multiplatform.stdenv.cc}/bin/aarch64-unknown-linux-gnu-gcc"
+                export CXX_aarch64_unknown_linux_gnu="${pkgs.pkgsCross.aarch64-multiplatform.stdenv.cc}/bin/aarch64-unknown-linux-gnu-g++"
+                export AR_aarch64_unknown_linux_gnu="${pkgs.pkgsCross.aarch64-multiplatform.stdenv.cc}/bin/aarch64-unknown-linux-gnu-ar"
+                export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="${pkgs.pkgsCross.aarch64-multiplatform.stdenv.cc}/bin/aarch64-unknown-linux-gnu-gcc"
+                export CC_x86_64_unknown_linux_musl="${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-gcc"
+                export CXX_x86_64_unknown_linux_musl="${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-g++"
+                export AR_x86_64_unknown_linux_musl="${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-ar"
+                export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-gcc"
+              '';
+
           # Android SDK and NDK are unfree and ~2 GB, so keep them in an opt-in shell (`nix develop .#android`).
           androidPkgs = import nixpkgs {
             inherit system;
@@ -166,16 +181,18 @@
           # mkShellNoCC avoids injecting Nix's cc-wrapper/glibc over host CUDA and system linkers on non-NixOS Linux.
           default = pkgs.mkShellNoCC {
             packages = basePackages;
+            shellHook = crossShellHook;
           };
 
           kotlin = pkgs.mkShellNoCC {
             packages = basePackages ++ kotlinPackages;
             JAVA_HOME = "${pkgs.jdk17.home}";
+            shellHook = crossShellHook;
           };
 
           js = pkgs.mkShellNoCC {
             packages = basePackages ++ jsPackages;
-            shellHook = checkRustTargetsHook "wasm32-unknown-unknown";
+            shellHook = crossShellHook + checkRustTargetsHook "wasm32-unknown-unknown";
           };
 
           # Everything needed to build and test Rust, Python, C, Kotlin/JVM, JS/WASM, and JS/Node locally
@@ -183,7 +200,7 @@
           bindings = pkgs.mkShellNoCC {
             packages = basePackages ++ kotlinPackages ++ jsPackages;
             JAVA_HOME = "${pkgs.jdk17.home}";
-            shellHook = checkRustTargetsHook "wasm32-unknown-unknown";
+            shellHook = crossShellHook + checkRustTargetsHook "wasm32-unknown-unknown";
           };
 
           android = androidPkgs.mkShellNoCC {
@@ -201,7 +218,9 @@
             ANDROID_NDK_HOME = "${androidSdkRoot}/ndk/${ndkVersion}";
             GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidSdkRoot}/build-tools/${buildToolsVersion}/aapt2";
 
-            shellHook = checkRustTargetsHook "aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android";
+            shellHook =
+              crossShellHook
+              + checkRustTargetsHook "aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android";
           };
         }
       );

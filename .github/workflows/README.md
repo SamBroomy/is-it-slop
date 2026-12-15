@@ -49,7 +49,7 @@ push to main
 | **Publish WinGet manifest** | `publish-winget.yml` | called by `release.yml` | Opens a `microsoft/winget-pkgs` PR for `SamBroomy.IsItSlop` from the MSIs |
 | **Publish AUR package** | `publish-aur.yml` | called by `release.yml` | Pushes the `is-it-slop-bin` PKGBUILD to the AUR |
 
-Release binding jobs pass platform backend features to the Rust crates (see `docs/gpu-wheels.md`): Linux uses `cuda,rocm,wgpu`, Windows x64 uses `cuda,wgpu`, Windows arm64 uses `wgpu`, and macOS uses `metal`. The Kotlin Android AAR stays Flex-only until wgpu is validated on Android, and WASM stays Flex-only. Dry-run `pypi.yaml`, `npm-release.yaml` and `c-release.yaml` before tagging to check the feature builds on each runner image.
+Release binding jobs pass platform backend features to the Rust crates (see `docs/gpu-wheels.md`): Linux x86_64 uses `cuda,rocm,wgpu`, Linux arm64 uses `cuda,wgpu` (ROCm does not compile on aarch64 here), Windows x64 uses `cuda,wgpu`, Windows arm64 uses `wgpu`, and macOS uses `metal`. The Kotlin Android AAR includes wgpu with Flex fallback (runtime validation on an Android device/emulator is still pending), and WASM stays Flex-only. Dry-run `pypi.yaml`, `npm-release.yaml` and `c-release.yaml` before tagging to check the feature builds on each runner image.
 
 Require the `CI passed` status (`ci-ok`) in branch protection. Adding a language job only means adding it to `ci.yaml` and to `ci-ok`'s `needs`.
 
