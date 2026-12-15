@@ -7,14 +7,54 @@
 
 use std::num::NonZeroUsize;
 
-use clap::{CommandFactory, error::ErrorKind};
-use is_it_slop::{Detector, Threshold};
+use clap::{CommandFactory, ValueEnum, error::ErrorKind};
+use is_it_slop::{Backend, Detector, Threshold};
 
 use crate::{
     Cli,
     input::Input,
     output::{ColorChoice, Detail, ExitPolicy, OutputFormat, SinkOptions},
 };
+
+/// The `--backend` value on the command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum BackendChoice {
+    /// First available accelerator, else Flex
+    #[default]
+    Auto,
+    /// Pure-Rust CPU
+    Flex,
+    /// NVIDIA CUDA
+    Cuda,
+    /// AMD `ROCm`
+    Rocm,
+    /// Apple Metal
+    Metal,
+    /// wgpu automatic graphics API
+    Wgpu,
+    /// wgpu pinned to Vulkan (experimental)
+    Vulkan,
+}
+
+impl From<BackendChoice> for Backend {
+    fn from(choice: BackendChoice) -> Self {
+        match choice {
+            BackendChoice::Auto => Self::Auto,
+            BackendChoice::Flex => Self::Flex,
+            BackendChoice::Cuda => Self::Cuda,
+            BackendChoice::Rocm => Self::Rocm,
+            BackendChoice::Metal => Self::Metal,
+            BackendChoice::Wgpu => Self::Wgpu,
+            BackendChoice::Vulkan => Self::Vulkan,
+        }
+    }
+}
+
+impl std::fmt::Display for BackendChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(Backend::from(*self).name())
+    }
+}
 
 /// What the process sees around it; read once, and passed in so tests can vary it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,12 +111,13 @@ pub struct View {
 }
 
 impl Classify {
-    /// A detector that decides verdicts this way.
+    /// A detector that decides verdicts this way on `backend`.
     #[must_use]
-    pub fn detector(self) -> Detector {
+    pub fn detector(self, backend: Backend) -> Detector {
+        let detector = Detector::new().with_backend(backend);
         match self {
-            Self::FourWay => Detector::new(),
-            Self::Binary(threshold) => Detector::new().with_threshold(threshold),
+            Self::FourWay => detector,
+            Self::Binary(threshold) => detector.with_threshold(threshold),
         }
     }
 }
@@ -167,6 +208,8 @@ pub struct Config {
     pub exit: ExitPolicy,
     /// Documents buffered before each inference pass.
     pub batch_size: NonZeroUsize,
+    /// Inference backend to use.
+    pub backend: Backend,
 }
 
 /// The threshold `-o binary` uses when `--threshold` is not given: where the calibrated
@@ -204,6 +247,11 @@ impl Config {
             (None, _) => Classify::FourWay,
         };
 
+        let backend = Backend::from(cli.backend);
+        if let Some(message) = crate::backend_unavailable(backend) {
+            return Err(usage(ErrorKind::InvalidValue, &message));
+        }
+
         Ok(Self {
             input,
             classify,
@@ -214,6 +262,7 @@ impl Config {
                 ExitPolicy::Standard
             },
             batch_size: cli.batch_size,
+            backend,
         })
     }
 
@@ -448,5 +497,34 @@ pub(crate) mod tests {
         let config = Config::from_cli(&cli, env).unwrap();
         assert!(config.input.is_none());
         assert!(matches!(config.render, Render::Pretty { color: true, .. }));
+    }
+
+    #[test]
+    fn backend_defaults_to_auto_and_accepts_flex() {
+        let env = Environment {
+            agent_harness: false,
+            stdin_is_terminal: true,
+            stdout_supports_color: false,
+        };
+        let cli = Cli::try_parse_from(["is-it-slop", "hello"]).unwrap();
+        let config = Config::from_cli(&cli, env).unwrap();
+        assert_eq!(config.backend, Backend::Auto);
+
+        let cli = Cli::try_parse_from(["is-it-slop", "--backend", "flex", "hello"]).unwrap();
+        let config = Config::from_cli(&cli, env).unwrap();
+        assert_eq!(config.backend, Backend::Flex);
+    }
+
+    #[cfg(not(feature = "cuda"))]
+    #[test]
+    fn unavailable_backend_is_a_usage_error() {
+        let env = Environment {
+            agent_harness: false,
+            stdin_is_terminal: true,
+            stdout_supports_color: false,
+        };
+        let cli = Cli::try_parse_from(["is-it-slop", "--backend", "cuda", "hello"]).unwrap();
+        let error = Config::from_cli(&cli, env).unwrap_err();
+        assert!(error.to_string().contains("backend `cuda` is unavailable"));
     }
 }

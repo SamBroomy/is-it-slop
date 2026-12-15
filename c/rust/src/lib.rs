@@ -20,9 +20,10 @@ use std::{
 };
 
 use is_it_slop::{
-    Analysis, BRANCH_SPLIT_GAP, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
-    Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
-    Threshold, Verdict, tuning::Concurrency,
+    Analysis, BRANCH_SPLIT_GAP, Backend, Basis, Classification, DOC_AI_THRESHOLD,
+    DOC_HUMAN_THRESHOLD, Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION,
+    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, Verdict, available_backends,
+    tuning::Concurrency,
 };
 
 /// Return status for fallible C API functions.
@@ -45,6 +46,56 @@ pub enum IsItSlopStatus {
     Unknown = 6,
     /// `docs_per_forward` was set to `0`.
     InvalidDocsPerForward = 7,
+    /// `backend` is not a known [`IsItSlopBackend`] value.
+    InvalidBackend = 8,
+    /// The requested backend is not compiled into this build or has no device.
+    BackendUnavailable = 9,
+}
+
+/// Inference backend selected in [`IsItSlopOptions::backend`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IsItSlopBackend {
+    /// First available accelerator, else Flex.
+    Auto = 0,
+    /// Pure-Rust CPU.
+    Flex = 1,
+    /// NVIDIA CUDA.
+    Cuda = 2,
+    /// AMD `ROCm`.
+    Rocm = 3,
+    /// Apple Metal.
+    Metal = 4,
+    /// wgpu automatic graphics API.
+    Wgpu = 5,
+    /// wgpu pinned to Vulkan (experimental).
+    Vulkan = 6,
+}
+
+fn map_backend(code: c_int) -> Option<Backend> {
+    match code {
+        0 => Some(Backend::Auto),
+        1 => Some(Backend::Flex),
+        2 => Some(Backend::Cuda),
+        3 => Some(Backend::Rocm),
+        4 => Some(Backend::Metal),
+        5 => Some(Backend::Wgpu),
+        6 => Some(Backend::Vulkan),
+        _ => None,
+    }
+}
+
+const fn map_backend_out(backend: Backend) -> IsItSlopBackend {
+    match backend {
+        Backend::Auto => IsItSlopBackend::Auto,
+        Backend::Flex => IsItSlopBackend::Flex,
+        Backend::Cuda => IsItSlopBackend::Cuda,
+        Backend::Rocm => IsItSlopBackend::Rocm,
+        Backend::Metal => IsItSlopBackend::Metal,
+        Backend::Wgpu => IsItSlopBackend::Wgpu,
+        Backend::Vulkan => IsItSlopBackend::Vulkan,
+        _ => panic!("available_backends never returns an unknown backend"),
+    }
 }
 
 impl From<Error> for IsItSlopStatus {
@@ -127,6 +178,8 @@ pub struct IsItSlopOptions {
     pub spans: bool,
     /// Maximum number of top AI-scoring sentences to populate (`0` omits them).
     pub top_sentences: usize,
+    /// One of the `IS_IT_SLOP_BACKEND_*` / [`IsItSlopBackend`] values; 0 is `auto`.
+    pub backend: c_int,
 }
 
 impl Default for IsItSlopOptions {
@@ -140,6 +193,7 @@ impl Default for IsItSlopOptions {
             concurrent: false,
             spans: false,
             top_sentences: 0,
+            backend: 0,
         }
     }
 }
@@ -419,7 +473,11 @@ fn parse_threshold(threshold: f32) -> Result<Threshold, IsItSlopStatus> {
 }
 
 fn build_detector(options: IsItSlopOptions) -> Result<Detector, IsItSlopStatus> {
-    let mut detector = Detector::new();
+    let backend = map_backend(options.backend).ok_or(IsItSlopStatus::InvalidBackend)?;
+    if backend != Backend::Auto && !available_backends().contains(&backend) {
+        return Err(IsItSlopStatus::BackendUnavailable);
+    }
+    let mut detector = Detector::new().with_backend(backend);
     if options.has_threshold {
         detector = detector.with_threshold(parse_threshold(options.threshold)?);
     }
@@ -472,6 +530,29 @@ static MODEL_VERSION_C: std::sync::LazyLock<std::ffi::CString> = std::sync::Lazy
 #[unsafe(no_mangle)]
 pub extern "C" fn is_it_slop_options_default() -> IsItSlopOptions {
     IsItSlopOptions::default()
+}
+
+/// Write the available backends into `out` (up to `capacity`) and return the total count.
+///
+/// Pass `NULL`/`0` to query the count; the concrete backends are returned in preference order.
+///
+/// # Safety
+/// When `out` is non-null it must be writable for `capacity` elements.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn is_it_slop_available_backends(
+    out: *mut IsItSlopBackend,
+    capacity: usize,
+) -> usize {
+    let available = available_backends();
+    if !out.is_null() {
+        for (i, &backend) in available.iter().take(capacity).enumerate() {
+            // SAFETY: caller guarantees `out` is writable for `capacity` elements.
+            let slot = unsafe { out.add(i) };
+            // SAFETY: `slot` points at the i-th element, in bounds by the contract above.
+            unsafe { slot.write(map_backend_out(backend)) };
+        }
+    }
+    available.len()
 }
 
 /// Return a NUL-terminated static string with the embedded model version. Do not free.
@@ -869,6 +950,8 @@ pub extern "C" fn is_it_slop_status_message(status: c_int) -> *const c_char {
         3 => c"empty input".as_ptr(),
         4 => c"invalid threshold".as_ptr(),
         7 => c"invalid docs_per_forward".as_ptr(),
+        8 => c"invalid backend".as_ptr(),
+        9 => c"backend unavailable".as_ptr(),
         _ => c"internal error".as_ptr(),
     }
 }

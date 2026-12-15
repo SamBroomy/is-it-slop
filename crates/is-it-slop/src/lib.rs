@@ -56,6 +56,7 @@
 #![warn(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 mod analysis;
+mod backend;
 mod buckets;
 mod calibration;
 mod classification;
@@ -68,35 +69,44 @@ mod tokens;
 pub use analysis::{
     Analysis, Chunk, MIXED_MIN_SHARE, STRENGTH_LOGIT_MARGIN, STRENGTH_SHARE_MARGIN, Warnings,
 };
+pub use backend::{Backend, BackendInfo, BackendParseError, available_backends};
 pub use calibration::{BRANCH_SPLIT_GAP, BranchScores};
 pub use classification::{Basis, Classification, Strength};
 pub use error::{Error, Result};
 use is_it_slop_preprocessing::as_strs;
-pub use model::{
-    BACKEND, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS,
-};
+pub use model::{DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS};
 use pipeline::Scored;
 pub use threshold::{Threshold, ThresholdError};
 pub use tokens::{Hotspot, SentenceScore, TokenShares, Verdict};
 
-/// Scheduling knobs for tuning throughput on particular hardware. The defaults suit the compiled
+/// Scheduling knobs for tuning throughput on particular hardware. The defaults suit the selected
 /// backend, and every setting gives the same predictions; only the time taken differs.
 pub mod tuning {
     pub use crate::pipeline::{Concurrency, Strategy, default_strategy};
 }
 
+/// Explicit strategy settings that still leave the rest to the resolved backend's default.
+#[derive(Debug, Clone, Copy, Default)]
+struct StrategyOverrides {
+    docs_per_forward: Option<std::num::NonZeroUsize>,
+    concurrency: Option<tuning::Concurrency>,
+}
+
 /// Entry point for analysing text.
 ///
-/// A `Detector` is cheap configuration: the model is a process-wide static, so creating one does no
-/// work and detectors can be created freely or shared across threads. The classification
-/// [`Threshold`] only decides [`Analysis::classification`]; it never changes a probability.
+/// A `Detector` is cheap configuration: the model is a process-wide cache per backend, so creating
+/// one does no work and detectors can be created freely or shared across threads. The
+/// classification [`Threshold`] only decides [`Analysis::classification`]; it never changes a
+/// probability.
 ///
 /// # Examples
 ///
 /// ```rust
-/// use is_it_slop::{Detector, Threshold};
+/// use is_it_slop::{Backend, Detector, Threshold};
 ///
-/// let detector = Detector::new().with_threshold(Threshold::new(0.6));
+/// let detector = Detector::new()
+///     .with_threshold(Threshold::new(0.6))
+///     .with_backend(Backend::Auto);
 /// let analysis = detector.analyze("Example text")?;
 /// println!("{}", analysis.classification());
 /// # Ok::<(), is_it_slop::Error>(())
@@ -105,11 +115,13 @@ pub mod tuning {
 pub struct Detector {
     threshold: Option<Threshold>,
     strategy: Option<tuning::Strategy>,
+    strategy_overrides: StrategyOverrides,
+    backend: Backend,
 }
 
 impl Detector {
-    /// A detector using the shipped four-way calibrated bands and the compiled backend's
-    /// scheduling.
+    /// A detector using the shipped four-way calibrated bands, automatic backend selection
+    /// (`IS_IT_SLOP_BACKEND` if set, otherwise [`Backend::Auto`]), and its own scheduling.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -123,34 +135,73 @@ impl Detector {
         self
     }
 
-    /// Schedule batches with `strategy` instead of the compiled backend's own; see [`tuning`].
+    /// Choose the inference backend; the default is [`Backend::Auto`], which also honours
+    /// `IS_IT_SLOP_BACKEND` when set.
+    ///
+    /// A concrete backend that is not compiled in or has no device panics when the detector is
+    /// used or [`Self::backend_info`] is called.
     #[must_use]
-    pub const fn with_strategy(mut self, strategy: tuning::Strategy) -> Self {
-        self.strategy = Some(strategy);
+    pub const fn with_backend(mut self, backend: Backend) -> Self {
+        self.backend = backend;
         self
     }
 
-    /// Replace parts of the compiled backend's strategy; a setting left `None` keeps the
+    /// Schedule batches with `strategy` instead of the resolved backend's own; see [`tuning`].
+    #[must_use]
+    pub const fn with_strategy(mut self, strategy: tuning::Strategy) -> Self {
+        self.strategy = Some(strategy);
+        self.strategy_overrides = StrategyOverrides {
+            docs_per_forward: None,
+            concurrency: None,
+        };
+        self
+    }
+
+    /// Replace parts of the resolved backend's strategy; a setting left `None` keeps the
     /// backend's own, and with both `None` nothing changes.
     #[must_use]
     pub const fn with_strategy_overrides(
-        self,
+        mut self,
         docs_per_forward: Option<std::num::NonZeroUsize>,
         concurrency: Option<tuning::Concurrency>,
     ) -> Self {
         if docs_per_forward.is_none() && concurrency.is_none() {
             return self;
         }
-        let default = tuning::default_strategy();
-        let docs_per_forward = match docs_per_forward {
-            Some(n) => n.get(),
-            None => default.docs_per_forward,
+        self.strategy = None;
+        self.strategy_overrides = StrategyOverrides {
+            docs_per_forward,
+            concurrency,
         };
-        let concurrency = match concurrency {
-            Some(c) => c,
-            None => default.concurrency,
-        };
-        self.with_strategy(tuning::Strategy::new(docs_per_forward, concurrency))
+        self
+    }
+
+    /// The backend and device this detector resolves to.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `IS_IT_SLOP_BACKEND` is invalid or names an unavailable backend, or if an
+    /// explicitly selected backend is not compiled in or has no device.
+    #[must_use]
+    pub fn backend_info(&self) -> BackendInfo {
+        backend::resolve(self.backend).info()
+    }
+
+    /// The full strategy to use on `backend`, or `None` for automatic routing.
+    fn strategy_for(&self, backend: Backend) -> Option<tuning::Strategy> {
+        if let Some(strategy) = self.strategy {
+            return Some(strategy);
+        }
+        let overrides = self.strategy_overrides;
+        if overrides.docs_per_forward.is_none() && overrides.concurrency.is_none() {
+            return None;
+        }
+        let default = pipeline::strategy_for(backend);
+        let docs_per_forward = overrides
+            .docs_per_forward
+            .map_or(default.docs_per_forward, std::num::NonZeroUsize::get);
+        let concurrency = overrides.concurrency.unwrap_or(default.concurrency);
+        Some(tuning::Strategy::new(docs_per_forward, concurrency))
     }
 
     /// The explicit binary threshold override, or `None` for calibrated four-way verdicts.
@@ -202,10 +253,9 @@ impl Detector {
         let mut scored = if valid.is_empty() {
             Vec::new()
         } else {
-            self.strategy.map_or_else(
-                || pipeline::infer_each(&valid),
-                |strategy| pipeline::infer_with(&valid, strategy),
-            )
+            let resolved = backend::resolve(self.backend);
+            let strategy = self.strategy_for(resolved.backend);
+            pipeline::infer_each(&valid, &resolved, strategy)
         }
         .into_iter();
         texts
@@ -338,30 +388,43 @@ mod tests {
     }
 
     #[test]
-    fn strategy_overrides_fill_the_rest_from_the_default() {
+    fn strategy_overrides_fill_the_rest_from_the_resolved_backend() {
         use std::num::NonZeroUsize;
 
-        use tuning::{Concurrency, Strategy, default_strategy};
+        use tuning::{Concurrency, Strategy};
+
+        let backend = Detector::new().backend_info().backend;
+        let default = pipeline::strategy_for(backend);
 
         assert_eq!(
-            Detector::new().with_strategy_overrides(None, None).strategy,
+            Detector::new()
+                .with_strategy_overrides(None, None)
+                .strategy_for(backend),
             None
         );
-        let default = default_strategy();
         let two = NonZeroUsize::new(2);
         assert_eq!(
-            Detector::new().with_strategy_overrides(two, None).strategy,
+            Detector::new()
+                .with_strategy_overrides(two, None)
+                .strategy_for(backend),
             Some(Strategy::new(2, default.concurrency))
         );
         assert_eq!(
             Detector::new()
                 .with_strategy_overrides(None, Some(Concurrency::Concurrent))
-                .strategy,
+                .strategy_for(backend),
             Some(Strategy::new(
                 default.docs_per_forward,
                 Concurrency::Concurrent
             ))
         );
+    }
+
+    #[test]
+    fn flex_backend_can_be_selected_explicitly() {
+        let info = Detector::new().with_backend(Backend::Flex).backend_info();
+        assert_eq!(info.backend, Backend::Flex);
+        assert_eq!(info.device, "flex");
     }
 
     #[test]

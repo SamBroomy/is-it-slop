@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 
-use is_it_slop::{Analysis, Chunk, Detector, tuning::default_strategy};
+use is_it_slop::{Analysis, Backend, Chunk, Detector, tuning::default_strategy};
 use is_it_slop_preprocessing::pre_processor::tokenize;
 
 /// The goldens come from the CPU backend; GPU kernels sum in a different order and drift by
@@ -222,11 +222,11 @@ fn shipped_model_reproduces_the_golden_outputs() {
     let path = fixture_path();
 
     if std::env::var_os("IS_IT_SLOP_UPDATE_GOLDEN").is_some() {
-        // The CPU backend is the reference numerics; a GPU build must not re-record the truth.
+        // Flex is the reference numerics; a GPU selection must not re-record the truth.
         assert_eq!(
-            is_it_slop::BACKEND,
-            "flex",
-            "regenerate the golden on the Flex backend only"
+            predictor.backend_info().backend,
+            Backend::Flex,
+            "regenerate the golden on the Flex backend only (set IS_IT_SLOP_BACKEND=flex)"
         );
         let golden = record(&predictor);
         let mut json = serde_json::to_string_pretty(&golden).unwrap();

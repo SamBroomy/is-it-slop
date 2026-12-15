@@ -12,6 +12,8 @@ export interface AnalyzeOptions {
   docsPerForward?: number;
   /** Run forward passes on a thread pool. Scheduling changes speed, never results. */
   concurrent?: boolean;
+  /** Inference backend (`"auto"`, `"flex"`, `"cuda"`, ...). Defaults to `"auto"`. */
+  backend?: string;
   /** Include sentence-aligned CRF hotspots (`Analysis.hotspots`). Defaults to `false`. */
   spans?: boolean;
   /** Number of highest-scoring AI-leaning sentences to return. Defaults to `0`. */
@@ -20,7 +22,7 @@ export interface AnalyzeOptions {
 
 export type ClassifyOptions = Pick<
   AnalyzeOptions,
-  "threshold" | "docsPerForward" | "concurrent"
+  "threshold" | "docsPerForward" | "concurrent" | "backend"
 >;
 
 /** Sliding window score covering `text.slice(start, end)` (UTF-16 code units). */
@@ -93,6 +95,7 @@ interface NativeOptions {
   threshold: number | undefined;
   docsPerForward: number | undefined;
   concurrent: boolean | undefined;
+  backend: string | undefined;
   spans: boolean;
   topSentences: number;
 }
@@ -104,12 +107,13 @@ interface NativeAddon {
   shortTextWarningTokens(): number;
   mixedMinShare(): number;
   branchSplitGap(): number;
+  availableBackends(): string[];
   warmUp(): void;
   cliMain(argv: string[]): number;
   analyzeEachNative(
     texts: string[],
     options: NativeOptions,
-  ): (RawNativeAnalysis | null | undefined)[];
+  ): (RawNativeAnalysis | null | undefined)[] | Error;
 }
 
 const require = createRequire(import.meta.url);
@@ -178,6 +182,7 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
     threshold,
     docsPerForward,
     concurrent,
+    backend,
     spans = false,
     topSentences = 0,
   } = options ?? {};
@@ -204,6 +209,10 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
       `concurrent must be a boolean, got ${typeof concurrent}`,
     );
   }
+  const hasBackend = backend !== undefined && backend !== null;
+  if (hasBackend && typeof backend !== "string") {
+    throw new TypeError(`backend must be a string, got ${typeof backend}`);
+  }
   if (typeof spans !== "boolean") {
     throw new TypeError(`spans must be a boolean, got ${typeof spans}`);
   }
@@ -221,6 +230,7 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
     threshold: hasThreshold ? threshold : undefined,
     docsPerForward: hasDocsPerForward ? docsPerForward : undefined,
     concurrent: hasConcurrent ? concurrent : undefined,
+    backend: hasBackend ? backend : undefined,
     spans,
     topSentences,
   };
@@ -261,6 +271,11 @@ export function cliMain(argv: readonly string[]): number {
   return native.cliMain([...argv]);
 }
 
+/** Return the inference backends this build can run on this machine. */
+export function availableBackends(): string[] {
+  return native.availableBackends();
+}
+
 /** Eagerly load the embedded model and tokenizer. */
 export function warmUp(): void {
   native.warmUp();
@@ -283,7 +298,11 @@ export function analyzeEach(
       throw new TypeError(`texts[${i}] must be a string`);
     }
   }
-  return native.analyzeEachNative([...texts], opts).map(normalizeAnalysis);
+  const result = native.analyzeEachNative([...texts], opts);
+  if (result instanceof Error) {
+    throw result;
+  }
+  return result.map(normalizeAnalysis);
 }
 
 /** Analyze a single non-blank document. */
@@ -325,5 +344,6 @@ export function classify(
     threshold: options?.threshold,
     docsPerForward: options?.docsPerForward,
     concurrent: options?.concurrent,
+    backend: options?.backend,
   }).classification;
 }

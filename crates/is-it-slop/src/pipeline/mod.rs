@@ -4,10 +4,10 @@
 //!    into 256-token chunks, the exact encoding the model was trained with, reconstructed from the
 //!    shipped config. One pass also records the raw bytes behind every token and chunk.
 //! 2. **Forward pass**: Burn forwards over `[docs, chunks, 256]`, spread over passes and threads by
-//!    the compiled backend's [`Strategy`] (one document per pass, concurrent, on the CPU; many per
-//!    pass, sequential, on a GPU, with calls too small to be worth a GPU launch routed to a CPU
-//!    copy of the model). The network's document head aggregates the chunks (learned end to end,
-//!    nothing outside the model recombines chunk scores).
+//!    the selected backend's [`Strategy`] (one document per pass, concurrent, on Flex; many per
+//!    pass, sequential, on an accelerator, with calls too small to be worth a GPU launch routed to
+//!    a Flex copy of the model). The network's document head aggregates the chunks (learned end to
+//!    end, nothing outside the model recombines chunk scores).
 //!
 //! Long documents are not truncated at a training-sized window: the chunk axis is dynamic, so every
 //! chunk of the document goes through the same forward pass (up to [`MAX_CHUNKS_PER_DOCUMENT`]),
@@ -24,14 +24,13 @@ mod schedule;
 #[cfg(accelerated)]
 mod accelerated;
 mod cpu;
-#[cfg(accelerated)]
-use accelerated as backend;
-#[cfg(not(accelerated))]
-use cpu as backend;
 use is_it_slop_preprocessing::encoder::EncodedText;
 pub use schedule::{Concurrency, Strategy};
 
-use crate::calibration::RawScores;
+use crate::{
+    backend::{Backend, Resolved},
+    calibration::RawScores,
+};
 
 /// Cap on chunks per document (~65k tokens at the shipped encoding).
 ///
@@ -50,22 +49,54 @@ pub(crate) struct Scored {
     pub truncated: bool,
 }
 
-/// The compiled primary backend's scheduling policy.
-///
-/// A function rather than `Strategy: Default`, so [`Strategy`] does not depend on the backend
-/// modules that are built from it.
+/// The scheduling policy for a resolved concrete backend.
 #[must_use]
-pub const fn default_strategy() -> Strategy {
-    backend::STRATEGY
+pub(crate) const fn strategy_for(backend: Backend) -> Strategy {
+    match backend {
+        Backend::Flex => cpu::STRATEGY,
+        Backend::Metal => Strategy::new(64, Concurrency::Sequential),
+        Backend::Cuda | Backend::Rocm | Backend::Wgpu | Backend::Vulkan => {
+            Strategy::new(8, Concurrency::Sequential)
+        }
+        Backend::Auto => panic!("resolve the backend before selecting its strategy"),
+    }
 }
 
-/// Score non-blank texts under the compiled backend's policy, results in input order.
-pub(crate) fn infer_each(texts: &[&str]) -> Vec<Scored> {
-    backend::infer_each(texts)
+/// The default scheduling policy for the backend this process would pick.
+///
+/// # Panics
+///
+/// Panics if `IS_IT_SLOP_BACKEND` is invalid or names an unavailable backend.
+#[must_use]
+pub fn default_strategy() -> Strategy {
+    let resolved = crate::backend::resolve(Backend::Auto);
+    strategy_for(resolved.backend)
 }
 
-/// Score non-blank texts on the primary backend under an explicit `strategy`; an accelerated
-/// build's CPU routing does not apply here.
-pub(crate) fn infer_with(texts: &[&str], strategy: Strategy) -> Vec<Scored> {
-    schedule::run(texts, strategy, forward::run)
+/// Score non-blank texts under an explicit `strategy` on the resolved primary backend; an
+/// accelerated build's CPU routing does not apply here. With `strategy == None`, use the resolved
+/// backend's default policy and route small accelerator calls to Flex.
+pub(crate) fn infer_each(
+    texts: &[&str],
+    resolved: &Resolved,
+    strategy: Option<Strategy>,
+) -> Vec<Scored> {
+    if let Some(strategy) = strategy {
+        return schedule::run(texts, strategy, |docs| {
+            forward::run_for(resolved.backend, &resolved.device, docs)
+        });
+    }
+
+    #[cfg(accelerated)]
+    if resolved.backend.is_accelerated() && texts.len() < accelerated::CPU_UP_TO {
+        let device = crate::model::device_for(Backend::Flex);
+        return schedule::run(texts, cpu::STRATEGY, |docs| {
+            forward::run_for(Backend::Flex, &device, docs)
+        });
+    }
+
+    let strategy = strategy_for(resolved.backend);
+    schedule::run(texts, strategy, |docs| {
+        forward::run_for(resolved.backend, &resolved.device, docs)
+    })
 }

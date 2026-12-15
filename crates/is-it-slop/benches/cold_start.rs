@@ -18,7 +18,7 @@
 use std::{process::Command, time::Instant};
 
 use is_it_slop::{
-    BACKEND, Detector,
+    Detector,
     tuning::{Concurrency, Strategy, default_strategy},
 };
 
@@ -68,7 +68,11 @@ fn median(mut values: Vec<f64>) -> f64 {
 
 fn parent(samples: usize) {
     let exe = std::env::current_exe().expect("current exe");
-    println!("{BACKEND}, fresh process, ms (median of {samples})");
+    let backend = Detector::new().backend_info().backend;
+    println!(
+        "{}, fresh process, ms (median of {samples})",
+        backend.name()
+    );
     println!(
         "  {:<13} {:>9} {:>9} {:>9}",
         "", "first", "second", "start-up"

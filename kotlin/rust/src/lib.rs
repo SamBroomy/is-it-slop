@@ -43,9 +43,10 @@ use std::{
 };
 
 use is_it_slop::{
-    Analysis, BRANCH_SPLIT_GAP, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
-    Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
-    Threshold, Verdict, tuning::Concurrency,
+    Analysis, BRANCH_SPLIT_GAP, Backend, Basis, Classification, DOC_AI_THRESHOLD,
+    DOC_HUMAN_THRESHOLD, Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION,
+    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, ThresholdError, Verdict,
+    available_backends as slop_available, tuning::Concurrency,
 };
 use jni::{
     Env, EnvUnowned,
@@ -65,6 +66,8 @@ pub struct AnalyzeOptions {
     pub docs_per_forward: Option<usize>,
     /// Whether forward passes run concurrently; `None` keeps the library default.
     pub concurrent: Option<bool>,
+    /// Inference backend to use; defaults to `auto`.
+    pub backend: Backend,
     /// Whether to encode CRF sentence-aligned hotspots.
     pub spans: bool,
     /// Maximum number of top AI-leaning sentences to encode (`0` omits them).
@@ -195,18 +198,58 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
     }
 }
 
-fn detector(options: AnalyzeOptions) -> Result<Detector, String> {
-    let mut detector = Detector::new();
+#[derive(Debug, thiserror::Error)]
+enum BindingError {
+    #[error(transparent)]
+    Threshold(#[from] ThresholdError),
+    #[error("invalid docsPerForward: must be at least 1, got 0")]
+    ZeroDocsPerForward,
+    #[error(transparent)]
+    BackendParse(#[from] is_it_slop::BackendParseError),
+    #[error("backend `{0}` is unavailable; available backends: {1}")]
+    BackendUnavailable(Backend, String),
+    #[error(transparent)]
+    Analysis(#[from] Error),
+    #[error(transparent)]
+    Jni(#[from] jni::errors::Error),
+    #[error("native panic: {0}")]
+    Panic(String),
+}
+
+impl BindingError {
+    fn is_invalid_request(&self) -> bool {
+        matches!(
+            self,
+            Self::Threshold(_)
+                | Self::ZeroDocsPerForward
+                | Self::BackendParse(_)
+                | Self::BackendUnavailable(..)
+        )
+    }
+}
+
+fn parse_backend(name: &str) -> Result<Backend, BindingError> {
+    let backend: Backend = name.parse()?;
+    if backend != Backend::Auto && !slop_available().contains(&backend) {
+        let names = slop_available()
+            .iter()
+            .map(|backend| backend.name())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(BindingError::BackendUnavailable(backend, names));
+    }
+    Ok(backend)
+}
+
+fn detector(options: AnalyzeOptions) -> Result<Detector, BindingError> {
+    let mut detector = Detector::new().with_backend(options.backend);
     if let Some(t) = options.threshold {
-        let thr = Threshold::try_new(t).map_err(|e| format!("invalid threshold: {e}"))?;
+        let thr = Threshold::try_new(t)?;
         detector = detector.with_threshold(thr);
     }
     let docs_per_forward = options
         .docs_per_forward
-        .map(|n| {
-            NonZeroUsize::new(n)
-                .ok_or_else(|| "invalid docsPerForward: must be at least 1, got 0".to_owned())
-        })
+        .map(|n| NonZeroUsize::new(n).ok_or(BindingError::ZeroDocsPerForward))
         .transpose()?;
     Ok(detector
         .with_strategy_overrides(docs_per_forward, options.concurrent.map(Concurrency::from)))
@@ -214,15 +257,10 @@ fn detector(options: AnalyzeOptions) -> Result<Detector, String> {
 
 /// Analyse each text and encode all results into the binary wire buffer described at the crate
 /// root.
-///
-/// # Errors
-///
-/// Returns an error string if `options.threshold` is out of `[0.0, 1.0]`,
-/// `options.docs_per_forward` is zero, or inference fails with a non-[`Error::EmptyInput`] error.
-pub fn analyze_each_bytes<T: AsRef<str>>(
+fn analyze_each_bytes<T: AsRef<str>>(
     texts: &[T],
     options: AnalyzeOptions,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, BindingError> {
     let detector = detector(options)?;
     let mut buf = Vec::with_capacity(4 + texts.len() * 80);
     push_u32(&mut buf, texts.len());
@@ -230,7 +268,7 @@ pub fn analyze_each_bytes<T: AsRef<str>>(
         match result {
             Ok(analysis) => encode_analysis(&mut buf, &analysis, options),
             Err(Error::EmptyInput) => buf.push(0),
-            Err(other) => return Err(other.to_string()),
+            Err(other) => return Err(other.into()),
         }
     }
     Ok(buf)
@@ -239,43 +277,50 @@ pub fn analyze_each_bytes<T: AsRef<str>>(
 fn guarded<R>(
     env: &mut Env<'_>,
     null: R,
-    body: impl FnOnce(&mut Env<'_>) -> Result<R, String>,
+    body: impl FnOnce(&mut Env<'_>) -> Result<R, BindingError>,
 ) -> R {
     let outcome = catch_unwind(AssertUnwindSafe(|| body(env)));
-    let message = match outcome {
+    let error = match outcome {
         Ok(Ok(value)) => return value,
-        Ok(Err(message)) => message,
-        Err(payload) => payload
-            .downcast_ref::<&str>()
-            .map(|s| (*s).to_owned())
-            .or_else(|| payload.downcast_ref::<String>().cloned())
-            .map_or_else(
-                || "native panic".to_owned(),
-                |m| format!("native panic: {m}"),
-            ),
+        Ok(Err(error)) => error,
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "native panic".to_owned());
+            BindingError::Panic(message)
+        }
     };
-    let _ = env.throw_new(
-        jni_str!("java/lang/IllegalStateException"),
-        JNIString::new(message),
-    );
+    if error.is_invalid_request() {
+        let _ = env.throw_new(
+            jni_str!("java/lang/IllegalArgumentException"),
+            JNIString::new(error.to_string()),
+        );
+    } else {
+        let _ = env.throw_new(
+            jni_str!("java/lang/IllegalStateException"),
+            JNIString::new(error.to_string()),
+        );
+    }
     null
 }
 
 fn read_texts(
     env: &mut Env<'_>,
     texts: &JObjectArray<'_, JString<'_>>,
-) -> Result<Vec<String>, String> {
-    let len = texts.len(env).map_err(|e| e.to_string())?;
+) -> Result<Vec<String>, BindingError> {
+    let len = texts.len(env)?;
     (0..len)
         .map(|i| {
-            let element = texts.get_element(env, i).map_err(|e| e.to_string())?;
-            element.try_to_string(env).map_err(|e| e.to_string())
+            let element = texts.get_element(env, i)?;
+            Ok(element.try_to_string(env)?)
         })
         .collect()
 }
 
 /// `NativeBridge.analyzeEach(texts, hasThreshold, threshold, hasDocsPerForward, docsPerForward,
-/// hasConcurrent, concurrent, spans, topSentences): ByteArray`
+/// hasConcurrent, concurrent, spans, topSentences, backend): ByteArray`
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEach<'local>(
     mut env: EnvUnowned<'local>,
@@ -289,23 +334,43 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEac
     concurrent: jboolean,
     spans: jboolean,
     top_sentences: jint,
+    backend: JString<'local>,
 ) -> jbyteArray {
     env.with_env(|env| -> jni::errors::Result<jbyteArray> {
         Ok(guarded(env, std::ptr::null_mut(), |env| {
             let texts = read_texts(env, &texts)?;
+            let backend_name = backend.try_to_string(env)?;
             let opts = AnalyzeOptions {
                 threshold: has_threshold.then_some(threshold),
                 docs_per_forward: has_docs_per_forward
                     .then(|| usize::try_from(docs_per_forward.max(0)).unwrap_or(0)),
                 concurrent: has_concurrent.then_some(concurrent),
+                backend: parse_backend(&backend_name)?,
                 spans,
                 top_sentences: usize::try_from(top_sentences.max(0)).unwrap_or(0),
             };
             let bytes = analyze_each_bytes(&texts, opts)?;
-            let array = env
-                .byte_array_from_slice(&bytes)
-                .map_err(|e| e.to_string())?;
+            let array = env.byte_array_from_slice(&bytes)?;
             Ok(array.into_raw())
+        }))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// `NativeBridge.availableBackends(): String`
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_availableBackends<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    env.with_env(|env| -> jni::errors::Result<jstring> {
+        Ok(guarded(env, std::ptr::null_mut(), |env| {
+            let names = slop_available()
+                .iter()
+                .map(|backend| backend.name())
+                .collect::<Vec<_>>()
+                .join(",");
+            Ok(env.new_string(names).map(JString::into_raw)?)
         }))
     })
     .resolve::<ThrowRuntimeExAndDefault>()
@@ -319,9 +384,7 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_modelVersi
 ) -> jstring {
     env.with_env(|env| -> jni::errors::Result<jstring> {
         Ok(guarded(env, std::ptr::null_mut(), |env| {
-            env.new_string(MODEL_VERSION)
-                .map(JString::into_raw)
-                .map_err(|e| e.to_string())
+            Ok(env.new_string(MODEL_VERSION).map(JString::into_raw)?)
         }))
     })
     .resolve::<ThrowRuntimeExAndDefault>()

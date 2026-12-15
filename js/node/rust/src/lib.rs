@@ -16,9 +16,10 @@
 use std::num::NonZeroUsize;
 
 use is_it_slop::{
-    Analysis, BRANCH_SPLIT_GAP, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
-    Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
-    Threshold, Verdict, tuning::Concurrency,
+    Analysis, BRANCH_SPLIT_GAP, Backend, Basis, Classification, DOC_AI_THRESHOLD,
+    DOC_HUMAN_THRESHOLD, Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION,
+    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, Verdict, available_backends as slop_available,
+    tuning::Concurrency,
 };
 use napi::bindgen_prelude::Result as NapiResult;
 use napi_derive::napi;
@@ -33,6 +34,8 @@ pub struct NativeAnalyzeOptions {
     pub docs_per_forward: Option<u32>,
     /// Whether forward passes run on a thread pool; unset keeps the library default.
     pub concurrent: Option<bool>,
+    /// Inference backend name (`"auto"`, `"flex"`, `"cuda"`, ...); unset keeps the default.
+    pub backend: Option<String>,
     /// Whether to include CRF sentence-aligned hotspots.
     pub spans: Option<bool>,
     /// Maximum number of top AI-leaning sentences to include (`0` omits them).
@@ -290,8 +293,31 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
     }
 }
 
+fn parse_backend(name: Option<&str>) -> NapiResult<Backend> {
+    let Some(name) = name else {
+        return Ok(Backend::Auto);
+    };
+    let backend: Backend = name
+        .parse()
+        .map_err(|error: is_it_slop::BackendParseError| {
+            napi::Error::from_reason(error.to_string())
+        })?;
+    if backend != Backend::Auto && !slop_available().contains(&backend) {
+        let names = slop_available()
+            .iter()
+            .map(|backend| backend.name())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(napi::Error::from_reason(format!(
+            "backend `{}` is unavailable; available backends: {names}",
+            backend.name()
+        )));
+    }
+    Ok(backend)
+}
+
 fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
-    let mut detector = Detector::new();
+    let mut detector = Detector::new().with_backend(parse_backend(opts.backend.as_deref())?);
     if let Some(t) = opts.threshold {
         #[expect(
             clippy::cast_possible_truncation,
@@ -310,6 +336,16 @@ fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
         })
         .transpose()?;
     Ok(detector.with_strategy_overrides(docs_per_forward, opts.concurrent.map(Concurrency::from)))
+}
+
+/// Return the inference backends this build can run on this machine.
+#[must_use]
+#[napi]
+pub fn available_backends() -> Vec<String> {
+    slop_available()
+        .into_iter()
+        .map(|backend| backend.name().to_owned())
+        .collect()
 }
 
 /// Return the embedded model version string.

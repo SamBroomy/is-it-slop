@@ -69,6 +69,32 @@ data class SentenceScore(
     val aiProbability: Float,
 )
 
+/** Inference backend selection. */
+enum class Backend(
+    val wire: String,
+) {
+    /** First available accelerator, else Flex. */
+    Auto("auto"),
+
+    /** Pure-Rust CPU. */
+    Flex("flex"),
+
+    /** NVIDIA CUDA. */
+    Cuda("cuda"),
+
+    /** AMD ROCm. */
+    Rocm("rocm"),
+
+    /** Apple Metal. */
+    Metal("metal"),
+
+    /** wgpu automatic graphics API. */
+    Wgpu("wgpu"),
+
+    /** wgpu pinned to Vulkan (experimental). */
+    Vulkan("vulkan"),
+}
+
 /** Full result of analyzing a document with [IsItSlop]. */
 data class Analysis(
     val aiProbability: Float,
@@ -145,6 +171,17 @@ object IsItSlop {
     val BRANCH_SPLIT_GAP: Float by lazy { runNative { NativeBridge.branchSplitGap() } }
 
     /**
+     * The inference backends this build can run on this machine.
+     */
+    fun availableBackends(): List<Backend> =
+        runNative {
+            NativeBridge
+                .availableBackends()
+                .split(',')
+                .mapNotNull { wire -> Backend.entries.firstOrNull { it.wire == wire } }
+        }
+
+    /**
      * Eagerly load the embedded model and tokenizer on [Dispatchers.Default].
      */
     suspend fun warmUp(): Unit = withContext(Dispatchers.Default) { warmUpBlocking() }
@@ -165,6 +202,7 @@ object IsItSlop {
                 concurrent = false,
                 spans = false,
                 topSentences = 0,
+                backend = "auto",
             )
         }
     }
@@ -184,9 +222,10 @@ object IsItSlop {
         concurrent: Boolean? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
+        backend: Backend? = null,
     ): Analysis =
         withContext(Dispatchers.Default) {
-            analyzeBlocking(text, threshold, docsPerForward, concurrent, spans, topSentences)
+            analyzeBlocking(text, threshold, docsPerForward, concurrent, spans, topSentences, backend)
         }
 
     /** Blocking variant of [analyze] for non-coroutine and Java callers. */
@@ -199,10 +238,11 @@ object IsItSlop {
         concurrent: Boolean? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
+        backend: Backend? = null,
     ): Analysis {
         validateOptions(threshold, docsPerForward, topSentences)
         require(text.isNotBlank()) { "text must not be empty or whitespace-only" }
-        val results = invokeAnalyzeEach(arrayOf(text), threshold, docsPerForward, concurrent, spans, topSentences)
+        val results = invokeAnalyzeEach(arrayOf(text), threshold, docsPerForward, concurrent, spans, topSentences, backend)
         return results.single()
             ?: throw IsItSlopException("unexpected empty result for non-blank text")
     }
@@ -218,9 +258,10 @@ object IsItSlop {
         concurrent: Boolean? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
+        backend: Backend? = null,
     ): List<Analysis> =
         withContext(Dispatchers.Default) {
-            analyzeBatchBlocking(texts, threshold, docsPerForward, concurrent, spans, topSentences)
+            analyzeBatchBlocking(texts, threshold, docsPerForward, concurrent, spans, topSentences, backend)
         }
 
     /** Blocking variant of [analyzeBatch] for non-coroutine and Java callers. */
@@ -233,13 +274,14 @@ object IsItSlop {
         concurrent: Boolean? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
+        backend: Backend? = null,
     ): List<Analysis> {
         validateOptions(threshold, docsPerForward, topSentences)
         require(texts.isNotEmpty()) { "texts must not be empty" }
         texts.forEachIndexed { index, text ->
             require(text.isNotBlank()) { "texts[$index] must not be empty or whitespace-only" }
         }
-        val decoded = invokeAnalyzeEach(texts.toTypedArray(), threshold, docsPerForward, concurrent, spans, topSentences)
+        val decoded = invokeAnalyzeEach(texts.toTypedArray(), threshold, docsPerForward, concurrent, spans, topSentences, backend)
         return decoded.mapIndexed { index, analysis ->
             analysis ?: throw IsItSlopException("unexpected empty result for texts[$index]")
         }
@@ -256,9 +298,10 @@ object IsItSlop {
         concurrent: Boolean? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
+        backend: Backend? = null,
     ): List<Analysis?> =
         withContext(Dispatchers.Default) {
-            analyzeEachBlocking(texts, threshold, docsPerForward, concurrent, spans, topSentences)
+            analyzeEachBlocking(texts, threshold, docsPerForward, concurrent, spans, topSentences, backend)
         }
 
     /** Blocking variant of [analyzeEach] for non-coroutine and Java callers. */
@@ -271,12 +314,13 @@ object IsItSlop {
         concurrent: Boolean? = null,
         spans: Boolean = false,
         topSentences: Int = 0,
+        backend: Backend? = null,
     ): List<Analysis?> {
         validateOptions(threshold, docsPerForward, topSentences)
         if (texts.isEmpty()) {
             return emptyList()
         }
-        return invokeAnalyzeEach(texts.toTypedArray(), threshold, docsPerForward, concurrent, spans, topSentences)
+        return invokeAnalyzeEach(texts.toTypedArray(), threshold, docsPerForward, concurrent, spans, topSentences, backend)
     }
 
     /** Convenience shorthand returning only [Analysis.classification]. */
@@ -285,9 +329,10 @@ object IsItSlop {
         threshold: Float? = null,
         docsPerForward: Int? = null,
         concurrent: Boolean? = null,
+        backend: Backend? = null,
     ): Classification =
         withContext(Dispatchers.Default) {
-            classifyBlocking(text, threshold, docsPerForward, concurrent)
+            classifyBlocking(text, threshold, docsPerForward, concurrent, backend)
         }
 
     /** Blocking variant of [classify] for non-coroutine and Java callers. */
@@ -298,12 +343,14 @@ object IsItSlop {
         threshold: Float? = null,
         docsPerForward: Int? = null,
         concurrent: Boolean? = null,
+        backend: Backend? = null,
     ): Classification =
         analyzeBlocking(
             text,
             threshold = threshold,
             docsPerForward = docsPerForward,
             concurrent = concurrent,
+            backend = backend,
         ).classification
 
     private fun validateOptions(
@@ -327,6 +374,7 @@ object IsItSlop {
         concurrent: Boolean?,
         spans: Boolean,
         topSentences: Int,
+        backend: Backend?,
     ): List<Analysis?> {
         val bytes =
             runNative {
@@ -340,6 +388,7 @@ object IsItSlop {
                     concurrent = concurrent ?: false,
                     spans = spans,
                     topSentences = topSentences,
+                    backend = backend?.wire ?: Backend.Auto.wire,
                 )
             }
         return decodeAnalysisBatch(bytes)

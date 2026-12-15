@@ -1,63 +1,57 @@
 //! One forward pass over a group of encoded documents.
 
-use burn::tensor::{Device, Int, Tensor};
+use burn::tensor::{DataError, Device, Int, Tensor, TensorReadError};
 use is_it_slop_model::ConvLex;
 
+#[cfg(accelerated)]
+use crate::model::flex_model;
 use crate::{
+    backend::Backend,
     buckets::BUCKETS,
     calibration::RawScores,
-    model::{ENCODER, MODEL, device},
+    model::{ENCODER, model_for},
 };
 
-/// A function that scores one group of documents; see [`run`] for the contract.
-pub(crate) type Forward = fn(&[&[u16]]) -> Vec<RawScores>;
-
-/// Score a group of documents in one forward pass on the primary backend.
+/// Score a group of documents in one forward pass on `backend` and its `device`.
 ///
 /// Each document is its chunk ids, row-major `[chunks, chunk_size]`, already capped. The group
 /// is padded to its longest member with pad-id chunks, which the model masks out of every
 /// pooling step, so a document's result does not depend on what it was grouped with.
 ///
-/// An accelerated build whose device fails (no memory left, a lost device) warns once, and from
-/// then on scores every group on the CPU model without trying the device again.
-pub(crate) fn run(docs: &[&[u16]]) -> Vec<RawScores> {
+/// An accelerated backend whose device fails (no memory left, a lost device) warns once, and from
+/// then on scores every group on the Flex model without trying the device again.
+pub(crate) fn run_for(backend: Backend, device: &Device, docs: &[&[u16]]) -> Vec<RawScores> {
     #[cfg(accelerated)]
-    {
+    if backend.is_accelerated() {
         use std::sync::atomic::{AtomicBool, Ordering};
         static DEVICE_FAILED: AtomicBool = AtomicBool::new(false);
 
         if DEVICE_FAILED.load(Ordering::Relaxed) {
             return run_group_on_cpu(docs);
         }
-        match run_with(&MODEL, &device(), docs) {
+        return match run_with(model_for(backend), device, docs) {
             Ok(scores) => scores,
             Err(failure) => {
                 if !DEVICE_FAILED.swap(true, Ordering::Relaxed) {
+                    let message = failure.to_string();
+                    let first_line = message.lines().next().unwrap_or_default();
                     tracing::warn!(
-                        "the {} device failed ({}); scoring on the CPU from now on",
-                        crate::model::BACKEND,
-                        failure.lines().next().unwrap_or_default()
+                        "the {} device failed ({first_line}); scoring on the CPU from now on",
+                        backend.name(),
                     );
                     tracing::debug!("device failure: {failure}");
                 }
                 run_group_on_cpu(docs)
             }
-        }
+        };
     }
-    #[cfg(not(accelerated))]
-    run_with(&MODEL, &device(), docs)
-        .unwrap_or_else(|failure| panic!("the CPU backend failed: {failure}"))
+
+    run_with(model_for(backend), device, docs)
+        .unwrap_or_else(|failure| panic!("the {} backend failed: {failure}", backend.name()))
 }
 
-/// [`run`] on the CPU backend's copy of the model.
-#[cfg(accelerated)]
-pub(crate) fn run_on_cpu(docs: &[&[u16]]) -> Vec<RawScores> {
-    run_with(&crate::model::CPU_MODEL, &crate::model::cpu_device(), docs)
-        .unwrap_or_else(|failure| panic!("the CPU backend failed: {failure}"))
-}
-
-/// A group meant for the device, scored on the CPU the way the CPU policy would: one document
-/// per pass, passes on rayon's pool. Batched CPU passes pad and run several times slower.
+/// A group meant for the device, scored on Flex the way the CPU policy would: one document per
+/// pass, passes on rayon's pool. Batched CPU passes pad and run several times slower.
 #[cfg(accelerated)]
 fn run_group_on_cpu(docs: &[&[u16]]) -> Vec<RawScores> {
     #[cfg(feature = "parallel")]
@@ -71,17 +65,57 @@ fn run_group_on_cpu(docs: &[&[u16]]) -> Vec<RawScores> {
     docs.iter().flat_map(|doc| run_on_cpu(&[doc])).collect()
 }
 
-/// Read a tensor back to the host, reporting a device failure instead of panicking.
-fn read<const D: usize>(tensor: Tensor<D>, what: &str) -> Result<Vec<f32>, String> {
-    let dims = tensor.dims();
-    tensor
-        .try_into_data()
-        .map_err(|error| format!("reading {what} {dims:?}: {error}"))?
-        .try_into_vec::<f32>()
-        .map_err(|error| format!("decoding {what} {dims:?}: {error}"))
+#[cfg(accelerated)]
+fn run_on_cpu(docs: &[&[u16]]) -> Vec<RawScores> {
+    let device = crate::model::device_for(Backend::Flex);
+    run_with(flex_model(), &device, docs)
+        .unwrap_or_else(|failure| panic!("the flex backend failed: {failure}"))
 }
 
-fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Result<Vec<RawScores>, String> {
+/// Errors returned while reading the model's output tensors back to the host.
+#[derive(Debug, thiserror::Error)]
+enum ForwardError {
+    /// Reading a tensor from the device failed.
+    #[error("reading {what} {dims:?}: {source}")]
+    Read {
+        what: &'static str,
+        dims: Vec<usize>,
+        #[source]
+        source: Box<TensorReadError>,
+    },
+    /// Converting the readback tensor to floats failed.
+    #[error("decoding {what} {dims:?}: {source}")]
+    Decode {
+        what: &'static str,
+        dims: Vec<usize>,
+        #[source]
+        source: Box<DataError>,
+    },
+}
+
+/// Read a tensor back to the host, reporting a device failure instead of panicking.
+fn read<const D: usize>(tensor: Tensor<D>, what: &'static str) -> Result<Vec<f32>, ForwardError> {
+    let dims = tensor.dims().to_vec();
+    let data = tensor
+        .try_into_data_as::<f32>()
+        .map_err(|source| ForwardError::Read {
+            what,
+            dims: dims.clone(),
+            source: Box::new(source),
+        })?;
+    data.try_into_vec::<f32>()
+        .map_err(|source| ForwardError::Decode {
+            what,
+            dims,
+            source: Box::new(source),
+        })
+}
+
+fn run_with(
+    model: &ConvLex,
+    device: &Device,
+    docs: &[&[u16]],
+) -> Result<Vec<RawScores>, ForwardError> {
     let chunk_size = ENCODER.chunk_size();
     let pad = ENCODER.pad_id();
     let batch = docs.len();

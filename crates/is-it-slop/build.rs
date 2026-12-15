@@ -4,7 +4,7 @@ use std::env;
 
 /// The backend features that run on an accelerator rather than the CPU; `cfg(accelerated)` is set
 /// when any is enabled so the scheduling policy has one switch (see `tuning::Strategy`).
-const ACCELERATED_FEATURES: [&str; 6] = ["CUDA", "ROCM", "METAL", "VULKAN", "WEBGPU", "WGPU"];
+const ACCELERATED_FEATURES: [&str; 5] = ["CUDA", "ROCM", "METAL", "VULKAN", "WGPU"];
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(accelerated)");

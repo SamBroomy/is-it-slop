@@ -27,6 +27,7 @@ from ._is_it_slop_rust_bindings import __version__
 from ._is_it_slop_rust_bindings import analyze as _analyze
 from ._is_it_slop_rust_bindings import analyze_batch as _analyze_batch
 from ._is_it_slop_rust_bindings import analyze_each as _analyze_each
+from ._is_it_slop_rust_bindings import available_backends as _available_backends
 from ._is_it_slop_rust_bindings import classify as _classify
 from ._is_it_slop_rust_bindings import warm_up as _warm_up
 
@@ -315,12 +316,23 @@ def warm_up() -> None:
     _warm_up()
 
 
+def available_backends() -> list[str]:
+    """List the inference backends this build can run on this machine.
+
+    Returns:
+        list[str]: Backend names in preference order (always includes ``"flex"``).
+
+    """
+    return list(_available_backends())
+
+
 def analyze(
     text: str,
     *,
     threshold: float | None = None,
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
+    backend: str | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> Analysis:
@@ -343,6 +355,7 @@ def analyze(
             threshold=threshold,
             docs_per_forward=docs_per_forward,
             concurrent=concurrent,
+            backend=backend,
             spans=spans,
             top_sentences=top_sentences,
         )
@@ -350,7 +363,12 @@ def analyze(
 
 
 def classify(
-    text: str, *, threshold: float | None = None, docs_per_forward: int | None = None, concurrent: bool | None = None
+    text: str,
+    *,
+    threshold: float | None = None,
+    docs_per_forward: int | None = None,
+    concurrent: bool | None = None,
+    backend: str | None = None,
 ) -> Classification:
     """Classify one text and return its `Classification`.
 
@@ -363,7 +381,7 @@ def classify(
     """  # ruff: ignore[docstring-extraneous-exception]
     _validate_options(threshold=threshold, docs_per_forward=docs_per_forward)
     return Classification(
-        _classify(text, threshold=threshold, docs_per_forward=docs_per_forward, concurrent=concurrent)
+        _classify(text, threshold=threshold, docs_per_forward=docs_per_forward, concurrent=concurrent, backend=backend)
     )
 
 
@@ -373,6 +391,7 @@ def analyze_batch(
     threshold: float | None = None,
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
+    backend: str | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[Analysis]:
@@ -392,6 +411,7 @@ def analyze_batch(
         threshold=threshold,
         docs_per_forward=docs_per_forward,
         concurrent=concurrent,
+        backend=backend,
         spans=spans,
         top_sentences=top_sentences,
     )
@@ -404,6 +424,7 @@ def analyze_each(
     threshold: float | None = None,
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
+    backend: str | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[Analysis | None]:
@@ -422,6 +443,7 @@ def analyze_each(
         threshold=threshold,
         docs_per_forward=docs_per_forward,
         concurrent=concurrent,
+        backend=backend,
         spans=spans,
         top_sentences=top_sentences,
     )

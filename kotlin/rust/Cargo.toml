@@ -16,6 +16,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 is-it-slop = { workspace = true, features = ["flex-simd", "parallel"] }
 jni = { workspace = true }
+thiserror = { workspace = true }
 
 [lints]
 workspace = true

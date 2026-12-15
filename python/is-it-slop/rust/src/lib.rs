@@ -6,9 +6,9 @@
 use std::num::NonZeroUsize;
 
 use is_it_slop::{
-    Analysis, BRANCH_SPLIT_GAP, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
+    Analysis, BRANCH_SPLIT_GAP, Backend, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
     MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, Verdict,
-    tuning::Concurrency,
+    available_backends, tuning::Concurrency,
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 
@@ -278,12 +278,34 @@ fn parse_threshold(threshold: f32) -> PyResult<Threshold> {
         .map_err(|e| PyValueError::new_err(format!("Invalid threshold: {e}")))
 }
 
+fn parse_backend(backend: Option<&str>) -> PyResult<Backend> {
+    let Some(name) = backend else {
+        return Ok(Backend::Auto);
+    };
+    let backend: Backend = name
+        .parse()
+        .map_err(|error: is_it_slop::BackendParseError| PyValueError::new_err(error.to_string()))?;
+    if backend != Backend::Auto && !available_backends().contains(&backend) {
+        let names = available_backends()
+            .iter()
+            .map(|backend| backend.name())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(PyValueError::new_err(format!(
+            "backend `{}` is unavailable; available backends: {names}",
+            backend.name()
+        )));
+    }
+    Ok(backend)
+}
+
 fn detector(
     threshold: Option<f32>,
     docs_per_forward: Option<usize>,
     concurrent: Option<bool>,
+    backend: Option<&str>,
 ) -> PyResult<Detector> {
-    let mut detector = Detector::new();
+    let mut detector = Detector::new().with_backend(parse_backend(backend)?);
     if let Some(threshold) = threshold {
         detector = detector.with_threshold(parse_threshold(threshold)?);
     }
@@ -295,6 +317,14 @@ fn detector(
         })
         .transpose()?;
     Ok(detector.with_strategy_overrides(docs_per_forward, concurrent.map(Concurrency::from)))
+}
+
+#[pyfunction(name = "available_backends")]
+fn available_backends_py() -> Vec<String> {
+    available_backends()
+        .into_iter()
+        .map(|backend| backend.name().to_owned())
+        .collect()
 }
 
 fn analysis_error(error: &Error) -> PyErr {
@@ -318,10 +348,15 @@ fn warm_up(py: Python<'_>) {
 }
 
 #[pyfunction]
-#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, spans=false, top_sentences=0))]
+#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, spans=false, top_sentences=0))]
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "a keyword-only Python flag; the Python wrapper names it at every call"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::needless_pass_by_value,
+    reason = "PyO3 extracts each keyword-only argument by value for the Python signature"
 )]
 fn analyze(
     py: Python<'_>,
@@ -329,10 +364,11 @@ fn analyze(
     threshold: Option<f32>,
     docs_per_forward: Option<usize>,
     concurrent: Option<bool>,
+    backend: Option<String>,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<AnalysisResult> {
-    let detector = detector(threshold, docs_per_forward, concurrent)?;
+    let detector = detector(threshold, docs_per_forward, concurrent, backend.as_deref())?;
     py.detach(|| {
         let analysis = detector.analyze(text).map_err(|e| analysis_error(&e))?;
         Ok(AnalysisResult::from_analysis(
@@ -344,15 +380,20 @@ fn analyze(
 }
 
 #[pyfunction]
-#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None))]
+#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None))]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "PyO3 extracts the keyword-only backend argument by value"
+)]
 fn classify(
     py: Python<'_>,
     text: &str,
     threshold: Option<f32>,
     docs_per_forward: Option<usize>,
     concurrent: Option<bool>,
+    backend: Option<String>,
 ) -> PyResult<String> {
-    let detector = detector(threshold, docs_per_forward, concurrent)?;
+    let detector = detector(threshold, docs_per_forward, concurrent, backend.as_deref())?;
     py.detach(|| {
         detector
             .classify(text)
@@ -362,10 +403,15 @@ fn classify(
 }
 
 #[pyfunction]
-#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, spans=false, top_sentences=0))]
+#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, spans=false, top_sentences=0))]
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "a keyword-only Python flag; the Python wrapper names it at every call"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::needless_pass_by_value,
+    reason = "PyO3 extracts each keyword-only argument by value for the Python signature"
 )]
 fn analyze_batch(
     py: Python<'_>,
@@ -373,10 +419,11 @@ fn analyze_batch(
     threshold: Option<f32>,
     docs_per_forward: Option<usize>,
     concurrent: Option<bool>,
+    backend: Option<String>,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<Vec<AnalysisResult>> {
-    let detector = detector(threshold, docs_per_forward, concurrent)?;
+    let detector = detector(threshold, docs_per_forward, concurrent, backend.as_deref())?;
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
         return Err(PyValueError::new_err(
@@ -395,10 +442,15 @@ fn analyze_batch(
 }
 
 #[pyfunction]
-#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, spans=false, top_sentences=0))]
+#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, spans=false, top_sentences=0))]
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "a keyword-only Python flag; the Python wrapper names it at every call"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::needless_pass_by_value,
+    reason = "PyO3 extracts each keyword-only argument by value for the Python signature"
 )]
 fn analyze_each(
     py: Python<'_>,
@@ -406,10 +458,11 @@ fn analyze_each(
     threshold: Option<f32>,
     docs_per_forward: Option<usize>,
     concurrent: Option<bool>,
+    backend: Option<String>,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<Vec<Option<AnalysisResult>>> {
-    let detector = detector(threshold, docs_per_forward, concurrent)?;
+    let detector = detector(threshold, docs_per_forward, concurrent, backend.as_deref())?;
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
         return Ok(Vec::new());
@@ -475,6 +528,7 @@ fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Hotspot>()?;
     m.add_class::<SentenceScore>()?;
     m.add_function(wrap_pyfunction!(warm_up, m)?)?;
+    m.add_function(wrap_pyfunction!(available_backends_py, m)?)?;
     m.add_function(wrap_pyfunction!(analyze, m)?)?;
     m.add_function(wrap_pyfunction!(classify, m)?)?;
     m.add_function(wrap_pyfunction!(analyze_batch, m)?)?;

@@ -17,8 +17,20 @@ typedef enum IsItSlopStatus {
   IS_IT_SLOP_ERR_INVALID_THRESHOLD = 4,
   IS_IT_SLOP_ERR_PANIC = 5,
   IS_IT_SLOP_ERR_UNKNOWN = 6,
-  IS_IT_SLOP_ERR_INVALID_DOCS_PER_FORWARD = 7
+  IS_IT_SLOP_ERR_INVALID_DOCS_PER_FORWARD = 7,
+  IS_IT_SLOP_ERR_INVALID_BACKEND = 8,
+  IS_IT_SLOP_ERR_BACKEND_UNAVAILABLE = 9
 } IsItSlopStatus;
+
+typedef enum IsItSlopBackend {
+  IS_IT_SLOP_BACKEND_AUTO = 0,
+  IS_IT_SLOP_BACKEND_FLEX = 1,
+  IS_IT_SLOP_BACKEND_CUDA = 2,
+  IS_IT_SLOP_BACKEND_ROCM = 3,
+  IS_IT_SLOP_BACKEND_METAL = 4,
+  IS_IT_SLOP_BACKEND_WGPU = 5,
+  IS_IT_SLOP_BACKEND_VULKAN = 6
+} IsItSlopBackend;
 
 typedef enum IsItSlopClassification {
   IS_IT_SLOP_CLASS_HUMAN = 0,
@@ -55,6 +67,9 @@ typedef struct IsItSlopOptions {
   bool concurrent;
   bool spans;
   size_t top_sentences;
+  /* Inference backend; IS_IT_SLOP_BACKEND_AUTO picks the first available GPU,
+   * else Flex. */
+  IsItSlopBackend backend;
 } IsItSlopOptions;
 
 typedef struct IsItSlopChunk {
@@ -120,6 +135,10 @@ typedef struct IsItSlopAnalysisBatch {
 /* Constants and defaults */
 IsItSlopOptions is_it_slop_options_default(void);
 const char *is_it_slop_model_version(void);
+/* Write up to `capacity` available backends into `out` and return the total
+   count. Pass NULL/0 to query the count. Backends are returned in preference
+   order. */
+size_t is_it_slop_available_backends(IsItSlopBackend *out, size_t capacity);
 float is_it_slop_doc_ai_threshold(void);
 float is_it_slop_doc_human_threshold(void);
 size_t is_it_slop_short_text_warning_tokens(void);

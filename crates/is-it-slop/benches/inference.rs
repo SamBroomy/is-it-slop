@@ -22,7 +22,7 @@ use std::{hint::black_box, time::Duration};
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use is_it_slop::{
-    BACKEND, Detector,
+    Detector,
     tuning::{Concurrency, Strategy},
 };
 
@@ -77,6 +77,10 @@ fn full_run() -> bool {
     std::env::args().any(|a| a == "--bench")
 }
 
+fn backend_name(predictor: &Detector) -> &'static str {
+    predictor.backend_info().backend.name()
+}
+
 /// The model loaded and every corpus shape already seen once: GPU backends autotune per tensor
 /// shape, so a single warm-up prediction would leave the first sample of each shape paying for it.
 fn warmed(corpus: &[String]) -> Detector {
@@ -97,7 +101,7 @@ fn window(c: &mut Criterion) {
     let corpus = corpus(full_run());
     let predictor = warmed(&corpus);
 
-    let mut group = c.benchmark_group(format!("{BACKEND}/window"));
+    let mut group = c.benchmark_group(format!("{}/window", backend_name(&predictor)));
     group
         .sample_size(10)
         .warm_up_time(Duration::from_secs(1))
@@ -121,7 +125,7 @@ fn input_size(c: &mut Criterion) {
     let corpus = corpus(full_run());
     let predictor = warmed(&corpus);
 
-    let mut group = c.benchmark_group(format!("{BACKEND}/input_size"));
+    let mut group = c.benchmark_group(format!("{}/input_size", backend_name(&predictor)));
     group.sample_size(10).warm_up_time(Duration::from_secs(1));
     for &n in INPUT_SIZES.iter().filter(|&&n| n <= corpus.len()) {
         group.throughput(Throughput::Elements(n as u64));
@@ -139,7 +143,7 @@ fn input_size_device(c: &mut Criterion) {
     let corpus = corpus(full_run());
     let predictor = warmed(&corpus).with_strategy(is_it_slop::tuning::default_strategy());
 
-    let mut group = c.benchmark_group(format!("{BACKEND}/input_size_device"));
+    let mut group = c.benchmark_group(format!("{}/input_size_device", backend_name(&predictor)));
     group.sample_size(10).warm_up_time(Duration::from_secs(1));
     for &n in INPUT_SIZES.iter().filter(|&&n| n <= corpus.len()) {
         group.throughput(Throughput::Elements(n as u64));
@@ -154,7 +158,7 @@ fn strategy(c: &mut Criterion) {
     let corpus = corpus(full_run());
     let predictor = warmed(&corpus);
 
-    let mut group = c.benchmark_group(format!("{BACKEND}/strategy"));
+    let mut group = c.benchmark_group(format!("{}/strategy", backend_name(&predictor)));
     group
         .sample_size(10)
         .warm_up_time(Duration::from_secs(1))
@@ -215,7 +219,7 @@ fn document_length(c: &mut Criterion) {
     picked.sort_by_key(|&(chunks, _)| chunks);
     picked.dedup_by_key(|&mut (chunks, _)| chunks);
 
-    let mut group = c.benchmark_group(format!("{BACKEND}/document_length"));
+    let mut group = c.benchmark_group(format!("{}/document_length", backend_name(&predictor)));
     group.sample_size(10).warm_up_time(Duration::from_secs(1));
     for (chunks, text) in picked {
         group.bench_with_input(BenchmarkId::new("chunks", chunks), text, |b, text| {

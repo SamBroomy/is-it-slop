@@ -18,6 +18,7 @@ crate-type = ["cdylib", "rlib"]
 is-it-slop = { workspace = true, features = ["flex-simd"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
 wasm-bindgen = { workspace = true }
 
 [lints]

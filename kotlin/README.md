@@ -31,7 +31,7 @@ All `start`/`end` offsets are UTF-16 code units matching `String.substring(start
 
 Each `Analysis` also has `threshold` (the option it was made with, or `null`), `tokenProbabilities` (per-token CRF AI probabilities, `tokenCount` long), and `classificationAt(threshold)` / `isAiAt(threshold)` to reclassify it at another threshold without running the model again.
 
-The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` (run passes on a thread pool) parameters tune batch scheduling; `null` keeps the library default. They change speed, never results.
+The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` (run passes on a thread pool) parameters tune batch scheduling; `null` keeps the library default. They change speed, never results. The optional `backend: Backend?` parameter selects the backend (`Backend.Auto`, `Flex`, `Cuda`, ...); `IsItSlop.availableBackends()` lists the backends this build can run on this machine.
 
 ## Building and testing
 

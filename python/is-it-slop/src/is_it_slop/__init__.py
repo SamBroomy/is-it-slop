@@ -23,6 +23,7 @@ from ._internal import (
     analyze,
     analyze_batch,
     analyze_each,
+    available_backends,
     classify,
     warm_up,
 )
@@ -46,6 +47,7 @@ __all__ = [
     "analyze",
     "analyze_batch",
     "analyze_each",
+    "available_backends",
     "classify",
     "warm_up",
 ]

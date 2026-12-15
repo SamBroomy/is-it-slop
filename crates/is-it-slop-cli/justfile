@@ -56,7 +56,7 @@ is-the-essay-slop:
 # Whole-process CLI timings (model load included) for each backend in `backends`, with hyperfine.
 # `flex` is the default CPU backend. Results go to target/bench-cli/*.md.
 [no-cd]
-bench backends="flex cuda vulkan wgpu ndarray" runs="10":
+bench backends="flex cuda vulkan wgpu" runs="10":
     #!/bin/sh
     set -eu
     out=target/bench-cli
@@ -75,9 +75,9 @@ bench backends="flex cuda vulkan wgpu ndarray" runs="10":
         for backend in {{ backends }}; do
             bin="$out/is-it-slop-$backend"
             case $scenario in
-                short) cmd="$bin -o score '$short'" ;;
-                long) cmd="$bin -o score -f $out/long.txt" ;;
-                corpus) cmd="$bin -i jsonl -o jsonl -f $corpus" ;;
+                short) cmd="$bin --backend $backend -o score '$short'" ;;
+                long) cmd="$bin --backend $backend -o score -f $out/long.txt" ;;
+                corpus) cmd="$bin --backend $backend -i jsonl -o jsonl -f $corpus" ;;
             esac
             set -- "$@" -n "$backend" "$cmd"
         done

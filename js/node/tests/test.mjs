@@ -6,6 +6,7 @@ import {
   analyze,
   analyzeBatch,
   analyzeEach,
+  availableBackends,
   BRANCH_SPLIT_GAP,
   classify,
   DOC_AI_THRESHOLD,
@@ -166,6 +167,22 @@ test("scheduling options keep results", () => {
   assert.throws(() => analyze("hello", { docsPerForward: 0 }), RangeError);
   assert.throws(() => analyze("hello", { docsPerForward: 1.5 }), RangeError);
   assert.throws(() => classify("hello", { docsPerForward: 0 }), RangeError);
+});
+
+test("backend selection keeps results and exposes available backends", () => {
+  const available = availableBackends();
+  assert.ok(available.includes("flex"));
+  assert.ok(!available.includes("auto"));
+  const base = analyze(AI_TEXT);
+  const flex = analyze(AI_TEXT, { backend: "flex" });
+  assert.ok(Math.abs(base.aiProbability - flex.aiProbability) < 1e-6);
+  assert.equal(flex.classification, base.classification);
+  const each = analyzeEach([HUMAN_TEXT, AI_TEXT], { backend: "flex" });
+  assert.ok(each[0] !== null && each[1] !== null);
+  assert.throws(() => analyze("hello", { backend: "tpu" }), /unknown backend/);
+  if (!available.includes("cuda")) {
+    assert.throws(() => analyze("hello", { backend: "cuda" }), /unavailable/);
+  }
 });
 
 const BIN = fileURLToPath(new URL("../bin/is-it-slop.js", import.meta.url));

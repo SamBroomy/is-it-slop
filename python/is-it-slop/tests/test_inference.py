@@ -23,6 +23,7 @@ from is_it_slop import (
     analyze,
     analyze_batch,
     analyze_each,
+    available_backends,
     classify,
     warm_up,
 )
@@ -210,6 +211,18 @@ class TestBatchInference:
                 analyze_batch(texts, docs_per_forward=bad)
             with pytest.raises(ValueError, match="docs_per_forward"):
                 classify(texts[0], docs_per_forward=bad)
+
+    def test_backend_selection(self) -> None:
+        assert "flex" in available_backends()
+        assert "auto" not in available_backends()
+        text = "Backend selection keeps the score."
+        assert analyze(text, backend="flex") == analyze(text)
+        assert analyze_batch([text], backend="flex")[0] == analyze(text)
+        with pytest.raises(ValueError, match="unknown backend"):
+            analyze(text, backend="tpu")
+        if "cuda" not in available_backends():
+            with pytest.raises(ValueError, match="unavailable"):
+                analyze(text, backend="cuda")
 
 
 class TestEdgeCases:

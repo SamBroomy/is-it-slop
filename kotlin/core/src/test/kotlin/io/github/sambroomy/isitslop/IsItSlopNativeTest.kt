@@ -90,6 +90,17 @@ class IsItSlopNativeTest {
     }
 
     @Test
+    fun backendSelectionKeepsResultsAndListsBackends() {
+        val available = IsItSlop.availableBackends()
+        assertTrue(available.contains(Backend.Flex))
+        val base = IsItSlop.analyzeBlocking(humanText)
+        val flex = IsItSlop.analyzeBlocking(humanText, backend = Backend.Flex)
+        assertEquals(base.aiProbability, flex.aiProbability, 1e-6f)
+        assertEquals(base.classification, flex.classification)
+        assertEquals(flex.classification, IsItSlop.classifyBlocking(humanText, backend = Backend.Flex))
+    }
+
+    @Test
     fun schedulingOptionsKeepResults() {
         val texts = listOf(humanText, aiText, "A third, short text.")
         val base = IsItSlop.analyzeBatchBlocking(texts)

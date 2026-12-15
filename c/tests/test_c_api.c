@@ -19,6 +19,54 @@ static void test_constants(void) {
   assert(is_it_slop_warm_up() == IS_IT_SLOP_OK);
 }
 
+static void test_backends(void) {
+  size_t count = is_it_slop_available_backends(NULL, 0);
+  assert(count >= 1);
+  IsItSlopBackend available[8];
+  assert(is_it_slop_available_backends(available, 8) == count);
+  bool has_flex = false;
+  for (size_t i = 0; i < count; ++i) {
+    if (available[i] == IS_IT_SLOP_BACKEND_FLEX) {
+      has_flex = true;
+    }
+  }
+  assert(has_flex);
+
+  IsItSlopOptions opts = is_it_slop_options_default();
+  assert(opts.backend == IS_IT_SLOP_BACKEND_AUTO);
+  opts.backend = IS_IT_SLOP_BACKEND_FLEX;
+  IsItSlopAnalysis *a = NULL;
+  assert(is_it_slop_analyze("hello", 5, &opts, &a) == IS_IT_SLOP_OK);
+  is_it_slop_analysis_free(a);
+
+  opts.backend = (IsItSlopBackend)99;
+  assert(is_it_slop_analyze("hello", 5, &opts, &a) ==
+         IS_IT_SLOP_ERR_INVALID_BACKEND);
+
+  const IsItSlopBackend all[] = {
+      IS_IT_SLOP_BACKEND_FLEX, IS_IT_SLOP_BACKEND_CUDA,
+      IS_IT_SLOP_BACKEND_ROCM, IS_IT_SLOP_BACKEND_METAL,
+      IS_IT_SLOP_BACKEND_WGPU, IS_IT_SLOP_BACKEND_VULKAN,
+  };
+  for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); ++i) {
+    bool listed = false;
+    for (size_t j = 0; j < count; ++j) {
+      if (available[j] == all[i]) {
+        listed = true;
+      }
+    }
+    if (!listed) {
+      opts.backend = all[i];
+      assert(is_it_slop_analyze("hello", 5, &opts, &a) ==
+             IS_IT_SLOP_ERR_BACKEND_UNAVAILABLE);
+    }
+  }
+  assert(strcmp(is_it_slop_status_message(IS_IT_SLOP_ERR_INVALID_BACKEND),
+                "invalid backend") == 0);
+  assert(strcmp(is_it_slop_status_message(IS_IT_SLOP_ERR_BACKEND_UNAVAILABLE),
+                "backend unavailable") == 0);
+}
+
 static void test_single_and_options(void) {
   const char *text =
       "Four score and seven years ago our fathers brought forth on this "
@@ -163,6 +211,7 @@ static void test_batch_and_errors(void) {
 
 int main(void) {
   test_constants();
+  test_backends();
   test_single_and_options();
   test_batch_and_errors();
   printf("All C API tests passed!\n");

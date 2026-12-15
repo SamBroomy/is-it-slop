@@ -38,7 +38,11 @@ internal object NativeBridge {
         concurrent: Boolean,
         spans: Boolean,
         topSentences: Int,
+        backend: String,
     ): ByteArray
+
+    @JvmStatic
+    external fun availableBackends(): String
 
     @JvmStatic
     external fun modelVersion(): String

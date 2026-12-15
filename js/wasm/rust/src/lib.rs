@@ -14,7 +14,7 @@ use std::num::NonZeroUsize;
 use is_it_slop::{
     Analysis, BRANCH_SPLIT_GAP, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
     Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
-    Threshold, Verdict, tuning::Concurrency,
+    Threshold, ThresholdError, Verdict, tuning::Concurrency,
 };
 use serde::Serialize;
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
@@ -228,28 +228,37 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
     }
 }
 
-fn detector(options: AnalyzeOptions) -> Result<Detector, String> {
+#[derive(Debug, thiserror::Error)]
+enum WasmError {
+    #[error("invalid threshold: {0}")]
+    Threshold(#[from] ThresholdError),
+    #[error("invalid docsPerForward: must be at least 1, got 0")]
+    ZeroDocsPerForward,
+    #[error(transparent)]
+    Analysis(#[from] Error),
+    #[error("serialization failed: {0}")]
+    Serialize(#[from] serde_json::Error),
+}
+
+fn detector(options: AnalyzeOptions) -> Result<Detector, WasmError> {
     let mut detector = Detector::new();
     if let Some(t) = options.threshold {
-        let thr = Threshold::try_new(t).map_err(|e| format!("invalid threshold: {e}"))?;
+        let thr = Threshold::try_new(t).map_err(WasmError::Threshold)?;
         detector = detector.with_threshold(thr);
     }
     let docs_per_forward = options
         .docs_per_forward
-        .map(|n| {
-            NonZeroUsize::new(n)
-                .ok_or_else(|| "invalid docsPerForward: must be at least 1, got 0".to_owned())
-        })
+        .map(|n| NonZeroUsize::new(n).ok_or(WasmError::ZeroDocsPerForward))
         .transpose()?;
     Ok(detector
         .with_strategy_overrides(docs_per_forward, options.concurrent.map(Concurrency::from)))
 }
 
 /// Analyze each text and serialize the resulting `Vec<Option<AnalysisDto>>` as JSON.
-pub fn analyze_each_json<T: AsRef<str>>(
+fn analyze_each_json<T: AsRef<str>>(
     texts: &[T],
     options: AnalyzeOptions,
-) -> Result<String, String> {
+) -> Result<String, WasmError> {
     let detector = detector(options)?;
     let analyses: Vec<Option<Analysis<'_>>> = detector
         .analyze_each(texts)
@@ -257,14 +266,14 @@ pub fn analyze_each_json<T: AsRef<str>>(
         .map(|result| match result {
             Ok(analysis) => Ok(Some(analysis)),
             Err(Error::EmptyInput) => Ok(None),
-            Err(other) => Err(other.to_string()),
+            Err(other) => Err(WasmError::from(other)),
         })
         .collect::<Result<_, _>>()?;
     let out: Vec<Option<AnalysisDto<'_>>> = analyses
         .iter()
         .map(|analysis| analysis.as_ref().map(|a| to_dto(a, options)))
         .collect();
-    serde_json::to_string(&out).map_err(|e| format!("serialization failed: {e}"))
+    Ok(serde_json::to_string(&out)?)
 }
 
 /// Return the embedded model version string.
@@ -336,7 +345,7 @@ pub fn analyze_each_raw(
         spans: (flags & 1) != 0,
         top_sentences: usize::try_from(top_sentences).unwrap_or(0),
     };
-    analyze_each_json(&texts, opts).map_err(|e| JsValue::from_str(&e))
+    analyze_each_json(&texts, opts).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 #[cfg(test)]

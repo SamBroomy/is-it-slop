@@ -118,26 +118,31 @@ is-it-slop --help
 
 ### Functions
 
-**`analyze(text, *, threshold=None, docs_per_forward=None, concurrent=None, spans=False, top_sentences=0) -> Analysis`**
+**`analyze(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, spans=False, top_sentences=0) -> Analysis`**
 
-Analyse a single text (raises `ValueError` if blank or `threshold` is outside `[0.0, 1.0]`).
+Analyse a single text (raises `ValueError` if blank, `threshold` is outside `[0.0, 1.0]`, or `backend` is unknown/unavailable).
 
 - `threshold`: Optional binary override threshold in `[0.0, 1.0]`. When omitted, returns a calibrated four-way verdict (`Human`, `AI`, `Mixed`, or `Uncertain`) using `DOC_HUMAN_THRESHOLD` and `DOC_AI_THRESHOLD`.
 - `spans`: When `True`, populates `hotspots` with sentence-aligned stretches decoded as `AI`, `AI-assisted`, or `Human`.
 - `top_sentences`: When `> 0`, populates `top_ai_sentences` with up to that many highest AI-scoring sentences from the pre-CRF token head.
 - `docs_per_forward`, `concurrent`: Batch scheduling: texts per forward pass (at least `1`) and whether passes run on a thread pool. Unset ones keep the library default. They change speed, never results.
+- `backend`: Inference backend name (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or `"vulkan"`). `None` uses `"auto"` (and `IS_IT_SLOP_BACKEND` if set). `available_backends()` lists the backends this build can run on this machine.
 
-**`classify(text, *, threshold=None, docs_per_forward=None, concurrent=None) -> Classification`**
+**`classify(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None) -> Classification`**
 
 Return only the `Classification` verdict for one text.
 
-**`analyze_batch(texts, *, threshold=None, docs_per_forward=None, concurrent=None, spans=False, top_sentences=0) -> list[Analysis]`**
+**`analyze_batch(texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, spans=False, top_sentences=0) -> list[Analysis]`**
 
 Analyse multiple texts at once, all or nothing (raises `ValueError` if empty or any text is blank).
 
-**`analyze_each(texts, *, threshold=None, docs_per_forward=None, concurrent=None, spans=False, top_sentences=0) -> list[Analysis | None]`**
+**`analyze_each(texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, spans=False, top_sentences=0) -> list[Analysis | None]`**
 
 Analyse multiple texts in input order. Blank texts yield `None` in place instead of failing the batch; an empty iterable returns `[]`.
+
+**`available_backends() -> list[str]`**
+
+Return the inference backends this build can run on this machine (always includes `"flex"`).
 
 **`warm_up() -> None`**
 

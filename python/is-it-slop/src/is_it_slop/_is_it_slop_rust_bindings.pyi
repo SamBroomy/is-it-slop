@@ -89,17 +89,24 @@ class AnalysisResult:
     def token_probabilities(self) -> list[float]: ...
 
 def warm_up() -> None: ...
+def available_backends() -> list[str]: ...
 def analyze(
     text: str,
     *,
     threshold: float | None = None,
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
+    backend: str | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> AnalysisResult: ...
 def classify(
-    text: str, *, threshold: float | None = None, docs_per_forward: int | None = None, concurrent: bool | None = None
+    text: str,
+    *,
+    threshold: float | None = None,
+    docs_per_forward: int | None = None,
+    concurrent: bool | None = None,
+    backend: str | None = None,
 ) -> str: ...
 def analyze_batch(
     texts: Iterable[str],
@@ -107,6 +114,7 @@ def analyze_batch(
     threshold: float | None = None,
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
+    backend: str | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[AnalysisResult]: ...
@@ -116,6 +124,7 @@ def analyze_each(
     threshold: float | None = None,
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
+    backend: str | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[AnalysisResult | None]: ...

@@ -239,10 +239,13 @@ for spot in analysis.hotspots() {
 }
 ```
 
-Inference runs on Burn's pure-Rust CPU backend by default. The `metal` (Apple GPUs), `wgpu` (any
-GPU wgpu drives), `vulkan`, `cuda` and `rocm` cargo features add a GPU; a GPU build still keeps the
-CPU model and uses it for small calls, where a GPU pass's launch cost dominates. `ndarray`, and
-`accelerate` on macOS, are alternative CPU backends. The CLI takes the same features.
+Inference runs on Burn's pure-Rust Flex CPU backend by default. The `metal` (Apple GPUs), `wgpu`
+(any GPU wgpu drives), `vulkan`, `cuda` and `rocm` cargo features add a GPU; a GPU build keeps a
+Flex copy of the model and uses it for small calls, where a GPU pass's launch cost dominates.
+The backend is selected at run time (`auto` picks the first available GPU, else Flex) with
+`Detector::with_backend`, `IS_IT_SLOP_BACKEND`, or the CLI's `--backend`; `--backend-info` prints
+the resolved backend and device. `vulkan` is experimental and excluded from `auto`. The CLI takes
+the same features.
 
 ### Kotlin / JVM & Android
 

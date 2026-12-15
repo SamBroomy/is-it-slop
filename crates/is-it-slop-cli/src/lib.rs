@@ -45,7 +45,7 @@ pub mod self_update;
 
 use config::{Config, Environment};
 use input::{Document, DocumentId, Framing, Input, SourceError};
-use is_it_slop::{Detector, Threshold};
+use is_it_slop::{Backend, Detector, Threshold};
 use output::{ColorChoice, Detail, Item, OutputFormat, RunSummary, Sink};
 
 const AFTER_LONG_HELP: &str = "\
@@ -241,6 +241,21 @@ pub struct Cli {
     #[arg(short = 't', long, help_heading = HEADING_CLASSIFICATION)]
     pub threshold: Option<Threshold>,
 
+    /// Inference backend to use (env: `IS_IT_SLOP_BACKEND`)
+    #[arg(
+        long,
+        value_enum,
+        value_name = "BACKEND",
+        default_value = "auto",
+        env = "IS_IT_SLOP_BACKEND",
+        help_heading = HEADING_INFERENCE
+    )]
+    pub backend: config::BackendChoice,
+
+    /// Print the resolved backend and device, then exit
+    #[arg(long, help_heading = HEADING_INFERENCE)]
+    pub backend_info: bool,
+
     /// Documents buffered before each inference pass (use 1 for line-by-line streaming)
     #[arg(
         long,
@@ -309,17 +324,69 @@ impl DetailOptions {
 const HEADING_INPUT: &str = "Input";
 const HEADING_OUTPUT: &str = "Output";
 const HEADING_CLASSIFICATION: &str = "Classification";
+const HEADING_INFERENCE: &str = "Inference";
 
 /// Run a parsed command line and return the process exit code. `install_source` is asked only for
 /// `self update`, so a host whose executable is not the CLI (the Python and Node.js launchers)
 /// can say how it was installed.
 #[must_use]
 pub fn dispatch(cli: &Cli, install_source: impl FnOnce() -> install_source::InstallSource) -> u8 {
+    if cli.backend_info {
+        if cli.command.is_some() {
+            eprintln!("Error: --backend-info cannot be combined with a subcommand");
+            return 2;
+        }
+        return print_backend_info(cli);
+    }
     match &cli.command {
         Some(Commands::Self_(SelfNamespace {
             command: SelfCommand::Update { allow_downgrade },
         })) => self_update::run_update(install_source(), *allow_downgrade),
         None => execute(cli),
+    }
+}
+
+/// Why `backend` cannot be used by this build on this machine, or `None` if it can.
+pub(crate) fn backend_unavailable(backend: Backend) -> Option<String> {
+    if backend == Backend::Auto {
+        return None;
+    }
+    let available = is_it_slop::available_backends();
+    if available.contains(&backend) {
+        return None;
+    }
+    let names = available
+        .iter()
+        .map(|backend| backend.name())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "backend `{}` is unavailable on this build (available backends: {names})",
+        backend.name()
+    ))
+}
+
+fn backend_info_text(backend: Backend) -> Result<String> {
+    if let Some(message) = backend_unavailable(backend) {
+        anyhow::bail!(message);
+    }
+    let info = Detector::new().with_backend(backend).backend_info();
+    Ok(format!(
+        "backend: {}\ndevice: {}\n",
+        info.backend, info.device
+    ))
+}
+
+fn print_backend_info(cli: &Cli) -> u8 {
+    match backend_info_text(cli.backend.into()) {
+        Ok(text) => {
+            print!("{text}");
+            0
+        }
+        Err(message) => {
+            eprintln!("Error: {message}");
+            1
+        }
     }
 }
 
@@ -359,7 +426,7 @@ pub fn run(config: &Config) -> Result<u8> {
     };
     let (format, options) = config.render.sink_options(input);
     let mut sink = format.sink(options);
-    let detector = config.classify.detector();
+    let detector = config.classify.detector(config.backend);
 
     let stdout = io::stdout();
     let mut out = stdout.lock();
@@ -557,7 +624,7 @@ mod tests {
             }
             for classify in classifies {
                 let items: Vec<Item<'_>> = classify
-                    .detector()
+                    .detector(Backend::Auto)
                     .analyze_each(&texts)
                     .into_iter()
                     .map(|result| result.map_err(anyhow::Error::from))
@@ -654,5 +721,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn backend_info_reports_flex_and_rejects_unavailable_backends() {
+        assert_eq!(
+            backend_info_text(Backend::Flex).unwrap(),
+            "backend: flex\ndevice: flex\n"
+        );
+        #[cfg(not(feature = "cuda"))]
+        assert!(
+            backend_info_text(Backend::Cuda)
+                .unwrap_err()
+                .to_string()
+                .contains("backend `cuda` is unavailable")
+        );
+    }
+
+    #[test]
+    fn backend_info_flag_parses_and_conflicts_with_self() {
+        let cli = Cli::try_parse_from(["is-it-slop", "--backend-info"]).unwrap();
+        assert!(cli.backend_info);
+        assert!(
+            Cli::try_parse_from(["is-it-slop", "self", "--backend-info"]).is_err(),
+            "--backend-info cannot be combined with a subcommand"
+        );
     }
 }

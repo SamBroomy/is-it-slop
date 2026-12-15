@@ -7,7 +7,7 @@ use is_it_slop_preprocessing::encoder::EncodedText;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
-use super::{MAX_CHUNKS_PER_DOCUMENT, Scored, forward::Forward};
+use super::{MAX_CHUNKS_PER_DOCUMENT, Scored};
 use crate::{calibration::RawScores, model::ENCODER};
 
 /// Token positions one forward pass may hold.
@@ -114,7 +114,11 @@ fn group_ranges(
 }
 
 /// Score non-blank texts under `strategy`, one `forward` per group, results in input order.
-pub(crate) fn run(texts: &[&str], strategy: Strategy, forward: Forward) -> Vec<Scored> {
+pub(crate) fn run(
+    texts: &[&str],
+    strategy: Strategy,
+    forward: impl Fn(&[&[u16]]) -> Vec<RawScores> + Sync,
+) -> Vec<Scored> {
     // For single-document passes (the CPU default), fuse clean -> tokenize -> chunk -> forward per
     // document so single calls never touch rayon and medium batches (like CLI 256-doc windows)
     // parallelize tokenization alongside inference with no batch-wide intermediate buffers.
