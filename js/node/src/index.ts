@@ -93,8 +93,10 @@ export interface Analysis {
 
 type AnalysisData = Omit<Analysis, "classificationAt" | "isAiAt">;
 
-interface RawNativeAnalysis
-  extends Omit<AnalysisData, "chunkDispersion" | "hotspots" | "threshold"> {
+interface RawNativeAnalysis extends Omit<
+  AnalysisData,
+  "chunkDispersion" | "hotspots" | "threshold"
+> {
   chunkDispersion?: number | null;
   hotspots?: Hotspot[] | null;
   threshold?: number | null;

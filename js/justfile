@@ -58,15 +58,17 @@ typecheck:
     tsc --noEmit -p wasm/tsconfig.json
     tsc --noEmit -p node/tsconfig.json
 
-# Lint and check formatting with Biome + strict TypeScript typecheck
+# Lint and check formatting with Oxlint and Oxfmt + strict TypeScript typecheck
 [group('lint')]
 lint: typecheck
-    biome check
+    oxlint --deny-warnings .
+    oxfmt --check .
 
-# Auto-format and apply safe Biome fixes in place
+# Auto-format and apply safe Oxlint fixes in place
 [group('lint')]
 fmt:
-    biome check --write
+    oxlint --fix .
+    oxfmt .
 
 # Run both WASM and native Node.js test suites
 [group('test')]

@@ -110,7 +110,8 @@
 
 # JS / TypeScript bindings (WASM + native Node.js addon)
 !/js/justfile
-!/js/biome.json
+!/js/.oxlintrc.json
+!/js/.oxfmtrc.json
 !/js/**/README.md
 !/js/**/package.json
 !/js/**/tsconfig.json

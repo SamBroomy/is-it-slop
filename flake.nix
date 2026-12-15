@@ -128,7 +128,8 @@
             yamllint
             yamlfmt
             rumdl
-            biome
+            oxlint
+            oxfmt
             typescript
             ktlint
             clang-tools

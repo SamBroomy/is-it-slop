@@ -2,23 +2,14 @@
   "name": "is-it-slop",
   "version": "0.7.0-alpha.1",
   "description": "is-it-slop for Node.js: native bindings and the is-it-slop command line tool.",
-  "license": "MIT",
-  "type": "module",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
-  },
-  "files": [
-    "bin/",
-    "dist/",
-    "README.md"
+  "keywords": [
+    "ai-detection",
+    "ai-text-detector",
+    "cli",
+    "napi",
+    "slop"
   ],
-  "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "test": "node --test tests/test.mjs"
-  },
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/SamBroomy/is-it-slop.git",
@@ -27,24 +18,33 @@
   "bin": {
     "is-it-slop": "./bin/is-it-slop.js"
   },
+  "files": [
+    "bin/",
+    "dist/",
+    "README.md"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test tests/test.mjs"
+  },
   "optionalDependencies": {
-    "is-it-slop-linux-x64-gnu": "0.7.0-alpha.1",
-    "is-it-slop-linux-arm64-gnu": "0.7.0-alpha.1",
-    "is-it-slop-linux-x64-musl": "0.7.0-alpha.1",
-    "is-it-slop-linux-arm64-musl": "0.7.0-alpha.1",
-    "is-it-slop-darwin-x64": "0.7.0-alpha.1",
     "is-it-slop-darwin-arm64": "0.7.0-alpha.1",
-    "is-it-slop-win32-x64": "0.7.0-alpha.1",
-    "is-it-slop-win32-arm64": "0.7.0-alpha.1"
+    "is-it-slop-darwin-x64": "0.7.0-alpha.1",
+    "is-it-slop-linux-arm64-gnu": "0.7.0-alpha.1",
+    "is-it-slop-linux-arm64-musl": "0.7.0-alpha.1",
+    "is-it-slop-linux-x64-gnu": "0.7.0-alpha.1",
+    "is-it-slop-linux-x64-musl": "0.7.0-alpha.1",
+    "is-it-slop-win32-arm64": "0.7.0-alpha.1",
+    "is-it-slop-win32-x64": "0.7.0-alpha.1"
   },
   "engines": {
     "node": ">=22"
-  },
-  "keywords": [
-    "ai-detection",
-    "ai-text-detector",
-    "slop",
-    "cli",
-    "napi"
-  ]
+  }
 }
