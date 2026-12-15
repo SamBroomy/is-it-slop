@@ -48,7 +48,10 @@ PC
 
 mkdir -p "$out"
 case "$target" in
-  *windows*) archive="${name}.zip"; (cd "$out" && tar -a -cf "$archive" "$name") ;;
+  *windows*)
+    archive="${name}.zip"
+    (cd "$out" && powershell.exe -NoProfile -Command "Compress-Archive -LiteralPath '${name}' -DestinationPath '${archive}' -Force")
+    ;;
   *) archive="${name}.tar.gz"; tar -C "$out" -czf "$out/$archive" "$name" ;;
 esac
 (cd "$out" && { sha256sum "$archive" 2>/dev/null || shasum -a 256 "$archive"; } > "${archive}.sha256")
