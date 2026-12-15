@@ -73,11 +73,12 @@ fn run_group_on_cpu(docs: &[&[u16]]) -> Vec<RawScores> {
 
 /// Read a tensor back to the host, reporting a device failure instead of panicking.
 fn read<const D: usize>(tensor: Tensor<D>, what: &str) -> Result<Vec<f32>, String> {
+    let dims = tensor.dims();
     tensor
         .try_into_data()
-        .map_err(|error| format!("reading {what}: {error}"))?
+        .map_err(|error| format!("reading {what} {dims:?}: {error}"))?
         .try_into_vec::<f32>()
-        .map_err(|error| format!("decoding {what}: {error}"))
+        .map_err(|error| format!("decoding {what} {dims:?}: {error}"))
 }
 
 fn run_with(model: &ConvLex, device: &Device, docs: &[&[u16]]) -> Result<Vec<RawScores>, String> {
