@@ -19,7 +19,7 @@ default      = ["flex-simd", "parallel"]
 # macOS.
 all-testable = ["flex-simd", "parallel", "serde"]
 apple-amx    = ["burn/apple-amx"]
-cuda         = ["dep:libc", "burn/cuda", "gpu-fusion"]
+cuda         = ["burn/cuda", "gpu"]
 flex-rayon   = ["burn/rayon"]
 # Inference backends. Flex (burn's pure-Rust CPU backend) is always compiled; GPU backends are
 # compiled feature-by-feature and selected at run time (see `backend::Backend`). A build with any
@@ -29,17 +29,18 @@ flex-rayon   = ["burn/rayon"]
 # loses on the one-document-per-pass CPU strategy (~25x slower for whole-batch passes). `apple-amx`
 # is a no-op off aarch64.
 flex-simd    = ["burn/simd"]
-# The accelerator backends enable kernel fusion (+10% on CUDA, fewer launches); autotune is left
-# off: it re-tunes every run and made CUDA 6x slower on varying batch shapes. Flex ignores fusion.
-gpu-fusion   = ["dep:tracing", "burn/fusion"]
-metal        = ["dep:libc", "burn/metal", "gpu-fusion"]
+# What every GPU backend shares, not useful on its own: kernel fusion (+10% on CUDA, fewer
+# launches; autotune stays off: it re-tunes every run and made CUDA 6x slower on varying batch
+# shapes), fallback warnings through `tracing`, and `libc` for the exit hook that joins warm-up.
+gpu          = ["dep:libc", "dep:tracing", "burn/fusion"]
+metal        = ["burn/metal", "gpu"]
 # Multi-threaded CPU batch inference and preprocessing via rayon. Disable for single-threaded
 # targets such as wasm32-unknown-unknown.
 parallel     = ["dep:rayon", "is-it-slop-preprocessing/parallel"]
-rocm         = ["dep:libc", "burn/rocm", "gpu-fusion"]
+rocm         = ["burn/rocm", "gpu"]
 serde        = ["dep:serde"]
-vulkan       = ["dep:libc", "burn/vulkan", "gpu-fusion"]
-wgpu         = ["dep:libc", "burn/wgpu", "gpu-fusion"]
+vulkan       = ["burn/vulkan", "gpu"]
+wgpu         = ["burn/wgpu", "gpu"]
 
 [[bench]]
 harness = false
