@@ -9,14 +9,15 @@
 //!    - Cyrillic encoding corruption artifacts
 //!    - Whitespace normalization
 //!
-//! 2. **Dataset Artifact Cleaning**:
+//! 2. **Dataset Artifact Cleaning** (curation only):
 //!    - Academic citations `[1]`, `[2]`
 //!    - News wire metadata (datelines, agency attributions)
 //!    - Academic section headers
 //!    - Timestamps and timezone abbreviations
 //!
-//! Both stages run for training curation and inference so train and serve see the same text;
-//! this also prevents the model from learning dataset collection artifacts as AI signals.
+//! Dataset-artifact rules target source-specific collection artifacts; they are currently applied
+//! during curation and not at inference. Universal cleaning (including markdown stripping) runs
+//! at both training curation and inference. Targeted per-dataset cleanup is under review.
 //!
 //! # Usage
 //!
@@ -27,8 +28,9 @@
 //! let cleaned = cleaner.clean("Text with &quot;quotes&quot;");
 //! ```
 //!
-//! The `training` feature keeps the comparison-only training helpers, including
-//! `text_cleaner_for_training()` and keeping-markdown experiments.
+//! With the `training` feature enabled, `text_cleaner_for_training()` adds dataset-artifact
+//! cleaning on top of universal cleaning; `text_cleaner_for_training_keeping_markdown()` is for
+//! comparison experiments.
 
 #![expect(
     clippy::unwrap_used,
@@ -244,7 +246,8 @@ impl Default for UniversalCleaner {
     }
 }
 
-/// Dataset-specific artifact cleaning; shared by training and inference.
+/// Dataset-specific artifact cleaning - applied only during training curation.
+#[cfg(feature = "training")]
 #[derive(Debug, Clone)]
 struct DatasetArtifactCleaner {
     // Citation markers (Wikipedia/academic artifacts)
@@ -289,6 +292,7 @@ struct DatasetArtifactCleaner {
     numbered_newline: Regex,
 }
 
+#[cfg(feature = "training")]
 impl DatasetArtifactCleaner {
     fn new() -> Self {
         Self {
@@ -406,6 +410,7 @@ impl DatasetArtifactCleaner {
     }
 }
 
+#[cfg(feature = "training")]
 impl Default for DatasetArtifactCleaner {
     fn default() -> Self {
         Self::new()
@@ -435,6 +440,7 @@ impl Default for DatasetArtifactCleaner {
 #[derive(Debug, Clone)]
 pub struct TextCleaner {
     universal: UniversalCleaner,
+    #[cfg(feature = "training")]
     dataset_artifacts: Option<DatasetArtifactCleaner>,
 }
 
@@ -459,7 +465,8 @@ impl TextCleaner {
 
     /// The one cleaning pipeline, run over plain or offset-tracking text.
     fn run<T: Rewrite>(&self, text: T) -> T {
-        // Apply dataset cleaning first, then universal cleaning.
+        // Apply dataset-artifact cleaning first when enabled (training curation only).
+        #[cfg(feature = "training")]
         let text = match &self.dataset_artifacts {
             Some(cleaner) => cleaner.clean(text),
             None => text,
@@ -499,6 +506,7 @@ impl TextCleaner {
 
 // Use lazy lock to avoid recompiling regexes on each call
 static UNIVERSAL_CLEANER: LazyLock<UniversalCleaner> = LazyLock::new(UniversalCleaner::new);
+#[cfg(feature = "training")]
 static DATASET_ARTIFACT_CLEANER: LazyLock<DatasetArtifactCleaner> =
     LazyLock::new(DatasetArtifactCleaner::new);
 
@@ -510,7 +518,8 @@ static TRAINING_CLEANER: LazyLock<TextCleaner> = LazyLock::new(|| TextCleaner {
 
 static INFERENCE_CLEANER: LazyLock<TextCleaner> = LazyLock::new(|| TextCleaner {
     universal: UNIVERSAL_CLEANER.clone(),
-    dataset_artifacts: Some(DATASET_ARTIFACT_CLEANER.clone()),
+    #[cfg(feature = "training")]
+    dataset_artifacts: None,
 });
 
 #[cfg(feature = "training")]
@@ -1017,36 +1026,20 @@ mod tests {
         use super::*;
 
         #[test]
-        fn test_inference_mode_cleans_dataset_artifacts() {
+        fn test_inference_mode_universal_only() {
             let cleaner = text_cleaner_for_inference();
 
+            // Should clean HTML entities (universal)
             let input = "Test&#39;s working";
             assert_eq!(cleaner.clean(input), "Test's working");
 
+            // Should NOT remove citations (dataset artifact)
             let input = "Fact[1] remains";
-            assert_eq!(cleaner.clean(input), "Fact remains");
+            assert_eq!(cleaner.clean(input), "Fact[1] remains");
 
+            // Should NOT remove datelines (dataset artifact)
             let input = "WASHINGTON — Story";
-            assert_eq!(cleaner.clean(input), "Story");
-        }
-
-        #[cfg(feature = "training")]
-        #[test]
-        fn test_training_and_inference_cleaning_parity() {
-            let inputs = [
-                "Fact[1] remains",
-                "WASHINGTON — Story",
-                "  WASHINGTON — (AP) The &quot;president&quot; said[1]  ",
-                "'\"  hello  \"'",
-                "## Heading\n\nSome **bold** text.",
-                "Plain sentence.",
-            ];
-            for input in inputs {
-                assert_eq!(
-                    text_cleaner_for_inference().clean(input),
-                    text_cleaner_for_training().clean(input)
-                );
-            }
+            assert_eq!(cleaner.clean(input), "WASHINGTON — Story");
         }
 
         #[cfg(feature = "training")]

@@ -20,10 +20,7 @@ __all__ = ["__version__", "clean_for_inference", "clean_for_training", "count_to
 
 
 def clean_for_inference(texts: Iterable[str]) -> list[str]:
-    """Clean `texts` with the inference cleaner, in parallel.
-
-    The inference cleaner applies the same two stages as training curation (dataset artifacts
-    plus universal/markdown cleaning).
+    """Clean `texts` with the inference-time universal cleaner, in parallel.
 
     Args:
         texts: Raw texts (any iterable of strings, e.g. a list or a polars Series).

@@ -62,7 +62,7 @@ pyo3               = { version = "0.30", default-features = false, features = [
 ] }
 rayon              = "1.11.0"
 # Disable Unicode property/case tables by default so inference binaries stay small;
-# `is-it-slop-preprocessing/training` opts into `unicode-perl` for training helper APIs.
+# `is-it-slop-preprocessing/training` opts into `unicode-perl` for the training-only cleaner.
 regex              = { version = "1.12.2", default-features = false, features = [
     "perf",
     "std",
