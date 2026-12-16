@@ -3961,6 +3961,7 @@ dependencies = [
  "serde_json",
  "supports-color",
  "tempfile",
+ "thiserror 2.0.21",
  "tracing-subscriber",
 ]
 

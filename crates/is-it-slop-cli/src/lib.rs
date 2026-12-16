@@ -41,6 +41,7 @@ use owo_colors::OwoColorize;
 
 mod agent;
 mod config;
+mod failure;
 mod input;
 mod install_source;
 mod output;
@@ -48,12 +49,13 @@ mod self_update;
 
 pub use agent::AGENT_ENV_VARS;
 use config::{Config, Environment};
+use failure::Failure;
 use input::{Document, DocumentId, Framing, Input, SourceError};
 pub use install_source::{InstallSource, Manager};
 use is_it_slop::{
     Backend, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Threshold,
 };
-use output::{ColorChoice, Detail, OutputFormat, RunSummary, Sink, SinkOptions};
+use output::{ColorChoice, Detail, ExitPolicy, OutputFormat, RunSummary, Sink, SinkOptions};
 
 /// The `--help` epilogue, with the cut-offs of the model this build ships.
 fn after_long_help() -> String {
@@ -300,6 +302,16 @@ pub struct Cli {
     pub exit_status: bool,
 }
 
+impl Cli {
+    /// The exit policy `--exit-status` asks for.
+    pub(crate) const fn exit_policy(&self) -> ExitPolicy {
+        if self.exit_status {
+            ExitPolicy::Classification
+        } else {
+            ExitPolicy::Standard
+        }
+    }
+}
 /// The flags that the pretty and agent formats honour.
 #[derive(Args, Debug, Clone, Copy, Default)]
 pub struct DetailOptions {
@@ -361,79 +373,55 @@ const HEADING_INFERENCE: &str = "Inference";
 /// can say how it was installed.
 #[must_use]
 pub fn dispatch(cli: &Cli, install_source: impl FnOnce() -> InstallSource) -> u8 {
-    if cli.backend_info {
-        if cli.command.is_some() {
-            eprintln!("Error: --backend-info cannot be combined with a subcommand");
-            return 2;
-        }
-        return print_backend_info(cli);
-    }
     match &cli.command {
         Some(Commands::Self_(SelfNamespace {
             command: SelfCommand::Update { allow_downgrade },
-        })) => self_update::run_update(install_source(), *allow_downgrade),
-        None => execute(cli),
+        })) if !cli.backend_info => self_update::run_update(install_source(), *allow_downgrade),
+        _ => {
+            let exit = cli.exit_policy();
+            match execute(cli) {
+                Ok(code) => code,
+                Err(failure) => failure.report(exit),
+            }
+        }
     }
 }
 
-fn backend_info_text(backend: Backend) -> Result<String, is_it_slop::Error> {
-    let info = Detector::new().with_backend(backend)?.backend_info();
+/// Validate the command line and run it, returning the exit code of a run that completed.
+fn execute(cli: &Cli) -> Result<u8, Failure> {
+    if cli.backend_info {
+        if cli.command.is_some() {
+            return Err(config::usage(
+                clap::error::ErrorKind::ArgumentConflict,
+                "--backend-info cannot be combined with a subcommand",
+            )
+            .into());
+        }
+        print!("{}", backend_info_text(cli)?);
+        return Ok(0);
+    }
+    run(&Config::from_cli(cli, Environment::detect())?)
+}
+
+/// The backend the command line resolves to; a backend this host cannot run is a usage error, as
+/// it is for a scoring run.
+fn backend_info_text(cli: &Cli) -> Result<String, clap::Error> {
+    let backend = config::Inference::from_cli(cli)?.backend;
+    let info = Detector::new()
+        .with_backend(backend)
+        .map_err(|error| config::usage(clap::error::ErrorKind::InvalidValue, &error.to_string()))?
+        .backend_info();
     Ok(format!(
         "backend: {}\ndevice: {}\n",
         info.backend, info.device
     ))
 }
 
-/// Print the backend the command line resolves to; a backend this host cannot run is a usage
-/// error (exit 2), as it is for a scoring run.
-fn print_backend_info(cli: &Cli) -> u8 {
-    let text = config::Inference::from_cli(cli).and_then(|inference| {
-        backend_info_text(inference.backend).map_err(|error| {
-            config::usage(clap::error::ErrorKind::InvalidValue, &error.to_string())
-        })
-    });
-    match text {
-        Ok(text) => {
-            print!("{text}");
-            0
-        }
-        Err(error) => {
-            let _ = error.print();
-            u8::try_from(error.exit_code()).unwrap_or(2)
-        }
-    }
-}
-
-/// Validate the command line, run it, and return the process exit code. Usage errors print
-/// like clap's own and exit 2; other setup errors print and exit 1, or 2 under --exit-status,
-/// where 1 means "Human only".
-#[must_use]
-fn execute(cli: &Cli) -> u8 {
-    let config = match Config::from_cli(cli, Environment::detect()) {
-        Ok(config) => config,
-        Err(error) => {
-            let _ = error.print();
-            return u8::try_from(error.exit_code()).unwrap_or(2);
-        }
-    };
-    match run(&config) {
-        Ok(code) => code,
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            config.exit.setup_error_code()
-        }
-    }
-}
-
 /// Run a validated configuration and return the process exit code.
 ///
-/// Results go to stdout. Documents that cannot be scored are reported by the sink; only setup
-/// failures come back as `Err`.
-///
-/// # Errors
-///
-/// Returns an error if setting up the run or writing its output fails.
-fn run(config: &Config) -> Result<u8> {
+/// Results go to stdout. Documents that cannot be scored are reported by the sink; only setup,
+/// input and output failures come back as `Err`.
+fn run(config: &Config) -> Result<u8, Failure> {
     let Some(input) = &config.input else {
         output_welcome(config.render);
         return Ok(0);
@@ -482,18 +470,7 @@ fn run(config: &Config) -> Result<u8> {
         eprintln!("warning: {report}");
     }
     is_it_slop::finish_warmup();
-    match result {
-        Ok(summary) => Ok(summary.exit_code(config.exit)),
-        // A consumer such as `head` closed the pipe: it got what it asked for.
-        Err(e) if is_broken_pipe(&e) => Ok(0),
-        Err(e) => Err(e),
-    }
-}
-
-fn is_broken_pipe(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<io::Error>()
-        .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
+    Ok(result?.exit_code(config.exit))
 }
 
 /// Documents handed to the detector per pass; the backend's scheduling strategy decides how
@@ -592,7 +569,7 @@ fn drive(
     sink: &mut dyn Sink,
     out: &mut dyn Write,
     config: PipelineConfig,
-) -> Result<RunSummary> {
+) -> Result<RunSummary, Failure> {
     let PipelineConfig {
         batch_size,
         threads,
@@ -626,7 +603,7 @@ fn drive(
                         .is_ok_and(|worker| worker.join().is_err())
                 }) {}
             })
-            .map_err(|error| anyhow::anyhow!("spawning inference worker: {error}"))?;
+            .context("spawning an inference worker")?;
         worker_handles.push(handle);
     }
     drop(batch_rx);
@@ -635,19 +612,19 @@ fn drive(
     let producer = thread::Builder::new()
         .name("is-it-slop-batch".to_owned())
         .spawn(move || produce_batches(&locations, batch_size, readers, &producer_tx, &permit_rx))
-        .map_err(|error| anyhow::anyhow!("spawning batch thread: {error}"))?;
+        .context("spawning the batch thread")?;
     drop(batch_tx);
     drop(result_tx);
 
     let mut pending: BTreeMap<usize, BatchResult> = BTreeMap::new();
     let mut next_seq = 0usize;
     let mut summary = RunSummary::default();
-    let mut write_error: Option<anyhow::Error> = sink.begin(out).err().map(Into::into);
-    if write_error.is_none() {
+    let mut failure: Option<Failure> = sink.begin(out).err().map(Failure::Output);
+    if failure.is_none() {
         while let Ok(result) = result_rx.recv() {
             pending.insert(result.seq, result);
             while let Some(result) = pending.remove(&next_seq) {
-                let step: Result<()> = (|| {
+                let step: io::Result<()> = (|| {
                     for item in result.items {
                         match item {
                             WorkerItem::Ok {
@@ -668,32 +645,30 @@ fn drive(
                     Ok(())
                 })();
                 if let Err(error) = step {
-                    write_error = Some(error);
+                    failure = Some(Failure::Output(error));
                     break;
                 }
                 let _ = permit_tx.send(());
                 next_seq += 1;
             }
-            if write_error.is_some() {
+            if failure.is_some() {
                 break;
             }
         }
     }
     drop(result_rx);
 
-    if write_error.is_none() {
-        match producer.join() {
-            Ok(Ok(total)) => {
-                if next_seq != total || !pending.is_empty() {
-                    write_error = Some(anyhow::anyhow!(
-                        "inference pipeline lost {} result batch(es)",
-                        total.saturating_sub(next_seq) + pending.len()
-                    ));
-                }
-            }
-            Ok(Err(error)) => write_error = Some(error),
-            Err(_) => write_error = Some(anyhow::anyhow!("input pipeline thread panicked")),
-        }
+    if failure.is_none() {
+        let produced = match producer.join() {
+            Ok(Ok(total)) if next_seq != total || !pending.is_empty() => Err(anyhow::anyhow!(
+                "inference pipeline lost {} result batch(es)",
+                total.saturating_sub(next_seq) + pending.len()
+            )),
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(anyhow::anyhow!("input pipeline thread panicked")),
+        };
+        failure = produced.err().map(Failure::Run);
     } else {
         // Output failed: stop the producer and let workers drain their current batch so a
         // caller of `run` does not leave reader/inference threads behind.
@@ -705,7 +680,7 @@ fn drive(
         let _ = handle.join();
     }
 
-    if let Some(error) = write_error {
+    if let Some(error) = failure {
         return Err(error);
     }
     sink.finish(out, &summary)?;
@@ -1150,37 +1125,33 @@ mod tests {
         }
     }
 
+    fn backend_info(argv: &[&str]) -> Result<String, clap::Error> {
+        backend_info_text(
+            &Cli::try_parse_from([&["is-it-slop", "--backend-info"], argv].concat()).unwrap(),
+        )
+    }
+
     #[test]
     fn backend_info_reports_flex_and_rejects_unavailable_backends() {
         assert_eq!(
-            backend_info_text(Backend::Flex).unwrap(),
+            backend_info(&["--backend", "flex"]).unwrap(),
             "backend: flex\ndevice: flex\n"
         );
         #[cfg(not(feature = "cuda"))]
-        assert!(
-            backend_info_text(Backend::Cuda)
-                .unwrap_err()
-                .to_string()
-                .contains("backend `cuda` is unavailable")
-        );
+        {
+            let error = backend_info(&["--backend", "cuda"]).unwrap_err();
+            assert!(
+                error.to_string().contains("backend `cuda` is unavailable"),
+                "{error}"
+            );
+            assert_eq!(Failure::from(error).report(ExitPolicy::Standard), 2);
+        }
     }
 
     #[test]
-    fn backend_info_flag_parses_and_conflicts_with_self() {
-        let cli = Cli::try_parse_from(["is-it-slop", "--backend-info"]).unwrap();
-        assert!(cli.backend_info);
-        assert!(
-            Cli::try_parse_from(["is-it-slop", "self", "--backend-info"]).is_err(),
-            "--backend-info cannot be combined with a subcommand"
-        );
-    }
-
-    #[cfg(not(feature = "cuda"))]
-    #[test]
-    fn backend_info_for_an_unavailable_backend_is_a_usage_error() {
-        let cli =
-            Cli::try_parse_from(["is-it-slop", "--backend", "cuda", "--backend-info"]).unwrap();
-        assert_eq!(print_backend_info(&cli), 2);
+    fn backend_info_cannot_be_combined_with_a_subcommand() {
+        let cli = Cli::try_parse_from(["is-it-slop", "--backend-info", "self", "update"]).unwrap();
+        assert!(matches!(execute(&cli), Err(Failure::Usage(_))));
     }
 
     #[test]

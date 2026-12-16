@@ -339,11 +339,7 @@ impl Config {
         Ok(Self {
             input,
             render,
-            exit: if cli.exit_status {
-                ExitPolicy::Classification
-            } else {
-                ExitPolicy::Standard
-            },
+            exit: cli.exit_policy(),
             batch_size: cli.batch_size,
             detector,
             threads: cli.threads,
