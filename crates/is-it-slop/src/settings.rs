@@ -124,7 +124,7 @@ impl FromStr for WarmupPolicy {
             _ => Err(ParseError::new(
                 "warm-up policy",
                 value,
-                "allow-cpu or wait",
+                "allow_cpu or wait_for_device",
             )),
         }
     }
@@ -185,7 +185,11 @@ impl FromStr for CpuFallback {
         match normalise(value).as_str() {
             "enabled" | "1" | "true" | "yes" | "on" => Ok(Self::Enabled),
             "disabled" | "0" | "false" | "no" | "off" => Ok(Self::Disabled),
-            _ => Err(ParseError::new("CPU fallback", value, "0/false or 1/true")),
+            _ => Err(ParseError::new(
+                "CPU fallback",
+                value,
+                "enabled or disabled (or 1/0, true/false)",
+            )),
         }
     }
 }

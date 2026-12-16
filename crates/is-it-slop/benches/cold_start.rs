@@ -6,8 +6,8 @@
 //!
 //! - `default`: one document under the backend's default policy (an accelerated build runs this on
 //!   the CPU, so it is the latency a caller sees without waiting for the device).
-//! - `device`: one document forced onto the device.
-//! - `device_batch`: 64 documents forced onto the device.
+//! - `device`: one document on the device (`WarmupPolicy::WaitForDevice`).
+//! - `device_batch`: 64 documents on the device.
 //!
 //! The child makes the same call twice. The first call pays for start-up (model load, and on an
 //! accelerated build device open, weight upload and kernel compile); the second is the warm cost,
@@ -18,7 +18,7 @@
 use std::{num::NonZeroUsize, process::Command, time::Instant};
 
 use is_it_slop::{
-    Detector,
+    Detector, WarmupPolicy,
     tuning::{Concurrency, Strategy, default_strategy},
 };
 
@@ -38,13 +38,18 @@ fn documents(n: usize) -> Vec<String> {
         .collect()
 }
 
+/// A detector that waits for the device instead of scoring on the CPU while it prepares.
+fn on_device() -> Detector {
+    Detector::new().with_warmup_policy(WarmupPolicy::WaitForDevice)
+}
+
 /// The first and second call of a fresh process, in ms.
 fn child(mode: &str) -> (f64, f64) {
     let (detector, n) = match mode {
         "default" => (Detector::new(), 1),
-        "device" => (Detector::new().with_strategy(default_strategy()), 1),
+        "device" => (on_device().with_strategy(default_strategy()), 1),
         "device_batch" => (
-            Detector::new().with_strategy(Strategy::new(
+            on_device().with_strategy(Strategy::new(
                 NonZeroUsize::new(64).expect("non-zero"),
                 Concurrency::Sequential,
             )),

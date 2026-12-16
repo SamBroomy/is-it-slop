@@ -264,7 +264,10 @@ fn build_detector(
         .with_backend(backend)?
         .with_cpu_fallback(CpuFallback::Disabled);
     if let Some(strategy) = spec.strategy() {
-        detector = detector.with_strategy(strategy);
+        // An explicit strategy is measured on the device, never on Flex while it prepares.
+        detector = detector
+            .with_strategy(strategy)
+            .with_warmup_policy(is_it_slop::WarmupPolicy::WaitForDevice);
     }
     let info = detector.backend_info();
     Ok((detector, info))

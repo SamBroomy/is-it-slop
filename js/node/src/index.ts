@@ -420,7 +420,10 @@ function validateText(text: string): void {
   }
 }
 
-/** Analyze each document in parallel, returning `null` for blank entries and `[]` for empty input. */
+/**
+ * Analyze each document in parallel, returning `null` for blank entries and `[]` for empty input.
+ * A device error (with `cpuFallback: false`) fails the whole call.
+ */
 export function analyzeEach(
   texts: readonly string[],
   options?: AnalyzeOptions,

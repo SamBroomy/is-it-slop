@@ -140,7 +140,7 @@ Analyse multiple texts at once, all or nothing (raises `ValueError` if empty or 
 
 **`analyze_each(texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, wait_for_device=None, spans=False, top_sentences=0) -> list[Analysis | None]`**
 
-Analyse multiple texts in input order. Blank texts yield `None` in place instead of failing the batch; an empty iterable returns `[]`.
+Analyse multiple texts in input order. Blank texts yield `None` in place instead of failing the batch; an empty iterable returns `[]`. A device error (with `cpu_fallback=False`) fails the whole call.
 
 **`available_backends() -> list[str]`**
 

@@ -20,7 +20,7 @@ In the library:
 - `Detector::with_backend` returns `Result` and fails with `Error::BackendUnavailable` for a backend this build or host cannot run. `warm_up` returns `Result`. Device failures come back as `Error::DeviceInit` and `Error::Device` instead of panics.
 - The library no longer reads `IS_IT_SLOP_BACKEND`. Read it, `IS_IT_SLOP_CPU_FALLBACK` and `IS_IT_SLOP_WARMUP` with `Backend::from_env`, `CpuFallback::from_env` and `WarmupPolicy::from_env`.
 - `Classification::AI` is `Classification::Ai`. Every public enum has `as_str()`, and serde uses the same lower-case names. `Backend::name` is `Backend::as_str`.
-- `Strategy::new` takes `NonZeroUsize`, and its fields are getters. `with_strategy_overrides` is `with_docs_per_forward` and `with_concurrency`.
+- `Strategy::new` takes `NonZeroUsize`, and its fields are getters. `with_strategy_overrides` is `with_docs_per_forward` and `with_concurrency`. A strategy no longer forces an accelerated build onto the device: small calls and calls during warm-up still run on Flex. Use `WarmupPolicy::WaitForDevice` to keep every call on the device.
 - Dropping a `Detector` no longer waits for accelerator warm-up; call `is_it_slop::finish_warmup()` before exit.
 - `MIXED_MIN_SHARE`, `STRENGTH_*_MARGIN` and `BRANCH_SPLIT_GAP` moved to `is_it_slop::decision`. `Threshold` no longer implements `Default`.
 

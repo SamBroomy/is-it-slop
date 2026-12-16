@@ -272,8 +272,9 @@ impl Detector {
     }
 
     /// Put `docs_per_forward` documents in each forward pass instead of the backend's own number;
-    /// see [`tuning`]. Applies to passes on the resolved backend, not to calls Flex serves while
-    /// an accelerator warms up or after it failed.
+    /// see [`tuning`]. Applies to passes on the resolved backend, not to calls an accelerated build
+    /// serves on Flex (small calls, or while the device prepares or after it failed). Add
+    /// [`WarmupPolicy::WaitForDevice`] to keep every call on the device.
     #[must_use]
     pub const fn with_docs_per_forward(mut self, docs_per_forward: NonZeroUsize) -> Self {
         self.docs_per_forward = Some(docs_per_forward);

@@ -372,7 +372,8 @@ object IsItSlop {
 
     /**
      * Analyze each text in [texts] on [Dispatchers.Default], returning `null` in place for blank
-     * entries and an empty list when [texts] is empty.
+     * entries and an empty list when [texts] is empty. A device error (with `cpuFallback = false`)
+     * fails the whole call.
      */
     suspend fun analyzeEach(
         texts: List<String>,

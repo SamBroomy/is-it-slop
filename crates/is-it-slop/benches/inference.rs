@@ -7,7 +7,7 @@
 //!   per forward pass against concurrent passes. This is where a backend's default comes from.
 //! - `input_size`: wall time of one `analyze_each` call over the first N documents (the latency a
 //!   caller with N documents sees, and where CPU and GPU builds cross over).
-//! - `input_size_device` (accelerated builds only): the same, forced onto the device, so the GPU's
+//! - `input_size_device` (accelerated builds only): the same, waiting for the device, so the GPU's
 //!   small-call cost shows instead of the CPU routing hiding it.
 //! - `document_length`: one forward's cost against the document's chunk count.
 //!
@@ -136,12 +136,12 @@ fn input_size(c: &mut Criterion) {
     group.finish();
 }
 
-/// [`input_size`] with the backend's device policy forced on, bypassing the CPU routing of an
-/// accelerated build.
+/// [`input_size`] with every call on the device (`WarmupPolicy::WaitForDevice`), bypassing the CPU
+/// routing of an accelerated build.
 #[cfg(accelerated)]
 fn input_size_device(c: &mut Criterion) {
     let corpus = corpus(full_run());
-    let predictor = warmed(&corpus).with_strategy(is_it_slop::tuning::default_strategy());
+    let predictor = warmed(&corpus).with_warmup_policy(is_it_slop::WarmupPolicy::WaitForDevice);
 
     let mut group = c.benchmark_group(format!("{}/input_size_device", backend_name(&predictor)));
     group.sample_size(10).warm_up_time(Duration::from_secs(1));
@@ -156,7 +156,8 @@ fn input_size_device(c: &mut Criterion) {
 
 fn strategy(c: &mut Criterion) {
     let corpus = corpus(full_run());
-    let predictor = warmed(&corpus);
+    // Every strategy runs on the device; Flex would serve small calls with its own strategy.
+    let predictor = warmed(&corpus).with_warmup_policy(is_it_slop::WarmupPolicy::WaitForDevice);
 
     let mut group = c.benchmark_group(format!("{}/strategy", backend_name(&predictor)));
     group
