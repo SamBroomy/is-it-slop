@@ -224,7 +224,7 @@ class Analysis:
         Raises:
             ValueError: If threshold is not in [0, 1].
 
-        """  # ruff: ignore[docstring-extraneous-exception]
+        """  # ruff: ignore[extraneous-docstring-exception]
         _validate_options(threshold=threshold)
         # Compare in f32 as Rust does: `ai_probability` is an exact f32, and the threshold rounds
         # to one.
@@ -240,7 +240,7 @@ class Analysis:
         Raises:
             ValueError: If threshold is not in [0, 1].
 
-        """  # ruff: ignore[docstring-extraneous-exception]
+        """  # ruff: ignore[extraneous-docstring-exception]
         return Classification.AI if self.is_ai_at(threshold) else Classification.HUMAN
 
     def __str__(self) -> str:
@@ -352,7 +352,7 @@ def analyze(
         ValueError: If text is blank, threshold is not in [0, 1], docs_per_forward is below 1, or top_sentences is
             negative.
 
-    """  # ruff: ignore[docstring-extraneous-exception]
+    """  # ruff: ignore[extraneous-docstring-exception]
     _validate_options(threshold=threshold, docs_per_forward=docs_per_forward, top_sentences=top_sentences)
     return _to_analysis(
         _analyze(
@@ -387,7 +387,7 @@ def classify(
     Raises:
         ValueError: If text is blank, threshold is not in [0, 1], or docs_per_forward is below 1.
 
-    """  # ruff: ignore[docstring-extraneous-exception]
+    """  # ruff: ignore[extraneous-docstring-exception]
     _validate_options(threshold=threshold, docs_per_forward=docs_per_forward)
     return Classification(
         _classify(
@@ -423,7 +423,7 @@ def analyze_batch(
         ValueError: If texts is empty, any text is blank, threshold is not in [0, 1], docs_per_forward is below 1,
             or top_sentences is negative.
 
-    """  # ruff: ignore[docstring-extraneous-exception]
+    """  # ruff: ignore[extraneous-docstring-exception]
     _validate_options(threshold=threshold, docs_per_forward=docs_per_forward, top_sentences=top_sentences)
     results = _analyze_batch(
         texts,
@@ -459,7 +459,7 @@ def analyze_each(
     Raises:
         ValueError: If threshold is not in [0, 1], docs_per_forward is below 1, or top_sentences is negative.
 
-    """  # ruff: ignore[docstring-extraneous-exception]
+    """  # ruff: ignore[extraneous-docstring-exception]
     _validate_options(threshold=threshold, docs_per_forward=docs_per_forward, top_sentences=top_sentences)
     results = _analyze_each(
         texts,

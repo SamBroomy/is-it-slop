@@ -232,12 +232,12 @@ class ConvLex(nn.Module):
         self.pos_drop = nn.Dropout(dropout)
         self.pos_head = nn.Linear(trunk, N_POS_CLASSES)
 
-    def _transform_tokens(self, h_syn: Tensor, token_real: Tensor, mask_f: Tensor) -> Tensor:  # ruff: ignore[no-self-use]
+    def _transform_tokens(self, h_syn: Tensor, token_real: Tensor, mask_f: Tensor) -> Tensor:  # ruff: ignore[unused-self]
         """Extension hook run on syntactic token features before chunk pooling (identity in shipped ConvLex)."""
         del token_real, mask_f
         return h_syn
 
-    def _transform_chunks(self, syn_chunk: Tensor, chunk_mask: Tensor) -> Tensor:  # ruff: ignore[no-self-use]
+    def _transform_chunks(self, syn_chunk: Tensor, chunk_mask: Tensor) -> Tensor:  # ruff: ignore[unused-self]
         """Extension hook run on syntactic chunk vectors before document pooling (identity in shipped ConvLex)."""
         del chunk_mask
         return syn_chunk

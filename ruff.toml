@@ -21,8 +21,8 @@ ignore  = [
     # "D104",     # Missing docstring in public package
     # "D105",     # Missing docstring in magic method
     # "D107",     # Missing docstring in __init__
-    "incorrect-blank-line-before-class",  # 1 blank line required before class docstring
-    "multi-line-summary-second-line",  # Multi-line docstring closing quotes should be on a separate line
+    "incorrect-blank-line-before-class-docstring",  # 1 blank line required before class docstring
+    "multiline-docstring-summary-on-first-line",  # Multi-line docstring closing quotes should be on a separate line
     # "D401",   # First line should be in imperative mood
     # "DOC201", # Return is not documented in the docstring
     # "DOC501", # Raised exception missing from docstring
@@ -37,41 +37,41 @@ split-on-trailing-comma = false
 
 [lint.per-file-ignores]
 "python/curation/src/**"              = [
-    "docstring-missing-returns",  # one-line summaries plus type hints say enough here
-    "docstring-missing-exception",
+    "missing-docstring-returns-section",  # one-line summaries plus type hints say enough here
+    "undocumented-raised-exception",
 ]
 "python/curation/hybrid_eval/*.py"    = [
-    "docstring-missing-returns",  # one-line summaries plus type hints say enough here
+    "missing-docstring-returns-section",  # one-line summaries plus type hints say enough here
     "print",  # a command line script reports on stdout
 ]
 "python/curation/src/curation/cli.py" = [
     "print",  # the command line reports its result on stdout
 ]
 "python/training/src/**"              = [
-    "docstring-missing-returns",  # one-line summaries plus type hints say enough here
-    "docstring-missing-exception",
+    "missing-docstring-returns-section",  # one-line summaries plus type hints say enough here
+    "undocumented-raised-exception",
     "print",  # the commands report progress on stdout
     "magic-value-comparison",  # thresholds and bounds of the evaluation are named where they matter
     "too-many-locals",  # training and evaluation loops hold many tensors
     "too-many-statements",
-    "too-many-arguments",
-    "too-many-positional-arguments",
+    "too-many-parameters",
+    "too-many-positional-parameters",
     "too-many-branches",
     "too-many-nested-blocks",
     "complex-structure",
 ]
-"scripts/**"                          = ["docstring-missing-returns", "print"]
+"scripts/**"                          = ["missing-docstring-returns-section", "print"]
 "python/training/bench_corpus.py"     = [
-    "docstring-missing-returns",
-    "docstring-missing-exception",
+    "missing-docstring-returns-section",
+    "undocumented-raised-exception",
     "print",
-    "raise-vanilla-args",
+    "raise-exception-with-message",
 ]
 "python/training/plot_bench.py"       = [
-    "docstring-missing-returns",
+    "missing-docstring-returns-section",
     "print",
-    "too-many-arguments",
-    "too-many-positional-arguments",
+    "too-many-parameters",
+    "too-many-positional-parameters",
     "too-many-locals",
     "too-many-statements",
     "too-many-branches",
@@ -80,8 +80,8 @@ split-on-trailing-comma = false
 # Standalone fixture generator for the Rust parity tests (PEP 723 script, not part of the workspace).
 "crates/**/tests/parity/*.py"         = [
     "undocumented-public-function",
-    "missing-return-type-public-function",
-    "missing-type-function-argument",
+    "missing-return-annotation-for-public-function",
+    "unannotated-parameter",
     "import-outside-top-level",  # the reference code is imported after its path is set
     "print",
     "too-many-locals",
@@ -94,11 +94,11 @@ split-on-trailing-comma = false
     "undocumented-public-method",  # Missing docstring in public method
     "undocumented-public-function",  # Missing docstring in public function
     "undocumented-public-package",  # Missing docstring in public package
-    "docstring-missing-returns",  # Return is not documented in the docstring
+    "missing-docstring-returns-section",  # Return is not documented in the docstring
     "commented-out-code",  # Commented-out code
-    "shebang-not-executable",  # Shebang is present but file is not executableetected
+    "non-executable-file-with-shebang",  # Shebang is present but file is not executableetected
     "boolean-positional-value-in-call",  # Boolean position value in function
-    "invalid-argument-name",  # Argument name should be lowercase
+    "non-lowercase-parameter-name",  # Argument name should be lowercase
     "non-lowercase-variable-in-function",  # Variable in function should be lowercase
     "too-many-locals",  # Too many branches in function
     "too-many-statements",  # Too many statements in function
@@ -108,17 +108,12 @@ split-on-trailing-comma = false
     "suspicious-pickle-usage",  # Use of unsafe pickle load detected
     "suspicious-pickle-import",  # Use of insecure pickle module
     "float-equality-comparison",
-    "no-self-use",
+    "unused-self",
     "pytest-raises-too-broad",
     "any-type",  # helpers over a module loaded by path have no importable types
-    "raise-vanilla-args",  # test doubles raise with short literal messages
-    "raw-string-in-exception",
+    "raise-exception-with-message",  # test doubles raise with short literal messages
+    "string-literal-in-exception",
 ]
-
-[format]
-docstring-code-format     = true
-preview                   = true
-skip-magic-trailing-comma = true
 
 [lint.pylint]
 max-args = 10
@@ -128,3 +123,8 @@ max-complexity = 12
 
 [lint.pycodestyle]
 max-line-length = 150
+
+[format]
+docstring-code-format     = true
+preview                   = true
+skip-magic-trailing-comma = true

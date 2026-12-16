@@ -257,7 +257,7 @@ def test_lazy_from_frames_streams_and_honours_pushdown() -> None:
     assert lf.filter(pl.col("id") > 60).select("text").collect()["text"].to_list() == [f"t{i}" for i in range(61, 70)]
 
 
-def test_scan_files_reads_every_format(tmp_path) -> None:  # ruff: ignore[missing-type-function-argument]
+def test_scan_files_reads_every_format(tmp_path) -> None:  # ruff: ignore[unannotated-parameter]
     df = pl.DataFrame({"text": ["a", "b"], "label": [0, 1]})
     df.write_parquet(tmp_path / "x.parquet")
     df.write_csv(tmp_path / "x.csv")
@@ -277,7 +277,7 @@ def test_scan_files_reads_every_format(tmp_path) -> None:  # ruff: ignore[missin
     assert scan_files([tmp_path / "z1.json", tmp_path / "z2.json"], ["text"]).collect()["text"].to_list() == ["p", "q"]
 
 
-def test_files_loader_resolves_patterns_and_labels_subsets(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:  # ruff: ignore[missing-type-function-argument]
+def test_files_loader_resolves_patterns_and_labels_subsets(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:  # ruff: ignore[unannotated-parameter]
     names = ("data/a-1.csv", "data/a-2.csv", "b.csv", "README.md")
     for name in names[:3]:
         (tmp_path / name.replace("/", "_")).write_text("text,label\nx,0\n")
@@ -333,7 +333,7 @@ def synthetic(monkeypatch: pytest.MonkeyPatch) -> Config:
     return Config(seed=SEED, fractions=(0.7, 0.15, 0.15), prefix_chars=0, sources=sources, digest="test")
 
 
-def test_build_writes_disjoint_splits_with_provenance(synthetic: Config, tmp_path) -> None:  # ruff: ignore[missing-type-function-argument]
+def test_build_writes_disjoint_splits_with_provenance(synthetic: Config, tmp_path) -> None:  # ruff: ignore[unannotated-parameter]
     meta = build(synthetic, tmp_path, version="0.0.1")
     train, test, val = (pl.read_parquet(tmp_path / f"{s}.parquet") for s in ("train", "test", "validation"))
 
@@ -352,7 +352,7 @@ def test_build_writes_disjoint_splits_with_provenance(synthetic: Config, tmp_pat
     assert meta["markdown_bias"] == {} or "ratio" in meta["markdown_bias"]
 
 
-def test_build_is_reproducible(synthetic: Config, tmp_path) -> None:  # ruff: ignore[missing-type-function-argument]
+def test_build_is_reproducible(synthetic: Config, tmp_path) -> None:  # ruff: ignore[unannotated-parameter]
     build(synthetic, tmp_path / "a", version="0.0.1")
     build(synthetic, tmp_path / "b", version="0.0.1")
     for split in ("train", "test", "validation"):
@@ -361,7 +361,7 @@ def test_build_is_reproducible(synthetic: Config, tmp_path) -> None:  # ruff: ig
         assert a.equals(b)
 
 
-def test_sources_needing_credentials_are_skipped_not_fatal(synthetic: Config, tmp_path, monkeypatch) -> None:  # ruff: ignore[missing-type-function-argument]
+def test_sources_needing_credentials_are_skipped_not_fatal(synthetic: Config, tmp_path, monkeypatch) -> None:  # ruff: ignore[unannotated-parameter]
     import dataclasses
 
     gated = dataclasses.replace(synthetic.sources[0], name="gated", requires="hf_token")
