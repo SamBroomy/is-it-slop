@@ -41,7 +41,7 @@ The overlap guards treat the holdout as the last split, so a holdout row that re
 
 ### Markdown
 
-The Rust cleaner removes markdown markers (headings, `**bold**`, list bullets, code fences, table bars, block quotes) and keeps the words. Markdown is a habit of chat interfaces and prompts, not a property of the words, so a model that learned it would flag any formatted human text and miss any plain AI text. The same cleaner runs at inference, so train and inference agree. `--keep-markdown` builds the comparison dataset without stripping (an experiment only: a model trained on it must be run without the stripping).
+The Rust cleaner removes markdown markers (headings, `**bold**`, list bullets, code fences, table bars, block quotes) and keeps the words. Markdown is a habit of chat interfaces and prompts, not a property of the words, so a model that learned it would flag any formatted human text and miss any plain AI text. The same two-stage cleaner (dataset-artifact rules plus universal/markdown cleaning) runs at inference, so train and inference agree. `--keep-markdown` builds the comparison dataset without stripping (an experiment only: a model trained on it must be run without the stripping).
 
 ### Style features
 

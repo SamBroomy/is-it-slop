@@ -25,7 +25,7 @@ default      = ["parallel"]
 all-testable = ["parallel", "training"]
 # Multi-threaded cleaning and tokenization via rayon.
 parallel     = ["dep:rayon"]
-# Training-only dataset artifact cleaner. Off by default so inference binaries do not compile it.
+# Training helper APIs (text_cleaner_for_training and keeping-markdown experiments); dataset-artifact cleaning is shared with inference.
 training     = ["regex/unicode-perl"]
 
 [dependencies]

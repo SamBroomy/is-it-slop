@@ -53,5 +53,5 @@ def prepare(data_dir: Path, cache_dir: Path, splits: tuple[str, ...] = SPLITS) -
         )
         np.save(cache_dir / f"{name}.labels.npy", frame["label"].to_numpy().astype(np.float32))
         frame.select(["dataset", "generator", "domain", "label"]).write_parquet(cache_dir / f"{name}.meta.parquet")
-        n_tokens = encode_split(frame["text"], cache_dir / f"{name}.joint32k")
+        n_tokens = encode_split(frame["text"].str.strip_chars(), cache_dir / f"{name}.joint32k")
         print(f"{name}: {len(frame):,} documents, {n_tokens:,} tokens")

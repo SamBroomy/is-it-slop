@@ -26,5 +26,14 @@ def test_clean_for_inference_normalizes_quotes_and_newlines() -> None:
     assert cleaned == ['He said "Hello"\nworld-test']
 
 
+def test_clean_for_inference_matches_training_cleaner() -> None:
+    texts = [
+        "  WASHINGTON — (AP) The &quot;president&quot; said[1] at 3:00 PM EST.  ",
+        "'\"  quoted  \"'",
+        "## Heading\n\nSome **bold** text.",
+    ]
+    assert clean_for_inference(texts) == clean_for_training(texts)
+
+
 def test_version_is_exposed() -> None:
     assert __version__
