@@ -468,7 +468,7 @@ fn accelerated_strategy_16_matches_default() {
         .with_cpu_fallback(is_it_slop::CpuFallback::Disabled)
         .with_warmup_policy(is_it_slop::WarmupPolicy::WaitForDevice)
         .with_strategy(Strategy::new(
-            NonZeroUsize::new(16).unwrap(),
+            std::num::NonZeroUsize::new(16).unwrap(),
             Concurrency::Sequential,
         ));
     let got: Vec<f32> = forced
@@ -485,6 +485,44 @@ fn accelerated_strategy_16_matches_default() {
         assert!(
             (want - got).abs() < 1e-3,
             "document {i}: default {want}, 16-doc pass {got}"
+        );
+    }
+}
+
+/// A large first call scores on Flex while the device prepares and hands the rest to the device,
+/// keeping every result in input order. Run first in its own process, the device starts cold.
+#[cfg(accelerated)]
+#[test]
+fn a_call_spanning_device_warmup_keeps_input_order() {
+    #[derive(serde::Deserialize)]
+    struct Record {
+        text: String,
+    }
+
+    let corpus: Vec<String> = include_str!("../benches/corpus.jsonl")
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<Record>(line)
+                .expect("corpus record")
+                .text
+        })
+        .collect();
+    let docs: Vec<&String> = corpus.iter().cycle().take(corpus.len() * 4).collect();
+    let scores = |detector: &Detector| -> Vec<f32> {
+        detector
+            .analyze_each(&docs)
+            .into_iter()
+            .map(|result| result.expect("every document scores").ai_probability())
+            .collect()
+    };
+    let warming = scores(&Detector::new());
+    let on_device =
+        scores(&Detector::new().with_warmup_policy(is_it_slop::WarmupPolicy::WaitForDevice));
+    assert_eq!(warming.len(), docs.len());
+    for (i, (want, got)) in on_device.iter().zip(&warming).enumerate() {
+        assert!(
+            (want - got).abs() < 1e-3,
+            "document {i}: device {want}, during warm-up {got}"
         );
     }
 }

@@ -5,7 +5,8 @@
 //! an explicit accelerator request) prepares the CPU model synchronously, starts accelerator
 //! preparation on its own thread, and (with
 //! [`WarmupPolicy::AllowCpu`](crate::WarmupPolicy::AllowCpu)) scores on Flex until the device is
-//! ready. [`WarmupPolicy::WaitForDevice`] blocks on readiness instead.
+//! ready, checking between slices of a call so the device takes over the rest of a long call.
+//! [`WarmupPolicy::WaitForDevice`] blocks on readiness instead.
 //!
 //! Preparing threads run detached; [`crate::finish_warmup`] joins them before a process exits so
 //! the driver is never torn down underneath an active thread.
@@ -203,10 +204,22 @@ pub(crate) fn wait_for_device(resolved: &Resolved) -> Result<(), Error> {
         .map_err(|error| init_error(resolved.backend, &error))
 }
 
-/// Whether this call should run on the accelerator `resolved` names.
+/// Where the documents of a call go on an accelerated build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// The device is ready: score the rest of the call there.
+    Device,
+    /// The device is preparing: score a slice on Flex, then [`poll`] again.
+    FlexWhileWarming,
+    /// Score the rest of the call on Flex: too few documents to start or use the device, or it
+    /// failed and this call may fall back.
+    Flex,
+}
+
+/// Where a call of `documents` documents starts, starting the device when the call warrants it.
 ///
-/// With [`WarmupPolicy::AllowCpu`], a call scores on Flex while the device is still preparing, and
-/// an automatic selection keeps using Flex if preparation fails. An explicitly requested device
+/// With [`WarmupPolicy::AllowCpu`], documents score on Flex while the device is preparing, and an
+/// automatic selection keeps using Flex if preparation fails. An explicitly requested device
 /// reports [`Error::DeviceInit`], as does [`WarmupPolicy::WaitForDevice`] and
 /// [`CpuFallback::Disabled`].
 pub(crate) fn route(
@@ -214,30 +227,37 @@ pub(crate) fn route(
     cpu_fallback: CpuFallback,
     policy: WarmupPolicy,
     documents: usize,
-) -> Result<bool, Error> {
-    let backend = resolved.backend;
+) -> Result<Route, Error> {
     if policy == WarmupPolicy::WaitForDevice {
         wait_for_device(resolved)?;
-        return Ok(true);
+        return Ok(Route::Device);
     }
-    let state = state_for(backend).expect("accelerators have engine state");
+    let state = state_for(resolved.backend).expect("accelerators have engine state");
     let call = state.calls.fetch_add(1, Ordering::Relaxed);
-    let start_now = resolved.explicit || documents >= GPU_START_BATCH || call > 0;
-    if !start_now {
-        return Ok(false);
+    if !(resolved.explicit || documents >= GPU_START_BATCH || call > 0) {
+        return Ok(Route::Flex);
     }
-    let state = start(backend, &resolved.device);
+    start(resolved.backend, &resolved.device);
+    poll(resolved, cpu_fallback, documents)
+}
+
+/// Where the next `documents` documents of a call go, once [`route`] has started the device.
+pub(crate) fn poll(
+    resolved: &Resolved,
+    cpu_fallback: CpuFallback,
+    documents: usize,
+) -> Result<Route, Error> {
+    let backend = resolved.backend;
+    let state = state_for(backend).expect("accelerators have engine state");
     let init = state.lock();
     match &init.state {
-        State::Ready => Ok(documents >= cpu_route_limit(backend)),
-        State::Failed(error) => {
-            if !resolved.explicit && cpu_fallback == CpuFallback::Enabled {
-                Ok(false)
-            } else {
-                Err(init_error(backend, error))
-            }
+        State::Ready if documents >= cpu_route_limit(backend) => Ok(Route::Device),
+        State::Ready => Ok(Route::Flex),
+        State::Failed(_) if !resolved.explicit && cpu_fallback == CpuFallback::Enabled => {
+            Ok(Route::Flex)
         }
-        State::Idle | State::Running => Ok(false),
+        State::Failed(error) => Err(init_error(backend, error)),
+        State::Idle | State::Running => Ok(Route::FlexWhileWarming),
     }
 }
 

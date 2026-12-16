@@ -103,10 +103,9 @@ pub(crate) fn prewarm(
 
 /// Score non-blank texts on `resolved`, a result per text in input order.
 ///
-/// On an accelerator, the warm-up state and `warmup` decide whether this call runs on the device
-/// or on Flex (see [`crate::engine::route`]). `strategy` replaces the backend's own policy for
-/// passes on the resolved backend; a call served by Flex while an accelerator warms up, or after
-/// it failed, uses Flex's policy.
+/// On an accelerator, the warm-up state and `warmup` decide which documents run on the device and
+/// which on Flex (see [`crate::engine::route`]). `strategy` replaces the backend's own policy for
+/// passes on the resolved backend; documents Flex scores use Flex's policy.
 #[cfg_attr(
     not(accelerated),
     expect(
@@ -123,23 +122,64 @@ pub(crate) fn infer_each(
 ) -> Vec<Result<Scored, Error>> {
     #[cfg(accelerated)]
     if resolved.backend.is_accelerated() {
-        let _ = crate::model::flex_model();
-        match crate::engine::route(resolved, cpu_fallback, warmup, texts.len()) {
-            Err(error) => return texts.iter().map(|_| Err(error.clone())).collect(),
-            Ok(false) => {
-                let flex = Resolved::flex();
-                return schedule::run(texts, cpu::STRATEGY, |docs| {
-                    forward::run_for(Backend::Flex, &flex.device, docs, cpu_fallback)
-                });
-            }
-            Ok(true) => {}
-        }
+        return infer_routed(texts, resolved, strategy, cpu_fallback, warmup);
     }
+    infer_on(texts, resolved, strategy, cpu_fallback)
+}
 
+/// Score `texts` on `resolved` itself.
+fn infer_on(
+    texts: &[&str],
+    resolved: &Resolved,
+    strategy: Option<Strategy>,
+    cpu_fallback: CpuFallback,
+) -> Vec<Result<Scored, Error>> {
     let strategy = strategy.unwrap_or_else(|| strategy_for(resolved.backend));
     schedule::run(texts, strategy, |docs| {
         forward::run_for(resolved.backend, &resolved.device, docs, cpu_fallback)
     })
+}
+
+/// Documents Flex scores between checks on a preparing device: few enough that a device ready
+/// mid-call soon takes the rest, enough to keep Flex's threads busy between checks.
+#[cfg(accelerated)]
+const WARMUP_SLICE: usize = 64;
+
+/// Score `texts` on an accelerator, routing the call slice by slice so a device that becomes ready
+/// partway through takes the rest of the call.
+#[cfg(accelerated)]
+fn infer_routed(
+    texts: &[&str],
+    resolved: &Resolved,
+    strategy: Option<Strategy>,
+    cpu_fallback: CpuFallback,
+    warmup: WarmupPolicy,
+) -> Vec<Result<Scored, Error>> {
+    use crate::engine::{self, Route};
+
+    let _ = crate::model::flex_model();
+    let flex = Resolved::flex();
+    let mut results = Vec::with_capacity(texts.len());
+    let mut rest = texts;
+    let mut route = engine::route(resolved, cpu_fallback, warmup, rest.len());
+    while !rest.is_empty() {
+        let (now, later) = match route {
+            Ok(Route::FlexWhileWarming) => rest.split_at(WARMUP_SLICE.min(rest.len())),
+            _ => (rest, &[][..]),
+        };
+        match route {
+            Ok(Route::Device) => results.extend(infer_on(now, resolved, strategy, cpu_fallback)),
+            Ok(Route::Flex | Route::FlexWhileWarming) => {
+                results.extend(infer_on(now, &flex, None, cpu_fallback));
+            }
+            Err(ref error) => results.extend(now.iter().map(|_| Err(error.clone()))),
+        }
+        rest = later;
+        if !rest.is_empty() {
+            route = engine::poll(resolved, cpu_fallback, rest.len());
+        }
+    }
+    results
 }
 
 /// Fallback report for `backend`, or `None` when it is Flex or has never failed.
