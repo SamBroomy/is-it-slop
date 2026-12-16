@@ -451,7 +451,7 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_backendInf
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// `NativeBridge.fallbackReport(backend): ByteArray`, encoded by [`encode_fallback_report`].
+/// `NativeBridge.fallbackReport(backend): ByteArray`, encoded by `encode_fallback_report`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_fallbackReport<'local>(
     mut env: EnvUnowned<'local>,
