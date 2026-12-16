@@ -152,9 +152,14 @@ impl std::fmt::Display for FallbackReport {
 /// Entry point for analysing text.
 ///
 /// A `Detector` is configuration plus the backend it resolved to: the model is a process-wide
-/// cache per backend, so detectors can be created freely, cloned, and shared across threads, and
-/// dropping one never waits. The classification [`Threshold`] only decides
-/// [`Analysis::classification`]; it never changes a probability.
+/// cache per backend, so detectors can be created freely, cloned, and shared across threads. The
+/// classification [`Threshold`] only decides [`Analysis::classification`]; it never changes a
+/// probability.
+///
+/// On an accelerated build, a large call starts preparing the device on a background thread.
+/// Dropping the process's last detector waits for that thread, so exiting never tears the driver
+/// down under it. A detector kept in a `static` is never dropped, so it never waits; prefer one
+/// owned by `main` or the application.
 ///
 /// # Examples
 ///
@@ -176,6 +181,8 @@ pub struct Detector {
     concurrency: Option<Concurrency>,
     cpu_fallback: CpuFallback,
     warmup: WarmupPolicy,
+    #[cfg(accelerated)]
+    _live: engine::Live,
 }
 
 impl Default for Detector {
@@ -197,6 +204,8 @@ impl Detector {
             concurrency: None,
             cpu_fallback: CpuFallback::Enabled,
             warmup: WarmupPolicy::AllowCpu,
+            #[cfg(accelerated)]
+            _live: engine::Live::new(),
         }
     }
 
@@ -545,12 +554,14 @@ mod tests {
 
     #[test]
     fn batch_matches_single() {
-        // The concurrent batch path and the single path must agree exactly.
+        // The concurrent batch path and the single path must agree exactly on one backend; waiting
+        // for the device keeps both off Flex, whose float results differ from a GPU's.
         let long = "This sentence repeats to span multiple chunks of the encoding. ".repeat(80);
         let texts = ["Short text.", long.as_str()];
-        let batched = Detector::new().analyze_batch(&texts).unwrap();
+        let detector = Detector::new().with_warmup_policy(WarmupPolicy::WaitForDevice);
+        let batched = detector.analyze_batch(&texts).unwrap();
         for (text, from_batch) in texts.iter().zip(&batched) {
-            let alone = analyze(text).unwrap();
+            let alone = detector.analyze(text).unwrap();
             assert!((alone.ai_probability() - from_batch.ai_probability()).abs() < 1e-5);
             assert_eq!(alone.num_chunks(), from_batch.num_chunks());
         }

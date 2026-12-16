@@ -54,7 +54,6 @@ clap               = { version = "4.5.53", features = ["derive", "env"] }
 crossbeam-channel  = "0.5.17"
 half               = "2"
 jni                = "0.22"
-libc               = "0.2.191"
 owo-colors         = "4.3"
 parquet            = "60"
 pyo3               = { version = "0.30", default-features = false, features = [

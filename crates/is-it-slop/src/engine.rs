@@ -8,8 +8,8 @@
 //! ready, checking between slices of a call so the device takes over the rest of a long call.
 //! [`WarmupPolicy::WaitForDevice`] blocks on readiness instead.
 //!
-//! Preparing threads run detached, and the process joins them at exit (see [`join_at_exit`]) so
-//! the driver is never torn down underneath an active thread.
+//! Preparing threads run detached, and dropping the last [`Live`] detector joins them, so an exit
+//! never tears the driver down under a thread still preparing.
 
 use std::{
     sync::{
@@ -134,7 +134,6 @@ fn finish(backend: &'static BackendState, result: Result<(), InitError>) {
 
 fn initialize(backend: Backend, device: &Device) -> Result<(), InitError> {
     let model = crate::model::model_for(backend);
-    join_at_exit(ExitJoin::AfterDriver);
     crate::pipeline::prewarm(backend, device, model).map_err(InitError::from)
 }
 
@@ -144,7 +143,6 @@ fn start(backend: Backend, device: &Device) -> &'static BackendState {
     let mut init = state.lock();
     if matches!(init.state, State::Idle) {
         init.state = State::Running;
-        join_at_exit(ExitJoin::BeforeDriver);
         let device = device.clone();
         let spawned = thread::Builder::new()
             .name(format!("{}-warmup", backend.as_str()))
@@ -276,32 +274,31 @@ pub(crate) fn join_all() {
     }
 }
 
-/// When an exit handler that joins the preparing threads is registered, relative to the driver.
-#[derive(Debug, Clone, Copy)]
-enum ExitJoin {
-    /// Before the preparing thread first touches the driver: covers an exit while it loads.
-    BeforeDriver,
-    /// Once the driver is loaded: runs before the driver's own teardown, so exiting never tears
-    /// the driver down under a thread still compiling kernels.
-    AfterDriver,
+/// Detectors alive in this process; see [`Live`].
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+/// A detector's share of [`LIVE`]. Dropping the last one joins any preparing thread, so a process
+/// whose detectors have all dropped never exits with a thread inside the driver.
+#[derive(Debug)]
+pub(crate) struct Live(());
+
+impl Live {
+    pub(crate) fn new() -> Self {
+        LIVE.fetch_add(1, Ordering::AcqRel);
+        Self(())
+    }
 }
 
-/// Join preparing threads when the process exits, once per [`ExitJoin`] point. Rust has no exit
-/// hook of its own, so this registers with the C runtime's `atexit`, which runs handlers in
-/// reverse order of registration, interleaved with the teardown GPU drivers register the same way.
-fn join_at_exit(point: ExitJoin) {
-    extern "C" fn join() {
-        join_all();
+impl Clone for Live {
+    fn clone(&self) -> Self {
+        Self::new()
     }
-    static BEFORE_DRIVER: std::sync::Once = std::sync::Once::new();
-    static AFTER_DRIVER: std::sync::Once = std::sync::Once::new();
-    let once = match point {
-        ExitJoin::BeforeDriver => &BEFORE_DRIVER,
-        ExitJoin::AfterDriver => &AFTER_DRIVER,
-    };
-    once.call_once(|| {
-        // SAFETY: `atexit` only stores the pointer; `join` is a plain function that lives for the
-        // whole process.
-        let _ = unsafe { libc::atexit(join) };
-    });
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        if LIVE.fetch_sub(1, Ordering::AcqRel) == 1 {
+            join_all();
+        }
+    }
 }

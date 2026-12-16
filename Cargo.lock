@@ -3932,7 +3932,6 @@ dependencies = [
  "criterion",
  "is-it-slop-model",
  "is-it-slop-preprocessing",
- "libc",
  "rayon",
  "serde",
  "serde_json",
