@@ -59,10 +59,10 @@ Repository    = "https://github.com/SamBroomy/is-it-slop"
 is-it-slop = "is_it_slop._is_it_slop_rust_bindings:cli_main"
 
 [dependency-groups]
-dev = ["maturin>=1.16.0", "pytest>=9.2.0", "ruff>=0.17.6"]
+dev = ["maturin>=1.16.0,<2.0", "pytest>=9.2.0"]
 
 [build-system]
-requires      = ["maturin>=1.10,<2.0"]
+requires      = ["maturin>=1.16.0,<2.0"]
 build-backend = "maturin"
 
 [tool.maturin]

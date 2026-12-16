@@ -39,7 +39,7 @@ uv-lock:
 # Sync the Python workspace with the locked dependencies
 [no-cd]
 uv-sync:
-    uv sync --locked --all-packages
+    uv sync --locked --all-packages --all-groups
 
 # Build bindings and run inference Python tests
 [no-cd]

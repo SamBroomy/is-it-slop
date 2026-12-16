@@ -1,11 +1,16 @@
 """Train the `joint-32k` byte-level BPE the model and the Rust crate share.
 
-The tokenizer is trained once, on 100,000 human and 100,000 AI documents sampled from the training
-split, and committed as `crates/is-it-slop-preprocessing/assets/joint-32k.tiktoken.gz`. Retraining
-it would change every token id and so invalidate the model, which is why the output is checked
-against a pinned hash (`ASSET_SHA256`) rather than replaced. Rebuild only to reproduce or audit:
+The tokenizer is trained on 100,000 human and 100,000 AI documents sampled from the training
+split plus the original hard-negative/mirror pair files, and committed as
+`crates/is-it-slop-preprocessing/assets/joint-32k.tiktoken.gz`. Retraining it would change every
+token id and so invalidate the model, which is why the output is checked against a pinned hash
+(`ASSET_SHA256`) rather than replaced. Rebuild only to reproduce or audit:
 
-    training tokenizer --data-dir data/6.0.0 --out /tmp/joint-32k.tiktoken
+    training tokenizer --data-dir data/6.0.0 \
+        --hn-parquet hard_negatives_r1_pairs.parquet \
+        --hn-parquet r2_api_mirror_pairs.parquet \
+        --hn-parquet r2_basalt_mirror_pairs.parquet \
+        --out /tmp/joint-32k.tiktoken
 
 The BPE is trained by the Hugging Face `tokenizers` library, whose version is pinned in
 `pyproject.toml`; the pre-tokenization regex below is what the Rust crate also applies.
@@ -19,13 +24,13 @@ import hashlib
 from operator import itemgetter
 from typing import TYPE_CHECKING
 
-import numpy as np
 import polars as pl
 from tokenizers import Regex, Tokenizer, decoders, models, pre_tokenizers, trainers
 
 from .paths import TOKENIZER_ASSET
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
 VOCAB_SIZE = 32_768
@@ -62,11 +67,9 @@ def _unicode_to_bytes() -> dict[str, int]:
 
 def sample_texts(train: pl.DataFrame) -> list[str]:
     """Return the documents the tokenizer is trained on: a fixed random sample of each class."""
-    labels = train["label"].to_numpy()
-    rng = np.random.default_rng(SAMPLE_SEED)
-    human = rng.choice(np.where(labels == 0)[0], size=DOCS_PER_CLASS, replace=False)
-    ai = rng.choice(np.where(labels == 1)[0], size=DOCS_PER_CLASS, replace=False)
-    return train[np.concatenate([human, ai])]["text"].to_list()
+    human = train.filter(pl.col("label") == 0).sample(DOCS_PER_CLASS, seed=SAMPLE_SEED)["text"].to_list()
+    ai = train.filter(pl.col("label") == 1).sample(DOCS_PER_CLASS, seed=SAMPLE_SEED)["text"].to_list()
+    return human + ai
 
 
 def train_tokenizer(texts: list[str]) -> Tokenizer:
@@ -103,9 +106,12 @@ def shipped_sha256(asset: Path = TOKENIZER_ASSET) -> str:
         return hashlib.sha256(handle.read()).hexdigest()
 
 
-def rebuild(data_dir: Path, out: Path) -> str:
-    """Train the tokenizer from `data_dir/train.parquet`, write it to `out`, return its SHA-256."""
+def rebuild(data_dir: Path, out: Path, hn_parquets: Sequence[Path] = ()) -> str:
+    """Train the tokenizer from `data_dir/train.parquet` plus optional hard-negative parquet text columns."""
     train = pl.read_parquet(data_dir / "train.parquet", columns=["text", "label"])
-    text = to_tiktoken(train_tokenizer(sample_texts(train)))
+    extra = []
+    for path in hn_parquets:
+        extra.extend(pl.read_parquet(path, columns=["text"])["text"].to_list())
+    text = to_tiktoken(train_tokenizer(sample_texts(train) + extra))
     out.write_text(text, encoding="utf-8")
     return hashlib.sha256(text.encode("utf-8")).hexdigest()

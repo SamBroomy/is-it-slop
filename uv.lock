@@ -12,9 +12,7 @@ members = [
 
 [manifest.dependency-groups]
 dev = [
-    { name = "maturin", specifier = ">=1.16.0" },
     { name = "prek", specifier = ">=0.6.0" },
-    { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "ty", specifier = ">=1.4.0" },
 ]
@@ -584,16 +582,14 @@ source = { editable = "python/is-it-slop" }
 dev = [
     { name = "maturin" },
     { name = "pytest" },
-    { name = "ruff" },
 ]
 
 [package.metadata]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "maturin", specifier = ">=1.16.0" },
+    { name = "maturin", specifier = ">=1.16.0,<2.0" },
     { name = "pytest", specifier = ">=9.2.0" },
-    { name = "ruff", specifier = ">=0.17.6" },
 ]
 
 [[package]]
@@ -602,13 +598,17 @@ source = { editable = "python/preprocessing" }
 
 [package.dev-dependencies]
 dev = [
+    { name = "maturin" },
     { name = "pytest" },
 ]
 
 [package.metadata]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=9.2.0" }]
+dev = [
+    { name = "maturin", specifier = ">=1.16.0,<2.0" },
+    { name = "pytest", specifier = ">=9.2.0" },
+]
 
 [[package]]
 name = "jinja2"

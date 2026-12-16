@@ -31,4 +31,4 @@ just pytraining::export /path/to/runs/run/best_val.pt /path/to/cache
 
 ## The tokenizer
 
-`joint-32k` was trained once and is committed in `crates/is-it-slop-preprocessing/assets/`. `training tokenizer` retrains it to reproduce or audit it, and `tests/test_training.py` pins the SHA-256 of the shipped file. Whether two training runs give byte-identical output has not been tested.
+`joint-32k` was trained once and is committed in `crates/is-it-slop-preprocessing/assets/`. `training tokenizer` retrains it: pass the curated splits plus the three original hard-negative/mirror parquet files (`hard_negatives_r1_pairs.parquet`, `r2_api_mirror_pairs.parquet`, `r2_basalt_mirror_pairs.parquet`) with repeated `--hn-parquet`. `tests/test_tokenizer.py` pins the SHA-256 of the shipped file; with those inputs and `tokenizers==0.23.3`, retraining reproduces the same hash.

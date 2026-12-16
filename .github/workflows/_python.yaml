@@ -61,7 +61,7 @@ jobs:
       - uses: taiki-e/install-action@just
       - name: Type check and test
         run: |
-          uv sync --all-packages --locked -q
+          uv sync --all-packages --all-groups --locked -q
           just python::typecheck
           uv run pytest python/preprocessing/tests python/curation/tests python/training/tests -q
       - name: Minimize uv cache

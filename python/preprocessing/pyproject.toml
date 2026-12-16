@@ -25,10 +25,10 @@ dependencies = []
 Repository = "https://github.com/SamBroomy/is-it-slop"
 
 [dependency-groups]
-dev = ["pytest>=9.2.0"]
+dev = ["maturin>=1.16.0,<2.0", "pytest>=9.2.0"]
 
 [build-system]
-requires      = ["maturin>=1.10,<2.0"]
+requires      = ["maturin>=1.16.0,<2.0"]
 build-backend = "maturin"
 
 [tool.maturin]

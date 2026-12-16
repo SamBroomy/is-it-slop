@@ -67,7 +67,7 @@ def run_prepare(args: argparse.Namespace) -> None:
 
 def run_tokenizer(args: argparse.Namespace) -> None:
     """Retrain the joint-32k tokenizer, to reproduce or audit the shipped one."""
-    print(rebuild(args.data_dir, args.out))
+    print(rebuild(args.data_dir, args.out, args.hn_parquets))
 
 
 def main() -> None:
@@ -82,6 +82,14 @@ def main() -> None:
 
     tok = sub.add_parser("tokenizer", help=run_tokenizer.__doc__)
     tok.add_argument("--data-dir", type=Path, required=True)
+    tok.add_argument(
+        "--hn-parquet",
+        dest="hn_parquets",
+        type=Path,
+        action="append",
+        default=[],
+        help="hard-negative/mirror parquet with a text column; repeat in the original training order",
+    )
     tok.add_argument("--out", type=Path, required=True)
     tok.set_defaults(run=run_tokenizer)
 
