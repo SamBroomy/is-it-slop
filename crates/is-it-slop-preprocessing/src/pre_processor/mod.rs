@@ -9,7 +9,7 @@ mod cleaner;
 mod rewrite;
 mod token_id;
 mod tokenizer;
-pub use cleaner::{TextCleaner, text_cleaner_for_inference};
+pub use cleaner::{TextCleaner, text_cleaner_for_inference, trim_edges};
 #[cfg(feature = "training")]
 pub use cleaner::{text_cleaner_for_training, text_cleaner_for_training_keeping_markdown};
 pub use token_id::{OutOfVocabulary, PAD_ID, TokenId, VOCAB_SIZE};

@@ -12,11 +12,12 @@ from ._is_it_slop_preprocessing_rust_bindings import clean_for_inference as _cle
 from ._is_it_slop_preprocessing_rust_bindings import clean_for_training as _clean_for_training
 from ._is_it_slop_preprocessing_rust_bindings import count_tokens as _count_tokens
 from ._is_it_slop_preprocessing_rust_bindings import tokenize as _tokenize
+from ._is_it_slop_preprocessing_rust_bindings import trim_edges as _trim_edges
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-__all__ = ["__version__", "clean_for_inference", "clean_for_training", "count_tokens", "tokenize"]
+__all__ = ["__version__", "clean_for_inference", "clean_for_training", "count_tokens", "tokenize", "trim_edges"]
 
 
 def clean_for_inference(texts: Iterable[str]) -> list[str]:
@@ -71,3 +72,18 @@ def tokenize(texts: Iterable[str]) -> list[list[int]]:
 
     """
     return _tokenize(texts)
+
+
+def trim_edges(texts: Iterable[str]) -> list[str]:
+    """Strip whitespace and straight quotes from both ends of each text, the last step of every cleaner.
+
+    Curation calls it after editing cleaned text, so training texts end the way inference input does.
+
+    Args:
+        texts: Texts to trim (any iterable of strings).
+
+    Returns:
+        list[str]: One trimmed text per input, in order.
+
+    """
+    return _trim_edges(texts)

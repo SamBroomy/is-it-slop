@@ -417,6 +417,19 @@ impl Default for DatasetArtifactCleaner {
     }
 }
 
+/// Whitespace and straight quotes, which every cleaner strips from both ends of its output.
+const fn is_edge(c: char) -> bool {
+    c.is_whitespace() || c == '\'' || c == '"'
+}
+
+/// Strip whitespace and straight quotes from both ends of `text`, the last step of every
+/// [`TextCleaner`]. A pipeline that edits cleaned text (training curation trims fragments) calls
+/// this again last, so its texts end the way inference input does.
+#[must_use]
+pub fn trim_edges(text: &str) -> &str {
+    text.trim_matches(is_edge)
+}
+
 /// Two-stage text cleaner for training and inference.
 ///
 /// Combines universal cleaning (always applied) with optional dataset artifact
@@ -471,9 +484,7 @@ impl TextCleaner {
             Some(cleaner) => cleaner.clean(text),
             None => text,
         };
-        let text = self.universal.clean(text);
-
-        text.trim_matches(|c: char| c.is_whitespace() || c == '\'' || c == '"')
+        self.universal.clean(text).trim_matches(is_edge)
     }
 
     /// Clean a batch of texts in parallel (when the `parallel` feature is enabled).

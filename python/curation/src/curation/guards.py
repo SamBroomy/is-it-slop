@@ -6,7 +6,7 @@ Every comparison is a join on 64-bit hashes of the text, never a Python collecti
 from __future__ import annotations
 
 import polars as pl
-from is_it_slop_preprocessing import clean_for_training
+from is_it_slop_preprocessing import clean_for_training, trim_edges
 
 from curation.loaders import has_whole_ends, trim_fragments
 from curation.select import SPLITS
@@ -19,13 +19,15 @@ def clean(df: pl.DataFrame, *, strip_markdown: bool = True, trim: str | None = N
     """Run the Rust training cleaner over `text`; it removes markdown markers unless `strip_markdown` is false.
 
     The cleaner can itself leave a fragment (it removes some leading phrases), so `trim`, a
-    source's `trim_fragments`, is applied again here. Rows that clean to nothing are dropped.
+    source's `trim_fragments`, is applied again here, followed by the cleaner's own edge trim so
+    the text still ends the way inference input does. Rows that clean to nothing are dropped.
     """
     df = df.with_columns(
         pl.Series("text", clean_for_training(df["text"], strip_markdown=strip_markdown), dtype=pl.Utf8)
     )
     if trim:
-        df = df.with_columns(trim_fragments(pl.col("text"), trim).str.strip_chars()).filter(has_whole_ends(trim))
+        df = df.with_columns(trim_fragments(pl.col("text"), trim))
+        df = df.with_columns(pl.Series("text", trim_edges(df["text"]), dtype=pl.Utf8)).filter(has_whole_ends(trim))
     return df.filter(pl.col("text").str.len_chars() > 0)
 
 

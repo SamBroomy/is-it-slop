@@ -580,6 +580,12 @@ def test_clean_trims_a_fragment_the_cleaner_leaves_behind() -> None:
     assert clean(df)["text"].to_list() == ["leftover words here. A whole sentence follows. And another one."]
 
 
+def test_clean_ends_trimmed_text_the_way_inference_does() -> None:
+    # Cutting the end fragment leaves a closing quote, which inference would strip too.
+    df = pl.DataFrame({"text": ['He said "Stop." and then a fragment'], "label": [1]})
+    assert clean(df, trim="end")["text"].to_list() == ['He said "Stop.']
+
+
 def test_remove_pattern_deletes_boilerplate_characters() -> None:
     df = pl.DataFrame({"text": ["Read more \u00bb the story \u2022 continues."], "label": [0]})
     out = standardise(df.lazy(), source(remove_pattern="[\u00bb\u2022]")).collect()
