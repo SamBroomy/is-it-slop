@@ -1702,7 +1702,7 @@ requires-dist = [
     { name = "scikit-learn", specifier = ">=1.5" },
     { name = "scipy", specifier = ">=1.13" },
     { name = "tensorboard", specifier = ">=2.18" },
-    { name = "tokenizers", specifier = ">=0.22" },
+    { name = "tokenizers", specifier = ">=0.22,<1" },
     { name = "torch", marker = "extra == 'torch'", specifier = ">=2.6" },
 ]
 provides-extras = ["torch"]

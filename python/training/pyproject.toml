@@ -16,7 +16,7 @@ dependencies    = [
     "scikit-learn>=1.5",
     "scipy>=1.13",
     "tensorboard>=2.18",
-    "tokenizers>=0.22",
+    "tokenizers>=0.22,<1",  # 1.0 removed the Python training API; tokenizer training uses 0.23.3
 ]
 
 [project.scripts]
