@@ -25,8 +25,9 @@ use burn::tensor::DeviceType;
 
 /// An inference backend, either an explicit choice or automatic selection.
 ///
-/// The variants are compiled in only when the matching cargo feature is enabled; use
-/// [`available_backends`] to see which ones this build can actually run on this host.
+/// The variants are always present; a build only enables the matching backend when its cargo
+/// feature is compiled in. Use [`available_backends`] to see which ones this build can actually
+/// run on this host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum Backend {
@@ -165,17 +166,23 @@ impl Resolved {
     }
 }
 
+/// The backend a caller effectively asked for: an explicit backend, or the environment's choice
+/// when the caller passed `Auto`; still `Auto` when neither names one.
+pub(crate) fn requested_backend(requested: Backend) -> Backend {
+    if requested == Backend::Auto {
+        requested_from_env()
+    } else {
+        requested
+    }
+}
+
 /// Resolve `requested` to a concrete backend and device.
 ///
 /// `Auto` consults `IS_IT_SLOP_BACKEND` first; an unset or `auto` environment value picks the
 /// first available accelerator in [`AUTO_ORDER`], falling back to Flex. An explicit backend (from
 /// the caller or the environment) that is not compiled in or has no device panics.
 pub(crate) fn resolve(requested: Backend) -> Resolved {
-    let requested = if requested == Backend::Auto {
-        requested_from_env()
-    } else {
-        requested
-    };
+    let requested = requested_backend(requested);
 
     if requested == Backend::Auto {
         for backend in AUTO_ORDER {

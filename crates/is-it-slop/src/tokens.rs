@@ -507,7 +507,6 @@ fn crf_viterbi_and_marginals(unary: &[[f64; 3]], taus: &[f64]) -> (Vec<u8>, Vec<
     (path, marginals)
 }
 
-/// Partition token indices into sentence ranges using newlines and terminal punctuation followed
 /// Split token indices into sentence ranges at newlines or terminal punctuation (`.`, `!`, `?`,
 /// optionally followed by closing quotes or brackets) followed by whitespace or end-of-text.
 fn sentence_ranges(text: &str, spans: &[TokenSpan]) -> Vec<Range<usize>> {

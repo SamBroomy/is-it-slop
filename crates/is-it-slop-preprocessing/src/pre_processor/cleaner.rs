@@ -15,9 +15,9 @@
 //!    - Academic section headers
 //!    - Timestamps and timezone abbreviations
 //!
-//! Dataset-artifact rules target source-specific collection artifacts; they are currently applied
-//! during curation and not at inference. Universal cleaning (including markdown stripping) runs
-//! at both training curation and inference. Targeted per-dataset cleanup is under review.
+//! Dataset-artifact rules target source-specific collection artifacts; they are applied during
+//! curation and not at inference. Universal cleaning (including markdown stripping) runs at both
+//! training curation and inference.
 //!
 //! # Usage
 //!

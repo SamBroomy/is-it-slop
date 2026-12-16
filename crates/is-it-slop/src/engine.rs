@@ -12,7 +12,7 @@
 
 use std::{
     sync::{
-        Condvar, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
@@ -20,17 +20,40 @@ use std::{
 
 use burn::tensor::Device;
 
-use crate::{Backend, CpuFallback, WarmupPolicy, pipeline::cpu_route_limit};
+use crate::{
+    Backend, CpuFallback, WarmupPolicy,
+    pipeline::{ForwardError, cpu_route_limit},
+};
 
 /// A first automatic call smaller than this stays on Flex without starting the device.
 const GPU_START_BATCH: usize = 8;
+
+/// Why accelerator preparation failed.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum InitError {
+    /// Preparing the default pass shape failed while reading model outputs.
+    #[error("preparing the accelerator failed: {0}")]
+    Forward(#[from] ForwardError),
+    /// The preparing thread could not be spawned.
+    #[error("spawning the {backend} preparing thread failed: {source}")]
+    Spawn {
+        /// The accelerator being prepared.
+        backend: Backend,
+        /// Why the OS refused the thread.
+        #[source]
+        source: std::io::Error,
+    },
+    /// The preparing thread panicked before reporting a result.
+    #[error("the preparing thread panicked")]
+    Panicked,
+}
 
 #[derive(Debug)]
 enum State {
     Idle,
     Running,
     Ready,
-    Failed(String),
+    Failed(Arc<InitError>),
 }
 
 #[derive(Debug)]
@@ -90,26 +113,26 @@ impl Drop for InitGuard {
     fn drop(&mut self) {
         if !self.completed {
             let mut init = self.backend.lock();
-            init.state = State::Failed("the preparing thread panicked".to_owned());
+            init.state = State::Failed(Arc::new(InitError::Panicked));
             drop(init);
             self.backend.ready.notify_all();
         }
     }
 }
 
-fn finish(backend: &'static BackendState, result: Result<(), String>) {
+fn finish(backend: &'static BackendState, result: Result<(), InitError>) {
     let mut init = backend.lock();
     init.state = match result {
         Ok(()) => State::Ready,
-        Err(error) => State::Failed(error),
+        Err(error) => State::Failed(Arc::new(error)),
     };
     drop(init);
     backend.ready.notify_all();
 }
 
-fn initialize(backend: Backend, device: &Device) -> Result<(), String> {
+fn initialize(backend: Backend, device: &Device) -> Result<(), InitError> {
     let model = crate::model::model_for(backend);
-    crate::pipeline::prewarm(backend, device, model)
+    crate::pipeline::prewarm(backend, device, model).map_err(InitError::from)
 }
 
 /// Start preparing `backend` once, and return immediately.
@@ -135,10 +158,10 @@ fn start(backend: Backend, device: &Device) -> &'static BackendState {
         match spawned {
             Ok(handle) => init.handle = Some(handle),
             Err(error) => {
-                init.state = State::Failed(format!(
-                    "spawning the {} preparing thread failed: {error}",
-                    backend.name()
-                ));
+                init.state = State::Failed(Arc::new(InitError::Spawn {
+                    backend,
+                    source: error,
+                }));
                 drop(init);
                 state.ready.notify_all();
             }
@@ -148,13 +171,13 @@ fn start(backend: Backend, device: &Device) -> &'static BackendState {
 }
 
 /// Block until `backend` is ready, or return the initialization error.
-pub(crate) fn wait_ready(backend: Backend, device: &Device) -> Result<(), String> {
+pub(crate) fn wait_ready(backend: Backend, device: &Device) -> Result<(), Arc<InitError>> {
     let state = start(backend, device);
     let mut init = state.lock();
     loop {
         match &init.state {
             State::Ready => return Ok(()),
-            State::Failed(error) => return Err(error.clone()),
+            State::Failed(error) => return Err(Arc::clone(error)),
             State::Idle | State::Running => {
                 init = state
                     .ready
@@ -177,7 +200,7 @@ pub(crate) fn route(
     cpu_fallback: CpuFallback,
     policy: WarmupPolicy,
     documents: usize,
-) -> Result<bool, String> {
+) -> Result<bool, Arc<InitError>> {
     if policy == WarmupPolicy::WaitForDevice {
         wait_ready(backend, device)?;
         return Ok(true);
@@ -196,7 +219,7 @@ pub(crate) fn route(
             if requested == Backend::Auto && cpu_fallback == CpuFallback::Enabled {
                 Ok(false)
             } else {
-                Err(error.clone())
+                Err(Arc::clone(error))
             }
         }
         State::Idle | State::Running => Ok(false),

@@ -49,9 +49,20 @@ pub enum ThresholdError {
 /// # Ok::<(), ThresholdError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct Threshold(f32);
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Threshold {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = <f32 as serde::Deserialize>::deserialize(deserializer)?;
+        Self::try_new(value).map_err(serde::de::Error::custom)
+    }
+}
 
 impl Threshold {
     /// Create a `Threshold`, panicking if `value` is outside `[0.0, 1.0]`.
@@ -192,5 +203,16 @@ mod tests {
             "out-of-range f64 that rounds to 1.0_f32 must still fail"
         );
         assert!(Threshold::try_from(f64::NAN).is_err());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn test_serde_round_trip_and_validation() {
+        let threshold = Threshold::new(0.7);
+        let json = serde_json::to_string(&threshold).unwrap();
+        assert_eq!(json, "0.7");
+        assert_eq!(serde_json::from_str::<Threshold>(&json).unwrap(), threshold);
+        assert!(serde_json::from_str::<Threshold>("1.5").is_err());
+        assert!(serde_json::from_str::<Threshold>("NaN").is_err());
     }
 }

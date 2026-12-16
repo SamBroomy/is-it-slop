@@ -185,10 +185,12 @@ fn update_standalone(allow_downgrade: bool) -> u8 {
 
 #[cfg(not(windows))]
 fn run_installer(latest_tag: &str) -> std::io::Result<std::process::ExitStatus> {
+    // Download to a temporary file first so a curl failure cannot be hidden by the
+    // pipeline's final command (POSIX sh has no pipefail).
     Command::new("sh")
         .args([
             "-c",
-            "curl --proto '=https' --tlsv1.2 -LsSf \"$1\" | sh",
+            "tmp=$(mktemp) || exit 1; trap 'rm -f \"$tmp\"' 0; trap 'rm -f \"$tmp\"; exit 1' 1 2 15; curl --proto '=https' --tlsv1.2 -LsSf -o \"$tmp\" \"$1\" || exit 1; sh \"$tmp\"",
             "--",
             &installer_url(Some(latest_tag)),
         ])
@@ -204,7 +206,7 @@ fn run_installer(latest_tag: &str) -> std::io::Result<std::process::ExitStatus> 
             "Bypass",
             "-Command",
             &format!(
-                "Invoke-RestMethod {} | Invoke-Expression",
+                "$ErrorActionPreference = 'Stop'; Invoke-RestMethod {} | Invoke-Expression",
                 installer_url(Some(latest_tag))
             ),
         ])

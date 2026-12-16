@@ -684,9 +684,13 @@ fn drive(
             }
         }
     } else {
+        // Output failed: stop the producer and let workers drain their current batch so a
+        // caller of `run` does not leave reader/inference threads behind.
         drop(permit_tx);
-        drop(producer);
-        drop(worker_handles);
+        let _ = producer.join();
+        for handle in worker_handles {
+            let _ = handle.join();
+        }
     }
 
     if let Some(error) = write_error {

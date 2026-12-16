@@ -18,6 +18,8 @@
 
 mod forward;
 mod schedule;
+#[cfg(accelerated)]
+pub(crate) use forward::ForwardError;
 
 mod cpu;
 #[cfg(any(accelerated, test))]
@@ -101,12 +103,15 @@ pub(crate) fn prewarm(
     backend: Backend,
     device: &Device,
     model: &is_it_slop_model::ConvLex,
-) -> Result<(), String> {
+) -> Result<(), ForwardError> {
     forward::prewarm(backend, device, model)
 }
 
 #[cfg(accelerated)]
-pub(crate) fn wait_for_device(backend: Backend, device: &Device) -> Result<(), String> {
+pub(crate) fn wait_for_device(
+    backend: Backend,
+    device: &Device,
+) -> Result<(), std::sync::Arc<crate::engine::InitError>> {
     crate::engine::wait_ready(backend, device)
 }
 

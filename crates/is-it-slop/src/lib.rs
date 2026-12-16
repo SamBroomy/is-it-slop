@@ -387,7 +387,7 @@ impl Detector {
     /// Returns [`Error::EmptyInput`] if `texts` is empty or any text is blank; use
     /// [`Self::analyze_each`] for a result per text.
     pub fn analyze_batch<'t, T: AsRef<str>>(&self, texts: &'t [T]) -> Result<Vec<Analysis<'t>>> {
-        if texts.is_empty() {
+        if texts.is_empty() || texts.iter().any(|text| text.as_ref().trim().is_empty()) {
             return Err(Error::EmptyInput);
         }
         self.analyze_each(texts).into_iter().collect()
@@ -408,7 +408,8 @@ impl Detector {
         let mut scored = if valid.is_empty() {
             Vec::new()
         } else {
-            let resolved = backend::resolve(self.backend);
+            let requested = backend::requested_backend(self.backend);
+            let resolved = backend::resolve(requested);
             let strategy = self.strategy_for(resolved.backend);
             pipeline::infer_each(
                 &valid,
@@ -416,7 +417,7 @@ impl Detector {
                 strategy,
                 self.cpu_fallback,
                 self.warmup,
-                self.backend,
+                requested,
             )
         }
         .into_iter();
