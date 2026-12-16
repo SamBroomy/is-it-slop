@@ -469,7 +469,6 @@ fn run(config: &Config) -> Result<u8, Failure> {
     if let Some(report) = detector.fallback_report() {
         eprintln!("warning: {report}");
     }
-    is_it_slop::finish_warmup();
     Ok(result?.exit_code(config.exit))
 }
 

@@ -432,12 +432,6 @@ fn warm_up(
         .map_err(|e| analysis_error(&e))
 }
 
-/// Waits for accelerator warm-up threads; the Python package registers it with `atexit`.
-#[pyfunction]
-fn finish_warmup(py: Python<'_>) {
-    py.detach(is_it_slop::finish_warmup);
-}
-
 #[pyfunction]
 #[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, wait_for_device=None, spans=false, top_sentences=0))]
 #[expect(
@@ -649,7 +643,6 @@ fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<BackendInfo>()?;
     m.add_class::<FallbackReport>()?;
     m.add_function(wrap_pyfunction!(warm_up, m)?)?;
-    m.add_function(wrap_pyfunction!(finish_warmup, m)?)?;
     m.add_function(wrap_pyfunction!(backend_info, m)?)?;
     m.add_function(wrap_pyfunction!(fallback_report, m)?)?;
     m.add_function(wrap_pyfunction!(available_backends_py, m)?)?;

@@ -156,7 +156,6 @@ interface NativeAddon {
     options: NativeOptions,
   ): RawFallbackReport | null | undefined | Error;
   warmUp(options: NativeOptions): undefined | Error;
-  finishWarmup(): void;
   cliMain(argv: string[]): number;
   analyzeEachNative(
     texts: string[],
@@ -213,9 +212,6 @@ function loadNative(): NativeAddon {
 }
 
 const native = loadNative();
-
-// Accelerator warm-up runs on a background thread; let it finish before the driver is torn down.
-process.once("exit", () => native.finishWarmup());
 
 export const MODEL_VERSION: string = native.modelVersion();
 export const DOC_AI_THRESHOLD: number = native.docAiThreshold();

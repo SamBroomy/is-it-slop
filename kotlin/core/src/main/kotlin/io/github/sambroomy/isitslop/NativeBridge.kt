@@ -18,8 +18,6 @@ internal object NativeBridge {
                 if (!loadBundled()) {
                     System.loadLibrary("is_it_slop_kotlin")
                 }
-                // Accelerator warm-up runs on a background thread; let it finish before the driver is torn down.
-                Runtime.getRuntime().addShutdownHook(Thread { finishWarmup() })
                 loaded.set(true)
             } catch (err: UnsatisfiedLinkError) {
                 throw IsItSlopException(
@@ -115,9 +113,6 @@ internal object NativeBridge {
         cpuFallback: Int,
         waitForDevice: Int,
     )
-
-    @JvmStatic
-    external fun finishWarmup()
 
     @JvmStatic
     external fun backendInfo(backend: String?): String

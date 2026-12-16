@@ -193,10 +193,8 @@ float is_it_slop_branch_split_gap(void);
 const char *is_it_slop_status_message(int status);
 
 /* Model lifecycle. warm_up blocks until the accelerator `options` selects is
- * ready. Call finish_warmup before the process exits so the device driver is
- * not torn down under a warm-up thread. */
+ * ready. */
 IsItSlopStatus is_it_slop_warm_up(const IsItSlopOptions *options);
-void is_it_slop_finish_warmup(void);
 
 /* Backend diagnostics. fallback_report sets *has_report to false, leaving *out
  * untouched, when the selected device has not failed. */

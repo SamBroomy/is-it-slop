@@ -1,7 +1,7 @@
 //! C ABI bindings for `is-it-slop`.
 //!
 //! Exposes `analyze`, `analyze_batch`, `analyze_each`, `classify`, `warm_up`, `backend_info`,
-//! `fallback_report`, `finish_warmup`, and the shipped model constants through a `#[repr(C)]`
+//! `fallback_report`, and the shipped model constants through a `#[repr(C)]`
 //! interface matching `c/include/is_it_slop.h`.
 //!
 //! Every `extern "C"` entry point checks pointers, validates UTF-8, catches panics with
@@ -746,16 +746,6 @@ pub unsafe extern "C" fn is_it_slop_warm_up(options: *const IsItSlopOptions) -> 
             Err(status) => status,
         }
     })
-}
-
-/// Wait for accelerator warm-up threads to finish. Call it before the process exits, so the
-/// device driver is not torn down under a warm-up thread.
-#[unsafe(no_mangle)]
-pub extern "C" fn is_it_slop_finish_warmup() {
-    let _ = guarded(|| {
-        is_it_slop::finish_warmup();
-        IsItSlopStatus::Ok
-    });
 }
 
 /// Write the backend and device a detector with `options` runs on.

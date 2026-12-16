@@ -250,7 +250,6 @@ int main(void) {
   test_backends();
   test_single_and_options();
   test_batch_and_errors();
-  is_it_slop_finish_warmup();
   printf("All C API tests passed!\n");
   return 0;
 }

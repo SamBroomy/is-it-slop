@@ -7,7 +7,6 @@ module, no runtime dependencies).
 
 from __future__ import annotations
 
-import atexit
 import math
 import struct
 from dataclasses import dataclass, field
@@ -32,7 +31,6 @@ from ._is_it_slop_rust_bindings import available_backends as _available_backends
 from ._is_it_slop_rust_bindings import backend_info as _backend_info
 from ._is_it_slop_rust_bindings import classify as _classify
 from ._is_it_slop_rust_bindings import fallback_report as _fallback_report
-from ._is_it_slop_rust_bindings import finish_warmup as _finish_warmup
 from ._is_it_slop_rust_bindings import warm_up as _warm_up
 
 if TYPE_CHECKING:
@@ -383,10 +381,6 @@ def fallback_report(*, backend: str | None = None) -> FallbackReport | None:
         retry_in_seconds=report.retry_in_seconds,
         summary=str(report),
     )
-
-
-# Accelerator warm-up runs on a background thread; let it finish before the driver is torn down.
-atexit.register(_finish_warmup)
 
 
 def available_backends() -> list[str]:

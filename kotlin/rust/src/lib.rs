@@ -417,22 +417,6 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_warmUp<'lo
     .resolve::<ThrowRuntimeExAndDefault>();
 }
 
-/// `NativeBridge.finishWarmup(): Unit`; the Kotlin library calls it from a shutdown hook.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_finishWarmup<'local>(
-    mut env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-) {
-    env.with_env(|env| -> jni::errors::Result<()> {
-        guarded(env, (), |_env| {
-            is_it_slop::finish_warmup();
-            Ok(())
-        });
-        Ok(())
-    })
-    .resolve::<ThrowRuntimeExAndDefault>();
-}
-
 /// `NativeBridge.backendInfo(backend): String`, as `"<backend>\n<device>"`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_backendInfo<'local>(

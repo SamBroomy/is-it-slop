@@ -112,24 +112,6 @@ pub mod tuning {
     pub use crate::pipeline::{Concurrency, Strategy, default_strategy};
 }
 
-/// Block until any accelerator warm-up running on a background thread has finished.
-///
-/// Warm-up runs detached, so dropping a [`Detector`] never waits for it. On an accelerated build,
-/// call this once before the process exits so a GPU driver is not torn down under an active
-/// thread. Detectors keep working afterwards. Does nothing on a Flex-only build or when no warm-up
-/// is running.
-#[cfg_attr(
-    not(accelerated),
-    expect(
-        clippy::missing_const_for_fn,
-        reason = "accelerated builds join threads"
-    )
-)]
-pub fn finish_warmup() {
-    #[cfg(accelerated)]
-    engine::join_all();
-}
-
 /// What a process's accelerator fallback did after a runtime device failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]

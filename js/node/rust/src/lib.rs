@@ -413,12 +413,6 @@ pub fn warm_up(options: Option<NativeAnalyzeOptions>) -> NapiResult<()> {
         .map_err(reason)
 }
 
-/// Wait for accelerator warm-up threads to finish; the JS wrapper calls this on process exit.
-#[napi]
-pub fn finish_warmup() {
-    is_it_slop::finish_warmup();
-}
-
 fn analyze_each_with(
     texts: &[String],
     opts: &NativeAnalyzeOptions,
