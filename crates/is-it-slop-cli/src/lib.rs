@@ -887,7 +887,10 @@ impl Drop for InFlight<'_> {
             .into_iter()
             .map(|id| WorkerItem::Err {
                 id,
-                error: anyhow::anyhow!("the inference worker failed while scoring this document"),
+                error: anyhow::anyhow!(
+                    "scoring panicked in {} (its message is on stderr)",
+                    thread::current().name().unwrap_or("an inference worker")
+                ),
             })
             .collect();
         let _ = self.sender.send(BatchResult {
