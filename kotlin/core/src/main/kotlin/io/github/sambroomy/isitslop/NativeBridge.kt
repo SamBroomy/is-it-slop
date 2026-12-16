@@ -18,6 +18,8 @@ internal object NativeBridge {
                 if (!loadBundled()) {
                     System.loadLibrary("is_it_slop_kotlin")
                 }
+                // Dropping the detector the library keeps between calls waits for any GPU warm-up.
+                Runtime.getRuntime().addShutdownHook(Thread { releaseKeptDetector() })
                 loaded.set(true)
             } catch (err: UnsatisfiedLinkError) {
                 throw IsItSlopException(
@@ -106,6 +108,9 @@ internal object NativeBridge {
         cpuFallback: Int,
         waitForDevice: Int,
     ): ByteArray
+
+    @JvmStatic
+    external fun releaseKeptDetector()
 
     @JvmStatic
     external fun warmUp(

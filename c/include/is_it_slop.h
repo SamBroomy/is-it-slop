@@ -193,8 +193,10 @@ float is_it_slop_branch_split_gap(void);
 const char *is_it_slop_status_message(int status);
 
 /* Model lifecycle. warm_up blocks until the accelerator `options` selects is
- * ready. */
+ * ready. Call shutdown once before the process exits: it waits for any
+ * accelerator warm-up still running, so exiting never interrupts it. */
 IsItSlopStatus is_it_slop_warm_up(const IsItSlopOptions *options);
+void is_it_slop_shutdown(void);
 
 /* Backend diagnostics. fallback_report sets *has_report to false, leaving *out
  * untouched, when the selected device has not failed. */
