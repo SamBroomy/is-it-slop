@@ -15,7 +15,7 @@
 //! GPU build gives how much longer the GPU takes to get going. Prints medians in ms. Run on a quiet
 //! machine, once per backend feature: `just inference::threshold`.
 
-use std::{process::Command, time::Instant};
+use std::{num::NonZeroUsize, process::Command, time::Instant};
 
 use is_it_slop::{
     Detector,
@@ -44,7 +44,10 @@ fn child(mode: &str) -> (f64, f64) {
         "default" => (Detector::new(), 1),
         "device" => (Detector::new().with_strategy(default_strategy()), 1),
         "device_batch" => (
-            Detector::new().with_strategy(Strategy::new(64, Concurrency::Sequential)),
+            Detector::new().with_strategy(Strategy::new(
+                NonZeroUsize::new(64).expect("non-zero"),
+                Concurrency::Sequential,
+            )),
             64,
         ),
         other => panic!("unknown mode {other}"),
@@ -71,7 +74,7 @@ fn parent(samples: usize) {
     let backend = Detector::new().backend_info().backend;
     println!(
         "{}, fresh process, ms (median of {samples})",
-        backend.name()
+        backend.as_str()
     );
     println!(
         "  {:<13} {:>9} {:>9} {:>9}",

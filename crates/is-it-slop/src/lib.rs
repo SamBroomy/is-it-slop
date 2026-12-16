@@ -51,6 +51,14 @@
 //! assert!(each[0].is_ok() && each[1].is_err());
 //! # Ok::<(), is_it_slop::Error>(())
 //! ```
+//!
+//! ## Backends and the environment
+//!
+//! [`Detector::with_backend`] checks the backend once, when the detector is built. The library
+//! never reads the environment itself; a host that honours `IS_IT_SLOP_BACKEND`,
+//! `IS_IT_SLOP_CPU_FALLBACK` and `IS_IT_SLOP_WARMUP` (as the CLI and the language bindings do)
+//! reads them with [`Backend::from_env`], [`CpuFallback::from_env`] and
+//! [`WarmupPolicy::from_env`].
 
 // This is the public crate: document failure modes and panics on its API.
 #![warn(clippy::missing_errors_doc, clippy::missing_panics_doc)]
@@ -63,27 +71,40 @@ mod classification;
 #[cfg(accelerated)]
 mod engine;
 mod error;
-#[cfg(accelerated)]
-type EngineGuard = engine::Guard;
-#[cfg(not(accelerated))]
-type EngineGuard = ();
 mod model;
+pub mod offsets;
 mod pipeline;
+mod resolved;
+mod settings;
 mod threshold;
 mod tokens;
 
-pub use analysis::{
-    Analysis, Chunk, MIXED_MIN_SHARE, STRENGTH_LOGIT_MARGIN, STRENGTH_SHARE_MARGIN, Warnings,
-};
-pub use backend::{Backend, BackendInfo, BackendParseError, available_backends};
-pub use calibration::{BRANCH_SPLIT_GAP, BranchScores};
+use std::num::NonZeroUsize;
+
+pub use analysis::{Analysis, Chunk, Warnings};
+pub use backend::{Backend, BackendInfo, available_backends};
+pub use calibration::BranchScores;
 pub use classification::{Basis, Classification, Strength};
 pub use error::{Error, Result};
 use is_it_slop_preprocessing::as_strs;
 pub use model::{DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS};
-use pipeline::Scored;
+use resolved::Resolved;
+pub use settings::{
+    BACKEND_ENV, CPU_FALLBACK_ENV, CpuFallback, EnvError, ParseError, WARMUP_ENV, WarmupPolicy,
+};
 pub use threshold::{Threshold, ThresholdError};
 pub use tokens::{Hotspot, SentenceScore, TokenShares, Verdict};
+use tuning::{Concurrency, Strategy};
+
+/// The constants behind [`Analysis::classification`] and [`Analysis::strength`], beyond the
+/// calibrated bands ([`DOC_HUMAN_THRESHOLD`], [`DOC_AI_THRESHOLD`]). They belong to the shipped
+/// model and may change with it.
+pub mod decision {
+    pub use crate::{
+        analysis::{MIXED_MIN_SHARE, STRENGTH_LOGIT_MARGIN, STRENGTH_SHARE_MARGIN},
+        calibration::BRANCH_SPLIT_GAP,
+    };
+}
 
 /// Scheduling knobs for tuning throughput on particular hardware. The defaults suit the selected
 /// backend, and every setting gives the same predictions; only the time taken differs.
@@ -91,38 +112,22 @@ pub mod tuning {
     pub use crate::pipeline::{Concurrency, Strategy, default_strategy};
 }
 
-/// Explicit strategy settings that still leave the rest to the resolved backend's default.
-#[derive(Debug, Clone, Copy, Default)]
-struct StrategyOverrides {
-    docs_per_forward: Option<std::num::NonZeroUsize>,
-    concurrency: Option<tuning::Concurrency>,
-}
-
-/// How an accelerated backend behaves while its model and first kernels are being prepared.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum WarmupPolicy {
-    /// Prepare the CPU model synchronously and score on Flex while the accelerator is not ready
-    /// yet; switch to the accelerator once it is ready (the default).
-    #[default]
-    AllowCpu,
-    /// Block until the accelerator is ready, then always score on it.
-    WaitForDevice,
-}
-
-/// What happens when a valid accelerator fails at run time (out of memory, a lost device).
+/// Block until any accelerator warm-up running on a background thread has finished.
 ///
-/// This only controls failure fallback; intentional CPU routing for small accelerator calls and
-/// [`WarmupPolicy`] are separate controls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum CpuFallback {
-    /// Score on the Flex CPU model while the accelerator cools down, then probe it again after
-    /// 2 s, doubling per consecutive failure up to a 5 min cap (the default).
-    #[default]
-    Enabled,
-    /// Treat a runtime accelerator failure as fatal instead of falling back to Flex.
-    Disabled,
+/// Warm-up runs detached, so dropping a [`Detector`] never waits for it. On an accelerated build,
+/// call this once before the process exits so a GPU driver is not torn down under an active
+/// thread. Detectors keep working afterwards. Does nothing on a Flex-only build or when no warm-up
+/// is running.
+#[cfg_attr(
+    not(accelerated),
+    expect(
+        clippy::missing_const_for_fn,
+        reason = "accelerated builds join threads"
+    )
+)]
+pub fn finish_warmup() {
+    #[cfg(accelerated)]
+    engine::join_all();
 }
 
 /// What a process's accelerator fallback did after a runtime device failure.
@@ -164,10 +169,10 @@ impl std::fmt::Display for FallbackReport {
 
 /// Entry point for analysing text.
 ///
-/// A `Detector` is cheap configuration: the model is a process-wide cache per backend, so creating
-/// one does no work and detectors can be created freely or shared across threads. The
-/// classification [`Threshold`] only decides [`Analysis::classification`]; it never changes a
-/// probability.
+/// A `Detector` is configuration plus the backend it resolved to: the model is a process-wide
+/// cache per backend, so detectors can be created freely, cloned, and shared across threads, and
+/// dropping one never waits. The classification [`Threshold`] only decides
+/// [`Analysis::classification`]; it never changes a probability.
 ///
 /// # Examples
 ///
@@ -175,29 +180,53 @@ impl std::fmt::Display for FallbackReport {
 /// use is_it_slop::{Backend, Detector, Threshold};
 ///
 /// let detector = Detector::new()
-///     .with_threshold(Threshold::new(0.6))
-///     .with_backend(Backend::Auto);
+///     .with_backend(Backend::Flex)?
+///     .with_threshold(Threshold::new(0.6));
 /// let analysis = detector.analyze("Example text")?;
 /// println!("{}", analysis.classification());
 /// # Ok::<(), is_it_slop::Error>(())
 /// ```
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Detector {
+    resolved: Resolved,
     threshold: Option<Threshold>,
-    strategy: Option<tuning::Strategy>,
-    strategy_overrides: StrategyOverrides,
-    backend: Backend,
+    docs_per_forward: Option<NonZeroUsize>,
+    concurrency: Option<Concurrency>,
     cpu_fallback: CpuFallback,
     warmup: WarmupPolicy,
-    _engine: EngineGuard,
+}
+
+impl Default for Detector {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Detector {
-    /// A detector using the shipped four-way calibrated bands, automatic backend selection
-    /// (`IS_IT_SLOP_BACKEND` if set, otherwise [`Backend::Auto`]), and its own scheduling.
+    /// A detector using the shipped four-way calibrated bands, [`Backend::Auto`], and its
+    /// backend's own scheduling. Picking the backend enumerates this host's devices once per
+    /// process.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            resolved: Resolved::auto(),
+            threshold: None,
+            docs_per_forward: None,
+            concurrency: None,
+            cpu_fallback: CpuFallback::Enabled,
+            warmup: WarmupPolicy::AllowCpu,
+        }
+    }
+
+    /// Choose the inference backend; the default is [`Backend::Auto`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::BackendUnavailable`] if `backend` is not compiled into this build or this
+    /// host has no device for it.
+    pub fn with_backend(mut self, backend: Backend) -> Result<Self> {
+        self.resolved = Resolved::new(backend)?;
+        Ok(self)
     }
 
     /// Override the calibrated four-way verdict with a binary threshold (`AI` if
@@ -208,22 +237,14 @@ impl Detector {
         self
     }
 
-    /// Choose the inference backend; the default is [`Backend::Auto`], which also honours
-    /// `IS_IT_SLOP_BACKEND` when set.
-    ///
-    /// A concrete backend that is not compiled in or has no device panics when the detector is
-    /// used or [`Self::backend_info`] is called.
+    /// The explicit binary threshold override, or `None` for calibrated four-way verdicts.
     #[must_use]
-    pub const fn with_backend(mut self, backend: Backend) -> Self {
-        self.backend = backend;
-        self
+    pub const fn threshold(&self) -> Option<Threshold> {
+        self.threshold
     }
 
     /// Choose whether a runtime accelerator failure falls back to Flex; the default is
     /// [`CpuFallback::Enabled`].
-    ///
-    /// With [`CpuFallback::Disabled`], an accelerator that fails after it was chosen panics
-    /// instead of falling back.
     #[must_use]
     pub const fn with_cpu_fallback(mut self, cpu_fallback: CpuFallback) -> Self {
         self.cpu_fallback = cpu_fallback;
@@ -250,72 +271,71 @@ impl Detector {
         self.warmup
     }
 
-    /// Prepare the resolved backend's model eagerly, blocking until an accelerator is ready.
-    ///
-    /// On a Flex-only build (or a Flex detector) this loads the embedded CPU model. On an
-    /// accelerated detector it loads the CPU model and waits for the accelerator's model and
-    /// default-shape kernels, so later calls can use the device without the first-call start-up
-    /// cost.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the explicitly selected backend is unavailable or the accelerator fails to
-    /// initialize.
-    pub fn warm_up(&self) {
-        let resolved = backend::resolve(self.backend);
-        #[cfg(accelerated)]
-        if resolved.backend.is_accelerated() {
-            let _ = model::flex_model();
-            if let Err(error) = pipeline::wait_for_device(resolved.backend, &resolved.device) {
-                panic!(
-                    "the {} backend failed to initialize: {error}",
-                    resolved.backend.name()
-                );
-            }
-            return;
-        }
-        let _ = model::model_for(resolved.backend);
-    }
-
-    /// Schedule batches with `strategy` instead of the resolved backend's own; see [`tuning`].
+    /// Put `docs_per_forward` documents in each forward pass instead of the backend's own number;
+    /// see [`tuning`]. Applies to passes on the resolved backend, not to calls Flex serves while
+    /// an accelerator warms up or after it failed.
     #[must_use]
-    pub const fn with_strategy(mut self, strategy: tuning::Strategy) -> Self {
-        self.strategy = Some(strategy);
-        self.strategy_overrides = StrategyOverrides {
-            docs_per_forward: None,
-            concurrency: None,
-        };
+    pub const fn with_docs_per_forward(mut self, docs_per_forward: NonZeroUsize) -> Self {
+        self.docs_per_forward = Some(docs_per_forward);
         self
     }
 
-    /// Replace parts of the resolved backend's strategy; a setting left `None` keeps the
-    /// backend's own, and with both `None` nothing changes.
+    /// Schedule forward passes with `concurrency` instead of the backend's own; see [`tuning`].
+    /// Applies like [`Self::with_docs_per_forward`].
     #[must_use]
-    pub const fn with_strategy_overrides(
-        mut self,
-        docs_per_forward: Option<std::num::NonZeroUsize>,
-        concurrency: Option<tuning::Concurrency>,
-    ) -> Self {
-        if docs_per_forward.is_none() && concurrency.is_none() {
-            return self;
-        }
-        self.strategy = None;
-        self.strategy_overrides = StrategyOverrides {
-            docs_per_forward,
-            concurrency,
-        };
+    pub const fn with_concurrency(mut self, concurrency: Concurrency) -> Self {
+        self.concurrency = Some(concurrency);
         self
     }
 
-    /// The backend and device this detector resolves to.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `IS_IT_SLOP_BACKEND` is invalid or names an unavailable backend, or if an
-    /// explicitly selected backend is not compiled in or has no device.
+    /// Both settings of `strategy` at once: [`Self::with_docs_per_forward`] and
+    /// [`Self::with_concurrency`].
+    #[must_use]
+    pub const fn with_strategy(self, strategy: Strategy) -> Self {
+        self.with_docs_per_forward(strategy.docs_per_forward())
+            .with_concurrency(strategy.concurrency())
+    }
+
+    /// The scheduling this detector uses on its resolved backend.
+    #[must_use]
+    pub fn strategy(&self) -> Strategy {
+        let default = pipeline::strategy_for(self.resolved.backend);
+        Strategy::new(
+            self.docs_per_forward
+                .unwrap_or_else(|| default.docs_per_forward()),
+            self.concurrency.unwrap_or_else(|| default.concurrency()),
+        )
+    }
+
+    /// The strategy explicitly set, or `None` to use the backend's own.
+    fn strategy_override(&self) -> Option<Strategy> {
+        (self.docs_per_forward.is_some() || self.concurrency.is_some()).then(|| self.strategy())
+    }
+
+    /// The backend and device this detector resolved to.
     #[must_use]
     pub fn backend_info(&self) -> BackendInfo {
-        backend::resolve(self.backend).info()
+        self.resolved.info()
+    }
+
+    /// Prepare the resolved backend's model eagerly, blocking until an accelerator is ready.
+    ///
+    /// On Flex this loads the embedded CPU model. On an accelerator it loads the CPU model and
+    /// waits for the accelerator's model and default-shape kernels, so later calls can use the
+    /// device without the first-call start-up cost.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::DeviceInit`] if the accelerator fails to prepare. An automatically
+    /// selected accelerator still scores on Flex afterwards (with [`CpuFallback::Enabled`]).
+    pub fn warm_up(&self) -> Result<()> {
+        #[cfg(accelerated)]
+        if self.resolved.backend.is_accelerated() {
+            let _ = model::flex_model();
+            return engine::wait_for_device(&self.resolved);
+        }
+        let _ = model::model_for(self.resolved.backend);
+        Ok(())
     }
 
     /// A summary of accelerator fallback events for this detector's resolved backend since
@@ -328,13 +348,13 @@ impl Detector {
         not(accelerated),
         expect(
             clippy::missing_const_for_fn,
-            reason = "accelerated builds resolve the backend and read mutable fallback state"
+            reason = "accelerated builds read mutable fallback state"
         )
     )]
     pub fn fallback_report(&self) -> Option<FallbackReport> {
         #[cfg(accelerated)]
         {
-            pipeline::fallback_report(backend::resolve(self.backend).backend)
+            pipeline::fallback_report(self.resolved.backend)
         }
         #[cfg(not(accelerated))]
         {
@@ -342,34 +362,12 @@ impl Detector {
         }
     }
 
-    /// The full strategy to use on `backend`, or `None` for automatic routing.
-    fn strategy_for(&self, backend: Backend) -> Option<tuning::Strategy> {
-        if let Some(strategy) = self.strategy {
-            return Some(strategy);
-        }
-        let overrides = self.strategy_overrides;
-        if overrides.docs_per_forward.is_none() && overrides.concurrency.is_none() {
-            return None;
-        }
-        let default = pipeline::strategy_for(backend);
-        let docs_per_forward = overrides
-            .docs_per_forward
-            .map_or(default.docs_per_forward, std::num::NonZeroUsize::get);
-        let concurrency = overrides.concurrency.unwrap_or(default.concurrency);
-        Some(tuning::Strategy::new(docs_per_forward, concurrency))
-    }
-
-    /// The explicit binary threshold override, or `None` for calibrated four-way verdicts.
-    #[must_use]
-    pub const fn threshold(&self) -> Option<Threshold> {
-        self.threshold
-    }
-
     /// Analyse one text.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::EmptyInput`] if `text` is blank.
+    /// Returns [`Error::EmptyInput`] if `text` is blank, and the device errors described on
+    /// [`Self::analyze_each`].
     #[expect(
         clippy::missing_panics_doc,
         reason = "one text in always gives one result out"
@@ -384,7 +382,8 @@ impl Detector {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::EmptyInput`] if `texts` is empty or any text is blank; use
+    /// Returns [`Error::EmptyInput`] if `texts` is empty or any text is blank, before anything is
+    /// scored, and otherwise the first error [`Self::analyze_each`] gives; use
     /// [`Self::analyze_each`] for a result per text.
     pub fn analyze_batch<'t, T: AsRef<str>>(&self, texts: &'t [T]) -> Result<Vec<Analysis<'t>>> {
         if texts.is_empty() || texts.iter().any(|text| text.as_ref().trim().is_empty()) {
@@ -393,10 +392,15 @@ impl Detector {
         self.analyze_each(texts).into_iter().collect()
     }
 
-    /// Analyse each text on its own, in input order.
+    /// Analyse each text on its own, in input order. No texts give no results.
     ///
-    /// A blank text fails with [`Error::EmptyInput`] in its place rather than failing the rest, so
-    /// callers working through a stream can report it and carry on. No texts give no results.
+    /// A text fails in its place rather than failing the rest, so callers working through a
+    /// stream can report it and carry on:
+    /// - [`Error::EmptyInput`] for a blank text;
+    /// - [`Error::DeviceInit`] when the accelerator fails to prepare and the detector may not fall
+    ///   back (an explicit backend, [`WarmupPolicy::WaitForDevice`] or [`CpuFallback::Disabled`]);
+    /// - [`Error::Device`] when a forward pass fails under [`CpuFallback::Disabled`], for each text
+    ///   in that pass.
     #[must_use]
     pub fn analyze_each<'t, T: AsRef<str>>(&self, texts: &'t [T]) -> Vec<Result<Analysis<'t>>> {
         self.analyze_strs(&as_strs(texts))
@@ -408,16 +412,12 @@ impl Detector {
         let mut scored = if valid.is_empty() {
             Vec::new()
         } else {
-            let requested = backend::requested_backend(self.backend);
-            let resolved = backend::resolve(requested);
-            let strategy = self.strategy_for(resolved.backend);
             pipeline::infer_each(
                 &valid,
-                &resolved,
-                strategy,
+                &self.resolved,
+                self.strategy_override(),
                 self.cpu_fallback,
                 self.warmup,
-                requested,
             )
         }
         .into_iter();
@@ -427,18 +427,20 @@ impl Detector {
                 if is_blank(&text) {
                     Err(Error::EmptyInput)
                 } else {
-                    let scored: Scored = scored.next().expect("one result per non-blank text");
-                    Ok(Analysis::new(text, self.threshold, scored))
+                    scored
+                        .next()
+                        .expect("one result per non-blank text")
+                        .map(|scored| Analysis::new(text, self.threshold, scored))
                 }
             })
             .collect()
     }
 
-    /// Classify one text as human or AI.
+    /// Classify one text.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::EmptyInput`] if `text` is blank.
+    /// As [`Self::analyze`].
     pub fn classify<T: AsRef<str> + ?Sized>(&self, text: &T) -> Result<Classification> {
         self.analyze(text).map(|analysis| analysis.classification())
     }
@@ -448,7 +450,7 @@ impl Detector {
 ///
 /// # Errors
 ///
-/// Returns [`Error::EmptyInput`] if `text` is blank.
+/// As [`Detector::analyze`].
 pub fn analyze<T: AsRef<str> + ?Sized>(text: &T) -> Result<Analysis<'_>> {
     Detector::new().analyze(text)
 }
@@ -457,7 +459,7 @@ pub fn analyze<T: AsRef<str> + ?Sized>(text: &T) -> Result<Analysis<'_>> {
 ///
 /// # Errors
 ///
-/// Returns [`Error::EmptyInput`] if `text` is blank.
+/// As [`Detector::analyze`].
 pub fn classify<T: AsRef<str> + ?Sized>(text: &T) -> Result<Classification> {
     Detector::new().classify(text)
 }
@@ -494,7 +496,7 @@ mod tests {
                 .with_threshold(Threshold::new(0.0))
                 .classify(text)
                 .unwrap(),
-            Classification::AI
+            Classification::Ai
         );
     }
 
@@ -524,6 +526,7 @@ mod tests {
         assert!(
             Detector::new()
                 .with_backend(Backend::Flex)
+                .unwrap()
                 .fallback_report()
                 .is_none()
         );
@@ -571,65 +574,74 @@ mod tests {
     }
 
     #[test]
-    fn strategy_overrides_fill_the_rest_from_the_resolved_backend() {
-        use std::num::NonZeroUsize;
+    fn strategy_settings_fill_the_rest_from_the_resolved_backend() {
+        use tuning::Concurrency;
 
-        use tuning::{Concurrency, Strategy};
-
-        let backend = Detector::new().backend_info().backend;
-        let default = pipeline::strategy_for(backend);
-
+        let default = pipeline::strategy_for(Detector::new().backend_info().backend);
+        assert_eq!(Detector::new().strategy_override(), None);
+        assert_eq!(Detector::new().strategy(), default);
+        let two = NonZeroUsize::new(2).unwrap();
         assert_eq!(
             Detector::new()
-                .with_strategy_overrides(None, None)
-                .strategy_for(backend),
-            None
-        );
-        let two = NonZeroUsize::new(2);
-        assert_eq!(
-            Detector::new()
-                .with_strategy_overrides(two, None)
-                .strategy_for(backend),
-            Some(Strategy::new(2, default.concurrency))
+                .with_docs_per_forward(two)
+                .strategy_override(),
+            Some(Strategy::new(two, default.concurrency()))
         );
         assert_eq!(
             Detector::new()
-                .with_strategy_overrides(None, Some(Concurrency::Concurrent))
-                .strategy_for(backend),
+                .with_concurrency(Concurrency::Concurrent)
+                .strategy_override(),
             Some(Strategy::new(
-                default.docs_per_forward,
+                default.docs_per_forward(),
                 Concurrency::Concurrent
             ))
         );
+        let strategy = Strategy::new(two, Concurrency::Sequential);
+        assert_eq!(Detector::new().with_strategy(strategy).strategy(), strategy);
     }
 
     #[test]
     fn backend_default_strategies_match_the_benchmark_policy() {
-        use tuning::{Concurrency, Strategy};
+        use pipeline::Concurrency;
 
+        let docs = |n| NonZeroUsize::new(n).unwrap();
         assert_eq!(
             pipeline::strategy_for(Backend::Flex),
-            Strategy::new(1, Concurrency::Concurrent)
+            Strategy::new(docs(1), Concurrency::Concurrent)
         );
         assert_eq!(
             pipeline::strategy_for(Backend::Metal),
-            Strategy::new(64, Concurrency::Sequential)
+            Strategy::new(docs(64), Concurrency::Sequential)
         );
         for backend in [Backend::Cuda, Backend::Rocm, Backend::Wgpu, Backend::Vulkan] {
             assert_eq!(
                 pipeline::strategy_for(backend),
-                Strategy::new(8, Concurrency::Sequential),
-                "{} default strategy",
-                backend.name()
+                Strategy::new(docs(8), Concurrency::Sequential),
+                "{backend} default strategy"
             );
         }
     }
 
     #[test]
     fn flex_backend_can_be_selected_explicitly() {
-        let info = Detector::new().with_backend(Backend::Flex).backend_info();
+        let info = Detector::new()
+            .with_backend(Backend::Flex)
+            .unwrap()
+            .backend_info();
         assert_eq!(info.backend, Backend::Flex);
         assert_eq!(info.device, "flex");
+    }
+
+    #[cfg(not(feature = "cuda"))]
+    #[test]
+    fn an_unavailable_backend_fails_when_the_detector_is_built() {
+        assert!(matches!(
+            Detector::new().with_backend(Backend::Cuda),
+            Err(Error::BackendUnavailable {
+                backend: Backend::Cuda,
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -654,10 +666,13 @@ mod tests {
         let alone: Vec<_> = texts.iter().map(|t| analyze(t).ok()).collect();
         for strategy in [
             Strategy::SEQUENTIAL,
-            Strategy::new(1, Concurrency::Concurrent),
-            Strategy::new(2, Concurrency::Sequential),
-            Strategy::new(3, Concurrency::Concurrent),
-            Strategy::new(usize::MAX, Concurrency::Sequential),
+            Strategy::new(NonZeroUsize::new(1).unwrap(), Concurrency::Concurrent),
+            Strategy::new(NonZeroUsize::new(2).unwrap(), Concurrency::Sequential),
+            Strategy::new(NonZeroUsize::new(3).unwrap(), Concurrency::Concurrent),
+            Strategy::new(
+                NonZeroUsize::new(usize::MAX).unwrap(),
+                Concurrency::Sequential,
+            ),
         ] {
             let grouped = Detector::new().with_strategy(strategy).analyze_each(&texts);
             for (i, (want, got)) in alone.iter().zip(&grouped).enumerate() {

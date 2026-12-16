@@ -65,8 +65,9 @@ pub enum DocumentId {
     Record {
         /// The framed source.
         source: Source,
-        /// 1-based position within the source: the line number for line framing, the record
-        /// ordinal for JSON.
+        /// 1-based position within the source: the line number for line framing (blank lines
+        /// count), the record ordinal for JSON and JSONL (blank lines do not). Line and JSONL
+        /// texts are trimmed, so offsets in a result count from the trimmed text.
         index: usize,
         /// The `id` field of a JSON record, if present, kept as JSON so it passes through
         /// unchanged.

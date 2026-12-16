@@ -6,4 +6,5 @@ declare const process: {
   platform: string;
   arch: string;
   report?: { getReport(): { header: { glibcVersionRuntime?: string } } };
+  once(event: "exit", listener: () => void): void;
 };

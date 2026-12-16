@@ -99,14 +99,14 @@ $ is-it-slop -f gettysburg.txt
   Human       Clearly reads as human-written.
 
   Overall      ─◆━━━━━━━━━━━━━━━━━············─────    3% AI
-                    17%                     86%
+                    18%                     87%
   Sentences    ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  100% human
 
   Structure    ─●──────────────────────────────────    5% AI
   Word choice  ●───────────────────────────────────    2% AI
                Human                             AI
 
-  • The score (3.3% AI) is at or below the Human cutoff (17.4%).
+  • The score (3.3% AI) is at or below the Human cutoff (17.8%).
   • Structure and word choice both read human.
 ```
 
@@ -132,7 +132,7 @@ $ is-it-slop -f gettysburg.txt -o binary
 # Tab-separated, with a header row
 $ is-it-slop -f gettysburg.txt -o tsv
 id	classification	basis	strength	ai_probability
-gettysburg.txt	Human	score	clear	0.0325
+gettysburg.txt	human	score	clear	0.0325
 
 # JSON array of results, or one JSON object per line; rows carry a schema_version
 $ is-it-slop -f gettysburg.txt -o json
@@ -167,7 +167,7 @@ $ is-it-slop "Your text" --threshold 0.7
 # Pretty and agent output: every 256-token chunk with its AI score and text
 $ is-it-slop -f essay.txt --chunks
 
-# Mark the stretches of text that read as AI, AI-assisted or human (also adds sentences.spans to json and jsonl)
+# Mark the stretches of text that read as AI, AI-assisted or human (also adds spans to json and jsonl)
 $ is-it-slop -f essay.txt --spans
 
 # Colour: auto (default, honours NO_COLOR), always, never
@@ -183,7 +183,7 @@ $ is-it-slop --wait-for-device "Your text"       # block for the accelerator ins
 $ is-it-slop -f texts.jsonl -i jsonl -o jsonl --batch-size 256 --threads 2 --readers 4
 ```
 
-`--backend` and the library also honour `IS_IT_SLOP_BACKEND`; `--no-cpu-fallback` honours `IS_IT_SLOP_CPU_FALLBACK=0`; `--wait-for-device` honours `IS_IT_SLOP_WARMUP=wait`.
+Without the flag, `--backend` reads `IS_IT_SLOP_BACKEND`, `--no-cpu-fallback` reads `IS_IT_SLOP_CPU_FALLBACK=0` and `--wait-for-device` reads `IS_IT_SLOP_WARMUP=wait`. Values ignore case, a blank value counts as unset, and an unknown one is an error. The language bindings read the same variables for options left unset; the Rust library reads none of them (see `Backend::from_env`).
 
 ### How the options fit together
 
@@ -251,7 +251,7 @@ for spot in analysis.hotspots() {
 }
 ```
 
-Inference runs on Burn's pure-Rust Flex CPU backend by default. The `cuda`, `rocm`, `metal`, `wgpu` and `vulkan` cargo features add an accelerator; a GPU build keeps a Flex copy of the model. `auto` picks the first available accelerator (CUDA, ROCm, Metal, wgpu), else Flex; select one with `Detector::with_backend`, `IS_IT_SLOP_BACKEND`, or the CLI's `--backend`, and inspect it with `--backend-info`. While an accelerator prepares, the default `WarmupPolicy::AllowCpu` scores on Flex and switches to the device once ready; `WarmupPolicy::WaitForDevice` (CLI `--wait-for-device`, env `IS_IT_SLOP_WARMUP=wait`) blocks and then always uses the device. `Detector::warm_up()` eagerly prepares the model. A GPU build scores on Flex after a runtime device failure and retries the GPU after a cooldown (2 s doubling to 5 min); disable that with `CpuFallback::Disabled`, `--no-cpu-fallback`, or `IS_IT_SLOP_CPU_FALLBACK=0`. The CLI prints a fallback summary at the end of a run, and `Detector::fallback_report()` exposes the same details to Rust callers. `vulkan` is experimental and excluded from `auto`; `wgpu` is included below the native backends. The CLI takes the same features. Release workflows compile each platform's GPU backends into the same language artifact; local builds stay Flex-only. The platform matrix is in [`docs/gpu-wheels.md`](docs/gpu-wheels.md).
+Inference runs on Burn's pure-Rust Flex CPU backend by default. The `cuda`, `rocm`, `metal`, `wgpu` and `vulkan` cargo features add an accelerator; a GPU build keeps a Flex copy of the model. `auto` picks the first available accelerator (CUDA, ROCm, Metal, wgpu), else Flex; select one with `Detector::with_backend` (which fails if this build or host cannot run it) or the CLI's `--backend`, and inspect it with `--backend-info`. While an accelerator prepares, the default `WarmupPolicy::AllowCpu` scores on Flex and switches to the device once ready; `WarmupPolicy::WaitForDevice` (CLI `--wait-for-device`, env `IS_IT_SLOP_WARMUP=wait`) blocks and then always uses the device. `Detector::warm_up()` eagerly prepares the model. Warm-up runs on a background thread; call `is_it_slop::finish_warmup()` before the process exits so the driver is not torn down under it. A GPU build scores on Flex after a runtime device failure and retries the GPU after a cooldown (2 s doubling to 5 min); disable that with `CpuFallback::Disabled`, `--no-cpu-fallback`, or `IS_IT_SLOP_CPU_FALLBACK=0`. The CLI prints a fallback summary at the end of a run, and `Detector::fallback_report()` exposes the same details to Rust callers. `vulkan` is experimental and excluded from `auto`; `wgpu` is included below the native backends. The CLI takes the same features. Release workflows compile each platform's GPU backends into the same language artifact; local builds stay Flex-only. The platform matrix is in [`docs/gpu-wheels.md`](docs/gpu-wheels.md).
 
 ### Kotlin / JVM & Android
 

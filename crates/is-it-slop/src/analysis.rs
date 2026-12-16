@@ -50,8 +50,8 @@ const MIXED_ASSISTED_MIN_SHARE: f32 = 0.35;
 const MIXED_ASSISTED_MAX_AI: f32 = 0.50;
 
 /// How far, in log-odds, a `Human` or `AI` score must sit past its cut-off to be
-/// [`Strength::Clear`]. One unit takes the AI cut-off of 85.7% to about 94%, and the Human cut-off
-/// of 17.4% to about 7%.
+/// [`Strength::Clear`]. At the shipped cut-offs, one unit takes the AI band's edge from about 87%
+/// to about 95%, and the Human band's edge from about 18% to about 7%.
 pub const STRENGTH_LOGIT_MARGIN: f32 = 1.0;
 
 /// How far past their minimum the shares behind a `Mixed` verdict must be for it to be
@@ -68,11 +68,13 @@ const CONTRADICTION_MAX_MEAN_TOKEN_PROB: f32 = 0.44;
 
 /// Things a reader of the result should know about how far to trust it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct Warnings {
     /// The text is short enough that its probability is markedly less reliable.
     pub short_text: bool,
-    /// The chunks or the token shares suggest a mix of human and AI writing.
+    /// The token shares meet a `Mixed` rule (see [`Analysis::classification`]), whatever the
+    /// verdict.
     pub mixed_content: bool,
     /// The text was longer than the model reads; the result covers its first part.
     pub truncated: bool,
@@ -142,6 +144,8 @@ pub struct Analysis<'t> {
     spans: Vec<TokenSpan>,
     chunk_tokens: Vec<Range<usize>>,
     truncated: bool,
+    /// Read by most accessors; computing it walks every token.
+    shares: TokenShares,
 }
 
 impl core::fmt::Debug for Analysis<'_> {
@@ -165,6 +169,7 @@ impl<'t> Analysis<'t> {
             &scored.encoded.spans,
             crate::model::ENCODER.chunk_size(),
         );
+        let shares = calibrated.tokens.shares();
         Self {
             text,
             threshold,
@@ -175,6 +180,7 @@ impl<'t> Analysis<'t> {
             spans: scored.encoded.spans,
             chunk_tokens: scored.encoded.chunks,
             truncated: scored.truncated,
+            shares,
         }
     }
 
@@ -216,13 +222,13 @@ impl<'t> Analysis<'t> {
     /// With the default detector this returns one of four states:
     /// - [`Classification::Mixed`] when both AI and human token shares are substantial, or the
     ///   AI-assisted share is substantial on its own.
-    /// - [`Classification::AI`] when `ai_probability >= DOC_AI_THRESHOLD` and the token head does
+    /// - [`Classification::Ai`] when `ai_probability >= DOC_AI_THRESHOLD` and the token head does
     ///   not strongly contradict it.
     /// - [`Classification::Human`] when `ai_probability <= DOC_HUMAN_THRESHOLD`.
     /// - [`Classification::Uncertain`] otherwise.
     ///
     /// If the detector was configured with an explicit [`Threshold`], this collapses to binary
-    /// [`Classification::AI`] or [`Classification::Human`] at that threshold.
+    /// [`Classification::Ai`] or [`Classification::Human`] at that threshold.
     #[must_use]
     pub fn classification(&self) -> Classification {
         self.decide().0
@@ -247,7 +253,7 @@ impl<'t> Analysis<'t> {
             return if contradicted {
                 (Classification::Uncertain, Basis::Contradiction)
             } else {
-                (Classification::AI, Basis::Score)
+                (Classification::Ai, Basis::Score)
             };
         }
         let class = if self.ai_probability <= DOC_HUMAN_THRESHOLD {
@@ -262,7 +268,7 @@ impl<'t> Analysis<'t> {
     #[must_use]
     pub fn classification_at(&self, threshold: Threshold) -> Classification {
         if self.is_ai_at(threshold) {
-            Classification::AI
+            Classification::Ai
         } else {
             Classification::Human
         }
@@ -289,10 +295,10 @@ impl<'t> Analysis<'t> {
         let clear = !self.warnings().short_text
             && match (class, basis) {
                 (Classification::Mixed, _) => self.shares_mixed_by(STRENGTH_SHARE_MARGIN),
-                (Classification::Human | Classification::AI, _) => {
+                (Classification::Human | Classification::Ai, _) => {
                     let line = match (self.threshold, class) {
                         (Some(threshold), _) => threshold.value(),
-                        (None, Classification::AI) => DOC_AI_THRESHOLD,
+                        (None, Classification::Ai) => DOC_AI_THRESHOLD,
                         (None, _) => DOC_HUMAN_THRESHOLD,
                     };
                     (logit(self.ai_probability) - logit(line)).abs() >= STRENGTH_LOGIT_MARGIN
@@ -315,8 +321,8 @@ impl<'t> Analysis<'t> {
 
     /// The fraction of tokens decoded as AI-written, AI-assisted, or human-written.
     #[must_use]
-    pub fn shares(&self) -> TokenShares {
-        self.tokens.shares()
+    pub const fn shares(&self) -> TokenShares {
+        self.shares
     }
 
     /// The CRF marginal AI probability (`0.5 * P(ai_assisted) + P(ai)`) of each token the model
@@ -384,8 +390,8 @@ impl<'t> Analysis<'t> {
 
     /// Standard deviation of chunk AI probabilities.
     ///
-    /// High dispersion is the mixed-content signal: some chunks look AI, others human. `None`
-    /// for a single chunk.
+    /// High dispersion means some chunks look AI and others human. It is reported for display
+    /// only; [`Self::classification`] reads the token shares instead. `None` for a single chunk.
     ///
     /// # Panics
     ///
@@ -506,7 +512,7 @@ mod tests {
         let decided = |a: Analysis<'_>| (a.classification(), a.basis());
         assert_eq!(
             decided(fake("", 8.0, &[14], &vec![tok_ai(); 100])),
-            (Classification::AI, Basis::Score)
+            (Classification::Ai, Basis::Score)
         );
         assert_eq!(
             decided(fake("", -8.0, &[0], &vec![tok_hu(); 100])),
@@ -535,7 +541,7 @@ mod tests {
                 &[14, 0],
                 &half_and_half
             )),
-            (Classification::AI, Basis::Threshold),
+            (Classification::Ai, Basis::Threshold),
             "a binary threshold ignores the spans"
         );
         assert_eq!(
@@ -551,12 +557,12 @@ mod tests {
         let sure = ai(12.0);
         assert_eq!(
             (sure.classification(), sure.strength()),
-            (Classification::AI, Strength::Clear)
+            (Classification::Ai, Strength::Clear)
         );
         // The first document logit that reaches the AI band is just past the cut-off.
         let just_ai = (0..200)
             .map(|step| ai(f32::from(u8::try_from(step).unwrap()) * 0.05))
-            .find(|a| a.classification() == Classification::AI)
+            .find(|a| a.classification() == Classification::Ai)
             .expect("some logit reaches the AI band");
         assert_eq!(just_ai.strength(), Strength::Close);
 

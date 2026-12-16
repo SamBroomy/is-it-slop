@@ -29,7 +29,7 @@ All `start`/`end` offsets are UTF-16 code units matching `String.prototype.slice
 
 Each `Analysis` also has `threshold` (the option it was made with, or `null`), `tokenProbabilities` (per-token CRF AI probabilities, `tokenCount` long), and `classificationAt(threshold)` / `isAiAt(threshold)` to reclassify it at another threshold without running the model again.
 
-The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` options tune batch scheduling; unset ones keep the library default. They change speed, never results. This build is single-threaded, so `concurrent` has no effect here.
+The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` options tune batch scheduling; unset ones keep the library default. They change speed, never results. This build is single-threaded, so `concurrent` has no effect here. String fields use machine names matching the CLI's JSON: `classification` is `"human"`, `"ai"`, `"mixed"` or `"uncertain"`, and a hotspot `verdict` is `"human"`, `"ai_assisted"` or `"ai"`.
 
 ## Building and testing
 

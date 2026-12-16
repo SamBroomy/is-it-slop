@@ -38,7 +38,7 @@ fn test_predict_single_text() {
         matches!(
             classification,
             Classification::Human
-                | Classification::AI
+                | Classification::Ai
                 | Classification::Mixed
                 | Classification::Uncertain
         ),
@@ -305,7 +305,7 @@ fn test_classify_method() {
         matches!(
             classification,
             Classification::Human
-                | Classification::AI
+                | Classification::Ai
                 | Classification::Mixed
                 | Classification::Uncertain
         ),
@@ -403,11 +403,11 @@ fn test_custom_threshold() {
     // Both should return valid classifications
     assert!(matches!(
         class_low,
-        Classification::Human | Classification::AI
+        Classification::Human | Classification::Ai
     ));
     assert!(matches!(
         class_high,
-        Classification::Human | Classification::AI
+        Classification::Human | Classification::Ai
     ));
 }
 
@@ -431,7 +431,7 @@ fn test_batch_classification() {
         assert!(matches!(
             classification,
             Classification::Human
-                | Classification::AI
+                | Classification::Ai
                 | Classification::Mixed
                 | Classification::Uncertain
         ));
@@ -467,7 +467,10 @@ fn accelerated_strategy_16_matches_default() {
     let forced = Detector::new()
         .with_cpu_fallback(is_it_slop::CpuFallback::Disabled)
         .with_warmup_policy(is_it_slop::WarmupPolicy::WaitForDevice)
-        .with_strategy(Strategy::new(16, Concurrency::Sequential));
+        .with_strategy(Strategy::new(
+            NonZeroUsize::new(16).unwrap(),
+            Concurrency::Sequential,
+        ));
     let got: Vec<f32> = forced
         .analyze_each(&docs)
         .into_iter()

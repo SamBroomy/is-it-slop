@@ -5,19 +5,23 @@ import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+// Each enum's `wire` is its machine name, as in the CLI's JSON output and the other bindings.
+
 /** Top-level four-way document classification. */
 enum class Classification(
+    val wire: String,
+    /** Display label, such as `AI`. */
     val label: String,
 ) {
-    Human("Human"),
-    Ai("AI"),
-    Mixed("Mixed"),
-    Uncertain("Uncertain"),
+    Human("human", "Human"),
+    Ai("ai", "AI"),
+    Mixed("mixed", "Mixed"),
+    Uncertain("uncertain", "Uncertain"),
 }
 
 /** Which decision rule produced [Analysis.classification]. */
 enum class Basis(
-    val label: String,
+    val wire: String,
 ) {
     Score("score"),
     Spans("spans"),
@@ -27,7 +31,7 @@ enum class Basis(
 
 /** Whether the classification cleared its decision boundary comfortably. */
 enum class Strength(
-    val label: String,
+    val wire: String,
 ) {
     Clear("clear"),
     Close("close"),
@@ -35,12 +39,38 @@ enum class Strength(
 
 /** Span-level classification for a sentence-aligned [Hotspot]. */
 enum class Verdict(
+    val wire: String,
+    /** Display label, such as `AI-assisted`. */
     val label: String,
 ) {
-    Human("Human"),
-    AiAssisted("AI-assisted"),
-    Ai("AI"),
+    Human("human", "Human"),
+    AiAssisted("ai_assisted", "AI-assisted"),
+    Ai("ai", "AI"),
 }
+
+/** The backend and device a detector runs on. */
+data class BackendInfo(
+    /** The concrete backend; never [Backend.Auto]. */
+    val backend: Backend,
+    /** Device label, such as `flex` or `cuda:0`. */
+    val device: String,
+)
+
+/** What the accelerator fallback did after a runtime device failure. */
+data class FallbackReport(
+    /** The accelerator that failed. */
+    val backend: Backend,
+    /** Failed accelerator forward passes since the process started. */
+    val failures: Long,
+    /** Groups scored on Flex because of a failure or cooldown. */
+    val cpuGroups: Long,
+    /** Consecutive failures still blocking the accelerator; `0` means it recovered. */
+    val consecutiveFailures: Int,
+    /** First line of the most recent device error. */
+    val lastError: String?,
+    /** Milliseconds until the next accelerator probe while cooling down. */
+    val retryInMs: Double?,
+)
 
 /** Score for a single sliding window covering `text.substring(start, end)` (UTF-16 offsets). */
 data class Chunk(
@@ -178,29 +208,65 @@ object IsItSlop {
             NativeBridge
                 .availableBackends()
                 .split(',')
-                .mapNotNull { wire -> Backend.entries.firstOrNull { it.wire == wire } }
+                .map(::backendOf)
         }
 
     /**
-     * Eagerly load the embedded model and tokenizer on [Dispatchers.Default].
+     * The backend and device a call with [backend] runs on; `null` reads `IS_IT_SLOP_BACKEND`, else `Auto`.
+     *
+     * @throws IllegalArgumentException if [backend] is unavailable in this build.
      */
-    suspend fun warmUp(): Unit = withContext(Dispatchers.Default) { warmUpBlocking() }
+    @JvmStatic
+    @JvmOverloads
+    fun backendInfo(backend: Backend? = null): BackendInfo =
+        runNative {
+            val (name, device) = NativeBridge.backendInfo(backend?.wire).split('\n', limit = 2)
+            BackendInfo(backendOf(name), device)
+        }
+
+    /**
+     * What the accelerator fallback has done in this process for [backend], or `null` if its device has not failed.
+     *
+     * @throws IllegalArgumentException if [backend] is unavailable in this build.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun fallbackReport(backend: Backend? = null): FallbackReport? =
+        decodeFallbackReport(runNative { NativeBridge.fallbackReport(backend?.wire) })
+
+    /**
+     * Prepare the model for [backend] on [Dispatchers.Default], waiting until an accelerator is ready.
+     *
+     * @throws IllegalArgumentException if [backend] is unavailable in this build.
+     * @throws IsItSlopException if the accelerator fails to initialise.
+     */
+    suspend fun warmUp(
+        backend: Backend? = null,
+        cpuFallback: Boolean? = null,
+        waitForDevice: Boolean? = null,
+    ): Unit = withContext(Dispatchers.Default) { warmUpBlocking(backend, cpuFallback, waitForDevice) }
 
     /**
      * Blocking variant of [warmUp] for non-coroutine callers.
      */
     @JvmStatic
-    fun warmUpBlocking() {
-        runNative { NativeBridge.warmUp() }
+    @JvmOverloads
+    fun warmUpBlocking(
+        backend: Backend? = null,
+        cpuFallback: Boolean? = null,
+        waitForDevice: Boolean? = null,
+    ) {
+        runNative { NativeBridge.warmUp(backend?.wire, triState(cpuFallback), triState(waitForDevice)) }
     }
 
     /**
      * Analyze a single document on [Dispatchers.Default].
      *
-     * [docsPerForward] and [concurrent] tune batch scheduling (`null` keeps the library default); they change speed, never results. Set [cpuFallback] to `false` to panic instead of falling back to Flex after a runtime accelerator failure; set [waitForDevice] to `true` to block until the accelerator is ready instead of scoring on Flex while it warms up.
+     * [docsPerForward] and [concurrent] tune batch scheduling (`null` keeps the library default); they change speed, never results. Set [cpuFallback] to `false` to fail instead of falling back to Flex after a runtime accelerator failure; set [waitForDevice] to `true` to block until the accelerator is ready instead of scoring on Flex while it warms up. Left `null`, [backend], [cpuFallback] and [waitForDevice] read `IS_IT_SLOP_BACKEND`, `IS_IT_SLOP_CPU_FALLBACK` and `IS_IT_SLOP_WARMUP`, then default to `Auto`, `true` and `false`.
      *
      * @throws IllegalArgumentException if [text] is blank, [threshold] is outside `[0.0, 1.0]`,
-     *   [docsPerForward] is below 1, or [topSentences] is negative.
+     *   [docsPerForward] is below 1, [topSentences] is negative, or [backend] is unavailable.
+     * @throws IsItSlopException if the accelerator fails and cannot fall back to Flex.
      */
     suspend fun analyze(
         text: String,
@@ -210,8 +276,8 @@ object IsItSlop {
         spans: Boolean = false,
         topSentences: Int = 0,
         backend: Backend? = null,
-        cpuFallback: Boolean = true,
-        waitForDevice: Boolean = false,
+        cpuFallback: Boolean? = null,
+        waitForDevice: Boolean? = null,
     ): Analysis =
         withContext(Dispatchers.Default) {
             analyzeBlocking(text, threshold, docsPerForward, concurrent, spans, topSentences, backend, cpuFallback, waitForDevice)
@@ -228,8 +294,8 @@ object IsItSlop {
         spans: Boolean = false,
         topSentences: Int = 0,
         backend: Backend? = null,
-        cpuFallback: Boolean = true,
-        waitForDevice: Boolean = false,
+        cpuFallback: Boolean? = null,
+        waitForDevice: Boolean? = null,
     ): Analysis {
         validateOptions(threshold, docsPerForward, topSentences)
         require(text.isNotBlank()) { "text must not be empty or whitespace-only" }
@@ -261,8 +327,8 @@ object IsItSlop {
         spans: Boolean = false,
         topSentences: Int = 0,
         backend: Backend? = null,
-        cpuFallback: Boolean = true,
-        waitForDevice: Boolean = false,
+        cpuFallback: Boolean? = null,
+        waitForDevice: Boolean? = null,
     ): List<Analysis> =
         withContext(Dispatchers.Default) {
             analyzeBatchBlocking(texts, threshold, docsPerForward, concurrent, spans, topSentences, backend, cpuFallback, waitForDevice)
@@ -279,8 +345,8 @@ object IsItSlop {
         spans: Boolean = false,
         topSentences: Int = 0,
         backend: Backend? = null,
-        cpuFallback: Boolean = true,
-        waitForDevice: Boolean = false,
+        cpuFallback: Boolean? = null,
+        waitForDevice: Boolean? = null,
     ): List<Analysis> {
         validateOptions(threshold, docsPerForward, topSentences)
         require(texts.isNotEmpty()) { "texts must not be empty" }
@@ -316,8 +382,8 @@ object IsItSlop {
         spans: Boolean = false,
         topSentences: Int = 0,
         backend: Backend? = null,
-        cpuFallback: Boolean = true,
-        waitForDevice: Boolean = false,
+        cpuFallback: Boolean? = null,
+        waitForDevice: Boolean? = null,
     ): List<Analysis?> =
         withContext(Dispatchers.Default) {
             analyzeEachBlocking(texts, threshold, docsPerForward, concurrent, spans, topSentences, backend, cpuFallback, waitForDevice)
@@ -334,8 +400,8 @@ object IsItSlop {
         spans: Boolean = false,
         topSentences: Int = 0,
         backend: Backend? = null,
-        cpuFallback: Boolean = true,
-        waitForDevice: Boolean = false,
+        cpuFallback: Boolean? = null,
+        waitForDevice: Boolean? = null,
     ): List<Analysis?> {
         validateOptions(threshold, docsPerForward, topSentences)
         if (texts.isEmpty()) {
@@ -361,8 +427,8 @@ object IsItSlop {
         docsPerForward: Int? = null,
         concurrent: Boolean? = null,
         backend: Backend? = null,
-        cpuFallback: Boolean = true,
-        waitForDevice: Boolean = false,
+        cpuFallback: Boolean? = null,
+        waitForDevice: Boolean? = null,
     ): Classification =
         withContext(Dispatchers.Default) {
             classifyBlocking(text, threshold, docsPerForward, concurrent, backend, cpuFallback, waitForDevice)
@@ -377,8 +443,8 @@ object IsItSlop {
         docsPerForward: Int? = null,
         concurrent: Boolean? = null,
         backend: Backend? = null,
-        cpuFallback: Boolean = true,
-        waitForDevice: Boolean = false,
+        cpuFallback: Boolean? = null,
+        waitForDevice: Boolean? = null,
     ): Classification =
         analyzeBlocking(
             text,
@@ -412,8 +478,8 @@ object IsItSlop {
         spans: Boolean,
         topSentences: Int,
         backend: Backend?,
-        cpuFallback: Boolean,
-        waitForDevice: Boolean,
+        cpuFallback: Boolean?,
+        waitForDevice: Boolean?,
     ): List<Analysis?> {
         val bytes =
             runNative {
@@ -427,12 +493,45 @@ object IsItSlop {
                     concurrent = concurrent ?: false,
                     spans = spans,
                     topSentences = topSentences,
-                    backend = backend?.wire ?: Backend.Auto.wire,
-                    cpuFallback = cpuFallback,
-                    waitForDevice = waitForDevice,
+                    backend = backend?.wire,
+                    cpuFallback = triState(cpuFallback),
+                    waitForDevice = triState(waitForDevice),
                 )
             }
         return decodeAnalysisBatch(bytes)
+    }
+
+    /** JNI tri-state: `-1` unset, `0` false, `1` true. */
+    private fun triState(value: Boolean?): Int =
+        when (value) {
+            null -> -1
+            false -> 0
+            true -> 1
+        }
+
+    private fun backendOf(wire: String): Backend =
+        Backend.entries.firstOrNull { it.wire == wire }
+            ?: throw IsItSlopException("native library reported an unknown backend '$wire'")
+
+    private fun decodeFallbackReport(bytes: ByteArray): FallbackReport? {
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        val backend = backendOf(buf.readString())
+        val failures = buf.long
+        val cpuGroups = buf.long
+        val consecutiveFailures = buf.int
+        val retryInMs = buf.double.takeUnless { it.isNaN() }
+        val hasError = buf.get().toInt() != 0
+        val lastError = buf.readString().takeIf { hasError }
+        return FallbackReport(backend, failures, cpuGroups, consecutiveFailures, lastError, retryInMs)
+    }
+
+    private fun ByteBuffer.readString(): String {
+        val bytes = ByteArray(int)
+        get(bytes)
+        return bytes.toString(Charsets.UTF_8)
     }
 
     private inline fun <T> runNative(block: () -> T): T {

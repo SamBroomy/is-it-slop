@@ -9,6 +9,7 @@
 //! with a minimum-run merge.
 
 use core::{fmt, ops::Range};
+use std::collections::BTreeSet;
 
 use is_it_slop_preprocessing::encoder::TokenSpan;
 
@@ -39,6 +40,7 @@ const PHI_15X3: [[f64; 3]; 15] = {
 ///
 /// The three shares add up to 1.0 (up to rounding); a document with no tokens is all human (0 AI).
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct TokenShares {
     ai: f32,
     ai_assisted: f32,
@@ -79,6 +81,8 @@ impl fmt::Display for TokenShares {
 
 /// Decoded provenance class for a token or span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub enum Verdict {
     /// AI-generated prose (state 2).
@@ -97,15 +101,21 @@ impl Verdict {
             _ => Self::Human,
         }
     }
+
+    /// The machine name: `ai`, `ai_assisted` or `human`, as serde spells it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ai => "ai",
+            Self::AiAssisted => "ai_assisted",
+            Self::Human => "human",
+        }
+    }
 }
 
 impl fmt::Display for Verdict {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Ai => "ai",
-            Self::AiAssisted => "ai-assisted",
-            Self::Human => "human",
-        })
+        f.pad(self.as_str())
     }
 }
 
@@ -589,6 +599,16 @@ fn snap_to_sentences(path: &mut [u8], marginals: &[[f64; 3]], ranges: &[Range<us
     }
 }
 
+/// A run of one state in [`merge_short_runs`], linked to its neighbours by index.
+#[derive(Clone, Copy)]
+struct Run {
+    start: usize,
+    len: usize,
+    state: u8,
+    prev: Option<usize>,
+    next: Option<usize>,
+}
+
 /// Merge contiguous runs shorter than `min_run` tokens into their longer neighbour.
 fn merge_short_runs(path: &mut [u8], min_run: usize) {
     if path.is_empty() || min_run <= 1 {
@@ -610,34 +630,79 @@ fn merge_short_runs(path: &mut [u8], min_run: usize) {
         return;
     }
 
-    loop {
-        let mut runs: Vec<(usize, usize, u8)> = Vec::new();
-        let mut s = 0;
-        for i in 1..path.len() {
-            if path[i] != path[s] {
-                runs.push((s, i, path[s]));
-                s = i;
+    // Repeatedly absorb the shortest run (the first, on ties) into its longer neighbour (the left,
+    // on ties), until every run is at least `min_run` long. Runs are a linked list ordered by
+    // (len, start) in a set, so each merge costs O(log runs).
+    let mut runs: Vec<Run> = Vec::new();
+    let mut start = 0;
+    for i in 1..=path.len() {
+        if i == path.len() || path[i] != path[start] {
+            let id = runs.len();
+            runs.push(Run {
+                start,
+                len: i - start,
+                state: path[start],
+                prev: id.checked_sub(1),
+                next: None,
+            });
+            if let Some(prev) = id.checked_sub(1) {
+                runs[prev].next = Some(id);
             }
+            start = i;
         }
-        runs.push((s, path.len(), path[s]));
-        if runs.len() <= 1 {
+    }
+    let key = |run: &Run, id: usize| (run.len, run.start, id);
+    let mut by_len: BTreeSet<(usize, usize, usize)> = runs
+        .iter()
+        .enumerate()
+        .map(|(id, run)| key(run, id))
+        .collect();
+
+    while by_len.len() > 1 {
+        let &(len, _, id) = by_len.first().expect("more than one run");
+        if len >= min_run {
             break;
         }
-        let Some((idx, &(rs, re, _))) = runs.iter().enumerate().min_by_key(|(_, (a, b, _))| b - a)
-        else {
-            break;
+        let run = runs[id];
+        let left_len = run.prev.map_or(0, |k| runs[k].len);
+        let right_len = run.next.map_or(0, |k| runs[k].len);
+        let (into, other) = match (run.prev, run.next) {
+            (Some(left), right) if left_len >= right_len => (left, right),
+            (left, Some(right)) => (right, left),
+            (_, None) => unreachable!("a lone run ends the loop"),
         };
-        if re - rs >= min_run {
-            break;
+        let state = runs[into].state;
+        let mut merged = [
+            Some(id),
+            Some(into),
+            other.filter(|&o| runs[o].state == state),
+        ];
+        merged.sort_by_key(|m| m.map(|k| runs[k].start));
+        let merged: Vec<usize> = merged.into_iter().flatten().collect();
+        for &k in &merged {
+            by_len.remove(&key(&runs[k], k));
         }
-        let left_len = idx.checked_sub(1).map_or(0, |k| runs[k].1 - runs[k].0);
-        let right_len = runs.get(idx + 1).map_or(0, |r| r.1 - r.0);
-        let fill = if left_len >= right_len && idx > 0 {
-            runs[idx - 1].2
-        } else {
-            runs[idx + 1].2
+        let (first, last) = (merged[0], merged[merged.len() - 1]);
+        let new = Run {
+            start: runs[first].start,
+            len: merged.iter().map(|&k| runs[k].len).sum(),
+            state,
+            prev: runs[first].prev,
+            next: runs[last].next,
         };
-        path[rs..re].fill(fill);
+        runs[into] = new;
+        if let Some(prev) = new.prev {
+            runs[prev].next = Some(into);
+        }
+        if let Some(next) = new.next {
+            runs[next].prev = Some(into);
+        }
+        by_len.insert(key(&new, into));
+    }
+
+    for &(_, _, id) in &by_len {
+        let run = runs[id];
+        path[run.start..run.start + run.len].fill(run.state);
     }
 }
 
@@ -739,6 +804,65 @@ mod tests {
         path.extend(vec![0u8; 30]);
         merge_short_runs(&mut path, 10);
         assert!(path.iter().all(|&s| s == 0));
+    }
+
+    /// The straightforward version: rebuild the runs and absorb the shortest, once per merge.
+    fn merge_short_runs_reference(path: &mut [u8], min_run: usize) {
+        loop {
+            let mut runs: Vec<(usize, usize, u8)> = Vec::new();
+            let mut s = 0;
+            for i in 1..path.len() {
+                if path[i] != path[s] {
+                    runs.push((s, i, path[s]));
+                    s = i;
+                }
+            }
+            runs.push((s, path.len(), path[s]));
+            if runs.len() <= 1 {
+                break;
+            }
+            let (idx, &(rs, re, _)) = runs
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, (a, b, _))| b - a)
+                .unwrap();
+            if re - rs >= min_run {
+                break;
+            }
+            let left_len = idx.checked_sub(1).map_or(0, |k| runs[k].1 - runs[k].0);
+            let right_len = runs.get(idx + 1).map_or(0, |r| r.1 - r.0);
+            let fill = if left_len >= right_len && idx > 0 {
+                runs[idx - 1].2
+            } else {
+                runs[idx + 1].2
+            };
+            path[rs..re].fill(fill);
+        }
+    }
+
+    #[test]
+    fn merge_short_runs_matches_the_reference_on_random_paths() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for case in 0..2_000 {
+            let min_run = 2 + usize::try_from(next() % 12).unwrap();
+            let len = min_run * 2 + usize::try_from(next() % 300).unwrap();
+            let mut path = Vec::with_capacity(len);
+            while path.len() < len {
+                let state = u8::try_from(next() % 3).unwrap();
+                let run = 1 + usize::try_from(next() % (min_run as u64 * 2)).unwrap();
+                path.extend(std::iter::repeat_n(state, run.min(len - path.len())));
+            }
+            let mut expected = path.clone();
+            merge_short_runs_reference(&mut expected, min_run);
+            merge_short_runs(&mut path, min_run);
+            assert_eq!(path, expected, "case {case}, min_run {min_run}");
+        }
     }
 
     #[test]

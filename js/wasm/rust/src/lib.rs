@@ -12,9 +12,11 @@
 use std::num::NonZeroUsize;
 
 use is_it_slop::{
-    Analysis, BRANCH_SPLIT_GAP, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
-    Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
-    Threshold, ThresholdError, Verdict, tuning::Concurrency,
+    Analysis, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error, MODEL_VERSION,
+    SHORT_TEXT_WARNING_TOKENS, Threshold, ThresholdError,
+    decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
+    offsets::Cursor,
+    tuning::Concurrency,
 };
 use serde::Serialize;
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
@@ -23,7 +25,7 @@ use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AnalyzeOptions {
     /// Optional binary threshold override in `[0.0, 1.0]`.
-    pub threshold: Option<f32>,
+    pub threshold: Option<f64>,
     /// Texts per forward pass (at least `1`); `None` keeps the library default.
     pub docs_per_forward: Option<usize>,
     /// Whether forward passes run concurrently; `None` keeps the library default. Without
@@ -91,61 +93,21 @@ struct AnalysisDto<'a> {
     token_probabilities: &'a [f32],
 }
 
-fn classification_label(c: Classification) -> &'static str {
-    match c {
-        Classification::Human => "Human",
-        Classification::AI => "AI",
-        Classification::Mixed => "Mixed",
-        _ => "Uncertain",
-    }
-}
-
-fn basis_label(b: Basis) -> &'static str {
-    match b {
-        Basis::Score => "score",
-        Basis::Spans => "spans",
-        Basis::Contradiction => "contradiction",
-        _ => "threshold",
-    }
-}
-
-fn strength_label(s: Strength) -> &'static str {
-    match s {
-        Strength::Clear => "clear",
-        _ => "close",
-    }
-}
-
-fn verdict_label(v: Verdict) -> &'static str {
-    match v {
-        Verdict::Human => "Human",
-        Verdict::AiAssisted => "AI-assisted",
-        _ => "AI",
-    }
-}
-
 fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDto<'a> {
-    let text = analysis.text();
     let branches = analysis.branch_scores();
     let shares = analysis.shares();
     let warnings = analysis.warnings();
 
-    let (mut byte, mut utf16) = (0usize, 0usize);
-    let mut to_u16 = |to: usize| {
-        utf16 += text[byte..to].chars().map(char::len_utf16).sum::<usize>();
-        byte = to;
-        utf16
-    };
+    let mut cursor = Cursor::new(analysis.text());
     let chunks = analysis
         .chunks()
-        .into_iter()
+        .iter()
         .map(|chunk| {
-            let start = to_u16(chunk.range().start);
-            let end = to_u16(chunk.range().end);
+            let (start, end) = cursor.range(chunk.range());
             let ai_probability = chunk.ai_probability();
             ChunkDto {
-                start,
-                end,
+                start: start.utf16,
+                end: end.utf16,
                 ai_probability,
                 human_probability: 1.0 - ai_probability,
             }
@@ -153,22 +115,15 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
         .collect();
 
     let hotspots = options.spans.then(|| {
-        let (mut b, mut u) = (0usize, 0usize);
-        let mut advance = |to: usize| {
-            u += text[b..to].chars().map(char::len_utf16).sum::<usize>();
-            b = to;
-            u
-        };
         analysis
             .hotspots()
-            .into_iter()
+            .iter()
             .map(|spot| {
-                let start = advance(spot.range().start);
-                let end = advance(spot.range().end);
+                let (start, end) = cursor.range(spot.range());
                 HotspotDto {
-                    start,
-                    end,
-                    verdict: verdict_label(spot.verdict()),
+                    start: start.utf16,
+                    end: end.utf16,
+                    verdict: spot.verdict().as_str(),
                     tokens: spot.tokens(),
                     ai_probability: spot.probability(),
                 }
@@ -176,29 +131,19 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
             .collect()
     });
 
-    let top_ai_sentences = if options.top_sentences > 0 {
-        analysis
-            .top_ai_sentences(options.top_sentences)
-            .into_iter()
-            .map(|sent| {
-                let r = sent.range();
-                let start: usize = text[..r.start].chars().map(char::len_utf16).sum();
-                let end = start
-                    + text[r.start..r.end]
-                        .chars()
-                        .map(char::len_utf16)
-                        .sum::<usize>();
-                SentenceScoreDto {
-                    start,
-                    end,
-                    tokens: sent.tokens(),
-                    ai_probability: sent.ai_probability(),
-                }
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let top_ai_sentences = analysis
+        .top_ai_sentences(options.top_sentences)
+        .iter()
+        .map(|sentence| {
+            let (start, end) = cursor.range(sentence.range());
+            SentenceScoreDto {
+                start: start.utf16,
+                end: end.utf16,
+                tokens: sentence.tokens(),
+                ai_probability: sentence.ai_probability(),
+            }
+        })
+        .collect();
 
     let ai_probability = analysis.ai_probability();
     AnalysisDto {
@@ -207,9 +152,9 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
         syntactic_ai_probability: branches.syntactic_ai_probability(),
         lexical_ai_probability: branches.lexical_ai_probability(),
         branch_disagreement: branches.disagreement(),
-        classification: classification_label(analysis.classification()),
-        basis: basis_label(analysis.basis()),
-        strength: strength_label(analysis.strength()),
+        classification: analysis.classification().as_str(),
+        basis: analysis.basis().as_str(),
+        strength: analysis.strength().as_str(),
         num_chunks: analysis.num_chunks(),
         chunk_dispersion: analysis.chunk_dispersion(),
         token_count: analysis.token_count(),
@@ -242,16 +187,17 @@ enum WasmError {
 
 fn detector(options: AnalyzeOptions) -> Result<Detector, WasmError> {
     let mut detector = Detector::new();
-    if let Some(t) = options.threshold {
-        let thr = Threshold::try_new(t).map_err(WasmError::Threshold)?;
-        detector = detector.with_threshold(thr);
+    if let Some(threshold) = options.threshold {
+        detector = detector.with_threshold(Threshold::try_from(threshold)?);
     }
-    let docs_per_forward = options
-        .docs_per_forward
-        .map(|n| NonZeroUsize::new(n).ok_or(WasmError::ZeroDocsPerForward))
-        .transpose()?;
-    Ok(detector
-        .with_strategy_overrides(docs_per_forward, options.concurrent.map(Concurrency::from)))
+    if let Some(docs) = options.docs_per_forward {
+        let docs = NonZeroUsize::new(docs).ok_or(WasmError::ZeroDocsPerForward)?;
+        detector = detector.with_docs_per_forward(docs);
+    }
+    if let Some(concurrent) = options.concurrent {
+        detector = detector.with_concurrency(Concurrency::from(concurrent));
+    }
+    Ok(detector)
 }
 
 /// Analyze each text and serialize the resulting `Vec<Option<AnalysisDto>>` as JSON.
@@ -319,9 +265,15 @@ pub fn branch_split_gap() -> f32 {
 }
 
 /// Eagerly initialize the embedded model and tokenizer.
+///
+/// # Errors
+///
+/// Never in practice: this build has only the Flex backend, which cannot fail to prepare.
 #[wasm_bindgen]
-pub fn warm_up() {
-    Detector::new().warm_up();
+pub fn warm_up() -> Result<(), JsValue> {
+    Detector::new()
+        .warm_up()
+        .map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 /// Analyze a JSON-encoded `string[]` and return a JSON-encoded `(Analysis | null)[]`.
@@ -330,7 +282,7 @@ pub fn warm_up() {
 #[wasm_bindgen]
 pub fn analyze_each_raw(
     texts_json: &str,
-    threshold: Option<f32>,
+    threshold: Option<f64>,
     docs_per_forward: Option<u32>,
     concurrent: Option<bool>,
     flags: u32,

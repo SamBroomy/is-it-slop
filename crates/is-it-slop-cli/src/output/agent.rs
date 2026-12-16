@@ -11,7 +11,7 @@ use is_it_slop::Analysis;
 use super::{
     Detail, RunSummary, Sink, SinkOptions,
     explain::{self, Decision, TOP_SENTENCE_MIN_AI},
-    preview, report_error, span_class,
+    preview, report_error,
 };
 use crate::input::DocumentId;
 
@@ -59,7 +59,7 @@ impl Agent {
         writeln!(
             out,
             "verdict={} basis={} strength={} ai_probability={:.3} structure={:.3} word_choice={:.3} \
-             sentences_human={:.3} sentences_ai_assisted={:.3} sentences_ai={:.3} warnings={}",
+             shares_human={:.3} shares_ai_assisted={:.3} shares_ai={:.3} warnings={}",
             analysis.classification(),
             analysis.basis(),
             analysis.strength(),
@@ -117,7 +117,7 @@ impl Agent {
         )?;
         writeln!(
             out,
-            "sentences: human={:.3} ai_assisted={:.3} ai={:.3}",
+            "shares: human={:.3} ai_assisted={:.3} ai={:.3}",
             shares.human(),
             shares.ai_assisted(),
             shares.ai(),
@@ -198,7 +198,7 @@ impl Agent {
                 writeln!(
                     out,
                     "  - [{} tokens={} ai_probability={:.2}] {:?}",
-                    span_class(spot.verdict()),
+                    spot.verdict().as_str(),
                     spot.tokens(),
                     spot.probability(),
                     preview(spot.text(), PREVIEW_CHARS),
@@ -276,7 +276,7 @@ mod tests {
             "summary:",
             "ai_probability:",
             "branches:",
-            "sentences:",
+            "shares:",
             "tokens:",
             "chunks:",
             "warnings:",

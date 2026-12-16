@@ -27,12 +27,11 @@ mod fallback;
 #[cfg(accelerated)]
 use burn::tensor::Device;
 use is_it_slop_preprocessing::encoder::EncodedText;
+use schedule::docs;
 pub use schedule::{Concurrency, Strategy};
 
 use crate::{
-    CpuFallback, WarmupPolicy,
-    backend::{Backend, Resolved},
-    calibration::RawScores,
+    CpuFallback, Error, WarmupPolicy, backend::Backend, calibration::RawScores, resolved::Resolved,
 };
 
 /// Cap on chunks per document (~65k tokens at the shipped encoding).
@@ -65,23 +64,18 @@ pub(crate) struct Scored {
 pub(crate) const fn strategy_for(backend: Backend) -> Strategy {
     match backend {
         Backend::Flex => cpu::STRATEGY,
-        Backend::Metal => Strategy::new(64, Concurrency::Sequential),
+        Backend::Metal => Strategy::new(docs(64), Concurrency::Sequential),
         Backend::Cuda | Backend::Rocm | Backend::Wgpu | Backend::Vulkan => {
-            Strategy::new(8, Concurrency::Sequential)
+            Strategy::new(docs(8), Concurrency::Sequential)
         }
         Backend::Auto => panic!("resolve the backend before selecting its strategy"),
     }
 }
 
-/// The default scheduling policy for the backend this process would pick.
-///
-/// # Panics
-///
-/// Panics if `IS_IT_SLOP_BACKEND` is invalid or names an unavailable backend.
+/// The default scheduling policy for the backend [`Backend::Auto`] picks on this host.
 #[must_use]
 pub fn default_strategy() -> Strategy {
-    let resolved = crate::backend::resolve(Backend::Auto);
-    strategy_for(resolved.backend)
+    strategy_for(Resolved::auto().backend)
 }
 
 /// Warmed calls below this many documents route to Flex on an accelerator.
@@ -107,18 +101,12 @@ pub(crate) fn prewarm(
     forward::prewarm(backend, device, model)
 }
 
-#[cfg(accelerated)]
-pub(crate) fn wait_for_device(
-    backend: Backend,
-    device: &Device,
-) -> Result<(), std::sync::Arc<crate::engine::InitError>> {
-    crate::engine::wait_ready(backend, device)
-}
-
-/// Score non-blank texts under an explicit `strategy` on the resolved primary backend; an
-/// accelerated build's CPU routing does not apply here. With `strategy == None`, use the resolved
-/// backend's default policy and let the accelerator warm-up state decide whether this call runs
-/// on the device or on Flex.
+/// Score non-blank texts on `resolved`, a result per text in input order.
+///
+/// On an accelerator, the warm-up state and `warmup` decide whether this call runs on the device
+/// or on Flex (see [`crate::engine::route`]). `strategy` replaces the backend's own policy for
+/// passes on the resolved backend; a call served by Flex while an accelerator warms up, or after
+/// it failed, uses Flex's policy.
 #[cfg_attr(
     not(accelerated),
     expect(
@@ -132,55 +120,23 @@ pub(crate) fn infer_each(
     strategy: Option<Strategy>,
     cpu_fallback: CpuFallback,
     warmup: WarmupPolicy,
-    requested: Backend,
-) -> Vec<Scored> {
+) -> Vec<Result<Scored, Error>> {
     #[cfg(accelerated)]
     if resolved.backend.is_accelerated() {
-        if let Some(strategy) = strategy {
-            if let Err(error) = crate::engine::wait_ready(resolved.backend, &resolved.device) {
-                panic!(
-                    "the {} backend failed to initialize: {error}",
-                    resolved.backend.name()
-                );
-            }
-            return schedule::run(texts, strategy, |docs| {
-                forward::run_for(resolved.backend, &resolved.device, docs, cpu_fallback)
-            });
-        }
         let _ = crate::model::flex_model();
-        let use_device = match crate::engine::route(
-            resolved.backend,
-            &resolved.device,
-            requested,
-            cpu_fallback,
-            warmup,
-            texts.len(),
-        ) {
-            Ok(use_device) => use_device,
-            Err(error) => panic!(
-                "the {} backend failed to initialize: {error}",
-                resolved.backend.name()
-            ),
-        };
-        if use_device {
-            let strategy = strategy_for(resolved.backend);
-            return schedule::run(texts, strategy, |docs| {
-                forward::run_for(resolved.backend, &resolved.device, docs, cpu_fallback)
-            });
+        match crate::engine::route(resolved, cpu_fallback, warmup, texts.len()) {
+            Err(error) => return texts.iter().map(|_| Err(error.clone())).collect(),
+            Ok(false) => {
+                let flex = Resolved::flex();
+                return schedule::run(texts, cpu::STRATEGY, |docs| {
+                    forward::run_for(Backend::Flex, &flex.device, docs, cpu_fallback)
+                });
+            }
+            Ok(true) => {}
         }
-        let device = crate::model::device_for(Backend::Flex);
-        return schedule::run(texts, cpu::STRATEGY, |docs| {
-            forward::run_for(Backend::Flex, &device, docs, cpu_fallback)
-        });
     }
 
-    if let Some(strategy) = strategy {
-        return schedule::run(texts, strategy, |docs| {
-            forward::run_for(resolved.backend, &resolved.device, docs, cpu_fallback)
-        });
-    }
-
-    let strategy = strategy_for(resolved.backend);
+    let strategy = strategy.unwrap_or_else(|| strategy_for(resolved.backend));
     schedule::run(texts, strategy, |docs| {
         forward::run_for(resolved.backend, &resolved.device, docs, cpu_fallback)
     })

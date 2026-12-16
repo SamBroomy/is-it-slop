@@ -2,8 +2,8 @@
 //! same thing: a one-line summary of the verdict, the reasons behind it, and reliability warnings.
 
 use is_it_slop::{
-    Analysis, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MIXED_MIN_SHARE,
-    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold,
+    Analysis, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
+    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, decision::MIXED_MIN_SHARE,
 };
 
 /// Sentences scoring below this raw AI probability are not worth listing as AI-leaning.
@@ -58,7 +58,7 @@ pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
             Strength::Clear => "Clearly reads as human-written.".to_owned(),
             _ => "Leans human-written, but it is a close call.".to_owned(),
         },
-        (Classification::AI, Basis::Score) => match analysis.strength() {
+        (Classification::Ai, Basis::Score) => match analysis.strength() {
             Strength::Clear => "Clearly reads as AI-generated.".to_owned(),
             _ => "Leans AI-generated, but it is a close call.".to_owned(),
         },
@@ -145,7 +145,7 @@ pub(crate) fn reasons(analysis: &Analysis<'_>) -> Vec<String> {
             pct1(analysis.ai_probability()),
             pct1(DOC_HUMAN_THRESHOLD)
         )),
-        (Classification::AI, Basis::Score) => out.push(format!(
+        (Classification::Ai, Basis::Score) => out.push(format!(
             "The score ({} AI) is at or above the AI cutoff ({}).",
             pct1(analysis.ai_probability()),
             pct1(DOC_AI_THRESHOLD)
@@ -177,7 +177,7 @@ pub(crate) fn reasons(analysis: &Analysis<'_>) -> Vec<String> {
                     "Close call: the sentence mix is only just enough for Mixed."
                 }
                 (_, Basis::Threshold) => "Close call: the score is near the --threshold cutoff.",
-                (Classification::AI, _) => "Close call: the score is near the AI cutoff.",
+                (Classification::Ai, _) => "Close call: the score is near the AI cutoff.",
                 _ => "Close call: the score is near the Human cutoff.",
             }
             .to_owned(),

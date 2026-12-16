@@ -14,14 +14,12 @@ mod pretty;
 mod score;
 mod tsv;
 
-use std::{
-    io::{self, Write},
-    ops::Range,
-};
+use std::io::{self, Write};
 
 use clap::ValueEnum;
 use explain::Decision;
-use is_it_slop::{Analysis, Chunk, Classification, Hotspot, MODEL_VERSION, Verdict};
+use is_it_slop::{Analysis, Classification, MODEL_VERSION, offsets::Cursor};
+use serde::Serialize;
 
 use super::input::DocumentId;
 
@@ -129,7 +127,7 @@ pub enum OutputFormat {
     Score,
     /// `1` for AI and `0` for Human, one per line; uses --threshold, or 0.5 without it.
     Binary,
-    /// Tab-separated `id`, label and AI probability.
+    /// Tab-separated `id`, classification, basis, strength and AI probability, with a header.
     Tsv,
     /// One JSON array of result objects.
     Json,
@@ -219,7 +217,7 @@ impl RunSummary {
     /// Count one successful classification.
     pub const fn record_classification(&mut self, classification: Classification) {
         match classification {
-            Classification::AI => self.ai += 1,
+            Classification::Ai => self.ai += 1,
             Classification::Human => self.human += 1,
             Classification::Mixed => self.mixed += 1,
             _ => self.uncertain += 1,
@@ -269,39 +267,101 @@ impl RunSummary {
     }
 }
 
-/// Character offsets of ordered, disjoint byte ranges into `text`.
-///
-/// The library reports chunks and hotspots as byte ranges; the JSON rows report character offsets
-/// so consumers can slice `text[start..end]` in languages that index strings by character.
-/// Ranges are ordered and disjoint, so one forward pass over the text counts every offset.
-fn char_spans<'a>(
-    text: &'a str,
-    ranges: impl Iterator<Item = &'a Range<usize>>,
-) -> Vec<(usize, usize)> {
-    let mut byte = 0;
-    let mut chars = 0;
-    ranges
-        .map(|range| {
-            chars += text[byte..range.start].chars().count();
-            let start = chars;
-            chars += text[range.start..range.end].chars().count();
-            byte = range.end;
-            (start, chars)
-        })
-        .collect()
-}
-
 /// Version of the JSON row shape; bump it whenever a field is renamed, removed or changes
-/// meaning.
+/// meaning. `summary`, `reasons`, `warning_messages` and `error` are English display text: their
+/// wording may change in any release.
 pub(crate) const SCHEMA_VERSION: u32 = 1;
 
-/// The machine name of a span's class, shared by the agent and JSON formats.
-pub(crate) const fn span_class(verdict: Verdict) -> &'static str {
-    match verdict {
-        Verdict::Ai => "ai",
-        Verdict::AiAssisted => "ai_assisted",
-        _ => "human",
-    }
+/// The JSON row for one scored document. Offsets are in characters (Unicode scalar values), so
+/// `text[start..end]` slices the input in languages that index strings by character.
+#[derive(Serialize)]
+pub(super) struct OkRow {
+    schema_version: u32,
+    model_version: &'static str,
+    status: &'static str,
+    id: serde_json::Value,
+    classification: &'static str,
+    basis: &'static str,
+    strength: &'static str,
+    summary: String,
+    reasons: Vec<String>,
+    warning_messages: Vec<String>,
+    ai_probability: f32,
+    decision: DecisionRow,
+    branches: BranchesRow,
+    shares: SharesRow,
+    tokens: TokensRow,
+    chunks: ChunksRow,
+    warnings: WarningsRow,
+    /// Present only with `--spans`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spans: Option<Vec<SpanRow>>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum DecisionRow {
+    Bands { human_max: f32, ai_min: f32 },
+    Threshold { ai_min: f32 },
+}
+
+#[derive(Serialize)]
+struct BranchesRow {
+    structure: f32,
+    word_choice: f32,
+    gap: f32,
+}
+
+#[derive(Serialize)]
+struct SharesRow {
+    human: f32,
+    ai_assisted: f32,
+    ai: f32,
+}
+
+#[derive(Serialize)]
+struct TokensRow {
+    count: usize,
+    raw_ai_mean: f32,
+}
+
+#[derive(Serialize)]
+struct ChunksRow {
+    count: usize,
+    dispersion: Option<f32>,
+    items: Vec<ChunkRow>,
+}
+
+#[derive(Serialize)]
+struct ChunkRow {
+    start: usize,
+    end: usize,
+    ai_probability: f32,
+}
+
+#[derive(Serialize)]
+struct WarningsRow {
+    short_text: bool,
+    truncated: bool,
+    mixed_content: bool,
+}
+
+#[derive(Serialize)]
+struct SpanRow {
+    class: &'static str,
+    start: usize,
+    end: usize,
+    tokens: usize,
+    ai_probability: f32,
+}
+
+/// The JSON row for one failed document.
+#[derive(Serialize)]
+pub(super) struct ErrorRow {
+    schema_version: u32,
+    status: &'static str,
+    id: serde_json::Value,
+    error: String,
 }
 
 /// The JSON object for one scored document. Spans are included when `spans` is set.
@@ -309,96 +369,93 @@ pub(crate) const fn span_class(verdict: Verdict) -> &'static str {
     clippy::fn_params_excessive_bools,
     reason = "private helper; the flag is named at every call site"
 )]
-fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> serde_json::Value {
+fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> OkRow {
     let text = analysis.text();
     let shares = analysis.shares();
     let branches = analysis.branch_scores();
     let warnings = analysis.warnings();
-    let chunks = analysis.chunks();
-    let chunk_spans = char_spans(text, chunks.iter().map(Chunk::range));
-    let decision = match Decision::of(analysis) {
-        Decision::Bands { human_max, ai_min } => serde_json::json!({
-            "kind": "bands",
-            "human_max": human_max,
-            "ai_min": ai_min,
-        }),
-        Decision::Threshold { ai_min } => serde_json::json!({
-            "kind": "threshold",
-            "ai_min": ai_min,
-        }),
-    };
-    let mut row = serde_json::json!({
-        "schema_version": SCHEMA_VERSION,
-        "model_version": MODEL_VERSION,
-        "status": "ok",
-        "id": id.to_json(),
-        "classification": analysis.classification(),
-        "basis": analysis.basis(),
-        "strength": analysis.strength(),
-        "summary": explain::summary(analysis),
-        "reasons": explain::reasons(analysis),
-        "warning_messages": explain::warnings(analysis),
-        "ai_probability": analysis.ai_probability(),
-        "decision": decision,
-        "branches": {
-            "structure": branches.syntactic_ai_probability(),
-            "word_choice": branches.lexical_ai_probability(),
-            "gap": branches.disagreement(),
-        },
-        "sentences": {
-            "human": shares.human(),
-            "ai_assisted": shares.ai_assisted(),
-            "ai": shares.ai(),
-        },
-        "tokens": {
-            "count": analysis.token_count(),
-            "raw_ai_mean": analysis.raw_token_ai_mean(),
-        },
-        "chunks": {
-            "count": analysis.num_chunks(),
-            "dispersion": analysis.chunk_dispersion(),
-            "items": chunk_spans.iter().zip(&chunks).map(|(&(start, end), chunk)| {
-                serde_json::json!({
-                    "start": start,
-                    "end": end,
-                    "ai_probability": chunk.ai_probability(),
-                })
-            }).collect::<Vec<_>>(),
-        },
-        "warnings": {
-            "short_text": warnings.short_text,
-            "truncated": warnings.truncated,
-            "mixed_content": warnings.mixed_content,
-        },
-    });
-    if spans {
-        let hotspots = analysis.hotspots();
-        let hotspot_spans = char_spans(text, hotspots.iter().map(Hotspot::range));
-        row["sentences"]["spans"] = hotspot_spans
+    let mut cursor = Cursor::new(text);
+    let chunks = analysis
+        .chunks()
+        .iter()
+        .map(|chunk| {
+            let (start, end) = cursor.range(chunk.range());
+            ChunkRow {
+                start: start.char,
+                end: end.char,
+                ai_probability: chunk.ai_probability(),
+            }
+        })
+        .collect();
+    let spans = spans.then(|| {
+        let mut cursor = Cursor::new(text);
+        analysis
+            .hotspots()
             .iter()
-            .zip(&hotspots)
-            .map(|(&(start, end), spot)| {
-                serde_json::json!({
-                    "class": span_class(spot.verdict()),
-                    "start": start,
-                    "end": end,
-                    "tokens": spot.tokens(),
-                    "ai_probability": spot.probability(),
-                })
+            .map(|spot| {
+                let (start, end) = cursor.range(spot.range());
+                SpanRow {
+                    class: spot.verdict().as_str(),
+                    start: start.char,
+                    end: end.char,
+                    tokens: spot.tokens(),
+                    ai_probability: spot.probability(),
+                }
             })
-            .collect();
+            .collect()
+    });
+    OkRow {
+        schema_version: SCHEMA_VERSION,
+        model_version: MODEL_VERSION,
+        status: "ok",
+        id: id.to_json(),
+        classification: analysis.classification().as_str(),
+        basis: analysis.basis().as_str(),
+        strength: analysis.strength().as_str(),
+        summary: explain::summary(analysis),
+        reasons: explain::reasons(analysis),
+        warning_messages: explain::warnings(analysis),
+        ai_probability: analysis.ai_probability(),
+        decision: match Decision::of(analysis) {
+            Decision::Bands { human_max, ai_min } => DecisionRow::Bands { human_max, ai_min },
+            Decision::Threshold { ai_min } => DecisionRow::Threshold { ai_min },
+        },
+        branches: BranchesRow {
+            structure: branches.syntactic_ai_probability(),
+            word_choice: branches.lexical_ai_probability(),
+            gap: branches.disagreement(),
+        },
+        shares: SharesRow {
+            human: shares.human(),
+            ai_assisted: shares.ai_assisted(),
+            ai: shares.ai(),
+        },
+        tokens: TokensRow {
+            count: analysis.token_count(),
+            raw_ai_mean: analysis.raw_token_ai_mean(),
+        },
+        chunks: ChunksRow {
+            count: analysis.num_chunks(),
+            dispersion: analysis.chunk_dispersion(),
+            items: chunks,
+        },
+        warnings: WarningsRow {
+            short_text: warnings.short_text,
+            truncated: warnings.truncated,
+            mixed_content: warnings.mixed_content,
+        },
+        spans,
     }
-    row
 }
 
-/// The JSON object for one failed document.
-fn error_row(id: &DocumentId, error: &anyhow::Error) -> serde_json::Value {
-    serde_json::json!({
-        "schema_version": SCHEMA_VERSION,
-        "status": "error",
-        "id": id.to_json(),
-        "error": format!("{error:#}"),
-    })
+/// The JSON row for one failed document.
+fn error_row(id: &DocumentId, error: &anyhow::Error) -> ErrorRow {
+    ErrorRow {
+        schema_version: SCHEMA_VERSION,
+        status: "error",
+        id: id.to_json(),
+        error: format!("{error:#}"),
+    }
 }
 
 /// The stderr line for a failed document in the human-readable formats.
@@ -465,7 +522,7 @@ pub(super) mod tests {
     /// one end of the range.
     pub(crate) fn analyzed_as(text: &'static str, class: Classification) -> Analysis<'static> {
         let threshold = match class {
-            Classification::AI => Threshold::new(0.0),
+            Classification::Ai => Threshold::new(0.0),
             Classification::Human => Threshold::new(1.0),
             _ => unreachable!("only Human and AI can be forced via binary threshold"),
         };
@@ -478,7 +535,7 @@ pub(super) mod tests {
     }
 
     pub(crate) fn ai() -> Analysis<'static> {
-        analyzed_as("A short text.", Classification::AI)
+        analyzed_as("A short text.", Classification::Ai)
     }
 
     pub(crate) fn human() -> Analysis<'static> {
@@ -527,7 +584,7 @@ pub(super) mod tests {
         assert_eq!(summary.exit_code(ExitPolicy::Standard), 0);
         assert_eq!(summary.exit_code(ExitPolicy::Classification), 1);
 
-        summary.record(&Ok(analyzed_as("A short text.", Classification::AI)));
+        summary.record(&Ok(analyzed_as("A short text.", Classification::Ai)));
         assert_eq!(summary.exit_code(ExitPolicy::Classification), 0);
 
         summary.record(&Err(failed()));
@@ -562,20 +619,9 @@ pub(super) mod tests {
 
     #[test]
     fn error_row_shape() {
-        let row = error_row(&file_id(2), &failed());
+        let row = serde_json::to_value(error_row(&file_id(2), &failed())).unwrap();
         assert_eq!(row["status"], "error");
         assert_eq!(row["id"], "texts.txt:2");
         assert_eq!(row["error"], "boom");
-    }
-
-    #[test]
-    fn char_spans_counts_characters_not_bytes() {
-        // "é" and "ö" are two bytes, "✓" three, so byte offsets run ahead of character offsets:
-        // 17 bytes, 13 characters.
-        let text = "héllo wörld ✓";
-        let wörld = 7..13;
-        assert_eq!(char_spans(text, [&wörld].into_iter()), vec![(6, 11)]);
-        let whole = 0..text.len();
-        assert_eq!(char_spans(text, [&whole].into_iter()), vec![(0, 13)]);
     }
 }

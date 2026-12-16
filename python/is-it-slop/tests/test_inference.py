@@ -13,6 +13,7 @@ from is_it_slop import (
     MODEL_VERSION,
     SHORT_TEXT_WARNING_TOKENS,
     Analysis,
+    BackendInfo,
     Basis,
     Chunk,
     Classification,
@@ -24,7 +25,9 @@ from is_it_slop import (
     analyze_batch,
     analyze_each,
     available_backends,
+    backend_info,
     classify,
+    fallback_report,
     warm_up,
 )
 
@@ -64,7 +67,7 @@ class TestAnalysis:
             < 1e-6
         )
         assert 0.0 <= result.raw_token_ai_mean <= 1.0
-        assert result.classification in {"Human", "AI", "Mixed", "Uncertain"}
+        assert result.classification in {"human", "ai", "mixed", "uncertain"}
         assert repr(result)
         assert str(result)
 
@@ -124,9 +127,9 @@ class TestSingleInference:
         result = analyze(text)
         assert analyze(text, threshold=0.0).classification is Classification.AI
         assert analyze(text, threshold=1.0).classification is Classification.HUMAN
-        assert analyze(text, threshold=result.ai_probability).classification == "AI"
+        assert analyze(text, threshold=result.ai_probability).classification == "ai"
         if result.ai_probability < 0.999:
-            assert analyze(text, threshold=result.ai_probability + 0.001).classification == "Human"
+            assert analyze(text, threshold=result.ai_probability + 0.001).classification == "human"
 
     def test_threshold_round_trip_and_reclassification(self) -> None:
         text = "Reclassify this analysis at other thresholds."
@@ -177,7 +180,7 @@ class TestBatchInference:
         assert len(results) == 3
         for r in results:
             assert r.basis is Basis.THRESHOLD
-            assert r.classification == ("AI" if r.ai_probability >= 0.7 else "Human")
+            assert r.classification == ("ai" if r.ai_probability >= 0.7 else "human")
 
     def test_batch_accepts_any_iterable_and_fails_on_blank(self) -> None:
         assert len(analyze_batch(t for t in ("One text.", "Two text."))) == 2
@@ -223,6 +226,26 @@ class TestBatchInference:
         if "cuda" not in available_backends():
             with pytest.raises(ValueError, match="unavailable"):
                 analyze(text, backend="cuda")
+            with pytest.raises(ValueError, match="unavailable"):
+                backend_info(backend="cuda")
+        assert backend_info(backend="flex") == BackendInfo(backend="flex", device="flex")
+        assert fallback_report(backend="flex") is None
+        warm_up(backend="flex")
+
+    def test_backend_reads_the_environment(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("IS_IT_SLOP_BACKEND", "bogus")
+        with pytest.raises(ValueError, match="IS_IT_SLOP_BACKEND"):
+            analyze("Some text.")
+        assert backend_info(backend="flex").backend == "flex"
+        monkeypatch.setenv("IS_IT_SLOP_BACKEND", "flex")
+        assert backend_info().backend == "flex"
+
+    def test_classification_values_match_the_cli(self) -> None:
+        assert Classification.AI == "ai"
+        assert Classification.AI.label == "AI"
+        assert Classification.UNCERTAIN.label == "Uncertain"
+        assert Verdict.AI_ASSISTED == "ai_assisted"
+        assert str(analyze("Some text.", threshold=0.0)).startswith("AI (AI: ")
 
     def test_cpu_fallback_option_keeps_results(self) -> None:
         text = "A short sentence for the fallback option."

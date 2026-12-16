@@ -5,7 +5,7 @@ use core::fmt;
 /// Separates composition (`Human` <-> `Mixed` <-> `AI`) from confidence (`Uncertain`):
 ///
 /// - [`Classification::Human`]: confident the text is human-written.
-/// - [`Classification::AI`]: confident the text is AI-generated.
+/// - [`Classification::Ai`]: confident the text is AI-generated.
 /// - [`Classification::Mixed`]: active evidence of both human and AI passages.
 /// - [`Classification::Uncertain`]: insufficient or conflicting evidence for a confident verdict.
 ///
@@ -13,12 +13,13 @@ use core::fmt;
 /// verdict collapses to binary `Human` or `AI`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub enum Classification {
     /// Confident the text is human-written.
     Human,
     /// Confident the text is AI-generated.
-    AI,
+    Ai,
     /// Active evidence of both human-written and AI-generated passages.
     Mixed,
     /// Insufficient or conflicting evidence to assign a confident verdict.
@@ -32,10 +33,10 @@ impl Classification {
         matches!(self, Self::Human)
     }
 
-    /// Returns `true` if this classification is [`Classification::AI`].
+    /// Returns `true` if this classification is [`Classification::Ai`].
     #[must_use]
     pub const fn is_ai(self) -> bool {
-        matches!(self, Self::AI)
+        matches!(self, Self::Ai)
     }
 
     /// Returns `true` if this classification is [`Classification::Mixed`].
@@ -50,11 +51,11 @@ impl Classification {
         matches!(self, Self::Uncertain)
     }
 
-    /// Returns `true` if the verdict indicates AI content ([`Classification::AI`] or
+    /// Returns `true` if the verdict indicates AI content ([`Classification::Ai`] or
     /// [`Classification::Mixed`]).
     #[must_use]
     pub const fn contains_ai(self) -> bool {
-        matches!(self, Self::AI | Self::Mixed)
+        matches!(self, Self::Ai | Self::Mixed)
     }
 }
 
@@ -92,33 +93,96 @@ pub enum Strength {
     Close,
 }
 
-impl fmt::Display for Strength {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(match self {
+impl Classification {
+    /// The machine name: `human`, `ai`, `mixed` or `uncertain`, as serde and the CLI's
+    /// structured output spell it. [`Display`](fmt::Display) gives the label (`AI`, `Human`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Human => "human",
+            Self::Ai => "ai",
+            Self::Mixed => "mixed",
+            Self::Uncertain => "uncertain",
+        }
+    }
+}
+
+impl Basis {
+    /// The machine name, as serde spells it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Score => "score",
+            Self::Spans => "spans",
+            Self::Contradiction => "contradiction",
+            Self::Threshold => "threshold",
+        }
+    }
+}
+
+impl Strength {
+    /// The machine name, as serde spells it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
             Self::Clear => "clear",
             Self::Close => "close",
-        })
+        }
+    }
+}
+
+impl fmt::Display for Strength {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.as_str())
     }
 }
 
 impl fmt::Display for Basis {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(match self {
-            Self::Score => "score",
-            Self::Spans => "spans",
-            Self::Contradiction => "contradiction",
-            Self::Threshold => "threshold",
-        })
+        f.pad(self.as_str())
     }
 }
 
 impl fmt::Display for Classification {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Human => f.pad("Human"),
-            Self::AI => f.pad("AI"),
-            Self::Mixed => f.pad("Mixed"),
-            Self::Uncertain => f.pad("Uncertain"),
+        f.pad(match self {
+            Self::Human => "Human",
+            Self::Ai => "AI",
+            Self::Mixed => "Mixed",
+            Self::Uncertain => "Uncertain",
+        })
+    }
+}
+
+#[cfg(all(test, feature = "serde"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serde_names_match_as_str() {
+        for class in [
+            Classification::Human,
+            Classification::Ai,
+            Classification::Mixed,
+            Classification::Uncertain,
+        ] {
+            let json = serde_json::to_string(&class).unwrap();
+            assert_eq!(json, format!("\"{}\"", class.as_str()));
+            assert_eq!(
+                serde_json::from_str::<Classification>(&json).unwrap(),
+                class
+            );
+        }
+        for basis in [
+            Basis::Score,
+            Basis::Spans,
+            Basis::Contradiction,
+            Basis::Threshold,
+        ] {
+            assert_eq!(
+                serde_json::to_string(&basis).unwrap(),
+                format!("\"{}\"", basis.as_str())
+            );
         }
     }
 }

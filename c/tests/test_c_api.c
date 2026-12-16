@@ -16,7 +16,7 @@ static void test_constants(void) {
          is_it_slop_mixed_min_share() < 0.5f);
   assert(is_it_slop_branch_split_gap() > 0.0f &&
          is_it_slop_branch_split_gap() < 0.5f);
-  assert(is_it_slop_warm_up() == IS_IT_SLOP_OK);
+  assert(is_it_slop_warm_up(NULL) == IS_IT_SLOP_OK);
 }
 
 static void test_backends(void) {
@@ -33,8 +33,10 @@ static void test_backends(void) {
   assert(has_flex);
 
   IsItSlopOptions opts = is_it_slop_options_default();
-  assert(opts.backend == IS_IT_SLOP_BACKEND_AUTO);
-  assert(opts.cpu_fallback == IS_IT_SLOP_CPU_FALLBACK_ENABLED);
+  assert(opts.struct_size == sizeof(IsItSlopOptions));
+  assert(opts.backend == IS_IT_SLOP_BACKEND_FROM_ENV);
+  assert(opts.cpu_fallback == IS_IT_SLOP_CPU_FALLBACK_FROM_ENV);
+  assert(opts.warmup_policy == IS_IT_SLOP_WARMUP_FROM_ENV);
   opts.backend = IS_IT_SLOP_BACKEND_FLEX;
   IsItSlopAnalysis *a = NULL;
   assert(is_it_slop_analyze("hello", 5, &opts, &a) == IS_IT_SLOP_OK);
@@ -76,6 +78,29 @@ static void test_backends(void) {
   opts.cpu_fallback = (IsItSlopCpuFallback)99;
   assert(is_it_slop_analyze("hello", 5, &opts, &a) ==
          IS_IT_SLOP_ERR_INVALID_CPU_FALLBACK);
+  opts.cpu_fallback = IS_IT_SLOP_CPU_FALLBACK_ENABLED;
+  opts.warmup_policy = (IsItSlopWarmupPolicy)99;
+  assert(is_it_slop_analyze("hello", 5, &opts, &a) ==
+         IS_IT_SLOP_ERR_INVALID_WARMUP_POLICY);
+
+  /* A zeroed struct has no struct_size. */
+  IsItSlopOptions zeroed;
+  memset(&zeroed, 0, sizeof(zeroed));
+  assert(is_it_slop_analyze("hello", 5, &zeroed, &a) ==
+         IS_IT_SLOP_ERR_INVALID_OPTIONS);
+
+  IsItSlopOptions flex = is_it_slop_options_default();
+  flex.backend = IS_IT_SLOP_BACKEND_FLEX;
+  IsItSlopBackendInfo info;
+  assert(is_it_slop_backend_info(&flex, &info) == IS_IT_SLOP_OK);
+  assert(info.backend == IS_IT_SLOP_BACKEND_FLEX);
+  assert(strcmp(info.device, "flex") == 0);
+  IsItSlopFallbackReport report;
+  bool has_report = true;
+  assert(is_it_slop_fallback_report(&flex, &report, &has_report) ==
+         IS_IT_SLOP_OK);
+  assert(!has_report);
+  assert(is_it_slop_warm_up(&flex) == IS_IT_SLOP_OK);
 }
 
 static void test_single_and_options(void) {
@@ -225,6 +250,7 @@ int main(void) {
   test_backends();
   test_single_and_options();
   test_batch_and_errors();
+  is_it_slop_finish_warmup();
   printf("All C API tests passed!\n");
   return 0;
 }

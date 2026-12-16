@@ -9,6 +9,8 @@ use serde::Deserialize;
 use crate::install_source::InstallSource;
 
 const RELEASES_URL: &str = "https://github.com/SamBroomy/is-it-slop/releases";
+// GitHub's "latest" skips pre-releases but is otherwise the newest release of any kind; if other
+// artifacts (bindings) ever get their own release tags, filter by tag here instead.
 const GITHUB_API_LATEST: &str = "https://api.github.com/repos/SamBroomy/is-it-slop/releases/latest";
 /// The installer `dist` attaches to every release; it installs that release's binary.
 #[cfg(not(windows))]

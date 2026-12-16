@@ -92,7 +92,7 @@ impl Pretty {
 
     fn verdict(&self, class: Classification) -> String {
         let style = match class {
-            Classification::AI => STYLE_AI,
+            Classification::Ai => STYLE_AI,
             Classification::Human => STYLE_HUMAN,
             Classification::Mixed => STYLE_MIXED,
             _ => STYLE_WARN,

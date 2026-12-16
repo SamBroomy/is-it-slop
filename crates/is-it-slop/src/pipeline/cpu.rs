@@ -6,7 +6,7 @@
 //! concurrency was the best setting and batching degraded monotonically: 3424 docs/s against 441
 //! at 64 per pass.
 
-use super::{Concurrency, Strategy};
+use super::{Concurrency, Strategy, schedule::docs};
 
 /// One document per forward pass, passes concurrent.
-pub(crate) const STRATEGY: Strategy = Strategy::new(1, Concurrency::Concurrent);
+pub(crate) const STRATEGY: Strategy = Strategy::new(docs(1), Concurrency::Concurrent);

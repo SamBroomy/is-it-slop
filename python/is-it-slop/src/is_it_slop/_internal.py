@@ -7,6 +7,7 @@ module, no runtime dependencies).
 
 from __future__ import annotations
 
+import atexit
 import math
 import struct
 from dataclasses import dataclass, field
@@ -28,7 +29,10 @@ from ._is_it_slop_rust_bindings import analyze as _analyze
 from ._is_it_slop_rust_bindings import analyze_batch as _analyze_batch
 from ._is_it_slop_rust_bindings import analyze_each as _analyze_each
 from ._is_it_slop_rust_bindings import available_backends as _available_backends
+from ._is_it_slop_rust_bindings import backend_info as _backend_info
 from ._is_it_slop_rust_bindings import classify as _classify
+from ._is_it_slop_rust_bindings import fallback_report as _fallback_report
+from ._is_it_slop_rust_bindings import finish_warmup as _finish_warmup
 from ._is_it_slop_rust_bindings import warm_up as _warm_up
 
 if TYPE_CHECKING:
@@ -60,9 +64,11 @@ __all__ = [
     "MODEL_VERSION",
     "SHORT_TEXT_WARNING_TOKENS",
     "Analysis",
+    "BackendInfo",
     "Basis",
     "Chunk",
     "Classification",
+    "FallbackReport",
     "Hotspot",
     "SentenceScore",
     "Strength",
@@ -71,27 +77,31 @@ __all__ = [
     "analyze",
     "analyze_batch",
     "analyze_each",
+    "available_backends",
+    "backend_info",
     "classify",
+    "fallback_report",
     "warm_up",
 ]
 
 
 class Classification(StrEnum):
-    """Four-way authorship verdict for a text."""
+    """Four-way authorship verdict for a text. Values match the CLI's JSON output."""
 
-    HUMAN = "Human"
-    AI = "AI"
-    MIXED = "Mixed"
-    UNCERTAIN = "Uncertain"
+    HUMAN = "human"
+    AI = "ai"
+    MIXED = "mixed"
+    UNCERTAIN = "uncertain"
 
-    def __str__(self) -> str:
-        """Return the verdict label.
+    @property
+    def label(self) -> str:
+        """Display label, such as `AI` or `Human`.
 
         Returns:
-            str: Verdict string value.
+            str: The label the CLI prints for this verdict.
 
         """
-        return self.value
+        return "AI" if self is Classification.AI else self.value.capitalize()
 
 
 class Basis(StrEnum):
@@ -102,15 +112,6 @@ class Basis(StrEnum):
     CONTRADICTION = "contradiction"
     THRESHOLD = "threshold"
 
-    def __str__(self) -> str:
-        """Return the basis label.
-
-        Returns:
-            str: Basis string value.
-
-        """
-        return self.value
-
 
 class Strength(StrEnum):
     """How firmly the evidence supports a `Classification`."""
@@ -118,31 +119,51 @@ class Strength(StrEnum):
     CLEAR = "clear"
     CLOSE = "close"
 
-    def __str__(self) -> str:
-        """Return the strength label.
-
-        Returns:
-            str: Strength string value.
-
-        """
-        return self.value
-
 
 class Verdict(StrEnum):
     """Three-class token/span provenance verdict from the 3-state CRF decoder."""
 
-    HUMAN = "Human"
-    AI_ASSISTED = "AI-assisted"
-    AI = "AI"
+    HUMAN = "human"
+    AI_ASSISTED = "ai_assisted"
+    AI = "ai"
+
+
+@dataclass(frozen=True, slots=True)
+class BackendInfo:
+    """The backend and device a detector runs on."""
+
+    backend: str
+    """Backend name, such as `flex` or `cuda`; never `auto`."""
+    device: str
+    """Device label, such as `flex` or `cuda:0`."""
+
+
+@dataclass(frozen=True, slots=True)
+class FallbackReport:
+    """What the accelerator fallback did after a runtime device failure."""
+
+    backend: str
+    """The accelerator that failed."""
+    failures: int
+    """Failed accelerator forward passes since the process started."""
+    cpu_groups: int
+    """Groups scored on Flex because of a failure or cooldown."""
+    consecutive_failures: int
+    """Consecutive failures still blocking the accelerator; `0` means it recovered."""
+    last_error: str | None
+    """First line of the most recent device error."""
+    retry_in_seconds: float | None
+    """Seconds until the next accelerator probe while cooling down."""
+    summary: str = field(repr=False)
 
     def __str__(self) -> str:
-        """Return the span verdict label.
+        """Return the one-line summary the CLI prints.
 
         Returns:
-            str: Span verdict string value.
+            str: Summary of failures, Flex groups and the last error.
 
         """
-        return self.value
+        return self.summary
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,7 +271,7 @@ class Analysis:
             str: Summary string such as `AI (AI: 91.3%)`.
 
         """
-        return f"{self.classification} (AI: {self.ai_probability * 100:.1f}%)"
+        return f"{self.classification.label} (AI: {self.ai_probability * 100:.1f}%)"
 
 
 def _to_chunk(inner: _Chunk) -> Chunk:
@@ -311,9 +332,61 @@ def _validate_options(*, threshold: float | None, docs_per_forward: int | None =
         raise ValueError(msg)
 
 
-def warm_up() -> None:
-    """Load the embedded model eagerly so the first real call is fast."""
-    _warm_up()
+def warm_up(
+    *, backend: str | None = None, cpu_fallback: bool | None = None, wait_for_device: bool | None = None
+) -> None:
+    """Prepare the model for a backend so the first real call is fast, blocking until an accelerator is ready.
+
+    Raises:
+        ValueError: If the backend is unknown or unavailable in this build.
+        RuntimeError: If the accelerator fails to initialise.
+
+    """  # ruff: ignore[extraneous-docstring-exception]
+    _warm_up(backend=backend, cpu_fallback=cpu_fallback, wait_for_device=wait_for_device)
+
+
+def backend_info(
+    *, backend: str | None = None, cpu_fallback: bool | None = None, wait_for_device: bool | None = None
+) -> BackendInfo:
+    """Return the backend and device a call with these options runs on.
+
+    Returns:
+        BackendInfo: The concrete backend and its device label.
+
+    Raises:
+        ValueError: If the backend is unknown or unavailable in this build.
+
+    """  # ruff: ignore[extraneous-docstring-exception]
+    info = _backend_info(backend=backend, cpu_fallback=cpu_fallback, wait_for_device=wait_for_device)
+    return BackendInfo(backend=info.backend, device=info.device)
+
+
+def fallback_report(*, backend: str | None = None) -> FallbackReport | None:
+    """Return what the accelerator fallback has done in this process for a backend.
+
+    Returns:
+        FallbackReport | None: The report, or `None` if the backend's device has not failed.
+
+    Raises:
+        ValueError: If the backend is unknown or unavailable in this build.
+
+    """  # ruff: ignore[extraneous-docstring-exception]
+    report = _fallback_report(backend=backend)
+    if report is None:
+        return None
+    return FallbackReport(
+        backend=report.backend,
+        failures=report.failures,
+        cpu_groups=report.cpu_groups,
+        consecutive_failures=report.consecutive_failures,
+        last_error=report.last_error,
+        retry_in_seconds=report.retry_in_seconds,
+        summary=str(report),
+    )
+
+
+# Accelerator warm-up runs on a background thread; let it finish before the driver is torn down.
+atexit.register(_finish_warmup)
 
 
 def available_backends() -> list[str]:
@@ -333,8 +406,8 @@ def analyze(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
-    cpu_fallback: bool = True,
-    wait_for_device: bool = False,
+    cpu_fallback: bool | None = None,
+    wait_for_device: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> Analysis:
@@ -343,14 +416,16 @@ def analyze(
     `docs_per_forward` (at least 1) and `concurrent` tune batch scheduling: they change speed, never results.
     `cpu_fallback=False` disables falling back to Flex after an accelerator failure;
     `wait_for_device=True` blocks until the accelerator is ready instead of scoring on Flex while it
-    warms up.
+    warms up. Left as `None`, `backend`, `cpu_fallback` and `wait_for_device` read `IS_IT_SLOP_BACKEND`,
+    `IS_IT_SLOP_CPU_FALLBACK` and `IS_IT_SLOP_WARMUP`, then fall back to `auto`, `True` and `False`.
 
     Returns:
         Analysis: Calibrated probabilities, verdict, branches, shares, chunks, and optional spans.
 
     Raises:
-        ValueError: If text is blank, threshold is not in [0, 1], docs_per_forward is below 1, or top_sentences is
-            negative.
+        ValueError: If text is blank, threshold is not in [0, 1], docs_per_forward is below 1, top_sentences is
+            negative, or the backend is unknown or unavailable.
+        RuntimeError: If the accelerator fails and the failure cannot fall back to Flex.
 
     """  # ruff: ignore[extraneous-docstring-exception]
     _validate_options(threshold=threshold, docs_per_forward=docs_per_forward, top_sentences=top_sentences)
@@ -376,8 +451,8 @@ def classify(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
-    cpu_fallback: bool = True,
-    wait_for_device: bool = False,
+    cpu_fallback: bool | None = None,
+    wait_for_device: bool | None = None,
 ) -> Classification:
     """Classify one text and return its `Classification`.
 
@@ -409,8 +484,8 @@ def analyze_batch(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
-    cpu_fallback: bool = True,
-    wait_for_device: bool = False,
+    cpu_fallback: bool | None = None,
+    wait_for_device: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[Analysis]:
@@ -446,8 +521,8 @@ def analyze_each(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
-    cpu_fallback: bool = True,
-    wait_for_device: bool = False,
+    cpu_fallback: bool | None = None,
+    wait_for_device: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[Analysis | None]:

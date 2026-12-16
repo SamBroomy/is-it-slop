@@ -1,7 +1,8 @@
 //! C ABI bindings for `is-it-slop`.
 //!
-//! Exposes `analyze`, `analyze_batch`, `analyze_each`, `classify`, `warm_up`, and the shipped
-//! model constants through a `#[repr(C)]` interface matching `c/include/is_it_slop.h`.
+//! Exposes `analyze`, `analyze_batch`, `analyze_each`, `classify`, `warm_up`, `backend_info`,
+//! `fallback_report`, `finish_warmup`, and the shipped model constants through a `#[repr(C)]`
+//! interface matching `c/include/is_it_slop.h`.
 //!
 //! Every `extern "C"` entry point checks pointers, validates UTF-8, catches panics with
 //! `catch_unwind`, and allocates results on the Rust heap to be freed with
@@ -20,9 +21,10 @@ use std::{
 };
 
 use is_it_slop::{
-    Analysis, BRANCH_SPLIT_GAP, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD,
-    DOC_HUMAN_THRESHOLD, Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION,
-    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, Verdict, WarmupPolicy, available_backends,
+    Analysis, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
+    Detector, Error, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, Verdict,
+    WarmupPolicy, available_backends,
+    decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
     tuning::Concurrency,
 };
 
@@ -54,15 +56,23 @@ pub enum IsItSlopStatus {
     InvalidCpuFallback = 10,
     /// `warmup_policy` is not a known [`IsItSlopWarmupPolicy`] value.
     InvalidWarmupPolicy = 11,
+    /// `struct_size` is too small to hold it; start from [`is_it_slop_options_default`].
+    InvalidOptions = 12,
+    /// The accelerator failed to initialise or failed with no Flex fallback.
+    Device = 13,
+    /// An `IS_IT_SLOP_*` environment variable read for a `FROM_ENV` option has an unknown value.
+    InvalidEnv = 14,
 }
 
 /// Whether a runtime accelerator failure falls back to Flex.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IsItSlopCpuFallback {
-    /// Score on Flex with cooldown retry (the default).
+    /// Read `IS_IT_SLOP_CPU_FALLBACK`, else enabled (the default).
+    FromEnv = -1,
+    /// Score on Flex with cooldown retry.
     Enabled = 0,
-    /// Panic instead of falling back.
+    /// Fail with [`IsItSlopStatus::Device`] instead of falling back.
     Disabled = 1,
 }
 
@@ -70,7 +80,9 @@ pub enum IsItSlopCpuFallback {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IsItSlopWarmupPolicy {
-    /// Score on Flex while the accelerator warms up (the default).
+    /// Read `IS_IT_SLOP_WARMUP`, else allow CPU (the default).
+    FromEnv = -1,
+    /// Score on Flex while the accelerator warms up.
     AllowCpu = 0,
     /// Wait for the accelerator before scoring.
     WaitForDevice = 1,
@@ -80,6 +92,8 @@ pub enum IsItSlopWarmupPolicy {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IsItSlopBackend {
+    /// Read `IS_IT_SLOP_BACKEND`, else auto (the default).
+    FromEnv = -1,
     /// First available accelerator, else Flex.
     Auto = 0,
     /// Pure-Rust CPU.
@@ -96,16 +110,19 @@ pub enum IsItSlopBackend {
     Vulkan = 6,
 }
 
-fn map_backend(code: c_int) -> Option<Backend> {
+fn map_backend(code: c_int) -> Result<Backend, IsItSlopStatus> {
     match code {
-        0 => Some(Backend::Auto),
-        1 => Some(Backend::Flex),
-        2 => Some(Backend::Cuda),
-        3 => Some(Backend::Rocm),
-        4 => Some(Backend::Metal),
-        5 => Some(Backend::Wgpu),
-        6 => Some(Backend::Vulkan),
-        _ => None,
+        -1 => Ok(Backend::from_env()
+            .map_err(|_err| IsItSlopStatus::InvalidEnv)?
+            .unwrap_or_default()),
+        0 => Ok(Backend::Auto),
+        1 => Ok(Backend::Flex),
+        2 => Ok(Backend::Cuda),
+        3 => Ok(Backend::Rocm),
+        4 => Ok(Backend::Metal),
+        5 => Ok(Backend::Wgpu),
+        6 => Ok(Backend::Vulkan),
+        _ => Err(IsItSlopStatus::InvalidBackend),
     }
 }
 
@@ -126,6 +143,8 @@ impl From<Error> for IsItSlopStatus {
     fn from(error: Error) -> Self {
         match error {
             Error::EmptyInput => Self::EmptyInput,
+            Error::BackendUnavailable { .. } => Self::BackendUnavailable,
+            Error::DeviceInit { .. } | Error::Device { .. } => Self::Device,
             _ => Self::Unknown,
         }
     }
@@ -181,10 +200,14 @@ pub enum IsItSlopVerdict {
     Ai = 2,
 }
 
-/// Options controlling analysis. Pass `NULL` to use defaults.
+/// Options controlling analysis. Pass `NULL` to use defaults, or start from
+/// [`is_it_slop_options_default`] so `struct_size` is set.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct IsItSlopOptions {
+    /// `sizeof(IsItSlopOptions)` as the caller compiled it. Fields past it keep their defaults,
+    /// so a caller built against an older header still works.
+    pub struct_size: usize,
     /// When `true`, override calibrated four-way verdicts with `threshold`.
     pub has_threshold: bool,
     /// Binary AI/Human threshold in `[0.0, 1.0]`, ignored when `has_threshold` is `false`.
@@ -202,17 +225,18 @@ pub struct IsItSlopOptions {
     pub spans: bool,
     /// Maximum number of top AI-scoring sentences to populate (`0` omits them).
     pub top_sentences: usize,
-    /// One of the `IS_IT_SLOP_BACKEND_*` / [`IsItSlopBackend`] values; 0 is `auto`.
+    /// One of the `IS_IT_SLOP_BACKEND_*` / [`IsItSlopBackend`] values.
     pub backend: c_int,
-    /// One of the `IS_IT_SLOP_CPU_FALLBACK_*` / [`IsItSlopCpuFallback`] values; 0 is enabled.
+    /// One of the `IS_IT_SLOP_CPU_FALLBACK_*` / [`IsItSlopCpuFallback`] values.
     pub cpu_fallback: c_int,
-    /// One of the `IS_IT_SLOP_WARMUP_*` / [`IsItSlopWarmupPolicy`] values; 0 is allow CPU.
+    /// One of the `IS_IT_SLOP_WARMUP_*` / [`IsItSlopWarmupPolicy`] values.
     pub warmup_policy: c_int,
 }
 
 impl Default for IsItSlopOptions {
     fn default() -> Self {
         Self {
+            struct_size: size_of::<Self>(),
             has_threshold: false,
             threshold: 0.0,
             has_docs_per_forward: false,
@@ -221,9 +245,9 @@ impl Default for IsItSlopOptions {
             concurrent: false,
             spans: false,
             top_sentences: 0,
-            backend: 0,
-            cpu_fallback: 0,
-            warmup_policy: 0,
+            backend: IsItSlopBackend::FromEnv as c_int,
+            cpu_fallback: IsItSlopCpuFallback::FromEnv as c_int,
+            warmup_policy: IsItSlopWarmupPolicy::FromEnv as c_int,
         }
     }
 }
@@ -354,7 +378,7 @@ pub struct IsItSlopAnalysisBatch {
 const fn map_classification(c: Classification) -> IsItSlopClassification {
     match c {
         Classification::Human => IsItSlopClassification::Human,
-        Classification::AI => IsItSlopClassification::Ai,
+        Classification::Ai => IsItSlopClassification::Ai,
         Classification::Mixed => IsItSlopClassification::Mixed,
         _ => IsItSlopClassification::Uncertain,
     }
@@ -498,65 +522,124 @@ fn build_analysis(analysis: &Analysis<'_>, options: IsItSlopOptions) -> *mut IsI
     Box::into_raw(boxed)
 }
 
-fn parse_threshold(threshold: f32) -> Result<Threshold, IsItSlopStatus> {
-    Threshold::try_new(threshold).map_err(|_err| IsItSlopStatus::InvalidThreshold)
-}
-
-fn map_cpu_fallback(code: c_int) -> Option<CpuFallback> {
+fn map_cpu_fallback(code: c_int) -> Result<CpuFallback, IsItSlopStatus> {
     match code {
-        0 => Some(CpuFallback::Enabled),
-        1 => Some(CpuFallback::Disabled),
-        _ => None,
+        -1 => Ok(CpuFallback::from_env()
+            .map_err(|_err| IsItSlopStatus::InvalidEnv)?
+            .unwrap_or_default()),
+        0 => Ok(CpuFallback::Enabled),
+        1 => Ok(CpuFallback::Disabled),
+        _ => Err(IsItSlopStatus::InvalidCpuFallback),
     }
 }
 
-fn map_warmup_policy(code: c_int) -> Option<WarmupPolicy> {
+fn map_warmup_policy(code: c_int) -> Result<WarmupPolicy, IsItSlopStatus> {
     match code {
-        0 => Some(WarmupPolicy::AllowCpu),
-        1 => Some(WarmupPolicy::WaitForDevice),
-        _ => None,
+        -1 => Ok(WarmupPolicy::from_env()
+            .map_err(|_err| IsItSlopStatus::InvalidEnv)?
+            .unwrap_or_default()),
+        0 => Ok(WarmupPolicy::AllowCpu),
+        1 => Ok(WarmupPolicy::WaitForDevice),
+        _ => Err(IsItSlopStatus::InvalidWarmupPolicy),
     }
 }
 
 fn build_detector(options: IsItSlopOptions) -> Result<Detector, IsItSlopStatus> {
-    let backend = map_backend(options.backend).ok_or(IsItSlopStatus::InvalidBackend)?;
-    let cpu_fallback =
-        map_cpu_fallback(options.cpu_fallback).ok_or(IsItSlopStatus::InvalidCpuFallback)?;
-    let warmup =
-        map_warmup_policy(options.warmup_policy).ok_or(IsItSlopStatus::InvalidWarmupPolicy)?;
-    if backend != Backend::Auto && !available_backends().contains(&backend) {
-        return Err(IsItSlopStatus::BackendUnavailable);
-    }
     let mut detector = Detector::new()
-        .with_backend(backend)
-        .with_cpu_fallback(cpu_fallback)
-        .with_warmup_policy(warmup);
+        .with_backend(map_backend(options.backend)?)?
+        .with_cpu_fallback(map_cpu_fallback(options.cpu_fallback)?)
+        .with_warmup_policy(map_warmup_policy(options.warmup_policy)?);
     if options.has_threshold {
-        detector = detector.with_threshold(parse_threshold(options.threshold)?);
+        let threshold = Threshold::try_new(options.threshold)
+            .map_err(|_err| IsItSlopStatus::InvalidThreshold)?;
+        detector = detector.with_threshold(threshold);
     }
-    let docs_per_forward = if options.has_docs_per_forward {
-        Some(
-            NonZeroUsize::new(options.docs_per_forward)
-                .ok_or(IsItSlopStatus::InvalidDocsPerForward)?,
-        )
-    } else {
-        None
-    };
-    let concurrency = options
-        .has_concurrent
-        .then(|| Concurrency::from(options.concurrent));
-    Ok(detector.with_strategy_overrides(docs_per_forward, concurrency))
+    if options.has_docs_per_forward {
+        let docs = NonZeroUsize::new(options.docs_per_forward)
+            .ok_or(IsItSlopStatus::InvalidDocsPerForward)?;
+        detector = detector.with_docs_per_forward(docs);
+    }
+    if options.has_concurrent {
+        detector = detector.with_concurrency(Concurrency::from(options.concurrent));
+    }
+    Ok(detector)
+}
+
+/// Reads the first `struct_size` bytes of `options` over the defaults.
+///
+/// # Safety
+/// `options` must be `NULL` or point to a readable [`IsItSlopOptions`] prefix of `struct_size`
+/// bytes.
+unsafe fn read_options(options: *const IsItSlopOptions) -> Result<IsItSlopOptions, IsItSlopStatus> {
+    let mut out = IsItSlopOptions::default();
+    if options.is_null() {
+        return Ok(out);
+    }
+    // SAFETY: caller guarantees `options` points to at least its `struct_size` field.
+    let size = unsafe { (*options).struct_size };
+    if size < size_of::<usize>() {
+        return Err(IsItSlopStatus::InvalidOptions);
+    }
+    let len = size.min(size_of::<IsItSlopOptions>());
+    // SAFETY: the caller's struct has `size >= len` readable bytes, `out` has `len` writable
+    // bytes, and a prefix of a valid `IsItSlopOptions` is a valid prefix of `out`.
+    unsafe {
+        ptr::copy_nonoverlapping(options.cast::<u8>(), (&raw mut out).cast::<u8>(), len);
+    }
+    out.struct_size = size_of::<IsItSlopOptions>();
+    Ok(out)
 }
 
 /// # Safety
-/// `options` must be `NULL` or point to a valid [`IsItSlopOptions`].
-unsafe fn read_options(options: *const IsItSlopOptions) -> IsItSlopOptions {
-    if options.is_null() {
-        IsItSlopOptions::default()
-    } else {
-        // SAFETY: caller guarantees `options` is non-null and properly aligned for reading.
-        unsafe { *options }
+/// As [`read_options`].
+unsafe fn configure(
+    options: *const IsItSlopOptions,
+) -> Result<(IsItSlopOptions, Detector), IsItSlopStatus> {
+    // SAFETY: forwarded from the caller.
+    let options = unsafe { read_options(options) }?;
+    Ok((options, build_detector(options)?))
+}
+
+/// Copies `text` into `out` as a NUL-terminated string, truncated on a character boundary.
+fn write_c_str(text: &str, out: &mut [c_char]) {
+    let mut len = text.len().min(out.len() - 1);
+    while !text.is_char_boundary(len) {
+        len -= 1;
     }
+    for (slot, &byte) in out.iter_mut().zip(&text.as_bytes()[..len]) {
+        *slot = byte.cast_signed();
+    }
+    out[len] = 0;
+}
+
+/// The backend and device a detector runs on.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct IsItSlopBackendInfo {
+    /// The concrete backend; never `IS_IT_SLOP_BACKEND_AUTO`.
+    pub backend: IsItSlopBackend,
+    /// NUL-terminated device label, such as `"cuda:0"`.
+    pub device: [c_char; 32],
+}
+
+/// What the accelerator fallback did after a runtime device failure.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct IsItSlopFallbackReport {
+    /// The accelerator that failed.
+    pub backend: IsItSlopBackend,
+    /// Failed accelerator forward passes since the process started.
+    pub failures: u64,
+    /// Groups scored on Flex because of a failure or cooldown.
+    pub cpu_groups: u64,
+    /// Consecutive failures still blocking the accelerator; `0` means it recovered.
+    pub consecutive_failures: u32,
+    /// Whether the accelerator is cooling down; `retry_in_ms` is set only then.
+    pub has_retry_in: bool,
+    /// Milliseconds until the next accelerator probe.
+    pub retry_in_ms: f64,
+    /// NUL-terminated first line of the most recent device error, truncated; empty if none.
+    pub last_error: [c_char; 256],
 }
 
 /// # Safety
@@ -648,11 +731,112 @@ pub extern "C" fn is_it_slop_branch_split_gap() -> f32 {
     BRANCH_SPLIT_GAP
 }
 
-/// Eagerly load the embedded model so the first real call is fast.
+/// Prepare the model for the backend `options` selects, blocking until an accelerator is ready.
+///
+/// # Safety
+/// `options` may be `NULL` or point to a valid [`IsItSlopOptions`].
 #[unsafe(no_mangle)]
-pub extern "C" fn is_it_slop_warm_up() -> IsItSlopStatus {
+pub unsafe extern "C" fn is_it_slop_warm_up(options: *const IsItSlopOptions) -> IsItSlopStatus {
     guarded(|| {
-        Detector::new().warm_up();
+        // SAFETY: `options` is null or valid per `# Safety`.
+        match unsafe { configure(options) } {
+            Ok((_, detector)) => detector
+                .warm_up()
+                .map_or_else(IsItSlopStatus::from, |()| IsItSlopStatus::Ok),
+            Err(status) => status,
+        }
+    })
+}
+
+/// Wait for accelerator warm-up threads to finish. Call it before the process exits, so the
+/// device driver is not torn down under a warm-up thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn is_it_slop_finish_warmup() {
+    let _ = guarded(|| {
+        is_it_slop::finish_warmup();
+        IsItSlopStatus::Ok
+    });
+}
+
+/// Write the backend and device a detector with `options` runs on.
+///
+/// # Safety
+/// - `options` may be `NULL` or point to a valid [`IsItSlopOptions`].
+/// - `out` must be a valid non-null writable pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn is_it_slop_backend_info(
+    options: *const IsItSlopOptions,
+    out: *mut IsItSlopBackendInfo,
+) -> IsItSlopStatus {
+    guarded(|| {
+        if out.is_null() {
+            return IsItSlopStatus::NullPointer;
+        }
+        // SAFETY: `options` is null or valid per `# Safety`.
+        let detector = match unsafe { configure(options) } {
+            Ok((_, detector)) => detector,
+            Err(status) => return status,
+        };
+        let info = detector.backend_info();
+        let mut device = [0; 32];
+        write_c_str(&info.device, &mut device);
+        // SAFETY: `out` is non-null and writable per `# Safety`.
+        unsafe {
+            out.write(IsItSlopBackendInfo {
+                backend: map_backend_out(info.backend),
+                device,
+            });
+        }
+        IsItSlopStatus::Ok
+    })
+}
+
+/// Write what the accelerator fallback has done for the backend `options` selects. Sets
+/// `*has_report` to `false`, leaving `*out` untouched, if that device has not failed.
+///
+/// # Safety
+/// - `options` may be `NULL` or point to a valid [`IsItSlopOptions`].
+/// - `out` and `has_report` must be valid non-null writable pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn is_it_slop_fallback_report(
+    options: *const IsItSlopOptions,
+    out: *mut IsItSlopFallbackReport,
+    has_report: *mut bool,
+) -> IsItSlopStatus {
+    guarded(|| {
+        if out.is_null() || has_report.is_null() {
+            return IsItSlopStatus::NullPointer;
+        }
+        // SAFETY: `options` is null or valid per `# Safety`.
+        let detector = match unsafe { configure(options) } {
+            Ok((_, detector)) => detector,
+            Err(status) => return status,
+        };
+        let Some(report) = detector.fallback_report() else {
+            // SAFETY: `has_report` is non-null and writable per `# Safety`.
+            unsafe { has_report.write(false) };
+            return IsItSlopStatus::Ok;
+        };
+        let mut last_error = [0; 256];
+        write_c_str(
+            report.last_error.as_deref().unwrap_or_default(),
+            &mut last_error,
+        );
+        let value = IsItSlopFallbackReport {
+            backend: map_backend_out(report.backend),
+            failures: report.failures,
+            cpu_groups: report.cpu_groups,
+            consecutive_failures: report.consecutive_failures,
+            has_retry_in: report.retry_in.is_some(),
+            retry_in_ms: report
+                .retry_in
+                .map_or(0.0, |retry| retry.as_secs_f64() * 1000.0),
+            last_error,
+        };
+        // SAFETY: `out` is non-null and writable per `# Safety`.
+        unsafe { out.write(value) };
+        // SAFETY: `has_report` is non-null and writable per `# Safety`.
+        unsafe { has_report.write(true) };
         IsItSlopStatus::Ok
     })
 }
@@ -687,9 +871,8 @@ pub unsafe extern "C" fn is_it_slop_analyze(
             };
         };
         // SAFETY: `options` is null or valid per `# Safety`.
-        let opts = unsafe { read_options(options) };
-        let detector = match build_detector(opts) {
-            Ok(d) => d,
+        let (opts, detector) = match unsafe { configure(options) } {
+            Ok(configured) => configured,
             Err(status) => return status,
         };
         match detector.analyze(text) {
@@ -726,9 +909,8 @@ pub unsafe extern "C" fn is_it_slop_classify(
             Err(status) => return status,
         };
         // SAFETY: `options` is null or valid per `# Safety`.
-        let opts = unsafe { read_options(options) };
-        let detector = match build_detector(opts) {
-            Ok(d) => d,
+        let (_, detector) = match unsafe { configure(options) } {
+            Ok(configured) => configured,
             Err(status) => return status,
         };
         match detector.classify(text) {
@@ -756,9 +938,8 @@ pub unsafe extern "C" fn is_it_slop_is_ai_at(
     if analysis.is_null() || out.is_null() {
         return IsItSlopStatus::NullPointer;
     }
-    let threshold = match parse_threshold(threshold) {
-        Ok(t) => t,
-        Err(status) => return status,
+    let Ok(threshold) = Threshold::try_new(threshold) else {
+        return IsItSlopStatus::InvalidThreshold;
     };
     // SAFETY: `analysis` is non-null and live per `# Safety`.
     let ai_probability = unsafe { (*analysis).ai_probability };
@@ -875,9 +1056,8 @@ pub unsafe extern "C" fn is_it_slop_analyze_batch(
         unsafe { *out = ptr::null_mut() };
 
         // SAFETY: `options` is null or valid per `# Safety`.
-        let opts = unsafe { read_options(options) };
-        let detector = match build_detector(opts) {
-            Ok(d) => d,
+        let (opts, detector) = match unsafe { configure(options) } {
+            Ok(configured) => configured,
             Err(status) => return status,
         };
         if count == 0 {
@@ -928,9 +1108,8 @@ pub unsafe extern "C" fn is_it_slop_analyze_each(
         unsafe { *out = ptr::null_mut() };
 
         // SAFETY: `options` is null or valid per `# Safety`.
-        let opts = unsafe { read_options(options) };
-        let detector = match build_detector(opts) {
-            Ok(d) => d,
+        let (opts, detector) = match unsafe { configure(options) } {
+            Ok(configured) => configured,
             Err(status) => return status,
         };
         // SAFETY: `texts` and `lens` have `count` valid entries when `count > 0`.
@@ -1011,6 +1190,9 @@ pub extern "C" fn is_it_slop_status_message(status: c_int) -> *const c_char {
         9 => c"backend unavailable".as_ptr(),
         10 => c"invalid cpu_fallback".as_ptr(),
         11 => c"invalid warmup_policy".as_ptr(),
+        12 => c"invalid options struct_size".as_ptr(),
+        13 => c"device failure".as_ptr(),
+        14 => c"invalid IS_IT_SLOP_* environment variable".as_ptr(),
         _ => c"internal error".as_ptr(),
     }
 }
@@ -1053,6 +1235,71 @@ mod tests {
         assert!(a.top_ai_sentences_len <= 2, "top sentences bounded");
         // SAFETY: allocated by `is_it_slop_analyze`.
         unsafe { is_it_slop_analysis_free(out) };
+    }
+
+    #[test]
+    fn options_struct_size_guards_the_layout() {
+        let text = "Some text to score.";
+        let analyze = |opts: &IsItSlopOptions| {
+            let mut out: *mut IsItSlopAnalysis = ptr::null_mut();
+            // SAFETY: valid UTF-8 pointer/len, valid options and writable `out`.
+            let status =
+                unsafe { is_it_slop_analyze(text.as_ptr().cast(), text.len(), opts, &raw mut out) };
+            // SAFETY: null or allocated by `is_it_slop_analyze`.
+            unsafe { is_it_slop_analysis_free(out) };
+            status
+        };
+        let zeroed = IsItSlopOptions {
+            struct_size: 0,
+            ..IsItSlopOptions::default()
+        };
+        assert_eq!(analyze(&zeroed), IsItSlopStatus::InvalidOptions);
+        // An older caller's struct ends before `backend`: the rest keep their defaults.
+        let older = IsItSlopOptions {
+            struct_size: core::mem::offset_of!(IsItSlopOptions, backend),
+            backend: 99,
+            ..IsItSlopOptions::default()
+        };
+        assert_eq!(analyze(&older), IsItSlopStatus::Ok);
+        let bad_backend = IsItSlopOptions {
+            backend: 99,
+            ..IsItSlopOptions::default()
+        };
+        assert_eq!(analyze(&bad_backend), IsItSlopStatus::InvalidBackend);
+    }
+
+    #[test]
+    fn backend_info_reports_flex() {
+        let opts = IsItSlopOptions {
+            backend: IsItSlopBackend::Flex as c_int,
+            ..IsItSlopOptions::default()
+        };
+        let mut info = IsItSlopBackendInfo {
+            backend: IsItSlopBackend::Auto,
+            device: [0; 32],
+        };
+        // SAFETY: valid options and writable `info`.
+        let status = unsafe { is_it_slop_backend_info(&raw const opts, &raw mut info) };
+        assert_eq!(status, IsItSlopStatus::Ok);
+        assert_eq!(info.backend, IsItSlopBackend::Flex);
+        // SAFETY: `write_c_str` NUL-terminates `device`.
+        let device = unsafe { core::ffi::CStr::from_ptr(info.device.as_ptr()) };
+        assert_eq!(device, c"flex");
+    }
+
+    #[test]
+    fn c_strings_truncate_on_a_char_boundary() {
+        let mut out = [1; 4];
+        write_c_str("aé€", &mut out);
+        assert_eq!(
+            out,
+            [
+                b'a'.cast_signed(),
+                0xC3_u8.cast_signed(),
+                0xA9_u8.cast_signed(),
+                0
+            ]
+        );
     }
 
     #[test]

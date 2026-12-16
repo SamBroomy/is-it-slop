@@ -28,7 +28,7 @@ impl Sink for Binary {
         analysis: &Analysis<'_>,
     ) -> io::Result<()> {
         let bit = match analysis.classification() {
-            Classification::AI => 1,
+            Classification::Ai => 1,
             Classification::Human => 0,
             other => unreachable!("binary output runs with a threshold, so never {other}"),
         };

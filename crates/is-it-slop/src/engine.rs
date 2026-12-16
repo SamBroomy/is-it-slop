@@ -7,8 +7,8 @@
 //! [`WarmupPolicy::AllowCpu`](crate::WarmupPolicy::AllowCpu)) scores on Flex until the device is
 //! ready. [`WarmupPolicy::WaitForDevice`] blocks on readiness instead.
 //!
-//! Preparing threads are joined when a detector drops so the driver is never torn down underneath
-//! an active thread.
+//! Preparing threads run detached; [`crate::finish_warmup`] joins them before a process exits so
+//! the driver is never torn down underneath an active thread.
 
 use std::{
     sync::{
@@ -21,8 +21,9 @@ use std::{
 use burn::tensor::Device;
 
 use crate::{
-    Backend, CpuFallback, WarmupPolicy,
+    Backend, CpuFallback, Error, WarmupPolicy,
     pipeline::{ForwardError, cpu_route_limit},
+    resolved::Resolved,
 };
 
 /// A first automatic call smaller than this stays on Flex without starting the device.
@@ -143,7 +144,7 @@ fn start(backend: Backend, device: &Device) -> &'static BackendState {
         init.state = State::Running;
         let device = device.clone();
         let spawned = thread::Builder::new()
-            .name(format!("{}-warmup", backend.name()))
+            .name(format!("{}-warmup", backend.as_str()))
             .spawn(move || {
                 let state = state_for(backend).expect("accelerator has engine state");
                 let guard = InitGuard {
@@ -171,7 +172,7 @@ fn start(backend: Backend, device: &Device) -> &'static BackendState {
 }
 
 /// Block until `backend` is ready, or return the initialization error.
-pub(crate) fn wait_ready(backend: Backend, device: &Device) -> Result<(), Arc<InitError>> {
+fn wait_ready(backend: Backend, device: &Device) -> Result<(), Arc<InitError>> {
     let state = start(backend, device);
     let mut init = state.lock();
     loop {
@@ -188,46 +189,60 @@ pub(crate) fn wait_ready(backend: Backend, device: &Device) -> Result<(), Arc<In
     }
 }
 
-/// Whether this call should run on the device for `backend`.
+/// The public error for an accelerator that failed to prepare.
+fn init_error(backend: Backend, error: &InitError) -> Error {
+    Error::DeviceInit {
+        backend,
+        message: error.to_string(),
+    }
+}
+
+/// Block until the accelerator `resolved` names is ready.
+pub(crate) fn wait_for_device(resolved: &Resolved) -> Result<(), Error> {
+    wait_ready(resolved.backend, &resolved.device)
+        .map_err(|error| init_error(resolved.backend, &error))
+}
+
+/// Whether this call should run on the accelerator `resolved` names.
 ///
 /// With [`WarmupPolicy::AllowCpu`], a call scores on Flex while the device is still preparing, and
 /// an automatic selection keeps using Flex if preparation fails. An explicitly requested device
-/// fails loudly, as does [`WarmupPolicy::WaitForDevice`].
+/// reports [`Error::DeviceInit`], as does [`WarmupPolicy::WaitForDevice`] and
+/// [`CpuFallback::Disabled`].
 pub(crate) fn route(
-    backend: Backend,
-    device: &Device,
-    requested: Backend,
+    resolved: &Resolved,
     cpu_fallback: CpuFallback,
     policy: WarmupPolicy,
     documents: usize,
-) -> Result<bool, Arc<InitError>> {
+) -> Result<bool, Error> {
+    let backend = resolved.backend;
     if policy == WarmupPolicy::WaitForDevice {
-        wait_ready(backend, device)?;
+        wait_for_device(resolved)?;
         return Ok(true);
     }
     let state = state_for(backend).expect("accelerators have engine state");
     let call = state.calls.fetch_add(1, Ordering::Relaxed);
-    let start_now = requested != Backend::Auto || documents >= GPU_START_BATCH || call > 0;
+    let start_now = resolved.explicit || documents >= GPU_START_BATCH || call > 0;
     if !start_now {
         return Ok(false);
     }
-    let state = start(backend, device);
+    let state = start(backend, &resolved.device);
     let init = state.lock();
     match &init.state {
         State::Ready => Ok(documents >= cpu_route_limit(backend)),
         State::Failed(error) => {
-            if requested == Backend::Auto && cpu_fallback == CpuFallback::Enabled {
+            if !resolved.explicit && cpu_fallback == CpuFallback::Enabled {
                 Ok(false)
             } else {
-                Err(Arc::clone(error))
+                Err(init_error(backend, error))
             }
         }
         State::Idle | State::Running => Ok(false),
     }
 }
 
-/// Join any preparing threads so they are not torn down with the process or driver.
-fn join_all() {
+/// Join any preparing threads; see [`crate::finish_warmup`].
+pub(crate) fn join_all() {
     for state in STATES {
         let handle = {
             let mut init = state.lock();
@@ -236,15 +251,5 @@ fn join_all() {
         if let Some(handle) = handle {
             let _ = handle.join();
         }
-    }
-}
-
-/// Dropping a detector lets in-progress accelerator preparation finish first.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Guard;
-
-impl Drop for Guard {
-    fn drop(&mut self) {
-        join_all();
     }
 }

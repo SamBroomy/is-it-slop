@@ -20,10 +20,20 @@ typedef enum IsItSlopStatus {
   IS_IT_SLOP_ERR_INVALID_DOCS_PER_FORWARD = 7,
   IS_IT_SLOP_ERR_INVALID_BACKEND = 8,
   IS_IT_SLOP_ERR_BACKEND_UNAVAILABLE = 9,
-  IS_IT_SLOP_ERR_INVALID_CPU_FALLBACK = 10
+  IS_IT_SLOP_ERR_INVALID_CPU_FALLBACK = 10,
+  IS_IT_SLOP_ERR_INVALID_WARMUP_POLICY = 11,
+  /* `struct_size` is too small; start from is_it_slop_options_default() */
+  IS_IT_SLOP_ERR_INVALID_OPTIONS = 12,
+  /* The accelerator failed to initialise, or failed with no Flex fallback */
+  IS_IT_SLOP_ERR_DEVICE = 13,
+  /* An IS_IT_SLOP_* variable read for a FROM_ENV option has an unknown value */
+  IS_IT_SLOP_ERR_INVALID_ENV = 14
 } IsItSlopStatus;
 
+/* Each FROM_ENV value reads its IS_IT_SLOP_* environment variable, else the
+ * library default. is_it_slop_options_default() uses them. */
 typedef enum IsItSlopBackend {
+  IS_IT_SLOP_BACKEND_FROM_ENV = -1,
   IS_IT_SLOP_BACKEND_AUTO = 0,
   IS_IT_SLOP_BACKEND_FLEX = 1,
   IS_IT_SLOP_BACKEND_CUDA = 2,
@@ -34,9 +44,16 @@ typedef enum IsItSlopBackend {
 } IsItSlopBackend;
 
 typedef enum IsItSlopCpuFallback {
+  IS_IT_SLOP_CPU_FALLBACK_FROM_ENV = -1,
   IS_IT_SLOP_CPU_FALLBACK_ENABLED = 0,
   IS_IT_SLOP_CPU_FALLBACK_DISABLED = 1
 } IsItSlopCpuFallback;
+
+typedef enum IsItSlopWarmupPolicy {
+  IS_IT_SLOP_WARMUP_FROM_ENV = -1,
+  IS_IT_SLOP_WARMUP_ALLOW_CPU = 0,
+  IS_IT_SLOP_WARMUP_WAIT_FOR_DEVICE = 1
+} IsItSlopWarmupPolicy;
 
 typedef enum IsItSlopClassification {
   IS_IT_SLOP_CLASS_HUMAN = 0,
@@ -63,7 +80,10 @@ typedef enum IsItSlopVerdict {
   IS_IT_SLOP_VERDICT_AI = 2
 } IsItSlopVerdict;
 
+/* Start from is_it_slop_options_default(), which sets struct_size. */
 typedef struct IsItSlopOptions {
+  /* sizeof(IsItSlopOptions) as compiled; later fields keep their defaults */
+  size_t struct_size;
   bool has_threshold;
   float threshold;
   /* Batch scheduling: changes speed, never results */
@@ -77,9 +97,26 @@ typedef struct IsItSlopOptions {
    * else Flex. */
   IsItSlopBackend backend;
   /* Runtime accelerator failure fallback: enabled uses Flex with cooldown
-   * retry, disabled panics instead. */
+   * retry, disabled returns IS_IT_SLOP_ERR_DEVICE instead. */
   IsItSlopCpuFallback cpu_fallback;
+  /* While an accelerator prepares: allow CPU scores on Flex, wait blocks. */
+  IsItSlopWarmupPolicy warmup_policy;
 } IsItSlopOptions;
+
+typedef struct IsItSlopBackendInfo {
+  IsItSlopBackend backend; /* never IS_IT_SLOP_BACKEND_AUTO */
+  char device[32];         /* NUL-terminated, e.g. "cuda:0" */
+} IsItSlopBackendInfo;
+
+typedef struct IsItSlopFallbackReport {
+  IsItSlopBackend backend;
+  uint64_t failures;
+  uint64_t cpu_groups;
+  uint32_t consecutive_failures; /* 0 means the accelerator recovered */
+  bool has_retry_in;
+  double retry_in_ms;
+  char last_error[256]; /* NUL-terminated, truncated; empty if none */
+} IsItSlopFallbackReport;
 
 typedef struct IsItSlopChunk {
   size_t start;
@@ -155,8 +192,19 @@ float is_it_slop_mixed_min_share(void);
 float is_it_slop_branch_split_gap(void);
 const char *is_it_slop_status_message(int status);
 
-/* Model lifecycle */
-IsItSlopStatus is_it_slop_warm_up(void);
+/* Model lifecycle. warm_up blocks until the accelerator `options` selects is
+ * ready. Call finish_warmup before the process exits so the device driver is
+ * not torn down under a warm-up thread. */
+IsItSlopStatus is_it_slop_warm_up(const IsItSlopOptions *options);
+void is_it_slop_finish_warmup(void);
+
+/* Backend diagnostics. fallback_report sets *has_report to false, leaving *out
+ * untouched, when the selected device has not failed. */
+IsItSlopStatus is_it_slop_backend_info(const IsItSlopOptions *options,
+                                       IsItSlopBackendInfo *out);
+IsItSlopStatus is_it_slop_fallback_report(const IsItSlopOptions *options,
+                                          IsItSlopFallbackReport *out,
+                                          bool *has_report);
 
 /* Inference (byte offsets in Chunk / Hotspot / SentenceScore are UTF-8 offsets
  * into `text`) */

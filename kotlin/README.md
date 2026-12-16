@@ -14,7 +14,7 @@ import io.github.sambroomy.isitslop.IsItSlop
 // Suspend API (runs on Dispatchers.Default)
 val result = IsItSlop.analyze(text, spans = true, topSentences = 3)
 println("${result.classification.label} (${result.aiProbability})")
-println("basis=${result.basis.label} strength=${result.strength.label}")
+println("basis=${result.basis.wire} strength=${result.strength.wire}")
 
 for (spot in result.hotspots.orEmpty()) {
     val snippet = text.substring(spot.start, spot.end)
@@ -31,7 +31,7 @@ All `start`/`end` offsets are UTF-16 code units matching `String.substring(start
 
 Each `Analysis` also has `threshold` (the option it was made with, or `null`), `tokenProbabilities` (per-token CRF AI probabilities, `tokenCount` long), and `classificationAt(threshold)` / `isAiAt(threshold)` to reclassify it at another threshold without running the model again.
 
-The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` (run passes on a thread pool) parameters tune batch scheduling; `null` keeps the library default. They change speed, never results. The optional `backend: Backend?` parameter selects the backend (`Backend.Auto`, `Flex`, `Cuda`, ...); `IsItSlop.availableBackends()` lists the backends this build can run on this host. Default source builds are Flex-only unless platform features are enabled. Release JVM JARs and the Android AAR compile platform accelerator features; the Android AAR includes wgpu/Vulkan with Flex fallback (see [`docs/gpu-wheels.md`](../docs/gpu-wheels.md)). `cpuFallback` (default `true`) disables falling back to Flex after a runtime accelerator failure when `false`; `waitForDevice` (default `false`) waits for the accelerator instead of scoring on Flex while it warms up.
+The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` (run passes on a thread pool) parameters tune batch scheduling; `null` keeps the library default. They change speed, never results. The optional `backend: Backend?` parameter selects the backend (`Backend.Auto`, `Flex`, `Cuda`, ...); `IsItSlop.availableBackends()` lists the backends this build can run on this host. Default source builds are Flex-only unless platform features are enabled. Release JVM JARs and the Android AAR compile platform accelerator features; the Android AAR includes wgpu/Vulkan with Flex fallback (see [`docs/gpu-wheels.md`](../docs/gpu-wheels.md)). `cpuFallback` (default `true`) disables falling back to Flex after a runtime accelerator failure when `false`; `waitForDevice` (default `false`) waits for the accelerator instead of scoring on Flex while it warms up. Left `null`, `backend`, `cpuFallback` and `waitForDevice` read `IS_IT_SLOP_BACKEND`, `IS_IT_SLOP_CPU_FALLBACK` and `IS_IT_SLOP_WARMUP`. `IsItSlop.backendInfo()` and `IsItSlop.fallbackReport()` report the device in use and any accelerator fallback. Each enum's `wire` is its machine name (`ai`, `ai_assisted`, ...), matching the CLI's JSON; `Classification` and `Verdict` also carry a display `label`.
 
 ## Building and testing
 

@@ -1,7 +1,8 @@
 //! Runtime inference-backend selection.
 //!
-//! A build may compile several Burn backends; the backend actually used is chosen at run time
-//! from the requested [`Backend`], availability, and `IS_IT_SLOP_BACKEND`.
+//! A build may compile several Burn backends; the backend actually used is chosen when a
+//! [`Detector`](crate::Detector) is built, from the requested [`Backend`] and what this host can
+//! run.
 
 #[cfg(any(
     feature = "cuda",
@@ -23,12 +24,15 @@ use burn::tensor::Device;
 ))]
 use burn::tensor::DeviceType;
 
+use crate::settings::{BACKEND_ENV, EnvError, ParseError, normalise, read_env};
+
 /// An inference backend, either an explicit choice or automatic selection.
 ///
-/// The variants are always present; a build only enables the matching backend when its cargo
-/// feature is compiled in. Use [`available_backends`] to see which ones this build can actually
-/// run on this host.
+/// Every variant exists in every build; a backend runs only when its cargo feature is compiled in
+/// and the host has a device for it. [`available_backends`] lists what this build can run here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub enum Backend {
     /// Pick the first available accelerator, or [`Backend::Flex`] if none is available.
@@ -50,9 +54,9 @@ pub enum Backend {
 }
 
 impl Backend {
-    /// The lowercase name used by the CLI, environment variable, and language bindings.
+    /// The machine name used by the CLI, `IS_IT_SLOP_BACKEND`, and the language bindings.
     #[must_use]
-    pub const fn name(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",
             Self::Flex => "flex",
@@ -62,6 +66,15 @@ impl Backend {
             Self::Wgpu => "wgpu",
             Self::Vulkan => "vulkan",
         }
+    }
+
+    /// The backend named by `IS_IT_SLOP_BACKEND`, or `None` when it is unset or blank.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EnvError`] when the variable is not a backend name.
+    pub fn from_env() -> Result<Option<Self>, EnvError> {
+        read_env(BACKEND_ENV)
     }
 
     /// Whether this backend runs on an accelerator rather than on the CPU.
@@ -77,41 +90,38 @@ impl Backend {
 
 impl fmt::Display for Backend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
+        f.pad(self.as_str())
     }
 }
 
+/// Accepts a backend's [`as_str`](Backend::as_str) name in any ASCII case.
 impl FromStr for Backend {
-    type Err = BackendParseError;
+    type Err = ParseError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let backend = match value.trim() {
-            name if name.eq_ignore_ascii_case("auto") => Self::Auto,
-            name if name.eq_ignore_ascii_case("flex") => Self::Flex,
-            name if name.eq_ignore_ascii_case("cuda") => Self::Cuda,
-            name if name.eq_ignore_ascii_case("rocm") => Self::Rocm,
-            name if name.eq_ignore_ascii_case("metal") => Self::Metal,
-            name if name.eq_ignore_ascii_case("wgpu") => Self::Wgpu,
-            name if name.eq_ignore_ascii_case("vulkan") => Self::Vulkan,
+        let backend = match normalise(value).as_str() {
+            "auto" => Self::Auto,
+            "flex" => Self::Flex,
+            "cuda" => Self::Cuda,
+            "rocm" => Self::Rocm,
+            "metal" => Self::Metal,
+            "wgpu" => Self::Wgpu,
+            "vulkan" => Self::Vulkan,
             _ => {
-                return Err(BackendParseError {
-                    value: value.to_owned(),
-                });
+                return Err(ParseError::new(
+                    "backend",
+                    value,
+                    "auto, flex, cuda, rocm, metal, wgpu or vulkan",
+                ));
             }
         };
         Ok(backend)
     }
 }
 
-/// Error returned when a backend name is not one of the known backends.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("unknown backend {value:?} (expected auto, flex, cuda, rocm, metal, wgpu or vulkan)")]
-pub struct BackendParseError {
-    value: String,
-}
-
-/// The backend and device resolved for one detector.
+/// The backend and device a detector resolved to.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct BackendInfo {
     /// The concrete backend selected; never [`Backend::Auto`].
@@ -143,7 +153,7 @@ const ALL_BACKENDS: [Backend; 6] = [
 ];
 
 /// Automatic selection order. Vulkan is excluded until its teardown crash is fixed.
-const AUTO_ORDER: [Backend; 5] = [
+pub(crate) const AUTO_ORDER: [Backend; 5] = [
     Backend::Cuda,
     Backend::Rocm,
     Backend::Metal,
@@ -151,92 +161,12 @@ const AUTO_ORDER: [Backend; 5] = [
     Backend::Flex,
 ];
 
-/// A resolved concrete backend and its device.
-pub(crate) struct Resolved {
-    pub(crate) backend: Backend,
-    pub(crate) device: Device,
-}
-
-impl Resolved {
-    pub(crate) fn info(&self) -> BackendInfo {
-        BackendInfo {
-            backend: self.backend,
-            device: device_label(self.backend).to_owned(),
-        }
-    }
-}
-
-/// The backend a caller effectively asked for: an explicit backend, or the environment's choice
-/// when the caller passed `Auto`; still `Auto` when neither names one.
-pub(crate) fn requested_backend(requested: Backend) -> Backend {
-    if requested == Backend::Auto {
-        requested_from_env()
-    } else {
-        requested
-    }
-}
-
-/// Resolve `requested` to a concrete backend and device.
-///
-/// `Auto` consults `IS_IT_SLOP_BACKEND` first; an unset or `auto` environment value picks the
-/// first available accelerator in [`AUTO_ORDER`], falling back to Flex. An explicit backend (from
-/// the caller or the environment) that is not compiled in or has no device panics.
-pub(crate) fn resolve(requested: Backend) -> Resolved {
-    let requested = requested_backend(requested);
-
-    if requested == Backend::Auto {
-        for backend in AUTO_ORDER {
-            if let Some(device) = probe(backend) {
-                return Resolved { backend, device };
-            }
-        }
-        unreachable!("Flex is always available");
-    }
-
-    probe(requested).map_or_else(
-        || unavailable(requested),
-        |device| Resolved {
-            backend: requested,
-            device,
-        },
-    )
-}
-
 /// The device for a concrete backend, or `None` when it is not compiled or no device is found.
 pub(crate) fn device_for(backend: Backend) -> Option<Device> {
     probe(backend)
 }
 
-fn requested_from_env() -> Backend {
-    let Ok(value) = std::env::var("IS_IT_SLOP_BACKEND") else {
-        return Backend::Auto;
-    };
-    if value.trim().is_empty() {
-        return Backend::Auto;
-    }
-    value.parse::<Backend>().unwrap_or_else(|error| {
-        panic!("invalid IS_IT_SLOP_BACKEND={value:?}: {error}");
-    })
-}
-
-fn unavailable(backend: Backend) -> ! {
-    let reason = if compiled(backend) {
-        "no device was found by Device::enumerate"
-    } else {
-        "not compiled into this build; enable its cargo feature"
-    };
-    let available = available_backends()
-        .iter()
-        .map(|backend| backend.name())
-        .collect::<Vec<_>>()
-        .join(", ");
-    panic!(
-        "backend `{}` is unavailable: {reason} (available backends: {available})",
-        backend.name()
-    );
-}
-
-const fn compiled(backend: Backend) -> bool {
+pub(crate) const fn compiled(backend: Backend) -> bool {
     match backend {
         Backend::Auto | Backend::Flex => true,
         Backend::Cuda => cfg!(feature = "cuda"),
@@ -247,7 +177,7 @@ const fn compiled(backend: Backend) -> bool {
     }
 }
 
-fn device_label(backend: Backend) -> &'static str {
+pub(crate) fn device_label(backend: Backend) -> &'static str {
     match backend {
         Backend::Auto => unreachable!("auto is resolved before a device label is needed"),
         Backend::Flex => "flex",
@@ -259,7 +189,7 @@ fn device_label(backend: Backend) -> &'static str {
     }
 }
 
-fn probe(backend: Backend) -> Option<Device> {
+pub(crate) fn probe(backend: Backend) -> Option<Device> {
     match backend {
         Backend::Auto => None,
         Backend::Flex => Some(Device::flex()),
@@ -367,11 +297,12 @@ mod tests {
             ("vulkan", Backend::Vulkan),
         ] {
             assert_eq!(name.parse::<Backend>(), Ok(backend));
-            assert_eq!(backend.name(), name);
+            assert_eq!(backend.as_str(), name);
             assert_eq!(backend.to_string(), name);
         }
         assert!("tpu".parse::<Backend>().is_err());
         assert_eq!("CUDA".parse::<Backend>(), Ok(Backend::Cuda));
+        assert_eq!(" flex ".parse::<Backend>(), Ok(Backend::Flex));
     }
 
     #[test]
@@ -380,32 +311,5 @@ mod tests {
         assert_eq!(available.last(), Some(&Backend::Flex));
         assert!(!available.contains(&Backend::Auto));
         assert!(available.iter().all(|backend| compiled(*backend)));
-    }
-
-    #[test]
-    fn flex_is_always_available() {
-        let resolved = resolve(Backend::Flex);
-        assert_eq!(resolved.backend, Backend::Flex);
-        assert_eq!(resolved.info().device, "flex");
-    }
-
-    #[cfg(not(any(
-        feature = "cuda",
-        feature = "rocm",
-        feature = "metal",
-        feature = "wgpu",
-        feature = "vulkan"
-    )))]
-    #[test]
-    fn auto_falls_back_to_flex_in_a_cpu_only_build() {
-        let resolved = resolve(Backend::Auto);
-        assert_eq!(resolved.backend, Backend::Flex);
-    }
-
-    #[cfg(not(feature = "cuda"))]
-    #[test]
-    #[should_panic(expected = "backend `cuda` is unavailable: not compiled into this build")]
-    fn explicit_unavailable_backend_panics_with_its_name() {
-        let _ = resolve(Backend::Cuda);
     }
 }

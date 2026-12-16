@@ -1,6 +1,6 @@
-//! Tab-separated `id`, `classification`, `basis` and `ai_probability` under a header row, always
-//! the same columns so consumers can rely on the shape whether or not the run had several
-//! documents.
+//! Tab-separated `id`, `classification`, `basis`, `strength` and `ai_probability` under a header
+//! row, always the same columns so consumers can rely on the shape whether or not the run had
+//! several documents. Values use the machine names the JSON rows use (`ai`, not `AI`).
 
 use std::io::{self, Write};
 
@@ -43,9 +43,9 @@ impl Sink for Tsv {
             out,
             "{}\t{}\t{}\t{}\t{:.4}",
             field(&id.to_string()),
-            analysis.classification(),
-            analysis.basis(),
-            analysis.strength(),
+            analysis.classification().as_str(),
+            analysis.basis().as_str(),
+            analysis.strength().as_str(),
             analysis.ai_probability()
         )
     }
@@ -75,7 +75,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "{HEADER}\ntexts.txt:1\tAI\tthreshold\tclose\t{:.4}\n",
+                "{HEADER}\ntexts.txt:1\tai\tthreshold\tclose\t{:.4}\n",
                 ai().ai_probability()
             )
         );

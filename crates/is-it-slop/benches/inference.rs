@@ -18,7 +18,7 @@
 //! Under `cargo test` (no `--bench` flag) the corpus shrinks so every group runs once as a smoke
 //! test.
 
-use std::{hint::black_box, time::Duration};
+use std::{hint::black_box, num::NonZeroUsize, time::Duration};
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use is_it_slop::{
@@ -78,7 +78,7 @@ fn full_run() -> bool {
 }
 
 fn backend_name(predictor: &Detector) -> &'static str {
-    predictor.backend_info().backend.name()
+    predictor.backend_info().backend.as_str()
 }
 
 /// The model loaded and every corpus shape already seen once: GPU backends autotune per tensor
@@ -91,7 +91,7 @@ fn warmed(corpus: &[String]) -> Detector {
     black_box(
         predictor
             .clone()
-            .with_strategy(Strategy::new(usize::MAX, Concurrency::Sequential))
+            .with_strategy(Strategy::new(NonZeroUsize::MAX, Concurrency::Sequential))
             .analyze_each(corpus),
     );
     predictor
@@ -168,7 +168,7 @@ fn strategy(c: &mut Criterion) {
         .filter(|&&docs| docs <= corpus.len())
     {
         for concurrency in [Concurrency::Sequential, Concurrency::Concurrent] {
-            let strategy = Strategy::new(docs, concurrency);
+            let strategy = Strategy::new(NonZeroUsize::new(docs).expect("non-zero"), concurrency);
             let id = format!(
                 "{docs}x{}",
                 if concurrency == Concurrency::Concurrent {

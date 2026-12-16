@@ -20,7 +20,7 @@ impl Json {
         }
     }
 
-    fn write_row(&mut self, out: &mut dyn Write, row: &serde_json::Value) -> io::Result<()> {
+    fn write_row(&mut self, out: &mut dyn Write, row: &impl serde::Serialize) -> io::Result<()> {
         if self.written > 0 {
             write!(out, ",")?;
         }
@@ -88,7 +88,7 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0]["status"], "ok");
         assert_eq!(rows[0]["id"], "texts.txt:1");
-        assert_eq!(rows[0]["classification"], "AI");
+        assert_eq!(rows[0]["classification"], "ai");
         assert_eq!(rows[0]["schema_version"], SCHEMA_VERSION);
         assert_eq!(rows[0]["basis"], "threshold");
         assert_eq!(rows[0]["strength"], "close");
@@ -101,7 +101,7 @@ mod tests {
             assert!(rows[0]["branches"][branch].is_f64(), "{branch}");
         }
         for share in ["human", "ai_assisted", "ai"] {
-            assert!(rows[0]["sentences"][share].is_f64(), "{share}");
+            assert!(rows[0]["shares"][share].is_f64(), "{share}");
         }
         assert!(rows[0]["tokens"]["raw_ai_mean"].is_f64());
         for flag in ["short_text", "mixed_content", "truncated"] {
@@ -110,7 +110,7 @@ mod tests {
         assert_eq!(rows[0]["chunks"]["count"], 1);
         assert!(rows[0]["chunks"]["dispersion"].is_null());
         assert_eq!(rows[0]["chunks"]["items"].as_array().unwrap().len(), 1);
-        assert!(rows[0]["sentences"]["spans"].is_null(), "only with spans");
+        assert!(rows[0].get("spans").is_none(), "only with spans");
         assert!(rows[0].get("confidence").is_none());
         assert_eq!(rows[1]["status"], "error");
         assert_eq!(rows[1]["schema_version"], SCHEMA_VERSION);
@@ -153,7 +153,7 @@ mod tests {
         assert_eq!(chunk["start"], 0);
         assert_eq!(chunk["end"], chars.len());
 
-        let spots = rows[0]["sentences"]["spans"].as_array().unwrap();
+        let spots = rows[0]["spans"].as_array().unwrap();
         assert_eq!(spots.len(), expected_hotspots.len());
         for (row, spot) in spots.iter().zip(&expected_hotspots) {
             let start = usize::try_from(row["start"].as_u64().unwrap()).unwrap();
