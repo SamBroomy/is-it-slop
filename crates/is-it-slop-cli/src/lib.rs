@@ -1,7 +1,7 @@
 //! CLI module for the is-it-slop text classification tool.
 //!
-//! A run is a pipeline: an [`input::Input`] yields documents, the detector scores them, and an
-//! [`output::Sink`] writes each result in the `--output` format. Input location and framing are
+//! A run is a pipeline: an input yields documents, the detector scores them, and an
+//! output sink writes each result in the `--output` format. Input location and framing are
 //! orthogonal (`--input`), and so are output format and exit policy (`--exit-status`).
 //!
 //! # Examples
@@ -28,7 +28,7 @@ use std::{
     thread,
 };
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use clap::{
     Args, Parser, Subcommand,
     builder::{
@@ -39,15 +39,17 @@ use clap::{
 use crossbeam_channel::{Receiver, Sender, bounded};
 use owo_colors::OwoColorize;
 
-pub mod agent;
-pub mod config;
-pub mod input;
-pub mod install_source;
-pub mod output;
-pub mod self_update;
+mod agent;
+mod config;
+mod input;
+mod install_source;
+mod output;
+mod self_update;
 
+pub use agent::AGENT_ENV_VARS;
 use config::{Config, Environment};
 use input::{Document, DocumentId, Framing, Input, SourceError};
+pub use install_source::{InstallSource, Manager};
 use is_it_slop::{
     Backend, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Threshold,
 };
@@ -274,7 +276,8 @@ pub struct Cli {
     #[arg(long, help_heading = HEADING_INFERENCE)]
     pub wait_for_device: bool,
 
-    /// Inference worker threads (default: up to 8 on Flex, 2 on accelerators)
+    /// Inference threads: the workers, and the CPU threads scoring uses (default: up to 8 workers
+    /// on Flex, 2 on accelerators, scoring on every core)
     #[arg(long, value_name = "N", help_heading = HEADING_INFERENCE)]
     pub threads: Option<NonZeroUsize>,
 
@@ -357,7 +360,7 @@ const HEADING_INFERENCE: &str = "Inference";
 /// `self update`, so a host whose executable is not the CLI (the Python and Node.js launchers)
 /// can say how it was installed.
 #[must_use]
-pub fn dispatch(cli: &Cli, install_source: impl FnOnce() -> install_source::InstallSource) -> u8 {
+pub fn dispatch(cli: &Cli, install_source: impl FnOnce() -> InstallSource) -> u8 {
     if cli.backend_info {
         if cli.command.is_some() {
             eprintln!("Error: --backend-info cannot be combined with a subcommand");
@@ -405,7 +408,7 @@ fn print_backend_info(cli: &Cli) -> u8 {
 /// like clap's own and exit 2; other setup errors print and exit 1, or 2 under --exit-status,
 /// where 1 means "Human only".
 #[must_use]
-pub fn execute(cli: &Cli) -> u8 {
+fn execute(cli: &Cli) -> u8 {
     let config = match Config::from_cli(cli, Environment::detect()) {
         Ok(config) => config,
         Err(error) => {
@@ -430,7 +433,7 @@ pub fn execute(cli: &Cli) -> u8 {
 /// # Errors
 ///
 /// Returns an error if setting up the run or writing its output fails.
-pub fn run(config: &Config) -> Result<u8> {
+fn run(config: &Config) -> Result<u8> {
     let Some(input) = &config.input else {
         output_welcome(config.render);
         return Ok(0);
@@ -448,10 +451,25 @@ pub fn run(config: &Config) -> Result<u8> {
 
     let stdout = io::stdout();
     let mut out = stdout.lock();
+    // `--threads` bounds the scoring too: otherwise each pass spreads over rayon's global pool,
+    // one thread per core.
+    let pool = config
+        .threads
+        .map(|threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads.get())
+                .thread_name(|index| format!("is-it-slop-score-{index}"))
+                .build()
+        })
+        .transpose()
+        .context("building the scoring thread pool")?;
     let worker_detector = detector.clone();
     let result = drive(
         input,
-        move |batch| process_batch(&worker_detector, format, options, batch),
+        move |batch| match &pool {
+            Some(pool) => pool.install(|| process_batch(&worker_detector, format, options, batch)),
+            None => process_batch(&worker_detector, format, options, batch),
+        },
         sink.as_mut(),
         &mut out,
         PipelineConfig {
@@ -595,16 +613,17 @@ fn drive(
         let rx = batch_rx.clone();
         let tx = result_tx.clone();
         let process = std::sync::Arc::clone(&process);
+        let name = format!("is-it-slop-infer-{index}");
         let handle = thread::Builder::new()
-            .name(format!("is-it-slop-infer-{index}"))
+            .name(format!("{name}-supervisor"))
             .spawn(move || {
                 // Restart the worker after a panic: its batch has failed (see `InFlight`), and
                 // the remaining batches still need scoring.
                 while thread::scope(|scope| {
-                    scope
-                        .spawn(|| inference_worker(&*process, &rx, &tx))
-                        .join()
-                        .is_err()
+                    thread::Builder::new()
+                        .name(name.clone())
+                        .spawn_scoped(scope, || inference_worker(&*process, &rx, &tx))
+                        .is_ok_and(|worker| worker.join().is_err())
                 }) {}
             })
             .map_err(|error| anyhow::anyhow!("spawning inference worker: {error}"))?;
@@ -976,20 +995,16 @@ mod tests {
                     else {
                         continue;
                     };
+                    let classify = config.classify();
                     let input = config.input.expect("the command line names a text");
                     let seen = cases.iter().any(|c| {
                         (c.render, c.classify, c.exit, c.input.is_multi())
-                            == (
-                                config.render,
-                                config.classify,
-                                config.exit,
-                                input.is_multi(),
-                            )
+                            == (config.render, classify, config.exit, input.is_multi())
                     });
                     if !seen {
                         cases.push(Case {
                             render: config.render,
-                            classify: config.classify,
+                            classify,
                             exit: config.exit,
                             input,
                             argv,

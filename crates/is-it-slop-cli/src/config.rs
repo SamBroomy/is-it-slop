@@ -58,7 +58,7 @@ impl std::fmt::Display for BackendChoice {
 
 /// What the process sees around it; read once, and passed in so tests can vary it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Environment {
+pub(crate) struct Environment {
     /// Running inside a coding-agent harness, so the default format is `agent`.
     pub agent_harness: bool,
     /// Stdin is a terminal, so with no other input there is nothing to read.
@@ -70,7 +70,7 @@ pub struct Environment {
 impl Environment {
     /// Read the real environment.
     #[must_use]
-    pub fn detect() -> Self {
+    pub(crate) fn detect() -> Self {
         use std::io::IsTerminal;
         Self {
             agent_harness: crate::agent::is_agent_env(),
@@ -81,7 +81,7 @@ impl Environment {
 
     /// Whether to colour output under `choice`.
     #[must_use]
-    pub const fn colors(self, choice: ColorChoice) -> bool {
+    pub(crate) const fn colors(self, choice: ColorChoice) -> bool {
         match choice {
             ColorChoice::Auto => self.stdout_supports_color,
             ColorChoice::Always => true,
@@ -92,7 +92,7 @@ impl Environment {
 
 /// How each document's verdict is decided.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Classify {
+pub(crate) enum Classify {
     /// The calibrated four-way verdict: Human, AI, Mixed or Uncertain.
     FourWay,
     /// AI at or above the threshold, Human below.
@@ -101,7 +101,7 @@ pub enum Classify {
 
 /// What the pretty and agent formats show for each document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct View {
+pub(crate) struct View {
     /// How much to show: `--quiet`, the default, or `--verbose`.
     pub detail: Detail,
     /// List every chunk with its score and text (`--chunks`).
@@ -116,7 +116,7 @@ impl Classify {
     /// # Errors
     ///
     /// Returns [`is_it_slop::Error::BackendUnavailable`] if `backend` cannot run here.
-    pub fn detector(
+    pub(crate) fn detector(
         self,
         backend: Backend,
         cpu_fallback: CpuFallback,
@@ -136,7 +136,7 @@ impl Classify {
 /// The inference settings from the flags, else the environment ([`is_it_slop::BACKEND_ENV`] and
 /// the others), else the defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Inference {
+pub(crate) struct Inference {
     /// Which backend to run on.
     pub backend: Backend,
     /// Whether a runtime accelerator failure falls back to Flex.
@@ -151,7 +151,7 @@ impl Inference {
     /// # Errors
     ///
     /// Returns a usage error naming the variable if one is set to a value it does not accept.
-    pub fn from_cli(cli: &Cli) -> Result<Self, clap::Error> {
+    pub(crate) fn from_cli(cli: &Cli) -> Result<Self, clap::Error> {
         let env_error =
             |error: is_it_slop::EnvError| usage(ErrorKind::InvalidValue, &error.to_string());
         let backend = match cli.backend {
@@ -182,7 +182,7 @@ impl Inference {
 
 /// The output format, with the options that format accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Render {
+pub(crate) enum Render {
     /// Rich terminal output for people.
     Pretty {
         /// What to show.
@@ -215,7 +215,7 @@ pub enum Render {
 impl Render {
     /// The sink settings for this format over `input`.
     #[must_use]
-    pub fn sink_options(self, input: &Input) -> (OutputFormat, SinkOptions) {
+    pub(crate) fn sink_options(self, input: &Input) -> (OutputFormat, SinkOptions) {
         let plain = SinkOptions {
             labelled: input.is_multi(),
             color: false,
@@ -255,11 +255,9 @@ impl Render {
 
 /// A validated run.
 #[derive(Debug)]
-pub struct Config {
+pub(crate) struct Config {
     /// The documents to score; `None` when nothing was given and stdin is a terminal.
     pub input: Option<Input>,
-    /// How each verdict is decided.
-    pub classify: Classify,
     /// How results are written.
     pub render: Render,
     /// What the exit code reports.
@@ -279,13 +277,21 @@ pub struct Config {
 const BINARY_DEFAULT_THRESHOLD: f32 = 0.5;
 
 impl Config {
+    /// How each verdict is decided, as the detector holds it.
+    #[cfg(test)]
+    pub(crate) fn classify(&self) -> Classify {
+        self.detector
+            .threshold()
+            .map_or(Classify::FourWay, Classify::Binary)
+    }
+
     /// Check the command line and resolve it against the environment.
     ///
     /// # Errors
     ///
     /// Returns a usage error, formatted like clap's own, when options contradict each other or
     /// do not apply to the chosen format.
-    pub fn from_cli(cli: &Cli, env: Environment) -> Result<Self, clap::Error> {
+    pub(crate) fn from_cli(cli: &Cli, env: Environment) -> Result<Self, clap::Error> {
         let input = Input::from_cli(cli)
             .or_else(|| (!env.stdin_is_terminal).then(|| Input::stdin(cli.input)));
         if input.as_ref().is_some_and(|i| i.stdin_reads() > 1) {
@@ -332,7 +338,6 @@ impl Config {
 
         Ok(Self {
             input,
-            classify,
             render,
             exit: if cli.exit_status {
                 ExitPolicy::Classification
@@ -549,7 +554,7 @@ pub(crate) mod tests {
             let actual = Cli::try_parse_from(&argv)
                 .map_err(drop)
                 .and_then(|cli| Config::from_cli(&cli, env).map_err(drop))
-                .map(|config| (config.render, config.classify, config.exit));
+                .map(|config| (config.render, config.classify(), config.exit));
             assert_eq!(actual, expected(&argv, env), "{argv:?} in {env:?}");
         }
     }

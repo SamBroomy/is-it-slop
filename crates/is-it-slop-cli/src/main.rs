@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 
 use clap::Parser;
-use is_it_slop_cli::{self as cli, Cli, install_source::InstallSource};
+use is_it_slop_cli::{self as cli, Cli, InstallSource};
 use tracing_subscriber::{
     filter::{LevelFilter, Targets},
     prelude::*,

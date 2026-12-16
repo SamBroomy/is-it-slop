@@ -24,7 +24,7 @@ use serde::Serialize;
 use super::input::DocumentId;
 
 /// One document's outcome: scored, or failed before or during prediction.
-pub type Item<'t> = Result<Analysis<'t>, anyhow::Error>;
+pub(crate) type Item<'t> = Result<Analysis<'t>, anyhow::Error>;
 
 /// Writes results in one output format.
 pub trait Sink: Send {

@@ -84,7 +84,7 @@ fn decide(current: &str, latest_tag: &str) -> Result<UpdateDecision> {
     clippy::fn_params_excessive_bools,
     reason = "the CLI's --allow-downgrade flag maps directly onto this switch"
 )]
-pub fn run_update(source: InstallSource, allow_downgrade: bool) -> u8 {
+pub(crate) fn run_update(source: InstallSource, allow_downgrade: bool) -> u8 {
     match source {
         InstallSource::Standalone => update_standalone(allow_downgrade),
         InstallSource::Managed(manager) => {

@@ -11,11 +11,18 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use is_it_slop_cli::{BATCH_SIZE, agent::AGENT_ENV_VARS};
+use is_it_slop_cli::{AGENT_ENV_VARS, BATCH_SIZE};
+
+/// Inference settings the runs below must not inherit from the test's environment.
+const INFERENCE_ENV_VARS: [&str; 3] = [
+    "IS_IT_SLOP_BACKEND",
+    "IS_IT_SLOP_CPU_FALLBACK",
+    "IS_IT_SLOP_WARMUP",
+];
 
 fn run_with_env(args: &[&str], stdin: &str, extra_env: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_is-it-slop"));
-    for var in AGENT_ENV_VARS {
+    for var in AGENT_ENV_VARS.iter().chain(&INFERENCE_ENV_VARS) {
         cmd.env_remove(var);
     }
     for &(k, v) in extra_env {
@@ -316,6 +323,35 @@ fn contradictory_format_flags_and_double_stdin_are_rejected() {
             stderr(&output)
         );
         assert!(output.stdout.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn invalid_inference_env_is_a_usage_error_unless_a_flag_overrides_it() {
+    for (var, flag) in [
+        ("IS_IT_SLOP_BACKEND", &["--backend", "flex"][..]),
+        ("IS_IT_SLOP_CPU_FALLBACK", &["--no-cpu-fallback"][..]),
+        ("IS_IT_SLOP_WARMUP", &["--wait-for-device"][..]),
+    ] {
+        let env = [(var, "bogus")];
+        for args in [&["-o", "label", "some text"][..], &["--backend-info"][..]] {
+            let output = run_with_env(args, "", &env);
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{var} {args:?}: {}",
+                stderr(&output)
+            );
+            assert!(stderr(&output).contains(var), "{var}: {}", stderr(&output));
+        }
+        let args = [flag, &["-o", "label", "some text"]].concat();
+        let output = run_with_env(&args, "", &env);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            stderr(&output)
+        );
     }
 }
 
