@@ -176,6 +176,7 @@ fn infer_routed(
         }
         rest = later;
         if !rest.is_empty() {
+            // Sized by what is left: a tail below the device's minimum stays on Flex.
             route = engine::poll(resolved, cpu_fallback, rest.len());
         }
     }
