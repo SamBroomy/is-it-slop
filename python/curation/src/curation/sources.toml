@@ -46,14 +46,15 @@ domain      = "quotes"
 take        = "all"
 
 [[source]]
-name        = "newswire"
-loader      = "files"
-repo        = "dell-research-harvard/newswire"  # public-domain US newswire articles, 1878-1977
-files       = ["*_data_clean.json"]
-text_column = "cleaned_article"
-label       = 0
-domain      = "news"
-take        = 50000
+name            = "newswire"
+loader          = "files"
+repo            = "dell-research-harvard/newswire"  # public-domain US newswire articles, 1878-1977
+files           = ["*_data_clean.json"]
+text_column     = "cleaned_article"
+label           = 0
+domain          = "news"
+strip_datelines = true  # 52% begin with wire datelines ("PHILADELPHIA, May 21. ", "WASHINGTON — ")
+take            = 50000
 
 [[source]]
 name       = "rotten_tomatoes"
@@ -66,13 +67,14 @@ take       = 7500
 detokenise = true  # pre-tokenised: "the film 's ..."
 
 [[source]]
-name   = "ag_news"
-loader = "files"
-repo   = "fancyzhx/ag_news"
-files  = ["data/*.parquet"]
-label  = 0
-domain = "news"
-take   = 20000
+name           = "ag_news"
+loader         = "files"
+repo           = "fancyzhx/ag_news"
+files          = ["data/*.parquet"]
+label          = 0
+domain         = "news"
+remove_pattern = "\\s*\\((?:AP|AFP|Reuters|UPI|Bloomberg)\\)\\s*|\\b(?:AP|AFP|Reuters|UPI|Bloomberg)\\s*[-—]\\s*"  # 20%/12% wire attributions
+take           = 20000
 
 [[source]]
 name   = "imdb"
@@ -256,6 +258,7 @@ files            = { "one prompt" = "*_essays_[123].csv", "two prompts" = "*_ess
 label            = 1
 generator_column = "model"
 domain           = "essay"
+remove_pattern   = "(?i)^Title:\\s*[^\\n]+\\n+|(?s)\\n\\n(?:Works Cited|References)\\n\\n.*$"  # 10% Title: headers and 9% trailing bibliographies
 take             = "all"
 
 [[source]]
@@ -269,15 +272,16 @@ domain      = "general_knowledge"
 take        = 10000  # capped: the answers are formulaic
 
 [[source]]
-name         = "search-arena-24k"
-loader       = "arena"
-repo         = "lmarena-ai/search-arena-24k"
-files        = ["data/search-arena-chat-24k.parquet"]
-sides        = [["messages_a", "model_a"], ["messages_b", "model_b"]]
-where        = { languages = ["English"] }
-drop_pattern = "[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
-domain       = "chat"
-take         = 38000
+name            = "search-arena-24k"
+loader          = "arena"
+repo            = "lmarena-ai/search-arena-24k"
+files           = ["data/search-arena-chat-24k.parquet"]
+sides           = [["messages_a", "model_a"], ["messages_b", "model_b"]]
+where           = { languages = ["English"] }
+strip_citations = true  # 71% carry search-grounded inline citations ([1][2][4])
+drop_pattern    = "[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0900-\u097F]"
+domain          = "chat"
+take            = 38000
 
 [[source]]
 name         = "arena-expert-5k"
@@ -469,6 +473,7 @@ label_column     = "label"
 generator_column = "source"  # the model for AI rows (human rows are blanked)
 domain           = "student_essay"
 requires         = "kaggle"
+detokenise       = true  # 16% of human essays carry spaced punctuation (" . ") vs 0.1% AI
 take             = { 0 = 25000, 1 = "all" }
 
 [[source]]
@@ -480,6 +485,7 @@ text_column    = "abstract"
 label_column   = "label"
 generator      = "gpt-3"
 domain         = "abstract"
+remove_pattern = "(?m)^(?:ABSTRACT|BACKGROUND|OBJECTIVE|METHODS?|RESULTS?|CONCLUSIONS?|DISCUSSION|INTRODUCTION|SUMMARY):\\s*"  # 20% H vs 0% AI structured PubMed headers
 trim_fragments = "start"  # 44% of the AI text starts mid-sentence, 1% of the human text
 take           = "all"
 
@@ -546,9 +552,9 @@ files                  = ["data/*.parquet"]
 label_column           = "source"
 human_value            = "human"
 strip_url_placeholders = true
-remove_pattern         = "(?im)^(?:story continues below advertisement|advertisement(?:\\s+continue reading the main story)?)\\s*$"
+remove_pattern         = "(?im)^(?:story continues below advertisement|advertisement(?:\\s+continue reading the main story)?)\\s*$|(?s)\\n\\n(?:Works Cited|References)\\n\\n.*$"
 detokenise             = true  # some of the human stories use PTB quotes (`` '')
-trim_fragments         = "end"  # 30% of the human text ends mid-sentence (cut at a length limit), 4% of the AI text
+trim_fragments         = "both"  # 27% of human rows start mid-sentence and 30% end mid-sentence vs <4% AI
 min_chars              = 200
 take                   = { each = 60000 }
 
@@ -563,10 +569,11 @@ repo               = "ilyasoulk/ai-vs-human"
 files              = ["data/*.parquet"]
 generator          = "gpt-3.5-turbo"
 domain             = "cnn_dailymail"
+strip_datelines    = true  # 93% H / 89% A begin with CNN wire datelines
 trim_fragments     = "start"  # both sides are continuations: many begin mid-sentence
 ascii_quotes       = true  # one side uses curly quotes, the other does not
 detokenise         = true  # the human side keeps the Daily Mail "By . Name ." byline spacing
-remove_pattern     = "[\u00bb\u2022]"  # Daily Mail "read more" and bullet characters on the human side
+remove_pattern     = "[\u00bb\u2022]|\\(CNN\\)\\s*(?:--|—|-)?\\s*"  # Daily Mail bullets and inline CNN tags
 take               = "all"
 flatten_paragraphs = true
 
@@ -580,6 +587,7 @@ domain             = "cnn_dailymail"
 trim_fragments     = "start"  # both sides are continuations: many begin mid-sentence
 ascii_quotes       = true  # one side uses curly quotes, the other does not
 detokenise         = true  # the human side keeps the Daily Mail "By . Name ." byline spacing
+remove_pattern     = "(?i)^here(?:'s| is) the completed article[^:\\n]*:\\s*|\\(CNN\\)\\s*(?:--|—|-)?\\s*"
 take               = "all"
 flatten_paragraphs = true
 
@@ -593,6 +601,7 @@ domain             = "cnn_dailymail"
 trim_fragments     = "start"  # both sides are continuations: many begin mid-sentence
 ascii_quotes       = true  # one side uses curly quotes, the other does not
 detokenise         = true  # the human side keeps the Daily Mail "By . Name ." byline spacing
+remove_pattern     = "(?i)^here(?:'s| is) the completed article[^:\\n]*:\\s*|\\(CNN\\)\\s*(?:--|—|-)?\\s*"
 take               = "all"
 flatten_paragraphs = true
 
@@ -606,6 +615,7 @@ domain             = "cnn_dailymail"
 trim_fragments     = "start"  # both sides are continuations: many begin mid-sentence
 ascii_quotes       = true  # one side uses curly quotes, the other does not
 detokenise         = true  # the human side keeps the Daily Mail "By . Name ." byline spacing
+remove_pattern     = "(?i)^here(?:'s| is) the completed article[^:\\n]*:\\s*|\\(CNN\\)\\s*(?:--|—|-)?\\s*"
 take               = "all"
 flatten_paragraphs = true
 
@@ -619,6 +629,7 @@ domain             = "cnn_dailymail"
 trim_fragments     = "start"  # both sides are continuations: many begin mid-sentence
 ascii_quotes       = true  # one side uses curly quotes, the other does not
 detokenise         = true  # the human side keeps the Daily Mail "By . Name ." byline spacing
+remove_pattern     = "(?i)^here(?:'s| is) the completed article[^:\\n]*:\\s*|\\(CNN\\)\\s*(?:--|—|-)?\\s*"
 take               = "all"
 flatten_paragraphs = true
 
@@ -632,6 +643,7 @@ domain             = "cnn_dailymail"
 trim_fragments     = "start"  # both sides are continuations: many begin mid-sentence
 ascii_quotes       = true  # one side uses curly quotes, the other does not
 detokenise         = true  # the human side keeps the Daily Mail "By . Name ." byline spacing
+remove_pattern     = "(?i)^here(?:'s| is) the completed article[^:\\n]*:\\s*|\\(CNN\\)\\s*(?:--|—|-)?\\s*"  # 4.9% prompt leak + 9.2% (CNN) AI-only
 take               = "all"
 flatten_paragraphs = true
 
@@ -642,7 +654,9 @@ repo               = "ilyasoulk/ai-vs-human-meta-llama-Llama-3.1-8B-Instruct"
 files              = ["data/*.parquet"]
 generator          = "Llama-3.1-8B-Instruct"
 domain             = "openwebtext"
-trim_fragments     = "start"  # both sides are continuations: many begin mid-sentence
+detokenise         = true  # 7.7% human vs 0.8% AI spaced punctuation
+remove_pattern     = "(?im)^(?:story continues below advertisement|advertisement|last published:[^\\n]+)\\s*$"  # 6.3% H vs 0.6% AI scraping footers
+trim_fragments     = "both"  # continuations: start mid-sentence and 24% of human rows end unclosed
 ascii_quotes       = true  # one side uses curly quotes, the other does not
 take               = "all"
 flatten_paragraphs = true
@@ -677,6 +691,7 @@ label_column       = "label"
 generator_column   = "generator_model"
 domain_column      = "source_collection"
 domain_map         = { arxiv = "abstract" }
+strip_citations    = true  # 13% H vs 0% AI PMC/PLOS numeric citations ([5], [1, 2])
 flatten_paragraphs = true  # the human chunks have no paragraph breaks and the AI text does
 trim_fragments     = "both"  # the human chunks begin and end mid-sentence
 min_chars          = 200

@@ -31,5 +31,12 @@ def test_trimming_quoted_padding() -> None:
     assert clean_for_inference(["'\"  hello  \"'"]) == ["hello"]
 
 
+def test_training_matches_inference_and_handles_markdown_and_hex_entities() -> None:
+    sample = "Intro\n**1. Item**\n*Note:* see [Docs](https://example.com)\tnow\n---\nCOVID-19 (USA)&#x200B;&amp;#x200B;"
+    expected = "Intro\nItem\nNote: see Docs now\nCOVID-19 (USA)"
+    assert clean_for_inference([sample]) == [expected]
+    assert clean_for_training([sample]) == [expected]
+
+
 def test_version_is_exposed() -> None:
     assert __version__

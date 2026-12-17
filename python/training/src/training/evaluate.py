@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
-from scipy.special import logsumexp
 from sklearn.metrics import roc_auc_score
 from torch.nn import functional
 
@@ -112,15 +111,23 @@ def ece_score(labels: np.ndarray, probs: np.ndarray, n_bins: int = 15) -> float:
     return float(ece)
 
 
+def _lse3(a: float, b: float, c: float) -> float:
+    m = max(a, b, c)
+    return m + math.log(math.exp(a - m) + math.exp(b - m) + math.exp(c - m))
+
+
 def build_token_features(pos_logits: np.ndarray, bucket_logits: np.ndarray, chunk_size: int = 256) -> np.ndarray:
-    """Build the 6-feature per-token vector `[pos_3, chunk_prior_3]` matching Rust `crates/is-it-slop/src/tokens.rs`."""
+    """Build the 6-feature per-token vector `[tok_log_probs(3), chunk_log_priors(3)]` matching Rust `tokens.rs`."""
     n = len(pos_logits)
     if n == 0:
         return np.empty((0, 6), dtype=np.float64)
+    pl = pos_logits.astype(np.float64)
+    m = pl.max(axis=-1, keepdims=True)
+    pos_log_probs = pl - (m + np.log(np.exp(pl - m).sum(axis=-1, keepdims=True)))
     p_buck = softmax_last(bucket_logits.astype(np.float64))
     chunk_prior = np.log(np.clip(p_buck @ PHI_15X3, 1e-6, 1.0))
     chunk_idx = np.minimum(np.arange(n) // chunk_size, len(chunk_prior) - 1)
-    return np.concatenate([pos_logits.astype(np.float64), chunk_prior[chunk_idx]], axis=-1)
+    return np.concatenate([pos_log_probs, chunk_prior[chunk_idx]], axis=-1)
 
 
 def crf_viterbi_and_marginals(
@@ -181,34 +188,32 @@ def crf_viterbi_and_marginals(
     if not need_marginals:
         return path, np.empty((0, 3), dtype=np.float64)
 
-    # Forward-Backward marginals in log space.
-    alpha = np.empty((n, 3), dtype=np.float64)
-    alpha[0] = u[0]
+    # Forward-Backward marginals in log space (scalar math avoids per-token scipy overhead).
+    a0 = [0.0] * n
+    a1 = [0.0] * n
+    a2 = [0.0] * n
+    a0[0], a1[0], a2[0] = u0[0], u1[0], u2[0]
     for t in range(1, n):
         tau = taus[t]
-        p = alpha[t - 1]
-        alpha[t, 0] = logsumexp([p[0], p[1] + tau, p[2] + tau]) + u0[t]
-        alpha[t, 1] = logsumexp([p[0] + tau, p[1], p[2] + tau]) + u1[t]
-        alpha[t, 2] = logsumexp([p[0] + tau, p[1] + tau, p[2]]) + u2[t]
+        p0, p1, p2 = a0[t - 1], a1[t - 1], a2[t - 1]
+        a0[t] = _lse3(p0, p1 + tau, p2 + tau) + u0[t]
+        a1[t] = _lse3(p0 + tau, p1, p2 + tau) + u1[t]
+        a2[t] = _lse3(p0 + tau, p1 + tau, p2) + u2[t]
 
-    log_z = float(logsumexp(alpha[-1]))
     marg = np.empty((n, 3), dtype=np.float64)
-    beta = np.zeros(3, dtype=np.float64)
+    b0, b1, b2 = 0.0, 0.0, 0.0
     for t in range(n - 1, -1, -1):
-        lm = alpha[t] + beta - log_z
-        lm -= logsumexp(lm)
-        marg[t] = np.exp(lm)
+        l0, l1, l2 = a0[t] + b0, a1[t] + b1, a2[t] + b2
+        norm = _lse3(l0, l1, l2)
+        marg[t, 0] = math.exp(l0 - norm)
+        marg[t, 1] = math.exp(l1 - norm)
+        marg[t, 2] = math.exp(l2 - norm)
         if t > 0:
             tau = taus[t]
-            x = beta + u[t]
-            beta = np.array(
-                [
-                    logsumexp([x[0], x[1] + tau, x[2] + tau]),
-                    logsumexp([x[0] + tau, x[1], x[2] + tau]),
-                    logsumexp([x[0] + tau, x[1] + tau, x[2]]),
-                ],
-                dtype=np.float64,
-            )
+            x0, x1, x2 = b0 + u0[t], b1 + u1[t], b2 + u2[t]
+            b0 = _lse3(x0, x1 + tau, x2 + tau)
+            b1 = _lse3(x0 + tau, x1, x2 + tau)
+            b2 = _lse3(x0 + tau, x1 + tau, x2)
     return path, marg
 
 
