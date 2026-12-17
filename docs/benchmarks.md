@@ -153,25 +153,25 @@ CUDA pays a large per-shape JIT penalty; wgpu is much cheaper to recompile.
 
 ### Choosing Flex or the device
 
-On 2026-12-17 (24 logical CPUs, RTX PRO 4000 Blackwell SFF), whole-process wall time for one `analyze_each` call on N mixed documents, then exit: `flex` names Flex, `auto` picks per call, `device` names the accelerator and prepares it before scoring. hyperfine medians of 3 runs, ms:
+On 2026-12-17 (24 logical CPUs, RTX PRO 4000 Blackwell SFF; model 6.3.0), whole-process wall time for one `analyze_each` call on N mixed documents, then exit: `flex` names Flex, `auto` picks per call, `device` names the accelerator and prepares it before scoring. hyperfine medians of 3 runs, ms:
 
 | docs | wgpu flex | wgpu auto | wgpu device | cuda flex | cuda auto | cuda device |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 211 | 206 | 677 | 163 | 161 | 1409 |
-| 8 | 248 | 246 | 657 | 197 | 196 | 1416 |
-| 16 | 611 | 621 | 698 | 572 | 562 | 1519 |
-| 32 | 652 | 660 | 726 | 595 | 582 | 1634 |
-| 64 | 724 | 708 | 760 | 683 | 656 | 1892 |
-| 128 | 925 | 1390 | 852 | 840 | 1297 | 1925 |
-| 256 | 1534 | 1570 | 1023 | 1455 | 1828 | 2141 |
-| 384 | 2067 | 1746 | 1198 | 1940 | 2311 | 2267 |
-| 512 | 2542 | 1913 | 1356 | 2473 | 3018 | 2336 |
-| 1024 | 4755 | 2618 | 2062 | 4733 | 3343 | 2752 |
-| 2048 | 9283 | 4158 | 3575 | 9136 | 4158 | 3570 |
+| 1 | 207 | 218 | 664 | 213 | 165 | 1799 |
+| 8 | 258 | 265 | 640 | 333 | 201 | 1840 |
+| 16 | 602 | 606 | 719 | 702 | 577 | 1827 |
+| 32 | 639 | 629 | 723 | 720 | 613 | 1975 |
+| 64 | 665 | 693 | 732 | 715 | 666 | 2101 |
+| 128 | 837 | 970 | 811 | 1007 | 919 | 2318 |
+| 256 | 1465 | 1147 | 954 | 1662 | 1530 | 2024 |
+| 384 | 2015 | 1325 | 1122 | 1915 | 1967 | 2188 |
+| 512 | 2428 | 1503 | 1265 | 2367 | 2584 | 2265 |
+| 1024 | 4621 | 2252 | 1889 | 4510 | 2933 | 2559 |
+| 2048 | 9774 | 4670 | 4492 | 8811 | 3705 | 3308 |
 
 ![One call per process: Flex, auto and the device](benchmarks/plots/first_call_modes.png)
 
-The device alone beats Flex from about 100 documents on wgpu and about 400 on CUDA. `auto` starts each call on Flex and times every document: its rate is the forward-pass time summed over Flex's threads (a few documents wait on the longest one, so their wall time overstates the rate). Once 32 documents have been timed in the process, it prepares the device as soon as the Flex time spent plus the time it predicts for the documents not yet started reaches the backend's budget in `engine::start_budget` (wgpu 0.6 s, CUDA 2.5 s); the documents Flex has started finish there and the rest move to the device. The `auto` columns above were measured with an earlier version that first scored a separate 64-document sample, which cost about 0.6 s on large calls and about 0.4 s on calls of 128–256 documents.
+The device alone beats Flex from about 100 documents on wgpu and about 400 on CUDA. `auto` starts each call on Flex and times every document: its rate is the forward-pass time summed over Flex's threads (a few documents wait on the longest one, so their wall time overstates the rate). Once 32 documents have been timed in the process, it prepares the device as soon as the Flex time spent plus the time it predicts for the documents not yet started reaches the backend's budget in `engine::start_budget` (wgpu 0.6 s, CUDA 2.5 s); the documents Flex has started finish there and the rest move to the device. `auto` matches Flex up to 64 documents on wgpu and 256 on CUDA, and trails the device alone by about 0.2–0.4 s from there: the Flex time before the switch, and documents Flex had started finishing there. An earlier version that timed a separate 64-document sample first lost about 0.6 s on large calls and 0.4 s on calls of 128–256 documents.
 
 ## Tails and ramp-off observations
 
