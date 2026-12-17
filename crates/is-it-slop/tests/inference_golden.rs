@@ -9,6 +9,12 @@
 //! IS_IT_SLOP_UPDATE_GOLDEN=1 cargo test -p is-it-slop --test inference_golden
 //! ```
 
+#[expect(
+    dead_code,
+    reason = "the golden test names its backend through `concrete_backend`"
+)]
+mod common;
+
 use std::path::PathBuf;
 
 use is_it_slop::{Analysis, Backend, Chunk, Detector, tuning::default_strategy};
@@ -218,19 +224,19 @@ fn assert_matches(case: &Case, got: &Analysis<'_>, how: &str) {
 
 #[test]
 fn shipped_model_reproduces_the_golden_outputs() {
-    // On an accelerated build every golden call runs straight on the selected device: a GPU
-    // failure must fail the test, and small calls must not take the CPU routing path.
-    let cpu_fallback = if cfg!(accelerated) {
-        is_it_slop::CpuFallback::Disabled
+    // Every golden call runs straight on the backend under test: on a device, a GPU failure must
+    // fail the test, and small calls must not take the CPU routing path.
+    let backend = common::concrete_backend();
+    let predictor = Detector::new()
+        .with_backend(backend)
+        .expect("the backend under test is available");
+    let predictor = if backend == Backend::Flex {
+        predictor
     } else {
-        is_it_slop::CpuFallback::Enabled
+        predictor
+            .with_cpu_fallback(is_it_slop::CpuFallback::Disabled)
+            .with_strategy(default_strategy())
     };
-    let predictor = Detector::new().with_cpu_fallback(cpu_fallback);
-    #[cfg(accelerated)]
-    let predictor = predictor
-        .with_backend(is_it_slop::available_backends()[0])
-        .expect("the preferred backend")
-        .with_strategy(default_strategy());
     let path = fixture_path();
 
     if std::env::var_os("IS_IT_SLOP_UPDATE_GOLDEN").is_some() {

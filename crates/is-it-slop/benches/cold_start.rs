@@ -15,6 +15,9 @@
 //! GPU build gives how much longer the GPU takes to get going. Prints medians in ms. Run on a quiet
 //! machine, once per backend feature: `just inference::threshold`.
 
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 use std::{num::NonZeroUsize, process::Command, time::Instant};
 
 use is_it_slop::{
@@ -41,14 +44,14 @@ fn documents(n: usize) -> Vec<String> {
 /// A detector on the device itself, never Flex.
 fn on_device() -> Detector {
     Detector::new()
-        .with_backend(is_it_slop::available_backends()[0])
-        .expect("the preferred backend")
+        .with_backend(common::concrete_backend())
+        .expect("the backend under test")
 }
 
 /// The first and second call of a fresh process, in ms.
 fn child(mode: &str) -> (f64, f64) {
     let (detector, n) = match mode {
-        "default" => (Detector::new(), 1),
+        "default" => (common::detector(), 1),
         "device" => (on_device().with_strategy(default_strategy()), 1),
         "device_batch" => (
             on_device().with_strategy(Strategy::new(
@@ -78,7 +81,7 @@ fn median(mut values: Vec<f64>) -> f64 {
 
 fn parent(samples: usize) {
     let exe = std::env::current_exe().expect("current exe");
-    let backend = Detector::new().backend_info().backend;
+    let backend = common::detector().backend_info().backend;
     println!(
         "{}, fresh process, ms (median of {samples})",
         backend.as_str()

@@ -3,13 +3,19 @@
 //! These tests validate the full end-to-end pipeline from text input to prediction,
 //! including text cleaning, tokenization, encoding, and the Burn forward pass.
 
-use is_it_slop::{Classification, Detector, MODEL_VERSION, Threshold};
+#[cfg_attr(
+    not(accelerated),
+    expect(dead_code, reason = "only the device tests use `concrete_backend`")
+)]
+mod common;
+
+use is_it_slop::{Classification, MODEL_VERSION, Threshold};
 
 /// Test basic single-text prediction
 #[test]
 fn test_predict_single_text() {
     let text = "This is a test text for the inference pipeline.";
-    let predictor = Detector::new();
+    let predictor = common::detector();
     let result = predictor.analyze(text);
 
     assert!(result.is_ok(), "Prediction should succeed");
@@ -56,7 +62,7 @@ fn test_predict_single_text() {
 #[test]
 fn test_predict_short_text() {
     let short_text = "Hello world";
-    let predictor = Detector::new();
+    let predictor = common::detector();
     let result = predictor.analyze(short_text);
 
     assert!(result.is_ok(), "Short text prediction should succeed");
@@ -80,7 +86,7 @@ fn test_predict_short_text() {
 fn test_predict_long_text() {
     // Create text long enough to produce multiple chunks (~500 words)
     let long_text = "word example test sample ".repeat(125);
-    let predictor = Detector::new();
+    let predictor = common::detector();
     let result = predictor.analyze(&long_text);
 
     assert!(result.is_ok(), "Long text prediction should succeed");
@@ -116,7 +122,7 @@ fn test_predict_long_text() {
 #[test]
 fn test_predict_batch() {
     let texts = vec!["First test text.", "Second test text.", "Third test text."];
-    let predictor = Detector::new();
+    let predictor = common::detector();
     let results = predictor.analyze_batch(&texts);
 
     assert!(results.is_ok(), "Batch prediction should succeed");
@@ -146,7 +152,7 @@ fn test_predict_batch() {
 #[test]
 fn test_predict_batch_empty() {
     let texts: Vec<&str> = vec![];
-    let predictor = Detector::new();
+    let predictor = common::detector();
     let err = predictor
         .analyze_batch(&texts)
         .expect_err("empty batch must return EmptyInput");
@@ -160,7 +166,7 @@ fn test_predict_batch_empty() {
 #[test]
 fn test_predict_deterministic() {
     let text = "Deterministic prediction test.";
-    let predictor = Detector::new();
+    let predictor = common::detector();
 
     let result1 = predictor.analyze(text).unwrap();
     let result2 = predictor.analyze(text).unwrap();
@@ -187,7 +193,7 @@ fn test_predict_deterministic() {
 #[test]
 fn test_batch_vs_single_consistency() {
     let texts = vec!["Test one.", "Test two."];
-    let predictor = Detector::new();
+    let predictor = common::detector();
 
     // Batch prediction
     let batch_results = predictor.analyze_batch(&texts).unwrap();
@@ -218,7 +224,7 @@ fn test_batch_vs_single_consistency() {
 #[test]
 fn test_predict_special_characters() {
     let text = "Test with émojis 🚀 and spëcial çhars ñ";
-    let predictor = Detector::new();
+    let predictor = common::detector();
     let result = predictor.analyze(text);
 
     assert!(
@@ -236,7 +242,7 @@ fn test_predict_unicode() {
         "النص العربي",      // Arabic
         "中文文本",         // Chinese
     ];
-    let predictor = Detector::new();
+    let predictor = common::detector();
 
     for text in texts {
         let result = predictor.analyze(text);
@@ -251,7 +257,7 @@ fn test_predict_unicode() {
 #[test]
 fn test_predict_whitespace_only() {
     let text = "   \n\t  ";
-    let predictor = Detector::new();
+    let predictor = common::detector();
     let result = predictor.analyze(text);
 
     assert!(result.is_err(), "Whitespace-only text should be rejected");
@@ -261,7 +267,7 @@ fn test_predict_whitespace_only() {
 #[test]
 fn test_predict_html_entities() {
     let text = "Test&nbsp;with&mdash;HTML&quot;entities";
-    let predictor = Detector::new();
+    let predictor = common::detector();
     let result = predictor.analyze(text);
 
     assert!(
@@ -275,7 +281,7 @@ fn test_predict_html_entities() {
 fn test_predict_large_batch() {
     let texts: Vec<String> = (0..100).map(|i| format!("Test text number {i}")).collect();
     let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-    let predictor = Detector::new();
+    let predictor = common::detector();
 
     let result = predictor.analyze_batch(&text_refs);
 
@@ -295,7 +301,7 @@ fn test_predict_large_batch() {
 #[test]
 fn test_classify_method() {
     let text = "Test classification method.";
-    let predictor = Detector::new();
+    let predictor = common::detector();
     let result = predictor.classify(text);
 
     assert!(result.is_ok(), "Classification should succeed");
@@ -326,7 +332,7 @@ fn test_model_version_available() {
 /// A short text is never a clear call, whatever its score.
 #[test]
 fn test_short_text_is_a_close_call() {
-    let result = Detector::new().analyze("A short note.").unwrap();
+    let result = common::detector().analyze("A short note.").unwrap();
     assert!(result.warnings().short_text);
     assert_eq!(result.strength(), is_it_slop::Strength::Close);
 }
@@ -336,7 +342,7 @@ fn test_short_text_is_a_close_call() {
 fn test_chunking_boundaries() {
     // Contiguous 256-token chunks with no overlap.
     let boundary_text = "word ".repeat(256);
-    let predictor = Detector::new();
+    let predictor = common::detector();
     let result = predictor.analyze(&boundary_text);
 
     assert!(result.is_ok(), "Boundary text should be handled");
@@ -349,7 +355,7 @@ fn test_chunking_boundaries() {
 /// Test empty text handling
 #[test]
 fn test_predict_empty_text() {
-    let predictor = Detector::new();
+    let predictor = common::detector();
     let err = predictor
         .analyze("")
         .expect_err("empty text must return EmptyInput");
@@ -368,7 +374,7 @@ fn test_predict_batch_mixed_lengths() {
         "Medium length text here with more words",
         long_text.as_str(),
     ];
-    let predictor = Detector::new();
+    let predictor = common::detector();
 
     let result = predictor.analyze_batch(&texts);
 
@@ -394,8 +400,8 @@ fn test_custom_threshold() {
     let text = "Test custom threshold.";
 
     // Create predictors with different thresholds
-    let predictor_low = Detector::new().with_threshold(Threshold::new(0.1));
-    let predictor_high = Detector::new().with_threshold(Threshold::new(0.9));
+    let predictor_low = common::detector().with_threshold(Threshold::new(0.1));
+    let predictor_high = common::detector().with_threshold(Threshold::new(0.9));
 
     let class_low = predictor_low.classify(text).unwrap();
     let class_high = predictor_high.classify(text).unwrap();
@@ -415,7 +421,7 @@ fn test_custom_threshold() {
 #[test]
 fn test_batch_classification() {
     let texts = vec!["Text 1", "Text 2", "Text 3"];
-    let predictor = Detector::new();
+    let predictor = common::detector();
 
     let results = predictor.analyze_batch(&texts);
 
@@ -457,18 +463,18 @@ fn accelerated_strategy_16_matches_default() {
                 .text
         })
         .collect();
-    let expected: Vec<f32> = Detector::new()
+    let expected: Vec<f32> = common::detector()
         .with_cpu_fallback(is_it_slop::CpuFallback::Disabled)
-        .with_backend(is_it_slop::available_backends()[0])
-        .expect("the preferred backend")
+        .with_backend(common::concrete_backend())
+        .expect("the backend under test")
         .analyze_each(&docs)
         .into_iter()
         .map(|result| result.expect("default scores the corpus").ai_probability())
         .collect();
-    let forced = Detector::new()
+    let forced = common::detector()
         .with_cpu_fallback(is_it_slop::CpuFallback::Disabled)
-        .with_backend(is_it_slop::available_backends()[0])
-        .expect("the preferred backend")
+        .with_backend(common::concrete_backend())
+        .expect("the backend under test")
         .with_strategy(Strategy::new(
             std::num::NonZeroUsize::new(16).unwrap(),
             Concurrency::Sequential,
@@ -510,16 +516,16 @@ fn a_large_automatic_call_matches_the_named_device() {
         })
         .collect();
     let docs: Vec<&String> = corpus.iter().cycle().take(corpus.len() * 4).collect();
-    let scores = |detector: &Detector| -> Vec<f32> {
+    let scores = |detector: &is_it_slop::Detector| -> Vec<f32> {
         detector
             .analyze_each(&docs)
             .into_iter()
             .map(|result| result.expect("every document scores").ai_probability())
             .collect()
     };
-    let automatic = scores(&Detector::new());
+    let automatic = scores(&is_it_slop::Detector::new());
     let on_device = scores(
-        &Detector::new()
+        &is_it_slop::Detector::new()
             .with_backend(is_it_slop::available_backends()[0])
             .expect("the preferred backend"),
     );

@@ -18,6 +18,9 @@
 //! Under `cargo test` (no `--bench` flag) the corpus shrinks so every group runs once as a smoke
 //! test.
 
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 use std::{hint::black_box, num::NonZeroUsize, time::Duration};
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
@@ -84,7 +87,7 @@ fn backend_name(predictor: &Detector) -> &'static str {
 /// The model loaded and every corpus shape already seen once: GPU backends autotune per tensor
 /// shape, so a single warm-up prediction would leave the first sample of each shape paying for it.
 fn warmed(corpus: &[String]) -> Detector {
-    let predictor = Detector::new();
+    let predictor = common::detector();
     // Small and large calls, so an accelerated build loads both its models.
     black_box(predictor.analyze_each(&corpus[..1]));
     black_box(predictor.analyze_each(corpus));
@@ -142,8 +145,8 @@ fn input_size(c: &mut Criterion) {
 fn input_size_device(c: &mut Criterion) {
     let corpus = corpus(full_run());
     let predictor = warmed(&corpus)
-        .with_backend(is_it_slop::available_backends()[0])
-        .expect("the preferred backend");
+        .with_backend(common::concrete_backend())
+        .expect("the backend under test");
 
     let mut group = c.benchmark_group(format!("{}/input_size_device", backend_name(&predictor)));
     group.sample_size(10).warm_up_time(Duration::from_secs(1));
@@ -160,8 +163,8 @@ fn strategy(c: &mut Criterion) {
     let corpus = corpus(full_run());
     // Every strategy runs on the device; Flex would serve small calls with its own strategy.
     let predictor = warmed(&corpus)
-        .with_backend(is_it_slop::available_backends()[0])
-        .expect("the preferred backend");
+        .with_backend(common::concrete_backend())
+        .expect("the backend under test");
 
     let mut group = c.benchmark_group(format!("{}/strategy", backend_name(&predictor)));
     group
