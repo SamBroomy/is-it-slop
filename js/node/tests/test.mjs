@@ -179,9 +179,7 @@ test("backend selection keeps results and exposes available backends", () => {
   assert.ok(!available.includes("auto"));
   const base = analyze(AI_TEXT);
   const flex = analyze(AI_TEXT, { backend: "flex" });
-  const wait = analyze(AI_TEXT, { waitForDevice: true });
   assert.ok(Math.abs(base.aiProbability - flex.aiProbability) < 1e-6);
-  assert.ok(Math.abs(base.aiProbability - wait.aiProbability) < 1e-6);
   assert.equal(flex.classification, base.classification);
   const each = analyzeEach([HUMAN_TEXT, AI_TEXT], { backend: "flex" });
   assert.ok(each[0] !== null && each[1] !== null);

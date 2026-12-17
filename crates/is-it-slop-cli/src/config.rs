@@ -8,7 +8,7 @@
 use std::num::NonZeroUsize;
 
 use clap::{CommandFactory, ValueEnum, error::ErrorKind};
-use is_it_slop::{Backend, CpuFallback, Detector, Threshold, WarmupPolicy};
+use is_it_slop::{Backend, CpuFallback, Detector, Threshold};
 
 use crate::{
     Cli,
@@ -120,12 +120,10 @@ impl Classify {
         self,
         backend: Backend,
         cpu_fallback: CpuFallback,
-        warmup: WarmupPolicy,
     ) -> is_it_slop::Result<Detector> {
         let detector = Detector::new()
             .with_backend(backend)?
-            .with_cpu_fallback(cpu_fallback)
-            .with_warmup_policy(warmup);
+            .with_cpu_fallback(cpu_fallback);
         Ok(match self {
             Self::FourWay => detector,
             Self::Binary(threshold) => detector.with_threshold(threshold),
@@ -141,8 +139,6 @@ pub(crate) struct Inference {
     pub backend: Backend,
     /// Whether a runtime accelerator failure falls back to Flex.
     pub cpu_fallback: CpuFallback,
-    /// How the accelerator behaves while it is being prepared.
-    pub warmup: WarmupPolicy,
 }
 
 impl Inference {
@@ -165,17 +161,9 @@ impl Inference {
                 .map_err(env_error)?
                 .unwrap_or_default()
         };
-        let warmup = if cli.wait_for_device {
-            WarmupPolicy::WaitForDevice
-        } else {
-            WarmupPolicy::from_env()
-                .map_err(env_error)?
-                .unwrap_or_default()
-        };
         Ok(Self {
             backend,
             cpu_fallback,
-            warmup,
         })
     }
 }
@@ -317,7 +305,7 @@ impl Config {
 
         let inference = Inference::from_cli(cli)?;
         let detector = classify
-            .detector(inference.backend, inference.cpu_fallback, inference.warmup)
+            .detector(inference.backend, inference.cpu_fallback)
             .map_err(|error| usage(ErrorKind::InvalidValue, &error.to_string()))?;
         if let Some(threads) = cli.threads
             && threads.get() > 256
@@ -614,7 +602,6 @@ pub(crate) mod tests {
             "is-it-slop",
             "--backend",
             "flex",
-            "--wait-for-device",
             "--no-cpu-fallback",
             "hello",
         ])
@@ -624,7 +611,6 @@ pub(crate) mod tests {
             Inference {
                 backend: Backend::Flex,
                 cpu_fallback: CpuFallback::Disabled,
-                warmup: WarmupPolicy::WaitForDevice,
             }
         );
     }

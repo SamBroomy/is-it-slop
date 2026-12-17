@@ -108,12 +108,8 @@ class FallbackReport:
     @property
     def retry_in_seconds(self) -> float | None: ...
 
-def warm_up(
-    *, backend: str | None = None, cpu_fallback: bool | None = None, wait_for_device: bool | None = None
-) -> None: ...
-def backend_info(
-    *, backend: str | None = None, cpu_fallback: bool | None = None, wait_for_device: bool | None = None
-) -> BackendInfo: ...
+def warm_up(*, backend: str | None = None, cpu_fallback: bool | None = None) -> None: ...
+def backend_info(*, backend: str | None = None, cpu_fallback: bool | None = None) -> BackendInfo: ...
 def fallback_report(*, backend: str | None = None) -> FallbackReport | None: ...
 def available_backends() -> list[str]: ...
 def analyze(
@@ -124,7 +120,6 @@ def analyze(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool | None = None,
-    wait_for_device: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> AnalysisResult: ...
@@ -136,7 +131,6 @@ def classify(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool | None = None,
-    wait_for_device: bool | None = None,
 ) -> str: ...
 def analyze_batch(
     texts: Iterable[str],
@@ -146,7 +140,6 @@ def analyze_batch(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool | None = None,
-    wait_for_device: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[AnalysisResult]: ...
@@ -158,7 +151,6 @@ def analyze_each(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool | None = None,
-    wait_for_device: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[AnalysisResult | None]: ...

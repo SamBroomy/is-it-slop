@@ -177,13 +177,12 @@ $ is-it-slop "Your text" --color never
 $ is-it-slop --backend-info
 $ is-it-slop --backend cuda "Your text"          # auto, flex, cuda, rocm, metal, wgpu, vulkan
 $ is-it-slop --no-cpu-fallback "Your text"       # fail instead of falling back with cooldown
-$ is-it-slop --wait-for-device "Your text"       # block for the accelerator instead of warming on CPU
 
 # Pipeline tuning for batches (defaults: 256 per pass, up to 8 Flex or 2 accelerator workers, up to 4 readers)
 $ is-it-slop -f texts.jsonl -i jsonl -o jsonl --batch-size 256 --threads 2 --readers 4
 ```
 
-Without the flag, `--backend` reads `IS_IT_SLOP_BACKEND`, `--no-cpu-fallback` reads `IS_IT_SLOP_CPU_FALLBACK=0` and `--wait-for-device` reads `IS_IT_SLOP_WARMUP=wait`. Values ignore case, a blank value counts as unset, and an unknown one is an error. The language bindings read the same variables for options left unset; the Rust library reads none of them (see `Backend::from_env`).
+Without the flag, `--backend` reads `IS_IT_SLOP_BACKEND` and `--no-cpu-fallback` reads `IS_IT_SLOP_CPU_FALLBACK=0`. Values ignore case, a blank value counts as unset, and an unknown one is an error. The language bindings read the same variables for options left unset; the Rust library reads none of them (see `Backend::from_env`).
 
 ### How the options fit together
 
@@ -251,7 +250,7 @@ for spot in analysis.hotspots() {
 }
 ```
 
-Inference runs on Burn's pure-Rust Flex CPU backend by default. The `cuda`, `rocm`, `metal`, `wgpu` and `vulkan` cargo features add an accelerator; a GPU build keeps a Flex copy of the model. `auto` picks the first available accelerator (CUDA, ROCm, Metal, wgpu), else Flex; select one with `Detector::with_backend` (which fails if this build or host cannot run it) or the CLI's `--backend`, and inspect it with `--backend-info`. While an accelerator prepares, the default `WarmupPolicy::AllowCpu` scores on Flex and switches to the device once ready; `WarmupPolicy::WaitForDevice` (CLI `--wait-for-device`, env `IS_IT_SLOP_WARMUP=wait`) blocks and then always uses the device. `Detector::warm_up()` eagerly prepares the model. A call that starts warm-up finishes it before returning, so no thread is left inside the driver when the process exits. A GPU build scores on Flex after a runtime device failure and retries the GPU after a cooldown (2 s doubling to 5 min); disable that with `CpuFallback::Disabled`, `--no-cpu-fallback`, or `IS_IT_SLOP_CPU_FALLBACK=0`. The CLI prints a fallback summary at the end of a run, and `Detector::fallback_report()` exposes the same details to Rust callers. `vulkan` is experimental and excluded from `auto`; `wgpu` is included below the native backends. The CLI takes the same features. Release workflows compile each platform's GPU backends into the same language artifact; local builds stay Flex-only. The platform matrix is in [`docs/gpu-wheels.md`](docs/gpu-wheels.md).
+Inference runs on Burn's pure-Rust Flex CPU backend by default. The `cuda`, `rocm`, `metal`, `wgpu` and `vulkan` cargo features add an accelerator; a GPU build keeps a Flex copy of the model. `auto` picks the first available accelerator (CUDA, ROCm, Metal, wgpu), else Flex; select one with `Detector::with_backend` (which fails if this build or host cannot run it) or the CLI's `--backend`, and inspect it with `--backend-info`. `auto` scores each call on Flex or the accelerator, whichever it predicts is faster: it times Flex on this machine, and once a call (or the calls so far) would spend longer on Flex than preparing the accelerator costs, it prepares it on the calling thread and uses it for that call and every later one. Naming an accelerator always uses it. `Detector::warm_up()` prepares it eagerly. Preparation never runs on a background thread, so nothing is left inside the driver when the process exits. A GPU build scores on Flex after a runtime device failure and retries the GPU after a cooldown (2 s doubling to 5 min); disable that with `CpuFallback::Disabled`, `--no-cpu-fallback`, or `IS_IT_SLOP_CPU_FALLBACK=0`. The CLI prints a fallback summary at the end of a run, and `Detector::fallback_report()` exposes the same details to Rust callers. `vulkan` is experimental and excluded from `auto`; `wgpu` is included below the native backends. The CLI takes the same features. Release workflows compile each platform's GPU backends into the same language artifact; local builds stay Flex-only. The platform matrix is in [`docs/gpu-wheels.md`](docs/gpu-wheels.md).
 
 ### Kotlin / JVM & Android
 

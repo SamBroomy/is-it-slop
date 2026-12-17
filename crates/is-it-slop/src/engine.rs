@@ -1,21 +1,17 @@
-//! Accelerator preparation and warm-up routing.
+//! Accelerator preparation and per-call routing.
 //!
 //! A device takes hundreds of milliseconds to load the model and compile its first kernels, while
-//! Flex is ready in tens of milliseconds. [`WarmupPolicy::WaitForDevice`](crate::WarmupPolicy::WaitForDevice) (and
-//! [`crate::Detector::warm_up`]) prepares the device on the calling thread. Under
-//! [`WarmupPolicy::AllowCpu`](crate::WarmupPolicy::AllowCpu), a call scores on Flex and starts
-//! preparing the device once the Flex time it predicts is worth it (see [`worth_starting`]); the
-//! preparing thread is scoped to that call, which scores on Flex meanwhile and moves the rest of
-//! its documents to the device once it is ready. No preparing thread outlives the call that started
-//! it, so a process never exits while one is inside the driver. The prepared device is
-//! process-wide: later calls use it at once.
+//! Flex is ready in tens of milliseconds, and a warm device scores several times faster than Flex.
+//! So each call of [`Backend::Auto`] picks one: Flex while the Flex time it predicts is less than
+//! preparing would cost, otherwise the device, prepared on the calling thread first (see
+//! [`route`]). Preparation never runs on a thread of its own, so a process never exits while one
+//! is inside the driver. The prepared device is process-wide: later calls use it at once.
 
 use std::{
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    thread::{self, Scope, ScopedJoinHandle},
     time::Duration,
 };
 
@@ -33,15 +29,6 @@ pub(crate) enum InitError {
     /// Preparing the default pass shape failed while reading model outputs.
     #[error("preparing the accelerator failed: {0}")]
     Forward(#[from] ForwardError),
-    /// The preparing thread could not be spawned.
-    #[error("spawning the {backend} preparing thread failed: {source}")]
-    Spawn {
-        /// The accelerator being prepared.
-        backend: Backend,
-        /// Why the OS refused the thread.
-        #[source]
-        source: std::io::Error,
-    },
     /// Preparation panicked before reporting a result.
     #[error("preparing the accelerator panicked")]
     Panicked,
@@ -160,80 +147,74 @@ pub(crate) fn wait_for_device(resolved: &Resolved) -> Result<(), Error> {
     }
 }
 
-/// Start preparing `resolved`'s accelerator on a thread scoped to the current call, unless it is
-/// already started. The caller joins the returned handle before the call returns.
-pub(crate) fn start<'scope>(
-    scope: &'scope Scope<'scope, '_>,
-    resolved: &Resolved,
-) -> Option<ScopedJoinHandle<'scope, ()>> {
-    let backend = resolved.backend;
-    let state = state_for(backend);
-    let mut current = state.lock();
-    if !matches!(*current, State::Idle) {
-        return None;
-    }
-    *current = State::Running;
-    drop(current);
-    let device = resolved.device.clone();
-    let spawned = thread::Builder::new()
-        .name(format!("{}-warmup", backend.as_str()))
-        .spawn_scoped(scope, move || state.prepare(backend, &device));
-    match spawned {
-        Ok(handle) => Some(handle),
-        Err(source) => {
-            state.finish(Err(InitError::Spawn { backend, source }));
-            None
-        }
-    }
-}
-
-/// Where the rest of a call goes on an accelerated build.
+/// Where a call's documents go on an accelerated build.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Route {
-    /// The device is ready: score the rest there.
+    /// Score them on the device.
     Device,
-    /// Score the rest on Flex: too few documents for the device, or it failed and this call may
-    /// fall back.
+    /// Score them on Flex.
     Flex,
-    /// The device is preparing: score a slice on Flex, then poll again.
-    Preparing,
-    /// Nobody has started the device: score on Flex, and start it if [`worth_starting`].
-    Cold,
+    /// Flex has never been timed in this process: score the first [`RATE_SLICE`] documents on
+    /// Flex to time it, then route the rest.
+    Sample,
 }
 
-/// Where the next `documents` documents of a call go.
+/// Documents Flex scores to time itself when the process has no rate yet: enough to use Flex's
+/// threads, so the rate is close to what a larger call sees.
+pub(crate) const RATE_SLICE: usize = 64;
+
+/// Where `texts`, the rest of a call, go; preparing the device on this thread when it is chosen.
 ///
-/// An automatic selection keeps using Flex if preparation fails (with [`CpuFallback::Enabled`]);
-/// an explicitly requested device reports [`Error::DeviceInit`], as does
-/// [`CpuFallback::Disabled`]. The warm-up policy is the caller's concern: this only reads the
-/// state.
-pub(crate) fn poll(
+/// A named device is always prepared and used. [`Backend::Auto`] uses a device that is ready, and
+/// otherwise prepares it once [`worth_starting`]: until then the call scores on Flex. An automatic
+/// selection whose device fails to prepare scores on Flex (with [`CpuFallback::Enabled`]); a named
+/// device, or [`CpuFallback::Disabled`], reports [`Error::DeviceInit`].
+pub(crate) fn route(
     resolved: &Resolved,
     cpu_fallback: CpuFallback,
-    documents: usize,
+    texts: &[&str],
 ) -> Result<Route, Error> {
     let backend = resolved.backend;
-    match &*state_for(backend).lock() {
-        State::Ready if documents >= cpu_route_limit(backend) => Ok(Route::Device),
-        State::Ready => Ok(Route::Flex),
-        State::Failed(_) if !resolved.explicit && cpu_fallback == CpuFallback::Enabled => {
-            Ok(Route::Flex)
+    let on_device = || {
+        if texts.len() >= cpu_route_limit(backend) {
+            Route::Device
+        } else {
+            Route::Flex
         }
-        State::Failed(error) => Err(init_error(backend, error)),
-        State::Running => Ok(Route::Preparing),
-        State::Idle => Ok(Route::Cold),
+    };
+    let fall_back = |error: Error| {
+        if !resolved.explicit && cpu_fallback == CpuFallback::Enabled {
+            Ok(Route::Flex)
+        } else {
+            Err(error)
+        }
+    };
+    if resolved.explicit {
+        return wait_for_device(resolved).map(|()| on_device());
+    }
+    let ready = match &*state_for(backend).lock() {
+        State::Ready => true,
+        State::Failed(error) => return fall_back(init_error(backend, error)),
+        State::Idle | State::Running => false,
+    };
+    if ready {
+        return Ok(on_device());
+    }
+    match worth_starting(backend, texts) {
+        None => Ok(Route::Sample),
+        Some(false) => Ok(Route::Flex),
+        Some(true) => wait_for_device(resolved).map_or_else(fall_back, |()| Ok(on_device())),
     }
 }
 
-/// Flex time a process should spend before starting `backend`: the extra wall time starting it
-/// cost a single call that then waited for it, measured in `docs/benchmarks.md` ("When a call
-/// should start the device"). It covers CPU contention while the device prepares and, on CUDA,
-/// kernels compiled for each new shape after the first.
+/// Flex scoring time past which preparing `backend` pays off: about its warm-up time plus the
+/// kernels its first real passes compile. From the whole-process crossover between Flex and
+/// waiting for the device in `docs/benchmarks.md` ("Choosing Flex or the device").
 const fn start_budget(backend: Backend) -> Duration {
     match backend {
-        Backend::Cuda | Backend::Rocm => Duration::from_millis(3000),
-        Backend::Vulkan => Duration::from_millis(2400),
-        Backend::Wgpu | Backend::Metal => Duration::from_millis(1200),
+        Backend::Cuda | Backend::Rocm => Duration::from_millis(2000),
+        Backend::Vulkan => Duration::from_millis(1200),
+        Backend::Wgpu | Backend::Metal => Duration::from_millis(600),
         Backend::Auto | Backend::Flex => Duration::ZERO,
     }
 }
@@ -249,16 +230,21 @@ pub(crate) fn record_flex(bytes: usize, elapsed: Duration) {
     FLEX_BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
 }
 
-/// Whether starting `backend` is worth it with `bytes` of text left in this call: the Flex time
-/// spent so far plus the predicted Flex time for those bytes reaches [`start_budget`]. A process
-/// that keeps scoring on Flex therefore starts the device once it has spent about what starting
-/// costs. `None` until Flex has been timed once.
-pub(crate) fn worth_starting(backend: Backend, bytes: usize) -> Option<bool> {
+/// The bytes of text in `texts`, the unit Flex time is predicted in.
+pub(crate) fn bytes(texts: &[&str]) -> usize {
+    texts.iter().map(|text| text.len()).sum()
+}
+
+/// Whether preparing `backend` is worth it for `texts`: the Flex time this process has spent plus
+/// the time Flex would take for `texts` reaches [`start_budget`]. One large call prepares the
+/// device at once; a process making small calls prepares it once their Flex time adds up to what
+/// preparing costs. `None` until Flex has been timed.
+fn worth_starting(backend: Backend, texts: &[&str]) -> Option<bool> {
     let spent = FLEX_NANOS.load(Ordering::Relaxed);
     let scored = FLEX_BYTES.load(Ordering::Relaxed);
     if scored == 0 {
         return None;
     }
-    let predicted = u128::from(spent) * bytes as u128 / u128::from(scored);
+    let predicted = u128::from(spent) * bytes(texts) as u128 / u128::from(scored);
     Some(u128::from(spent) + predicted >= start_budget(backend).as_nanos())
 }

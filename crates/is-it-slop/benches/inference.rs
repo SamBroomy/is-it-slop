@@ -136,12 +136,14 @@ fn input_size(c: &mut Criterion) {
     group.finish();
 }
 
-/// [`input_size`] with every call on the device (`WarmupPolicy::WaitForDevice`), bypassing the CPU
-/// routing of an accelerated build.
+/// [`input_size`] with every call on the device (the backend named), bypassing the per-call
+/// choice of [`Backend::Auto`](is_it_slop::Backend::Auto).
 #[cfg(accelerated)]
 fn input_size_device(c: &mut Criterion) {
     let corpus = corpus(full_run());
-    let predictor = warmed(&corpus).with_warmup_policy(is_it_slop::WarmupPolicy::WaitForDevice);
+    let predictor = warmed(&corpus)
+        .with_backend(is_it_slop::available_backends()[0])
+        .expect("the preferred backend");
 
     let mut group = c.benchmark_group(format!("{}/input_size_device", backend_name(&predictor)));
     group.sample_size(10).warm_up_time(Duration::from_secs(1));
@@ -157,7 +159,9 @@ fn input_size_device(c: &mut Criterion) {
 fn strategy(c: &mut Criterion) {
     let corpus = corpus(full_run());
     // Every strategy runs on the device; Flex would serve small calls with its own strategy.
-    let predictor = warmed(&corpus).with_warmup_policy(is_it_slop::WarmupPolicy::WaitForDevice);
+    let predictor = warmed(&corpus)
+        .with_backend(is_it_slop::available_backends()[0])
+        .expect("the preferred backend");
 
     let mut group = c.benchmark_group(format!("{}/strategy", backend_name(&predictor)));
     group

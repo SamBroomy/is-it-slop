@@ -55,10 +55,9 @@
 //! ## Backends and the environment
 //!
 //! [`Detector::with_backend`] checks the backend once, when the detector is built. The library
-//! never reads the environment itself; a host that honours `IS_IT_SLOP_BACKEND`,
-//! `IS_IT_SLOP_CPU_FALLBACK` and `IS_IT_SLOP_WARMUP` (as the CLI and the language bindings do)
-//! reads them with [`Backend::from_env`], [`CpuFallback::from_env`] and
-//! [`WarmupPolicy::from_env`].
+//! never reads the environment itself; a host that honours `IS_IT_SLOP_BACKEND` and
+//! `IS_IT_SLOP_CPU_FALLBACK` (as the CLI and the language bindings do) reads them with
+//! [`Backend::from_env`] and [`CpuFallback::from_env`].
 
 // This is the public crate: document failure modes and panics on its API.
 #![warn(clippy::missing_errors_doc, clippy::missing_panics_doc)]
@@ -89,9 +88,7 @@ pub use error::{Error, Result};
 use is_it_slop_preprocessing::as_strs;
 pub use model::{DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS};
 use resolved::Resolved;
-pub use settings::{
-    BACKEND_ENV, CPU_FALLBACK_ENV, CpuFallback, EnvError, ParseError, WARMUP_ENV, WarmupPolicy,
-};
+pub use settings::{BACKEND_ENV, CPU_FALLBACK_ENV, CpuFallback, EnvError, ParseError};
 pub use threshold::{Threshold, ThresholdError};
 pub use tokens::{Hotspot, SentenceScore, TokenShares, Verdict};
 use tuning::{Concurrency, Strategy};
@@ -156,8 +153,8 @@ impl std::fmt::Display for FallbackReport {
 /// classification [`Threshold`] only decides [`Analysis::classification`]; it never changes a
 /// probability.
 ///
-/// On an accelerated build, a call with enough work starts preparing the device and scores on Flex
-/// until it is ready; that call returns once preparation finishes, and later calls use the device
+/// On an accelerated build with [`Backend::Auto`], each call runs on Flex or on the device: one
+/// with enough work prepares the device on the calling thread first, and later calls use the device
 /// at once.
 ///
 /// # Examples
@@ -179,7 +176,6 @@ pub struct Detector {
     docs_per_forward: Option<NonZeroUsize>,
     concurrency: Option<Concurrency>,
     cpu_fallback: CpuFallback,
-    warmup: WarmupPolicy,
 }
 
 impl Default for Detector {
@@ -200,7 +196,6 @@ impl Detector {
             docs_per_forward: None,
             concurrency: None,
             cpu_fallback: CpuFallback::Enabled,
-            warmup: WarmupPolicy::AllowCpu,
         }
     }
 
@@ -243,24 +238,9 @@ impl Detector {
         self.cpu_fallback
     }
 
-    /// Choose how an accelerator behaves while it is being prepared; the default is
-    /// [`WarmupPolicy::AllowCpu`].
-    #[must_use]
-    pub const fn with_warmup_policy(mut self, warmup: WarmupPolicy) -> Self {
-        self.warmup = warmup;
-        self
-    }
-
-    /// The warm-up policy currently set.
-    #[must_use]
-    pub const fn warmup_policy(&self) -> WarmupPolicy {
-        self.warmup
-    }
-
     /// Put `docs_per_forward` documents in each forward pass instead of the backend's own number;
-    /// see [`tuning`]. Applies to passes on the resolved backend, not to documents an accelerated
-    /// build scores on Flex (small calls, or while the device prepares or after it failed). Add
-    /// [`WarmupPolicy::WaitForDevice`] to keep every call on the device.
+    /// see [`tuning`]. Applies to passes on the resolved backend, not to calls [`Backend::Auto`]
+    /// scores on Flex. Name the device with [`Detector::with_backend`] to keep every call on it.
     #[must_use]
     pub const fn with_docs_per_forward(mut self, docs_per_forward: NonZeroUsize) -> Self {
         self.docs_per_forward = Some(docs_per_forward);
@@ -385,7 +365,7 @@ impl Detector {
     /// stream can report it and carry on:
     /// - [`Error::EmptyInput`] for a blank text;
     /// - [`Error::DeviceInit`] when the accelerator fails to prepare and the detector may not fall
-    ///   back (an explicit backend, [`WarmupPolicy::WaitForDevice`] or [`CpuFallback::Disabled`]);
+    ///   back (an explicit backend or [`CpuFallback::Disabled`]);
     /// - [`Error::Device`] when a forward pass fails under [`CpuFallback::Disabled`], for each text
     ///   in that pass.
     #[must_use]
@@ -404,7 +384,6 @@ impl Detector {
                 &self.resolved,
                 self.strategy_override(),
                 self.cpu_fallback,
-                self.warmup,
             )
         }
         .into_iter();
@@ -497,13 +476,6 @@ mod tests {
             Some(Threshold::new(0.7))
         );
         assert_eq!(Detector::new().cpu_fallback(), CpuFallback::Enabled);
-        assert_eq!(Detector::new().warmup_policy(), WarmupPolicy::AllowCpu);
-        assert_eq!(
-            Detector::new()
-                .with_warmup_policy(WarmupPolicy::WaitForDevice)
-                .warmup_policy(),
-            WarmupPolicy::WaitForDevice
-        );
         assert_eq!(
             Detector::new()
                 .with_cpu_fallback(CpuFallback::Disabled)
@@ -549,11 +521,12 @@ mod tests {
 
     #[test]
     fn batch_matches_single() {
-        // The concurrent batch path and the single path must agree exactly on one backend; waiting
-        // for the device keeps both off Flex, whose float results differ from a GPU's.
+        // The concurrent batch path and the single path must agree exactly on one backend; naming
+        // the most preferred backend keeps both on it, as Flex results differ from a GPU's.
         let long = "This sentence repeats to span multiple chunks of the encoding. ".repeat(80);
         let texts = ["Short text.", long.as_str()];
-        let detector = Detector::new().with_warmup_policy(WarmupPolicy::WaitForDevice);
+        let backend = available_backends()[0];
+        let detector = Detector::new().with_backend(backend).unwrap();
         let batched = detector.analyze_batch(&texts).unwrap();
         for (text, from_batch) in texts.iter().zip(&batched) {
             let alone = detector.analyze(text).unwrap();

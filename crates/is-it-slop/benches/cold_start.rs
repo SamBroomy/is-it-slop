@@ -6,7 +6,7 @@
 //!
 //! - `default`: one document under the backend's default policy (an accelerated build runs this on
 //!   the CPU, so it is the latency a caller sees without waiting for the device).
-//! - `device`: one document on the device (`WarmupPolicy::WaitForDevice`).
+//! - `device`: one document on the device (the backend named).
 //! - `device_batch`: 64 documents on the device.
 //!
 //! The child makes the same call twice. The first call pays for start-up (model load, and on an
@@ -18,7 +18,7 @@
 use std::{num::NonZeroUsize, process::Command, time::Instant};
 
 use is_it_slop::{
-    Detector, WarmupPolicy,
+    Detector,
     tuning::{Concurrency, Strategy, default_strategy},
 };
 
@@ -38,9 +38,11 @@ fn documents(n: usize) -> Vec<String> {
         .collect()
 }
 
-/// A detector that waits for the device instead of scoring on the CPU while it prepares.
+/// A detector on the device itself, never Flex.
 fn on_device() -> Detector {
-    Detector::new().with_warmup_policy(WarmupPolicy::WaitForDevice)
+    Detector::new()
+        .with_backend(is_it_slop::available_backends()[0])
+        .expect("the preferred backend")
 }
 
 /// The first and second call of a fresh process, in ms.

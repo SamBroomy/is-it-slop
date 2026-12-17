@@ -459,14 +459,16 @@ fn accelerated_strategy_16_matches_default() {
         .collect();
     let expected: Vec<f32> = Detector::new()
         .with_cpu_fallback(is_it_slop::CpuFallback::Disabled)
-        .with_warmup_policy(is_it_slop::WarmupPolicy::WaitForDevice)
+        .with_backend(is_it_slop::available_backends()[0])
+        .expect("the preferred backend")
         .analyze_each(&docs)
         .into_iter()
         .map(|result| result.expect("default scores the corpus").ai_probability())
         .collect();
     let forced = Detector::new()
         .with_cpu_fallback(is_it_slop::CpuFallback::Disabled)
-        .with_warmup_policy(is_it_slop::WarmupPolicy::WaitForDevice)
+        .with_backend(is_it_slop::available_backends()[0])
+        .expect("the preferred backend")
         .with_strategy(Strategy::new(
             std::num::NonZeroUsize::new(16).unwrap(),
             Concurrency::Sequential,
@@ -489,11 +491,11 @@ fn accelerated_strategy_16_matches_default() {
     }
 }
 
-/// A large first call scores on Flex while the device prepares and hands the rest to the device,
+/// A large automatic call prepares the device and scores there, matching the named device and
 /// keeping every result in input order. Run first in its own process, the device starts cold.
 #[cfg(accelerated)]
 #[test]
-fn a_call_spanning_device_warmup_keeps_input_order() {
+fn a_large_automatic_call_matches_the_named_device() {
     #[derive(serde::Deserialize)]
     struct Record {
         text: String,
@@ -515,14 +517,17 @@ fn a_call_spanning_device_warmup_keeps_input_order() {
             .map(|result| result.expect("every document scores").ai_probability())
             .collect()
     };
-    let warming = scores(&Detector::new());
-    let on_device =
-        scores(&Detector::new().with_warmup_policy(is_it_slop::WarmupPolicy::WaitForDevice));
-    assert_eq!(warming.len(), docs.len());
-    for (i, (want, got)) in on_device.iter().zip(&warming).enumerate() {
+    let automatic = scores(&Detector::new());
+    let on_device = scores(
+        &Detector::new()
+            .with_backend(is_it_slop::available_backends()[0])
+            .expect("the preferred backend"),
+    );
+    assert_eq!(automatic.len(), docs.len());
+    for (i, (want, got)) in on_device.iter().zip(&automatic).enumerate() {
         assert!(
             (want - got).abs() < 1e-3,
-            "document {i}: device {want}, during warm-up {got}"
+            "document {i}: named device {want}, automatic {got}"
         );
     }
 }

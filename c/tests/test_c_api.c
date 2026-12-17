@@ -36,7 +36,6 @@ static void test_backends(void) {
   assert(opts.struct_size == sizeof(IsItSlopOptions));
   assert(opts.backend == IS_IT_SLOP_BACKEND_FROM_ENV);
   assert(opts.cpu_fallback == IS_IT_SLOP_CPU_FALLBACK_FROM_ENV);
-  assert(opts.warmup_policy == IS_IT_SLOP_WARMUP_FROM_ENV);
   opts.backend = IS_IT_SLOP_BACKEND_FLEX;
   IsItSlopAnalysis *a = NULL;
   assert(is_it_slop_analyze("hello", 5, &opts, &a) == IS_IT_SLOP_OK);
@@ -79,9 +78,6 @@ static void test_backends(void) {
   assert(is_it_slop_analyze("hello", 5, &opts, &a) ==
          IS_IT_SLOP_ERR_INVALID_CPU_FALLBACK);
   opts.cpu_fallback = IS_IT_SLOP_CPU_FALLBACK_ENABLED;
-  opts.warmup_policy = (IsItSlopWarmupPolicy)99;
-  assert(is_it_slop_analyze("hello", 5, &opts, &a) ==
-         IS_IT_SLOP_ERR_INVALID_WARMUP_POLICY);
 
   /* A zeroed struct has no struct_size. */
   IsItSlopOptions zeroed;

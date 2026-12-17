@@ -330,9 +330,7 @@ def _validate_options(*, threshold: float | None, docs_per_forward: int | None =
         raise ValueError(msg)
 
 
-def warm_up(
-    *, backend: str | None = None, cpu_fallback: bool | None = None, wait_for_device: bool | None = None
-) -> None:
+def warm_up(*, backend: str | None = None, cpu_fallback: bool | None = None) -> None:
     """Prepare the model for a backend so the first real call is fast, blocking until an accelerator is ready.
 
     Raises:
@@ -340,12 +338,10 @@ def warm_up(
         RuntimeError: If the accelerator fails to initialise.
 
     """  # ruff: ignore[extraneous-docstring-exception]
-    _warm_up(backend=backend, cpu_fallback=cpu_fallback, wait_for_device=wait_for_device)
+    _warm_up(backend=backend, cpu_fallback=cpu_fallback)
 
 
-def backend_info(
-    *, backend: str | None = None, cpu_fallback: bool | None = None, wait_for_device: bool | None = None
-) -> BackendInfo:
+def backend_info(*, backend: str | None = None, cpu_fallback: bool | None = None) -> BackendInfo:
     """Return the backend and device a call with these options runs on.
 
     Returns:
@@ -355,7 +351,7 @@ def backend_info(
         ValueError: If the backend is unknown or unavailable in this build.
 
     """  # ruff: ignore[extraneous-docstring-exception]
-    info = _backend_info(backend=backend, cpu_fallback=cpu_fallback, wait_for_device=wait_for_device)
+    info = _backend_info(backend=backend, cpu_fallback=cpu_fallback)
     return BackendInfo(backend=info.backend, device=info.device)
 
 
@@ -401,17 +397,16 @@ def analyze(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool | None = None,
-    wait_for_device: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> Analysis:
     """Analyse one text and return its calibrated scores, verdict, and diagnostics.
 
     `docs_per_forward` (at least 1) and `concurrent` tune batch scheduling: they change speed, never results.
-    `cpu_fallback=False` disables falling back to Flex after an accelerator failure;
-    `wait_for_device=True` blocks until the accelerator is ready instead of scoring on Flex while it
-    warms up. Left as `None`, `backend`, `cpu_fallback` and `wait_for_device` read `IS_IT_SLOP_BACKEND`,
-    `IS_IT_SLOP_CPU_FALLBACK` and `IS_IT_SLOP_WARMUP`, then fall back to `auto`, `True` and `False`.
+    `cpu_fallback=False` disables falling back to Flex after an accelerator failure. Left as `None`,
+    `backend` and `cpu_fallback` read `IS_IT_SLOP_BACKEND` and `IS_IT_SLOP_CPU_FALLBACK`, then fall
+    back to `auto` and `True`. `auto` scores each call on Flex or the device, whichever it predicts
+    is faster; naming the device always uses it.
 
     Returns:
         Analysis: Calibrated probabilities, verdict, branches, shares, chunks, and optional spans.
@@ -431,7 +426,6 @@ def analyze(
             concurrent=concurrent,
             backend=backend,
             cpu_fallback=cpu_fallback,
-            wait_for_device=wait_for_device,
             spans=spans,
             top_sentences=top_sentences,
         )
@@ -446,7 +440,6 @@ def classify(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool | None = None,
-    wait_for_device: bool | None = None,
 ) -> Classification:
     """Classify one text and return its `Classification`.
 
@@ -466,7 +459,6 @@ def classify(
             concurrent=concurrent,
             backend=backend,
             cpu_fallback=cpu_fallback,
-            wait_for_device=wait_for_device,
         )
     )
 
@@ -479,7 +471,6 @@ def analyze_batch(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool | None = None,
-    wait_for_device: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[Analysis]:
@@ -501,7 +492,6 @@ def analyze_batch(
         concurrent=concurrent,
         backend=backend,
         cpu_fallback=cpu_fallback,
-        wait_for_device=wait_for_device,
         spans=spans,
         top_sentences=top_sentences,
     )
@@ -516,7 +506,6 @@ def analyze_each(
     concurrent: bool | None = None,
     backend: str | None = None,
     cpu_fallback: bool | None = None,
-    wait_for_device: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[Analysis | None]:
@@ -537,7 +526,6 @@ def analyze_each(
         concurrent=concurrent,
         backend=backend,
         cpu_fallback=cpu_fallback,
-        wait_for_device=wait_for_device,
         spans=spans,
         top_sentences=top_sentences,
     )

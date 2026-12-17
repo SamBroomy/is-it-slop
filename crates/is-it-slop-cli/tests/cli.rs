@@ -14,11 +14,7 @@ use std::{
 use is_it_slop_cli::{AGENT_ENV_VARS, BATCH_SIZE};
 
 /// Inference settings the runs below must not inherit from the test's environment.
-const INFERENCE_ENV_VARS: [&str; 3] = [
-    "IS_IT_SLOP_BACKEND",
-    "IS_IT_SLOP_CPU_FALLBACK",
-    "IS_IT_SLOP_WARMUP",
-];
+const INFERENCE_ENV_VARS: [&str; 2] = ["IS_IT_SLOP_BACKEND", "IS_IT_SLOP_CPU_FALLBACK"];
 
 fn run_with_env(args: &[&str], stdin: &str, extra_env: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_is-it-slop"));
@@ -331,7 +327,6 @@ fn invalid_inference_env_is_a_usage_error_unless_a_flag_overrides_it() {
     for (var, flag) in [
         ("IS_IT_SLOP_BACKEND", &["--backend", "flex"][..]),
         ("IS_IT_SLOP_CPU_FALLBACK", &["--no-cpu-fallback"][..]),
-        ("IS_IT_SLOP_WARMUP", &["--wait-for-device"][..]),
     ] {
         let env = [(var, "bogus")];
         for args in [&["-o", "label", "some text"][..], &["--backend-info"][..]] {

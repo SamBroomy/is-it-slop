@@ -2,7 +2,7 @@
 //!
 //! Kotlin hands over an array of texts plus options (`hasThreshold`, `threshold`,
 //! `hasDocsPerForward`, `docsPerForward`, `hasConcurrent`, `concurrent`, `spans`, `topSentences`,
-//! `backend`, `cpuFallback`, `waitForDevice`) and receives a compact little-endian byte buffer
+//! `backend`, `cpuFallback`) and receives a compact little-endian byte buffer
 //! containing the full [`Analysis`] for every text (with UTF-16 code-unit offsets so
 //! `String.substring(start, end)` works accurately across surrogate pairs). Every JNI entry point
 //! catches panics and turns them into a Java exception because unwinding across JNI aborts the VM.
@@ -45,7 +45,7 @@ use std::{
 use is_it_slop::{
     Analysis, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
     Detector, EnvError, Error, FallbackReport, MODEL_VERSION, ParseError,
-    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, ThresholdError, Verdict, WarmupPolicy,
+    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, ThresholdError, Verdict,
     available_backends as slop_available,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
     offsets::Cursor,
@@ -73,8 +73,6 @@ pub struct AnalyzeOptions {
     pub backend: Backend,
     /// Whether a runtime accelerator failure falls back to Flex; defaults to enabled.
     pub cpu_fallback: CpuFallback,
-    /// Whether to wait for the accelerator before scoring; defaults to allowing CPU while warming.
-    pub warmup: WarmupPolicy,
     /// Whether to encode CRF sentence-aligned hotspots.
     pub spans: bool,
     /// Maximum number of top AI-leaning sentences to encode (`0` omits them).
@@ -217,13 +215,12 @@ fn tri_state(value: jint) -> Option<bool> {
 }
 
 impl AnalyzeOptions {
-    /// Backend, fallback and warm-up from the request, else their `IS_IT_SLOP_*` variables.
+    /// Backend and fallback from the request, else their `IS_IT_SLOP_*` variables.
     fn with_backend_options(
         mut self,
         env: &Env<'_>,
         backend: &JString<'_>,
         cpu_fallback: jint,
-        wait_for_device: jint,
     ) -> Result<Self, BindingError> {
         self.backend = if backend.is_null() {
             Backend::from_env()?.unwrap_or_default()
@@ -235,11 +232,6 @@ impl AnalyzeOptions {
             Some(false) => CpuFallback::Disabled,
             None => CpuFallback::from_env()?.unwrap_or_default(),
         };
-        self.warmup = match tri_state(wait_for_device) {
-            Some(true) => WarmupPolicy::WaitForDevice,
-            Some(false) => WarmupPolicy::AllowCpu,
-            None => WarmupPolicy::from_env()?.unwrap_or_default(),
-        };
         Ok(self)
     }
 }
@@ -247,8 +239,7 @@ impl AnalyzeOptions {
 fn detector(options: AnalyzeOptions) -> Result<Detector, BindingError> {
     let mut detector = Detector::new()
         .with_backend(options.backend)?
-        .with_cpu_fallback(options.cpu_fallback)
-        .with_warmup_policy(options.warmup);
+        .with_cpu_fallback(options.cpu_fallback);
     if let Some(threshold) = options.threshold {
         detector = detector.with_threshold(Threshold::try_from(threshold)?);
     }
@@ -352,9 +343,9 @@ fn read_texts(
 }
 
 /// `NativeBridge.analyzeEach(texts, hasThreshold, threshold, hasDocsPerForward, docsPerForward,
-/// hasConcurrent, concurrent, spans, topSentences, backend, cpuFallback, waitForDevice): ByteArray`
+/// hasConcurrent, concurrent, spans, topSentences, backend, cpuFallback): ByteArray`
 ///
-/// `backend` is `null` and `cpuFallback`/`waitForDevice` are `-1` when unset.
+/// `backend` is `null` and `cpuFallback` is `-1` when unset.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEach<'local>(
     mut env: EnvUnowned<'local>,
@@ -370,7 +361,6 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEac
     top_sentences: jint,
     backend: JString<'local>,
     cpu_fallback: jint,
-    wait_for_device: jint,
 ) -> jbyteArray {
     env.with_env(|env| -> jni::errors::Result<jbyteArray> {
         Ok(guarded(env, std::ptr::null_mut(), |env| {
@@ -384,7 +374,7 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEac
                 top_sentences: usize::try_from(top_sentences.max(0)).unwrap_or(0),
                 ..AnalyzeOptions::default()
             }
-            .with_backend_options(&*env, &backend, cpu_fallback, wait_for_device)?;
+            .with_backend_options(&*env, &backend, cpu_fallback)?;
             let bytes = analyze_each_bytes(&texts, opts)?;
             let array = env.byte_array_from_slice(&bytes)?;
             Ok(array.into_raw())
@@ -393,23 +383,18 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEac
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// `NativeBridge.warmUp(backend, cpuFallback, waitForDevice): Unit`
+/// `NativeBridge.warmUp(backend, cpuFallback): Unit`
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_warmUp<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     backend: JString<'local>,
     cpu_fallback: jint,
-    wait_for_device: jint,
 ) {
     env.with_env(|env| -> jni::errors::Result<()> {
         guarded(env, (), |env| {
-            let opts = AnalyzeOptions::default().with_backend_options(
-                env,
-                &backend,
-                cpu_fallback,
-                wait_for_device,
-            )?;
+            let opts =
+                AnalyzeOptions::default().with_backend_options(env, &backend, cpu_fallback)?;
             Ok(detector(opts)?.warm_up()?)
         });
         Ok(())
@@ -426,7 +411,7 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_backendInf
 ) -> jstring {
     env.with_env(|env| -> jni::errors::Result<jstring> {
         Ok(guarded(env, std::ptr::null_mut(), |env| {
-            let opts = AnalyzeOptions::default().with_backend_options(&*env, &backend, -1, -1)?;
+            let opts = AnalyzeOptions::default().with_backend_options(&*env, &backend, -1)?;
             let info = detector(opts)?.backend_info();
             let text = format!("{}\n{}", info.backend.as_str(), info.device);
             Ok(env.new_string(text).map(JString::into_raw)?)
@@ -444,7 +429,7 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_fallbackRe
 ) -> jbyteArray {
     env.with_env(|env| -> jni::errors::Result<jbyteArray> {
         Ok(guarded(env, std::ptr::null_mut(), |env| {
-            let opts = AnalyzeOptions::default().with_backend_options(&*env, &backend, -1, -1)?;
+            let opts = AnalyzeOptions::default().with_backend_options(&*env, &backend, -1)?;
             let report = detector(opts)?.fallback_report();
             let bytes = encode_fallback_report(report.as_ref());
             Ok(env.byte_array_from_slice(&bytes)?.into_raw())

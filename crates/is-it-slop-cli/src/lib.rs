@@ -273,11 +273,6 @@ pub struct Cli {
     #[arg(long, help_heading = HEADING_INFERENCE)]
     pub no_cpu_fallback: bool,
 
-    /// Wait for the accelerator before scoring instead of using Flex while it warms up (env:
-    /// `IS_IT_SLOP_WARMUP=allow_cpu|wait_for_device`)
-    #[arg(long, help_heading = HEADING_INFERENCE)]
-    pub wait_for_device: bool,
-
     /// Inference threads: the workers, and the CPU threads scoring uses (default: up to 8 workers
     /// on Flex, 2 on accelerators, scoring on every core)
     #[arg(long, value_name = "N", help_heading = HEADING_INFERENCE)]
@@ -1020,11 +1015,7 @@ mod tests {
             }
             for classify in classifies {
                 let items: Vec<Item<'_>> = classify
-                    .detector(
-                        Backend::Auto,
-                        is_it_slop::CpuFallback::Enabled,
-                        is_it_slop::WarmupPolicy::AllowCpu,
-                    )
+                    .detector(Backend::Auto, is_it_slop::CpuFallback::Enabled)
                     .expect("auto always resolves")
                     .analyze_each(&texts)
                     .into_iter()

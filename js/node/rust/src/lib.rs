@@ -13,8 +13,7 @@ use std::num::NonZeroUsize;
 
 use is_it_slop::{
     Analysis, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
-    MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, WarmupPolicy,
-    available_backends as slop_available,
+    MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, available_backends as slop_available,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
     offsets::Cursor,
     tuning::Concurrency,
@@ -41,9 +40,6 @@ pub struct NativeAnalyzeOptions {
     /// Whether a runtime accelerator failure falls back to Flex; unset reads
     /// `IS_IT_SLOP_CPU_FALLBACK` (default `true`).
     pub cpu_fallback: Option<bool>,
-    /// Whether to wait for the accelerator before scoring; unset reads `IS_IT_SLOP_WARMUP`
-    /// (default `false`).
-    pub wait_for_device: Option<bool>,
     /// Whether to include CRF sentence-aligned hotspots.
     pub spans: Option<bool>,
     /// Maximum number of top AI-leaning sentences to include (`0` omits them).
@@ -262,18 +258,10 @@ fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
         Some(false) => CpuFallback::Disabled,
         None => CpuFallback::from_env().map_err(reason)?.unwrap_or_default(),
     };
-    let warmup = match opts.wait_for_device {
-        Some(true) => WarmupPolicy::WaitForDevice,
-        Some(false) => WarmupPolicy::AllowCpu,
-        None => WarmupPolicy::from_env()
-            .map_err(reason)?
-            .unwrap_or_default(),
-    };
     let mut detector = Detector::new()
         .with_backend(backend)
         .map_err(reason)?
-        .with_cpu_fallback(cpu_fallback)
-        .with_warmup_policy(warmup);
+        .with_cpu_fallback(cpu_fallback);
     if let Some(threshold) = opts.threshold {
         let threshold = Threshold::try_from(threshold)
             .map_err(|e| napi::Error::from_reason(format!("invalid threshold: {e}")))?;

@@ -21,7 +21,6 @@ typedef enum IsItSlopStatus {
   IS_IT_SLOP_ERR_INVALID_BACKEND = 8,
   IS_IT_SLOP_ERR_BACKEND_UNAVAILABLE = 9,
   IS_IT_SLOP_ERR_INVALID_CPU_FALLBACK = 10,
-  IS_IT_SLOP_ERR_INVALID_WARMUP_POLICY = 11,
   /* `struct_size` is too small; start from is_it_slop_options_default() */
   IS_IT_SLOP_ERR_INVALID_OPTIONS = 12,
   /* The accelerator failed to initialise, or failed with no Flex fallback */
@@ -48,12 +47,6 @@ typedef enum IsItSlopCpuFallback {
   IS_IT_SLOP_CPU_FALLBACK_ENABLED = 0,
   IS_IT_SLOP_CPU_FALLBACK_DISABLED = 1
 } IsItSlopCpuFallback;
-
-typedef enum IsItSlopWarmupPolicy {
-  IS_IT_SLOP_WARMUP_FROM_ENV = -1,
-  IS_IT_SLOP_WARMUP_ALLOW_CPU = 0,
-  IS_IT_SLOP_WARMUP_WAIT_FOR_DEVICE = 1
-} IsItSlopWarmupPolicy;
 
 typedef enum IsItSlopClassification {
   IS_IT_SLOP_CLASS_HUMAN = 0,
@@ -99,8 +92,6 @@ typedef struct IsItSlopOptions {
   /* Runtime accelerator failure fallback: enabled uses Flex with cooldown
    * retry, disabled returns IS_IT_SLOP_ERR_DEVICE instead. */
   IsItSlopCpuFallback cpu_fallback;
-  /* While an accelerator prepares: allow CPU scores on Flex, wait blocks. */
-  IsItSlopWarmupPolicy warmup_policy;
 } IsItSlopOptions;
 
 typedef struct IsItSlopBackendInfo {

@@ -118,7 +118,7 @@ is-it-slop --help
 
 ### Functions
 
-**`analyze(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, wait_for_device=None, spans=False, top_sentences=0) -> Analysis`**
+**`analyze(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, spans=False, top_sentences=0) -> Analysis`**
 
 Analyse a single text. Raises `ValueError` if the text is blank, `threshold` is outside `[0.0, 1.0]`, or `backend` is unknown or unavailable, and `RuntimeError` if the accelerator fails with no Flex fallback.
 
@@ -126,19 +126,18 @@ Analyse a single text. Raises `ValueError` if the text is blank, `threshold` is 
 - `spans`: When `True`, populates `hotspots` with sentence-aligned stretches decoded as `ai`, `ai_assisted`, or `human`.
 - `top_sentences`: When `> 0`, populates `top_ai_sentences` with up to that many highest AI-scoring sentences from the pre-CRF token head.
 - `docs_per_forward`, `concurrent`: Batch scheduling: texts per forward pass (at least `1`) and whether passes run on a thread pool. Unset ones keep the library default. They change speed, never results.
-- `backend`: Inference backend name (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or `"vulkan"`). `None` reads `IS_IT_SLOP_BACKEND`, else uses `"auto"`. `available_backends()` lists the backends this build can run on this host. Default source builds are Flex-only; release wheels compile the platform backend set into the same package and keep the same API (see [`docs/gpu-wheels.md`](../../docs/gpu-wheels.md)).
+- `backend`: Inference backend name (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or `"vulkan"`). `None` reads `IS_IT_SLOP_BACKEND`, else uses `"auto"`, which scores each call on Flex or the device, whichever it predicts is faster; naming a device always uses it. `available_backends()` lists the backends this build can run on this host. Default source builds are Flex-only; release wheels compile the platform backend set into the same package and keep the same API (see [`docs/gpu-wheels.md`](../../docs/gpu-wheels.md)).
 - `cpu_fallback`: When `False`, a runtime accelerator failure raises `RuntimeError` instead of scoring on Flex with cooldown retry. `None` reads `IS_IT_SLOP_CPU_FALLBACK`, else `True`.
-- `wait_for_device`: When `True`, block until the accelerator is ready instead of scoring on Flex while it warms up. `None` reads `IS_IT_SLOP_WARMUP`, else `False`.
 
-**`classify(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, wait_for_device=None) -> Classification`**
+**`classify(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None) -> Classification`**
 
 Return only the `Classification` verdict for one text.
 
-**`analyze_batch(texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, wait_for_device=None, spans=False, top_sentences=0) -> list[Analysis]`**
+**`analyze_batch(texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, spans=False, top_sentences=0) -> list[Analysis]`**
 
 Analyse multiple texts at once, all or nothing (raises `ValueError` if empty or any text is blank).
 
-**`analyze_each(texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, wait_for_device=None, spans=False, top_sentences=0) -> list[Analysis | None]`**
+**`analyze_each(texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, spans=False, top_sentences=0) -> list[Analysis | None]`**
 
 Analyse multiple texts in input order. Blank texts yield `None` in place instead of failing the batch; an empty iterable returns `[]`. A device error (with `cpu_fallback=False`) fails the whole call.
 
@@ -146,11 +145,11 @@ Analyse multiple texts in input order. Blank texts yield `None` in place instead
 
 Return the inference backends this build can run on this host (always includes `"flex"`).
 
-**`warm_up(*, backend=None, cpu_fallback=None, wait_for_device=None) -> None`**
+**`warm_up(*, backend=None, cpu_fallback=None) -> None`**
 
-Load the embedded model eagerly and prepare the selected accelerator, blocking until it is ready, so the first real call is fast. Raises `RuntimeError` if the accelerator fails to initialise. Warm-up runs on a background thread, which the package joins at interpreter exit.
+Load the embedded model eagerly and prepare the selected accelerator, blocking until it is ready, so the first real call is fast. Raises `RuntimeError` if the accelerator fails to initialise.
 
-**`backend_info(*, backend=None, cpu_fallback=None, wait_for_device=None) -> BackendInfo`**
+**`backend_info(*, backend=None, cpu_fallback=None) -> BackendInfo`**
 
 Return the concrete backend and device label (`BackendInfo(backend="cuda", device="cuda:0")`) a call with these options runs on.
 

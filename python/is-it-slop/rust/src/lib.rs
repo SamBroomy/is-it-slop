@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 
 use is_it_slop::{
     Analysis, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
-    MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, WarmupPolicy, available_backends,
+    MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, available_backends,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
     offsets::Cursor,
     tuning::Concurrency,
@@ -312,7 +312,6 @@ struct Options {
     concurrent: Option<bool>,
     backend: Option<String>,
     cpu_fallback: Option<bool>,
-    wait_for_device: Option<bool>,
 }
 
 impl Options {
@@ -330,18 +329,10 @@ impl Options {
                 .map_err(value_error)?
                 .unwrap_or_default(),
         };
-        let warmup = match self.wait_for_device {
-            Some(true) => WarmupPolicy::WaitForDevice,
-            Some(false) => WarmupPolicy::AllowCpu,
-            None => WarmupPolicy::from_env()
-                .map_err(value_error)?
-                .unwrap_or_default(),
-        };
         let mut detector = Detector::new()
             .with_backend(backend)
             .map_err(|e| analysis_error(&e))?
-            .with_cpu_fallback(cpu_fallback)
-            .with_warmup_policy(warmup);
+            .with_cpu_fallback(cpu_fallback);
         if let Some(threshold) = self.threshold {
             let threshold = Threshold::try_from(threshold)
                 .map_err(|e| PyValueError::new_err(format!("invalid threshold: {e}")))?;
@@ -373,16 +364,11 @@ fn collect_texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
 }
 
 #[pyfunction]
-#[pyo3(signature = (*, backend=None, cpu_fallback=None, wait_for_device=None))]
-fn backend_info(
-    backend: Option<String>,
-    cpu_fallback: Option<bool>,
-    wait_for_device: Option<bool>,
-) -> PyResult<BackendInfo> {
+#[pyo3(signature = (*, backend=None, cpu_fallback=None))]
+fn backend_info(backend: Option<String>, cpu_fallback: Option<bool>) -> PyResult<BackendInfo> {
     let info = Options {
         backend,
         cpu_fallback,
-        wait_for_device,
         ..Options::default()
     }
     .detector()?
@@ -414,17 +400,11 @@ fn fallback_report(backend: Option<String>) -> PyResult<Option<FallbackReport>> 
 }
 
 #[pyfunction]
-#[pyo3(signature = (*, backend=None, cpu_fallback=None, wait_for_device=None))]
-fn warm_up(
-    py: Python<'_>,
-    backend: Option<String>,
-    cpu_fallback: Option<bool>,
-    wait_for_device: Option<bool>,
-) -> PyResult<()> {
+#[pyo3(signature = (*, backend=None, cpu_fallback=None))]
+fn warm_up(py: Python<'_>, backend: Option<String>, cpu_fallback: Option<bool>) -> PyResult<()> {
     let detector = Options {
         backend,
         cpu_fallback,
-        wait_for_device,
         ..Options::default()
     }
     .detector()?;
@@ -433,7 +413,7 @@ fn warm_up(
 }
 
 #[pyfunction]
-#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, wait_for_device=None, spans=false, top_sentences=0))]
+#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, spans=false, top_sentences=0))]
 #[expect(
     clippy::too_many_arguments,
     clippy::fn_params_excessive_bools,
@@ -447,7 +427,6 @@ fn analyze(
     concurrent: Option<bool>,
     backend: Option<String>,
     cpu_fallback: Option<bool>,
-    wait_for_device: Option<bool>,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<AnalysisResult> {
@@ -457,7 +436,6 @@ fn analyze(
         concurrent,
         backend,
         cpu_fallback,
-        wait_for_device,
     }
     .detector()?;
     py.detach(|| {
@@ -471,11 +449,7 @@ fn analyze(
 }
 
 #[pyfunction]
-#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, wait_for_device=None))]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "PyO3 takes each keyword-only Python argument as its own parameter"
-)]
+#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None))]
 fn classify(
     py: Python<'_>,
     text: &str,
@@ -484,7 +458,6 @@ fn classify(
     concurrent: Option<bool>,
     backend: Option<String>,
     cpu_fallback: Option<bool>,
-    wait_for_device: Option<bool>,
 ) -> PyResult<&'static str> {
     let detector = Options {
         threshold,
@@ -492,7 +465,6 @@ fn classify(
         concurrent,
         backend,
         cpu_fallback,
-        wait_for_device,
     }
     .detector()?;
     py.detach(|| {
@@ -504,7 +476,7 @@ fn classify(
 }
 
 #[pyfunction]
-#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, wait_for_device=None, spans=false, top_sentences=0))]
+#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, spans=false, top_sentences=0))]
 #[expect(
     clippy::too_many_arguments,
     clippy::fn_params_excessive_bools,
@@ -518,7 +490,6 @@ fn analyze_batch(
     concurrent: Option<bool>,
     backend: Option<String>,
     cpu_fallback: Option<bool>,
-    wait_for_device: Option<bool>,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<Vec<AnalysisResult>> {
@@ -528,7 +499,6 @@ fn analyze_batch(
         concurrent,
         backend,
         cpu_fallback,
-        wait_for_device,
     }
     .detector()?;
     let texts = collect_texts(texts)?;
@@ -549,7 +519,7 @@ fn analyze_batch(
 }
 
 #[pyfunction]
-#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, wait_for_device=None, spans=false, top_sentences=0))]
+#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, spans=false, top_sentences=0))]
 #[expect(
     clippy::too_many_arguments,
     clippy::fn_params_excessive_bools,
@@ -563,7 +533,6 @@ fn analyze_each(
     concurrent: Option<bool>,
     backend: Option<String>,
     cpu_fallback: Option<bool>,
-    wait_for_device: Option<bool>,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<Vec<Option<AnalysisResult>>> {
@@ -573,7 +542,6 @@ fn analyze_each(
         concurrent,
         backend,
         cpu_fallback,
-        wait_for_device,
     }
     .detector()?;
     let texts = collect_texts(texts)?;

@@ -228,7 +228,8 @@ fn shipped_model_reproduces_the_golden_outputs() {
     let predictor = Detector::new().with_cpu_fallback(cpu_fallback);
     #[cfg(accelerated)]
     let predictor = predictor
-        .with_warmup_policy(is_it_slop::WarmupPolicy::WaitForDevice)
+        .with_backend(is_it_slop::available_backends()[0])
+        .expect("the preferred backend")
         .with_strategy(default_strategy());
     let path = fixture_path();
 
