@@ -555,8 +555,8 @@ enum LoadItem {
 /// batch queue, and workers on the result queue. `permit_tx`/`permit_rx` bounds all dispatched
 /// batches (including those waiting for order) so out-of-order completion cannot grow memory.
 ///
-/// `process` scores one batch on a worker thread. A worker that panics ends the run with an
-/// error, so the writer never waits on a batch that will not come.
+/// `process` scores one batch on a worker thread. A panic in any pipeline thread stops the run and
+/// is re-raised on this thread once every thread has ended, so it never hangs or becomes an error.
 fn drive(
     input: &Input,
     process: impl Fn(Batch) -> Vec<WorkerItem> + Send + Sync + 'static,
@@ -605,12 +605,11 @@ fn drive(
     let mut next_seq = 0usize;
     let mut summary = RunSummary::default();
     let mut failure: Option<Failure> = sink.begin(out).err().map(Failure::Output);
+    let mut worker_panicked = false;
     if failure.is_none() {
         while let Ok(message) = result_rx.recv() {
             let WorkerMessage::Scored(result) = message else {
-                failure = Some(Failure::Run(anyhow::anyhow!(
-                    "an inference worker panicked (its message is on stderr)"
-                )));
+                worker_panicked = true;
                 break;
             };
             pending.insert(result.seq, result);
@@ -649,26 +648,33 @@ fn drive(
     }
     drop(result_rx);
 
-    if failure.is_none() {
-        let produced = match producer.join() {
-            Ok(Ok(total)) if next_seq != total || !pending.is_empty() => Err(anyhow::anyhow!(
-                "inference pipeline lost {} result batch(es)",
-                total.saturating_sub(next_seq) + pending.len()
-            )),
-            Ok(Ok(_)) => Ok(()),
-            Ok(Err(error)) => Err(error),
-            Err(_) => Err(anyhow::anyhow!("input pipeline thread panicked")),
-        };
-        failure = produced.err().map(Failure::Run);
+    // A panic in any pipeline thread is re-raised here once every thread has ended.
+    let mut panic = None;
+    if failure.is_none() && !worker_panicked {
+        match producer.join() {
+            Ok(Ok(total)) if next_seq != total || !pending.is_empty() => {
+                failure = Some(Failure::Run(anyhow::anyhow!(
+                    "inference pipeline lost {} result batch(es)",
+                    total.saturating_sub(next_seq) + pending.len()
+                )));
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => failure = Some(Failure::Run(error)),
+            Err(producer_panic) => panic = Some(producer_panic),
+        }
     } else {
         // Output failed or a worker panicked: stop the producer and let workers drain their
         // current batch so a caller of `run` does not leave reader/inference threads behind.
         drop(permit_tx);
-        let _ = producer.join();
+        panic = producer.join().err();
     }
-    // A worker that panicked has already ended; the rest end once the batches stop.
     for handle in worker_handles {
-        let _ = handle.join();
+        if let Err(worker_panic) = handle.join() {
+            panic.get_or_insert(worker_panic);
+        }
+    }
+    if let Some(panic) = panic {
+        std::panic::resume_unwind(panic);
     }
 
     if let Some(error) = failure {
@@ -741,8 +747,8 @@ fn produce_batches(
     drop(receivers);
     drop(senders);
     for handle in handles {
-        if handle.join().is_err() {
-            anyhow::bail!("an input reader thread panicked");
+        if let Err(panic) = handle.join() {
+            std::panic::resume_unwind(panic);
         }
     }
     Ok(seq)
@@ -816,7 +822,7 @@ enum WorkerMessage {
     Panicked,
 }
 
-/// Tells the writer when its worker unwinds, so the run fails instead of waiting for the batch.
+/// Tells the writer when its worker unwinds, so the run stops instead of waiting for the batch.
 struct PanicSignal<'a>(&'a Sender<WorkerMessage>);
 
 impl Drop for PanicSignal<'_> {
@@ -1102,8 +1108,8 @@ mod tests {
         assert!(matches!(execute(&cli), Err(Failure::Usage(_))));
     }
 
-    #[test]
-    fn a_panicking_worker_ends_the_run_with_an_error() {
+    /// Run five one-document batches on `threads` workers, the second of which panics.
+    fn drive_with_a_panicking_worker(threads: usize) {
         let cli = Cli::try_parse_from(["is-it-slop", "-i", "lines", "a\nb\nc\nd\ne"]).unwrap();
         let input = Input::from_cli(&cli).unwrap();
         let process = |batch: Batch| -> Vec<WorkerItem> {
@@ -1122,30 +1128,35 @@ mod tests {
                 })
                 .collect()
         };
-        for threads in [1, 3] {
-            let mut sink = OutputFormat::Label.sink(SinkOptions {
-                labelled: false,
-                color: false,
-                detail: Detail::Normal,
-                chunks: false,
-                spans: false,
-            });
-            let mut out = Vec::new();
-            let result = drive(
-                &input,
-                process,
-                sink.as_mut(),
-                &mut out,
-                PipelineConfig {
-                    batch_size: 1,
-                    threads,
-                    readers: 1,
-                },
-            );
-            let Err(Failure::Run(error)) = result else {
-                panic!("{threads} threads: the run should fail");
-            };
-            assert!(error.to_string().contains("panicked"), "{error}");
-        }
+        let mut sink = OutputFormat::Label.sink(SinkOptions {
+            labelled: false,
+            color: false,
+            detail: Detail::Normal,
+            chunks: false,
+            spans: false,
+        });
+        let _ = drive(
+            &input,
+            process,
+            sink.as_mut(),
+            &mut Vec::new(),
+            PipelineConfig {
+                batch_size: 1,
+                threads,
+                readers: 1,
+            },
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "scoring failed")]
+    fn a_worker_panic_reaches_the_caller_with_one_worker() {
+        drive_with_a_panicking_worker(1);
+    }
+
+    #[test]
+    #[should_panic(expected = "scoring failed")]
+    fn a_worker_panic_reaches_the_caller_with_several_workers() {
+        drive_with_a_panicking_worker(3);
     }
 }
