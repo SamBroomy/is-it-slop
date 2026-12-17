@@ -27,8 +27,9 @@ use crate::{
     resolved::Resolved,
 };
 
-/// A first automatic call smaller than this stays on Flex without starting the device.
-const GPU_START_BATCH: usize = 8;
+/// A first automatic call smaller than this stays on Flex without starting the device; measured in
+/// `docs/benchmarks.md` ("When a first call should start the device").
+const GPU_START_BATCH: usize = 256;
 
 /// Why accelerator preparation failed.
 #[derive(Debug, thiserror::Error)]

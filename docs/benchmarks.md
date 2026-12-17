@@ -151,6 +151,24 @@ CUDA pays a large per-shape JIT penalty; wgpu is much cheaper to recompile.
 ![Cold start-up, CUDA](benchmarks/plots/cold_startup_cuda.png)
 ![Cold first call, WGPU](benchmarks/plots/cold_first_wgpu.png)
 
+### When a first call should start the device
+
+On 2026-12-17 (24 logical CPUs, RTX PRO 4000 Blackwell SFF), whole-process wall time for one `analyze_each` call on N mixed documents, then exit: `flex` stays on Flex; `start` names the accelerator, so the call starts warm-up, scores on Flex until the device is ready, and waits for warm-up at exit if the call finishes first. hyperfine medians, 5 runs (3 at 1024+), ms:
+
+| docs | wgpu flex | wgpu start | cuda flex | cuda start |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 219 | 641 | 161 | 1248 |
+| 8 | 247 | 653 | 200 | 1256 |
+| 16 | 607 | 672 | 555 | 1283 |
+| 64 | 705 | 750 | 628 | 1339 |
+| 128 | 938 | 1197 | 844 | 1496 |
+| 256 | 1445 | 1085 | 1369 | 2402 |
+| 512 | 2458 | 1409 | 2363 | 2824 |
+| 1024 | 4564 | 2028 | 4510 | 3202 |
+| 2048 | 8902 | 3298 | 9093 | 3990 |
+
+A call that finishes before warm-up pays the rest of it at exit: up to ~0.4 s on wgpu and ~1.1 s on CUDA. Starting the device repays itself from ~256 documents on wgpu and ~1,000 on CUDA on this host; a slower CPU moves both lower.
+
 ## Tails and ramp-off observations
 
 Mixed corpus, explicit 8 and 16 docs/forward, counts around batch boundaries (docs/s):
@@ -186,7 +204,7 @@ A parameter sweep on 512 mixed documents (2 runs each) gave Flex batch 64/128/25
 - **Flex** stays 1 document per forward pass, concurrent. `flex-rayon` stays off by default.
 - **CUDA/ROCm/WGPU/Vulkan** stay 8 documents per forward pass, sequential. Batch 16 helps on some isolated runs but regresses mixed calls at smaller counts because of padding/memory; batch 32/64 and concurrent large batches lose or fail.
 - **Metal** keeps 64 from earlier Apple hardware measurements until the Metal benchmark matrix is rerun.
-- **Warm-up routing:** the CPU model is prepared synchronously and accelerator preparation runs on a background thread. `WarmupPolicy::AllowCpu` (default) scores on Flex until the device is ready, then uses `cpu_route_limit` (Metal: 8 documents; CUDA/ROCm/wgpu/Vulkan: 1 document). `WarmupPolicy::WaitForDevice` blocks and always uses the device. An automatic first call under 8 documents stays on Flex without starting the accelerator, avoiding a cold device load for a one-shot tiny run. There is no separate fixed `CPU_UP_TO` threshold.
+- **Warm-up routing:** the CPU model is prepared synchronously and accelerator preparation runs on a background thread. `WarmupPolicy::AllowCpu` (default) scores on Flex until the device is ready, then uses `cpu_route_limit` (Metal: 8 documents; CUDA/ROCm/wgpu/Vulkan: 1 document). `WarmupPolicy::WaitForDevice` blocks and always uses the device. An automatic first call under 256 documents stays on Flex without starting the accelerator: starting it costs a run that finishes first the rest of warm-up at exit, and 256 is where wgpu repays it on a 24-core host (CUDA needs ~1,000 there, fewer on slower CPUs; see "When a first call should start the device"). Later calls start it whatever their size. There is no separate fixed `CPU_UP_TO` threshold.
 - **Failure fallback** is separate from warm-up routing: a runtime device error scores the group on Flex and retries the device after a 2 s cooldown, doubling to 5 min; disable with `CpuFallback::Disabled` / `--no-cpu-fallback`.
 - **Ramp-off/overflow:** the CLI pipeline overlaps reading, batching and writing through bounded channels; a count-based tail policy is still deferred until CUDA shape compilation and CPU/GPU overlap are measured end to end.
 - `autotune`, `capture`/CUDA graphs and custom CubeCL kernels remain deferred; `x86-v4`/`apple-amx` wait for suitable hardware.
