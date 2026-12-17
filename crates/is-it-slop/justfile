@@ -24,7 +24,6 @@ bench-matrix backend="flex" args="":
     name="{{ backend }}"
     case "{{ backend }}" in
         flex) features="" ;;
-        flex-rayon) features="--features flex-rayon"; name="flex" ;;
         *) features="--features {{ backend }}" ;;
     esac
     cargo bench -q -p is-it-slop --bench matrix $features -- --backend "$name" {{ args }}

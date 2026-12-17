@@ -39,7 +39,7 @@ struct Args {
     corpus: PathBuf,
     #[arg(long)]
     corpus_name: Option<String>,
-    /// Optional backend label in CSV rows (for build variants such as `flex-rayon`).
+    /// Optional backend label in CSV rows, to tell build variants of one backend apart.
     #[arg(long)]
     label: Option<String>,
     #[arg(long, value_delimiter = ',', default_value = "1")]

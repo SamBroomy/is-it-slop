@@ -52,15 +52,14 @@ license      = false
 eula         = false
 
 [features]
-default    = []
-apple-amx  = ["is-it-slop/apple-amx"]
-cuda       = ["is-it-slop/cuda"]
+default   = []
+apple-amx = ["is-it-slop/apple-amx"]
+cuda      = ["is-it-slop/cuda"]
 # Inference backend forwarding features.
-flex-rayon = ["is-it-slop/flex-rayon"]
-metal      = ["is-it-slop/metal"]
-rocm       = ["is-it-slop/rocm"]
-vulkan     = ["is-it-slop/vulkan"]
-wgpu       = ["is-it-slop/wgpu"]
+metal     = ["is-it-slop/metal"]
+rocm      = ["is-it-slop/rocm"]
+vulkan    = ["is-it-slop/vulkan"]
+wgpu      = ["is-it-slop/wgpu"]
 
 all-testable = []
 

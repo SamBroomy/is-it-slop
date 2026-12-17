@@ -23,7 +23,7 @@ Requested counts are prefixes of these fixed, shuffled samples, so 1, 2, ... 16,
 - **Shape compile**: `--mode shape` warms the model on 8 documents with batch 8/sequential, then runs the target configuration (512 documents) and records `startup = first target call - second target call`, isolating kernel compilation for new sequence shapes.
 - **Strategy sweep**: `docs_per_forward` in 1, 2, 4, 8, 16, 32, 64 and both sequential and concurrent scheduling, plus `auto` (backend default and small-call CPU routing).
 - **Tails/ramp-off**: counts around batch boundaries with explicit 8 and 16 docs/forward passes.
-- `flex-rayon` is the Flex build with Cargo feature `flex-rayon` (Burn's rayon backend). `x86-v4` needs AVX-512 hardware and `apple-amx` needs Apple AMX hardware. Metal and ROCm require their platforms; Vulkan remains experimental/out of `auto` until its teardown abort is fixed.
+- `flex-rayon` was the Flex build with Burn's rayon backend (a removed feature). `x86-v4` needs AVX-512 hardware and `apple-amx` needs Apple AMX hardware. Metal and ROCm require their platforms; Vulkan remains experimental/out of `auto` until its teardown abort is fixed.
 
 ## Warm throughput: default policy
 
@@ -55,7 +55,7 @@ Documents/second with `batches=auto`. These measurements predate the warm-up eng
 | short 256 | 746 | 643 |
 | long 256 | 110 | 106 |
 
-Small-count gains (8, 64) did not hold at steady-state sizes; `flex-rayon` stays off by default.
+Small-count gains (8, 64) did not hold at steady-state sizes, so the `flex-rayon` feature was removed.
 
 ## Batch/concurrency knee
 
@@ -201,7 +201,7 @@ A parameter sweep on 512 mixed documents (2 runs each) gave Flex batch 64/128/25
 
 ## Decisions
 
-- **Flex** stays 1 document per forward pass, concurrent. `flex-rayon` stays off by default.
+- **Flex** stays 1 document per forward pass, concurrent; `flex-rayon` was removed (see Warm throughput).
 - **CUDA/ROCm/WGPU/Vulkan** stay 8 documents per forward pass, sequential. Batch 16 helps on some isolated runs but regresses mixed calls at smaller counts because of padding/memory; batch 32/64 and concurrent large batches lose or fail.
 - **Metal** keeps 64 from earlier Apple hardware measurements until the Metal benchmark matrix is rerun.
 - **Warm-up routing:** the CPU model is prepared synchronously and accelerator preparation runs on a background thread. `WarmupPolicy::AllowCpu` (default) scores on Flex until the device is ready, then uses `cpu_route_limit` (Metal: 8 documents; CUDA/ROCm/wgpu/Vulkan: 1 document). `WarmupPolicy::WaitForDevice` blocks and always uses the device. An automatic first call under 256 documents stays on Flex without starting the accelerator: starting it costs a run that finishes first the rest of warm-up at exit, and 256 is where wgpu repays it on a 24-core host (CUDA needs ~1,000 there, fewer on slower CPUs; see "When a first call should start the device"). Later calls start it whatever their size. There is no separate fixed `CPU_UP_TO` threshold.
@@ -214,7 +214,7 @@ A parameter sweep on 512 mixed documents (2 runs each) gave Flex batch 64/128/25
 ```sh
 just inference::bench-corpus
 # Run the matrix per backend (or use `just inference::bench-matrix <backend> "..."`):
-# feature flags: none for Flex, --features flex-rayon, --features wgpu, --features cuda
+# feature flags: none for Flex, --features wgpu, --features cuda
 BENCH="cargo bench -q -p is-it-slop --bench matrix"
 # Warm scaling (repeat for each corpus and backend):
 $BENCH --features cuda -- --backend cuda --corpus target/bench-corpus/mixed.jsonl \
@@ -234,5 +234,3 @@ $BENCH --features cuda -- --backend cuda --corpus target/bench-corpus/mixed.json
 uv run --script python/training/plot_bench.py --input docs/benchmarks/results.csv \
   --out-dir docs/benchmarks/plots
 ```
-
-For `flex-rayon`, pass `--backend flex --label flex-rayon` so CSV rows and plots distinguish it from plain `flex`.
