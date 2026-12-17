@@ -1,15 +1,13 @@
 """Train the `joint-32k` byte-level BPE the model and the Rust crate share.
 
 The tokenizer is trained on 100,000 human and 100,000 AI documents sampled from the training
-split plus the original hard-negative/mirror pair files, and committed as
-`crates/is-it-slop-preprocessing/assets/joint-32k.tiktoken.gz`. Retraining it would change every
-token id and so invalidate the model, which is why the output is checked against a pinned hash
-(`ASSET_SHA256`) rather than replaced. Rebuild only to reproduce or audit:
+split plus the synthetic hard-negative mirror pairs (`BobBurgers/is-it-slop-synthetic`), and
+committed as `crates/is-it-slop-preprocessing/assets/joint-32k.tiktoken.gz`. Retraining it would
+change every token id and so invalidate the model, which is why the output is checked against a
+pinned hash (`ASSET_SHA256`) rather than replaced. Rebuild only to reproduce or audit:
 
-    training tokenizer --data-dir data/6.0.0 \
-        --hn-parquet hard_negatives_r1_pairs.parquet \
-        --hn-parquet r2_api_mirror_pairs.parquet \
-        --hn-parquet r2_basalt_mirror_pairs.parquet \
+    training tokenizer --data-dir data/7.0.0 \
+        --hn-parquet hard_negative_mirrors.parquet \
         --out /tmp/joint-32k.tiktoken
 
 The BPE is trained by the Hugging Face `tokenizers` library, whose version is pinned in
@@ -38,7 +36,7 @@ DOCS_PER_CLASS = 100_000
 SAMPLE_SEED = 42
 MIN_FREQUENCY = 2
 
-ASSET_SHA256 = "1344186c61d7133100ad2cb21f299fd4e9a2523b539f6a60f6c9633c0ab4f670"
+ASSET_SHA256 = "7628ae9ab218a41671f6a67f45893ba6ee9e839b7efc893d2edbff3101ff4193"
 """SHA-256 of the decompressed `joint-32k.tiktoken` the crate ships."""
 
 PRETOKENIZER = (
