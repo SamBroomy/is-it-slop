@@ -139,13 +139,30 @@ fn infer_routed(
     strategy: Option<Strategy>,
     cpu_fallback: CpuFallback,
 ) -> Vec<Result<Scored, Error>> {
-    use crate::engine::{self, RATE_SLICE, Route};
+    use std::{
+        sync::atomic::{AtomicU64, Ordering},
+        time::{Duration, Instant},
+    };
+
+    use crate::engine::{self, FlexTiming, RATE_SLICE, Route};
 
     let flex = Resolved::flex();
     let flex_timed = |texts: &[&str]| {
-        let started = std::time::Instant::now();
-        let scored = infer_on(texts, &flex, None, cpu_fallback);
-        engine::record_flex(engine::bytes(texts), started.elapsed());
+        let busy = AtomicU64::new(0);
+        let started = Instant::now();
+        let scored = schedule::run(texts, strategy_for(Backend::Flex), |docs| {
+            let pass = Instant::now();
+            let raw = forward::run_for(Backend::Flex, &flex.device, docs, cpu_fallback);
+            let nanos = u64::try_from(pass.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            busy.fetch_add(nanos, Ordering::Relaxed);
+            raw
+        });
+        FlexTiming {
+            bytes: engine::bytes(texts),
+            elapsed: started.elapsed(),
+            work: Duration::from_nanos(busy.into_inner()) / flex_threads(),
+        }
+        .record();
         scored
     };
     let mut results = Vec::with_capacity(texts.len());
@@ -172,6 +189,16 @@ fn infer_routed(
         }
     }
     results
+}
+
+/// The threads Flex's concurrent passes run on.
+#[cfg(accelerated)]
+fn flex_threads() -> u32 {
+    #[cfg(feature = "parallel")]
+    let threads = rayon::current_num_threads();
+    #[cfg(not(feature = "parallel"))]
+    let threads = 1;
+    u32::try_from(threads).unwrap_or(u32::MAX)
 }
 
 /// Fallback report for `backend`, or `None` when it is Flex or has never failed.

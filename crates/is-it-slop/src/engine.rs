@@ -212,22 +212,40 @@ pub(crate) fn route(
 /// waiting for the device in `docs/benchmarks.md` ("Choosing Flex or the device").
 const fn start_budget(backend: Backend) -> Duration {
     match backend {
-        Backend::Cuda | Backend::Rocm => Duration::from_millis(2000),
+        Backend::Cuda | Backend::Rocm => Duration::from_millis(2500),
         Backend::Vulkan => Duration::from_millis(1200),
         Backend::Wgpu | Backend::Metal => Duration::from_millis(600),
         Backend::Auto | Backend::Flex => Duration::ZERO,
     }
 }
 
-/// Flex scoring this process has timed on accelerated builds, to predict the next.
-static FLEX_NANOS: AtomicU64 = AtomicU64::new(0);
+/// Flex scoring this process has timed on accelerated builds: elapsed time, the work behind it,
+/// and the text it scored.
+static FLEX_SPENT: AtomicU64 = AtomicU64::new(0);
+static FLEX_WORK: AtomicU64 = AtomicU64::new(0);
 static FLEX_BYTES: AtomicU64 = AtomicU64::new(0);
 
-/// Record that Flex scored `bytes` of text in `elapsed`.
-pub(crate) fn record_flex(bytes: usize, elapsed: Duration) {
-    let nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
-    FLEX_NANOS.fetch_add(nanos, Ordering::Relaxed);
-    FLEX_BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
+/// One timed run of Flex.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FlexTiming {
+    /// Bytes of text scored.
+    pub(crate) bytes: usize,
+    /// Wall-clock time the run took.
+    pub(crate) elapsed: Duration,
+    /// Forward-pass time summed over Flex's threads, divided by their number: what the run would
+    /// take with every thread busy. A small run waits on its longest document, so its elapsed
+    /// time overstates what more text costs.
+    pub(crate) work: Duration,
+}
+
+impl FlexTiming {
+    /// Add this run to the process's Flex record.
+    pub(crate) fn record(self) {
+        let nanos = |time: Duration| u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
+        FLEX_SPENT.fetch_add(nanos(self.elapsed), Ordering::Relaxed);
+        FLEX_WORK.fetch_add(nanos(self.work), Ordering::Relaxed);
+        FLEX_BYTES.fetch_add(self.bytes as u64, Ordering::Relaxed);
+    }
 }
 
 /// The bytes of text in `texts`, the unit Flex time is predicted in.
@@ -240,11 +258,12 @@ pub(crate) fn bytes(texts: &[&str]) -> usize {
 /// device at once; a process making small calls prepares it once their Flex time adds up to what
 /// preparing costs. `None` until Flex has been timed.
 fn worth_starting(backend: Backend, texts: &[&str]) -> Option<bool> {
-    let spent = FLEX_NANOS.load(Ordering::Relaxed);
+    let spent = FLEX_SPENT.load(Ordering::Relaxed);
+    let work = FLEX_WORK.load(Ordering::Relaxed);
     let scored = FLEX_BYTES.load(Ordering::Relaxed);
     if scored == 0 {
         return None;
     }
-    let predicted = u128::from(spent) * bytes(texts) as u128 / u128::from(scored);
+    let predicted = u128::from(work) * bytes(texts) as u128 / u128::from(scored);
     Some(u128::from(spent) + predicted >= start_budget(backend).as_nanos())
 }
