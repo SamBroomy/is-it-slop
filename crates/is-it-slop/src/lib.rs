@@ -158,8 +158,10 @@ impl std::fmt::Display for FallbackReport {
 ///
 /// On an accelerated build, a large call starts preparing the device on a background thread.
 /// Dropping the process's last detector waits for that thread, so exiting never tears the driver
-/// down under it. A detector kept in a `static` is never dropped, so it never waits; prefer one
-/// owned by `main` or the application.
+/// down under it. Keep one detector for the life of the application: a temporary such as
+/// `Detector::new().analyze(..)`, or the free [`analyze`], is often the last detector, so its drop
+/// waits for warm-up the call started. A detector in a `static` is never dropped, so nothing waits
+/// and exiting during warm-up can abort the process.
 ///
 /// # Examples
 ///
