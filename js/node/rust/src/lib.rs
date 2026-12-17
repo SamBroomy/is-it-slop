@@ -246,7 +246,7 @@ fn reason(error: impl std::fmt::Display) -> napi::Error {
     napi::Error::from_reason(error.to_string())
 }
 
-/// The backend, fallback and warm-up options, each from `opts` or else its `IS_IT_SLOP_*`
+/// The backend and fallback options, each from `opts` or else its `IS_IT_SLOP_*`
 /// environment variable.
 fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
     let backend = match opts.backend.as_deref() {

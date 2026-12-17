@@ -15,7 +15,7 @@ pub(crate) struct Resolved {
     /// The caller asked for this backend by name; its failures are not hidden by falling back.
     #[cfg_attr(
         not(any(accelerated, test)),
-        expect(dead_code, reason = "only accelerator warm-up routing reads it")
+        expect(dead_code, reason = "only accelerator routing reads it")
     )]
     pub(crate) explicit: bool,
 }

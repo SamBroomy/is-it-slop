@@ -11,7 +11,7 @@
 use std::{
     sync::{
         Arc, Condvar, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -162,11 +162,12 @@ pub(crate) enum Route {
 
 /// Where `texts`, a call's documents, go; preparing the device on this thread when it is chosen.
 ///
-/// A named device is always prepared and used. [`Backend::Auto`] uses a device that is ready,
-/// prepares it first when the Flex time it predicts for the call already reaches
-/// [`start_budget`], and otherwise starts on Flex. An automatic selection whose device failed to
-/// prepare scores on Flex (with [`CpuFallback::Enabled`]); a named device, or
-/// [`CpuFallback::Disabled`], reports [`Error::DeviceInit`].
+/// A named device is always prepared and scores every call. [`Backend::Auto`] uses a device that
+/// is ready (calls under [`cpu_route_limit`] stay on Flex), prepares it first when the Flex time
+/// it predicts for the call already reaches [`start_budget`], and otherwise starts on Flex. An
+/// automatic selection whose device failed to prepare scores on Flex (with
+/// [`CpuFallback::Enabled`]); a named device, or [`CpuFallback::Disabled`], reports
+/// [`Error::DeviceInit`].
 pub(crate) fn route(
     resolved: &Resolved,
     cpu_fallback: CpuFallback,
@@ -188,7 +189,7 @@ pub(crate) fn route(
         }
     };
     if resolved.explicit {
-        return wait_for_device(resolved).map(|()| on_device());
+        return wait_for_device(resolved).map(|()| Route::Device);
     }
     let ready = match &*state_for(backend).lock() {
         State::Ready => true,
@@ -249,7 +250,9 @@ impl FlexRecord {
     /// call, plus what Flex would take for `remaining` bytes, reaches [`start_budget`]. One large
     /// call prepares the device at once; small calls do once their Flex time adds up. The rate is
     /// per-document time spread over Flex's threads: a few documents wait on the longest one, so
-    /// their wall time overstates what more text costs. False until [`TIMED_DOCS`] are timed.
+    /// their wall time overstates what more text costs. False until [`TIMED_DOCS`] are timed:
+    /// documents are capped at `MAX_CHUNKS_PER_DOCUMENT` chunks, so a call of fewer documents
+    /// takes about one long document's time on Flex.
     fn worth_starting(self, backend: Backend, elapsed: Duration, remaining: u64) -> bool {
         if self.docs < TIMED_DOCS || self.bytes == 0 {
             return false;
@@ -285,8 +288,9 @@ fn nanos(time: Duration) -> u64 {
 pub(crate) struct Switch<'call> {
     resolved: &'call Resolved,
     started: Instant,
-    /// Bytes of the documents not yet claimed.
-    unclaimed: AtomicU64,
+    /// The documents not yet claimed, and their bytes.
+    unclaimed_docs: AtomicUsize,
+    unclaimed_bytes: AtomicU64,
     closed: AtomicBool,
     prepared: OnceLock<Result<(), Error>>,
 }
@@ -296,7 +300,8 @@ impl<'call> Switch<'call> {
         Self {
             resolved,
             started: Instant::now(),
-            unclaimed: AtomicU64::new(bytes(texts)),
+            unclaimed_docs: AtomicUsize::new(texts.len()),
+            unclaimed_bytes: AtomicU64::new(bytes(texts)),
             closed: AtomicBool::new(false),
             prepared: OnceLock::new(),
         }
@@ -307,7 +312,8 @@ impl<'call> Switch<'call> {
         if self.closed.load(Ordering::Acquire) {
             return false;
         }
-        self.unclaimed
+        self.unclaimed_docs.fetch_sub(1, Ordering::AcqRel);
+        self.unclaimed_bytes
             .fetch_sub(text.len() as u64, Ordering::Relaxed);
         true
     }
@@ -318,39 +324,75 @@ impl<'call> Switch<'call> {
         FLEX_WORK.fetch_add(nanos(took), Ordering::Relaxed);
         FLEX_DOCS.fetch_add(1, Ordering::Relaxed);
         FLEX_BYTES.fetch_add(text.len() as u64, Ordering::Relaxed);
-        if self.closed.load(Ordering::Acquire) {
+        if self.closed.load(Ordering::Acquire) || self.unclaimed_docs.load(Ordering::Acquire) == 0 {
             return;
         }
-        let unclaimed = self.unclaimed.load(Ordering::Relaxed);
-        if unclaimed == 0
-            || !flex_record().worth_starting(
-                self.resolved.backend,
-                self.started.elapsed(),
-                unclaimed,
-            )
+        let worth_it = flex_record().worth_starting(
+            self.resolved.backend,
+            self.started.elapsed(),
+            self.unclaimed_bytes.load(Ordering::Relaxed),
+        );
+        if !worth_it
+            || self
+                .closed
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
         {
             return;
         }
-        if self
-            .closed
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-        {
+        // Workers may have claimed the last documents between the check above and the close.
+        if self.unclaimed_docs.load(Ordering::Acquire) > 0 {
             self.prepared.get_or_init(|| wait_for_device(self.resolved));
         }
     }
 
-    /// End the Flex part of the call: `None` if it stayed on Flex, else whether the device was
-    /// prepared for the documents Flex left.
+    /// End the Flex part of the call: `None` if Flex scored every document, else whether the
+    /// device was prepared for the documents Flex left.
     pub(crate) fn finish(self) -> Option<Result<(), Error>> {
-        if !self.closed.into_inner() {
+        let prepared = self.prepared.into_inner();
+        if prepared.is_none() {
             FLEX_SPENT.fetch_add(nanos(self.started.elapsed()), Ordering::Relaxed);
-            return None;
         }
-        Some(
-            self.prepared
-                .into_inner()
-                .expect("a closed switch prepared the device"),
-        )
+        prepared
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A record of `docs` documents and 1,000 bytes that took `work_ms` of thread time in all, and
+    /// `spent_ms` of wall time.
+    fn record(docs: u64, work_ms: u64, spent_ms: u64) -> FlexRecord {
+        let threads = u64::try_from(flex_threads()).expect("thread count fits");
+        FlexRecord {
+            spent: Duration::from_millis(spent_ms),
+            work: Duration::from_millis(work_ms * threads),
+            docs,
+            bytes: 1_000,
+        }
+    }
+
+    #[test]
+    fn no_prediction_until_enough_documents_are_timed() {
+        let record = record(TIMED_DOCS - 1, 1_000, 10_000);
+        assert!(!record.worth_starting(Backend::Wgpu, Duration::ZERO, 1_000_000));
+    }
+
+    #[test]
+    fn starts_once_spent_plus_predicted_reaches_the_budget() {
+        // 1 ms of Flex time per byte on all threads, wgpu budget 600 ms.
+        let record = record(TIMED_DOCS, 1_000, 0);
+        assert!(!record.worth_starting(Backend::Wgpu, Duration::ZERO, 500));
+        assert!(record.worth_starting(Backend::Wgpu, Duration::ZERO, 600));
+        assert!(record.worth_starting(Backend::Wgpu, Duration::from_millis(100), 500));
+        assert!(!record.worth_starting(Backend::Cuda, Duration::ZERO, 600));
+        assert!(record.worth_starting(Backend::Cuda, Duration::ZERO, 2_500));
+    }
+
+    #[test]
+    fn time_spent_on_earlier_calls_counts() {
+        let record = record(TIMED_DOCS, 1_000, 550);
+        assert!(record.worth_starting(Backend::Wgpu, Duration::ZERO, 50));
     }
 }

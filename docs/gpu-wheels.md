@@ -2,7 +2,7 @@
 
 Release workflows build one artifact per platform with the relevant accelerator backends compiled in, instead of separate backend wheels or extras. Binary size is not a concern for language bindings, and one combined artifact keeps installation, versioning and the runtime API simple.
 
-The Rust crate and CLI compile multiple backends together and choose one at run time. `auto` probes the compiled backends in order (`cuda`, `rocm`, `metal`, `wgpu`, then `flex`); `available_backends()` reports what the host can actually run. The native bindings expose `backend`, `available_backends()`, `cpu_fallback` and the warm-up controls; WASM stays Flex-only.
+The Rust crate and CLI compile multiple backends together and choose one at run time. `auto` probes the compiled backends in order (`cuda`, `rocm`, `metal`, `wgpu`, then `flex`); `available_backends()` reports what the host can actually run. The native bindings expose `backend`, `available_backends()`, `cpu_fallback` and `warm_up()`; WASM stays Flex-only.
 
 ## Binding matrix
 
@@ -51,5 +51,5 @@ The `:core` JVM JAR bundles native libraries under `native/<os>-<arch>/` for Lin
 - CUDA and ROCm use runtime driver loading through Burn/CubeCL; release runners do not need GPU hardware. Run the workflows in dry-run mode first to confirm the container/toolchain side (CUDA/ROCm bindings compile without a toolkit, but the CUDA/LLVM build scripts should be checked on each runner image).
 - A single `all` feature is not portable because CUDA targets Linux/Windows, ROCm is Linux-only, and Metal is Apple-only; the platform table above is applied by CI build flags instead.
 - Artifacts get larger: reference dist CLI builds are roughly 82 MB with CUDA, 39 MB with wgpu and 18 MB with Flex alone. That is acceptable for Python/Node/Kotlin/C packages, though CI build time and package caches grow.
-- Cold start is unchanged for Flex and `auto` still falls back to Flex when no GPU driver is present; accelerator initialization only happens when that backend is selected. GPU builds keep the Flex fallback and warm-up policy already exposed by the bindings.
-- Release checks: run golden outputs within the existing accelerated tolerance, verify `available_backends()` reports the host backend set (Metal on macOS, CUDA/ROCm/wgpu on Linux/Windows where drivers exist, Flex with no driver), test `cpu_fallback` and warm-up behavior, and keep the Flex-only path working on no-driver machines.
+- Cold start is unchanged for Flex and `auto` still falls back to Flex when no GPU driver is present; accelerator initialization only happens when that backend is selected. GPU builds keep the Flex fallback and the per-call choice between Flex and the device (see `docs/benchmarks.md`, "Choosing Flex or the device").
+- Release checks: run golden outputs within the existing accelerated tolerance, verify `available_backends()` reports the host backend set (Metal on macOS, CUDA/ROCm/wgpu on Linux/Windows where drivers exist, Flex with no driver), test `cpu_fallback` and `auto` moving a large call to the device, and keep the Flex-only path working on no-driver machines.

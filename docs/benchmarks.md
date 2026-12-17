@@ -27,7 +27,7 @@ Requested counts are prefixes of these fixed, shuffled samples, so 1, 2, ... 16,
 
 ## Warm throughput: default policy
 
-Documents/second with `batches=auto`. These measurements predate the warm-up engine and used the earlier small-call guard (accelerated builds routed calls under 8 documents to Flex); the current warm routing policy is in Decisions below.
+Documents/second with `batches=auto`. These measurements predate per-call routing and used the earlier small-call guard (accelerated builds routed calls under 8 documents to Flex); the current warm routing policy is in Decisions below.
 
 | Backend | Corpus | 1 | 8 | 64 | 512 | 2048 | 16,384 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -171,7 +171,7 @@ On 2026-12-17 (24 logical CPUs, RTX PRO 4000 Blackwell SFF), whole-process wall 
 
 ![One call per process: Flex, auto and the device](benchmarks/plots/first_call_modes.png)
 
-The device alone beats Flex from about 100 documents on wgpu and about 400 on CUDA. `auto` times Flex on the first 64 documents of a process, from the forward-pass time summed over its threads (a small slice waits on its longest document, so its wall time overstates the rate), and prepares the device once the Flex time spent plus the time it predicts for the rest of the call reaches the backend's budget in `engine::start_budget` (wgpu 0.6 s, CUDA 2.5 s). Small calls match Flex. Large calls trail the device by about 0.6 s, the cost of the 64-document sample; calls just past the sample that stay on Flex pay about 0.4 s for scoring in two waves.
+The device alone beats Flex from about 100 documents on wgpu and about 400 on CUDA. `auto` starts each call on Flex and times every document: its rate is the forward-pass time summed over Flex's threads (a few documents wait on the longest one, so their wall time overstates the rate). Once 32 documents have been timed in the process, it prepares the device as soon as the Flex time spent plus the time it predicts for the documents not yet started reaches the backend's budget in `engine::start_budget` (wgpu 0.6 s, CUDA 2.5 s); the documents Flex has started finish there and the rest move to the device. The `auto` columns above were measured with an earlier version that first scored a separate 64-document sample, which cost about 0.6 s on large calls and about 0.4 s on calls of 128–256 documents.
 
 ## Tails and ramp-off observations
 
@@ -208,8 +208,8 @@ A parameter sweep on 512 mixed documents (2 runs each) gave Flex batch 64/128/25
 - **Flex** stays 1 document per forward pass, concurrent; `flex-rayon` was removed (see Warm throughput).
 - **CUDA/ROCm/WGPU/Vulkan** stay 8 documents per forward pass, sequential. Batch 16 helps on some isolated runs but regresses mixed calls at smaller counts because of padding/memory; batch 32/64 and concurrent large batches lose or fail.
 - **Metal** keeps 64 from earlier Apple hardware measurements until the Metal benchmark matrix is rerun.
-- **Routing:** `flex` and a named accelerator use only that backend. `auto` scores a call on Flex until the Flex time spent plus predicted reaches the backend's start budget, then prepares the device on the calling thread and uses it for that call and later ones (`cpu_route_limit` keeps Metal calls under 8 documents on Flex). Preparation never runs on a background thread, so no thread is inside the driver at exit. See "Choosing Flex or the device".
-- **Failure fallback** is separate from warm-up routing: a runtime device error scores the group on Flex and retries the device after a 2 s cooldown, doubling to 5 min; disable with `CpuFallback::Disabled` / `--no-cpu-fallback`.
+- **Routing:** `flex` and a named accelerator score every call on that backend. `auto` starts a call on Flex and, once the Flex time spent plus predicted reaches the backend's start budget, prepares the device and moves the documents Flex has not started to it; later calls use the device at once (`cpu_route_limit` keeps `auto` Metal calls under 8 documents on Flex). Preparation never runs on a background thread, so no thread is inside the driver at exit. See "Choosing Flex or the device".
+- **Failure fallback** is separate from routing: a runtime device error scores the group on Flex and retries the device after a 2 s cooldown, doubling to 5 min; disable with `CpuFallback::Disabled` / `--no-cpu-fallback`.
 - **Ramp-off/overflow:** the CLI pipeline overlaps reading, batching and writing through bounded channels; a count-based tail policy is still deferred until CUDA shape compilation and CPU/GPU overlap are measured end to end.
 - `autotune`, `capture`/CUDA graphs and custom CubeCL kernels remain deferred; `x86-v4`/`apple-amx` wait for suitable hardware.
 

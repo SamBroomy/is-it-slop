@@ -76,7 +76,8 @@ pub fn default_strategy() -> Strategy {
     strategy_for(Resolved::auto().backend)
 }
 
-/// Warmed calls below this many documents route to Flex on an accelerator.
+/// Calls of [`Backend::Auto`] below this many documents route to Flex on a ready accelerator; a
+/// named accelerator scores every call.
 ///
 /// Metal's launch overhead is large enough that small warm calls are still faster on Flex; on
 /// CUDA/WGPU warm device calls win from one document. This threshold only applies once the device
@@ -167,7 +168,11 @@ fn infer_routed(
             let Some(prepared) = switch.finish() else {
                 return flexed
                     .into_iter()
-                    .map(|scored| scored.expect("an open switch claims every document"))
+                    .map(|scored| {
+                        scored.expect(
+                            "a call that never prepared the device scored every document on Flex",
+                        )
+                    })
                     .collect();
             };
             let left: Vec<&str> = texts
@@ -182,20 +187,47 @@ fn infer_routed(
                 }
                 Err(error) => left.iter().map(|_| Err(error.clone())).collect(),
             };
-            let mut rest = rest.into_iter();
-            flexed
-                .into_iter()
-                .map(|scored| {
-                    scored.unwrap_or_else(|| rest.next().expect("a result per document left"))
-                })
-                .collect()
+            fill_gaps(flexed, rest)
         }
         Err(error) => texts.iter().map(|_| Err(error.clone())).collect(),
     }
+}
+
+/// `flexed` in input order with each gap filled from `rest`, the results for the gaps in order.
+#[cfg(accelerated)]
+fn fill_gaps<T>(flexed: Vec<Option<T>>, rest: Vec<T>) -> Vec<T> {
+    let mut rest = rest.into_iter();
+    let filled = flexed
+        .into_iter()
+        .map(|item| item.unwrap_or_else(|| rest.next().expect("a result for every gap")))
+        .collect();
+    assert!(rest.next().is_none(), "a gap for every result");
+    filled
 }
 
 /// Fallback report for `backend`, or `None` when it is Flex or has never failed.
 #[cfg(accelerated)]
 pub(crate) fn fallback_report(backend: Backend) -> Option<crate::FallbackReport> {
     forward::fallback_report(backend)
+}
+
+#[cfg(all(test, accelerated))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_results_fill_the_documents_flex_left_in_order() {
+        let flexed = vec![Some('a'), None, Some('c'), None, None, Some('f')];
+        assert_eq!(
+            fill_gaps(flexed, vec!['b', 'd', 'e']),
+            ['a', 'b', 'c', 'd', 'e', 'f']
+        );
+        assert_eq!(fill_gaps(vec![Some(1), Some(2)], vec![]), [1, 2]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a gap for every result")]
+    fn a_result_without_a_gap_is_a_bug() {
+        fill_gaps(vec![Some(1)], vec![2]);
+    }
 }

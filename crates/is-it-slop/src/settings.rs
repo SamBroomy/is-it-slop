@@ -92,7 +92,9 @@ pub enum CpuFallback {
     #[default]
     Enabled,
     /// Report a runtime accelerator failure as [`Error::Device`](crate::Error::Device) instead of
-    /// falling back to Flex.
+    /// falling back to Flex. With [`Backend::Auto`](crate::Backend::Auto), a call that moves to
+    /// the device partway can return results for the documents Flex scored and
+    /// [`Error::DeviceInit`](crate::Error::DeviceInit) for the rest if preparing fails.
     Disabled,
 }
 
