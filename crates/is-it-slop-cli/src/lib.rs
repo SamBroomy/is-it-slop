@@ -555,8 +555,8 @@ enum LoadItem {
 /// batch queue, and workers on the result queue. `permit_tx`/`permit_rx` bounds all dispatched
 /// batches (including those waiting for order) so out-of-order completion cannot grow memory.
 ///
-/// `process` scores one batch on a worker thread. A worker that panics still answers for its
-/// batch (see [`InFlight`]), so the writer never waits on a batch that will not come.
+/// `process` scores one batch on a worker thread. A worker that panics ends the run with an
+/// error, so the writer never waits on a batch that will not come.
 fn drive(
     input: &Input,
     process: impl Fn(Batch) -> Vec<WorkerItem> + Send + Sync + 'static,
@@ -573,7 +573,7 @@ fn drive(
     let threads = threads.max(1);
     let queue = threads * 2 + 1;
     let (batch_tx, batch_rx) = bounded::<Batch>(queue);
-    let (result_tx, result_rx) = bounded::<BatchResult>(queue);
+    let (result_tx, result_rx) = bounded::<WorkerMessage>(queue);
     let (permit_tx, permit_rx) = bounded::<()>(queue);
     for _ in 0..queue {
         let _ = permit_tx.try_send(());
@@ -586,17 +586,8 @@ fn drive(
         let process = std::sync::Arc::clone(&process);
         let name = format!("is-it-slop-infer-{index}");
         let handle = thread::Builder::new()
-            .name(format!("{name}-supervisor"))
-            .spawn(move || {
-                // Restart the worker after a panic: its batch has failed (see `InFlight`), and
-                // the remaining batches still need scoring.
-                while thread::scope(|scope| {
-                    thread::Builder::new()
-                        .name(name.clone())
-                        .spawn_scoped(scope, || inference_worker(&*process, &rx, &tx))
-                        .is_ok_and(|worker| worker.join().is_err())
-                }) {}
-            })
+            .name(name)
+            .spawn(move || inference_worker(&*process, &rx, &tx))
             .context("spawning an inference worker")?;
         worker_handles.push(handle);
     }
@@ -615,7 +606,13 @@ fn drive(
     let mut summary = RunSummary::default();
     let mut failure: Option<Failure> = sink.begin(out).err().map(Failure::Output);
     if failure.is_none() {
-        while let Ok(result) = result_rx.recv() {
+        while let Ok(message) = result_rx.recv() {
+            let WorkerMessage::Scored(result) = message else {
+                failure = Some(Failure::Run(anyhow::anyhow!(
+                    "an inference worker panicked (its message is on stderr)"
+                )));
+                break;
+            };
             pending.insert(result.seq, result);
             while let Some(result) = pending.remove(&next_seq) {
                 let step: io::Result<()> = (|| {
@@ -664,12 +661,12 @@ fn drive(
         };
         failure = produced.err().map(Failure::Run);
     } else {
-        // Output failed: stop the producer and let workers drain their current batch so a
-        // caller of `run` does not leave reader/inference threads behind.
+        // Output failed or a worker panicked: stop the producer and let workers drain their
+        // current batch so a caller of `run` does not leave reader/inference threads behind.
         drop(permit_tx);
         let _ = producer.join();
     }
-    // Workers restart after a panic, so they only end once the batches run out.
+    // A worker that panicked has already ended; the rest end once the batches stop.
     for handle in worker_handles {
         let _ = handle.join();
     }
@@ -797,75 +794,36 @@ fn dispatch_batch(
 fn inference_worker(
     process: &dyn Fn(Batch) -> Vec<WorkerItem>,
     receiver: &Receiver<Batch>,
-    sender: &Sender<BatchResult>,
+    sender: &Sender<WorkerMessage>,
 ) {
+    let _signal = PanicSignal(sender);
     while let Ok(batch) = receiver.recv() {
-        let in_flight = InFlight::new(&batch, sender);
+        let seq = batch.seq;
         let items = process(batch);
-        if !in_flight.finish(items) {
+        if sender
+            .send(WorkerMessage::Scored(BatchResult { seq, items }))
+            .is_err()
+        {
             break;
         }
     }
 }
 
-/// A batch a worker is scoring. If the worker unwinds before [`Self::finish`], dropping this sends
-/// the batch back with every document failed.
-struct InFlight<'a> {
-    seq: usize,
-    ids: Vec<DocumentId>,
-    sender: &'a Sender<BatchResult>,
-    done: bool,
+/// What a worker tells the writer.
+enum WorkerMessage {
+    Scored(BatchResult),
+    /// The worker panicked: its batch will never arrive, so the run stops.
+    Panicked,
 }
 
-impl<'a> InFlight<'a> {
-    fn new(batch: &Batch, sender: &'a Sender<BatchResult>) -> Self {
-        let ids = batch
-            .items
-            .iter()
-            .map(|item| match item {
-                BatchInput::Document(document) => document.id.clone(),
-                BatchInput::SourceError(error) => error.id.clone(),
-            })
-            .collect();
-        Self {
-            seq: batch.seq,
-            ids,
-            sender,
-            done: false,
-        }
-    }
+/// Tells the writer when its worker unwinds, so the run fails instead of waiting for the batch.
+struct PanicSignal<'a>(&'a Sender<WorkerMessage>);
 
-    /// Send the scored batch; `false` once the writer has stopped.
-    fn finish(mut self, items: Vec<WorkerItem>) -> bool {
-        self.done = true;
-        self.sender
-            .send(BatchResult {
-                seq: self.seq,
-                items,
-            })
-            .is_ok()
-    }
-}
-
-impl Drop for InFlight<'_> {
+impl Drop for PanicSignal<'_> {
     fn drop(&mut self) {
-        if self.done {
-            return;
+        if thread::panicking() {
+            let _ = self.0.send(WorkerMessage::Panicked);
         }
-        let items = std::mem::take(&mut self.ids)
-            .into_iter()
-            .map(|id| WorkerItem::Err {
-                id,
-                error: anyhow::anyhow!(
-                    "scoring panicked in {} (its message is on stderr)",
-                    thread::current().name().unwrap_or("an inference worker")
-                ),
-            })
-            .collect();
-        let _ = self.sender.send(BatchResult {
-            seq: self.seq,
-            items,
-        });
     }
 }
 
@@ -1145,7 +1103,7 @@ mod tests {
     }
 
     #[test]
-    fn a_panicking_worker_fails_its_documents_without_stopping_the_run() {
+    fn a_panicking_worker_ends_the_run_with_an_error() {
         let cli = Cli::try_parse_from(["is-it-slop", "-i", "lines", "a\nb\nc\nd\ne"]).unwrap();
         let input = Input::from_cli(&cli).unwrap();
         let process = |batch: Batch| -> Vec<WorkerItem> {
@@ -1173,7 +1131,7 @@ mod tests {
                 spans: false,
             });
             let mut out = Vec::new();
-            let summary = drive(
+            let result = drive(
                 &input,
                 process,
                 sink.as_mut(),
@@ -1183,10 +1141,11 @@ mod tests {
                     threads,
                     readers: 1,
                 },
-            )
-            .unwrap();
-            assert_eq!((summary.human, summary.errors), (4, 1), "{threads} threads");
-            assert_eq!(String::from_utf8(out).unwrap(), "a\nc\nd\ne\n");
+            );
+            let Err(Failure::Run(error)) = result else {
+                panic!("{threads} threads: the run should fail");
+            };
+            assert!(error.to_string().contains("panicked"), "{error}");
         }
     }
 }
