@@ -126,7 +126,7 @@ Analyse a single text. Raises `ValueError` if the text is blank, `threshold` is 
 - `spans`: When `True`, populates `hotspots` with sentence-aligned stretches decoded as `ai`, `ai_assisted`, or `human`.
 - `top_sentences`: When `> 0`, populates `top_ai_sentences` with up to that many highest AI-scoring sentences from the pre-CRF token head.
 - `docs_per_forward`, `concurrent`: Batch scheduling: texts per forward pass (at least `1`) and whether passes run on a thread pool. Unset ones keep the library default. They change speed, never results.
-- `backend`: Inference backend name (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or `"vulkan"`). `None` reads `IS_IT_SLOP_BACKEND`, else uses `"auto"`, which scores each call on Flex or the device, whichever it predicts is faster; naming a device always uses it. `available_backends()` lists the backends this build can run on this host. Default source builds are Flex-only; release wheels compile the platform backend set into the same package and keep the same API (see [`docs/gpu-wheels.md`](../../docs/gpu-wheels.md)).
+- `backend`: Inference backend, a `Backend` member or its name (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or `"vulkan"`). `None` reads `IS_IT_SLOP_BACKEND`, else uses `"auto"`, which scores each call on Flex or the device, whichever it predicts is faster; naming a device always uses it. `available_backends()` lists the backends this build can run on this host. Default source builds are Flex-only; release wheels compile the platform backend set into the same package and keep the same API (see [`docs/gpu-wheels.md`](../../docs/gpu-wheels.md)).
 - `cpu_fallback`: When `False`, a runtime accelerator failure raises `RuntimeError` instead of scoring on Flex with cooldown retry. `None` reads `IS_IT_SLOP_CPU_FALLBACK`, else `True`.
 
 **`classify(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None) -> Classification`**
@@ -141,7 +141,7 @@ Analyse multiple texts at once, all or nothing (raises `ValueError` if empty or 
 
 Analyse multiple texts in input order. Blank texts yield `None` in place instead of failing the batch; an empty iterable returns `[]`. A device error (with `cpu_fallback=False`) fails the whole call.
 
-**`available_backends() -> list[str]`**
+**`available_backends() -> list[Backend]`**
 
 Return the inference backends this build can run on this host (always includes `"flex"`).
 
@@ -151,7 +151,7 @@ Load the embedded model eagerly and prepare the selected accelerator, blocking u
 
 **`backend_info(*, backend=None) -> BackendInfo`**
 
-Return the concrete backend and device label (`BackendInfo(backend="cuda", device="cuda:0")`) a call with these options runs on.
+Return the concrete backend and device label (`BackendInfo(backend=Backend.CUDA, device="cuda:0")`) a call with these options runs on.
 
 **`fallback_report(*, backend=None) -> FallbackReport | None`**
 

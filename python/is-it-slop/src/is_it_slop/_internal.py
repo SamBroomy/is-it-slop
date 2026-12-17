@@ -126,12 +126,24 @@ class Verdict(StrEnum):
     AI = "ai"
 
 
+class Backend(StrEnum):
+    """An inference backend. Values match the CLI's `--backend` names; any of them is also accepted as a plain string."""
+
+    AUTO = "auto"
+    FLEX = "flex"
+    CUDA = "cuda"
+    ROCM = "rocm"
+    METAL = "metal"
+    WGPU = "wgpu"
+    VULKAN = "vulkan"
+
+
 @dataclass(frozen=True, slots=True)
 class BackendInfo:
     """The backend and device a detector runs on."""
 
-    backend: str
-    """Backend name, such as `flex` or `cuda`; never `auto`."""
+    backend: Backend
+    """The concrete backend, such as `Backend.FLEX` or `Backend.CUDA`; never `Backend.AUTO`."""
     device: str
     """Device label, such as `flex` or `cuda:0`."""
 
@@ -140,7 +152,7 @@ class BackendInfo:
 class FallbackReport:
     """What the accelerator fallback did after a runtime device failure."""
 
-    backend: str
+    backend: Backend
     """The accelerator that failed."""
     failures: int
     """Failed accelerator forward passes since the process started."""
@@ -330,7 +342,7 @@ def _validate_options(*, threshold: float | None, docs_per_forward: int | None =
         raise ValueError(msg)
 
 
-def warm_up(*, backend: str | None = None, cpu_fallback: bool | None = None) -> None:
+def warm_up(*, backend: Backend | str | None = None, cpu_fallback: bool | None = None) -> None:
     """Prepare the model for a backend so the first real call is fast, blocking until an accelerator is ready.
 
     Raises:
@@ -341,7 +353,7 @@ def warm_up(*, backend: str | None = None, cpu_fallback: bool | None = None) -> 
     _warm_up(backend=backend, cpu_fallback=cpu_fallback)
 
 
-def backend_info(*, backend: str | None = None) -> BackendInfo:
+def backend_info(*, backend: Backend | str | None = None) -> BackendInfo:
     """Return the backend and device calls with this `backend` run on.
 
     Returns:
@@ -352,10 +364,10 @@ def backend_info(*, backend: str | None = None) -> BackendInfo:
 
     """  # ruff: ignore[extraneous-docstring-exception]
     info = _backend_info(backend=backend)
-    return BackendInfo(backend=info.backend, device=info.device)
+    return BackendInfo(backend=Backend(info.backend), device=info.device)
 
 
-def fallback_report(*, backend: str | None = None) -> FallbackReport | None:
+def fallback_report(*, backend: Backend | str | None = None) -> FallbackReport | None:
     """Return what the accelerator fallback has done in this process for a backend.
 
     Returns:
@@ -369,7 +381,7 @@ def fallback_report(*, backend: str | None = None) -> FallbackReport | None:
     if report is None:
         return None
     return FallbackReport(
-        backend=report.backend,
+        backend=Backend(report.backend),
         failures=report.failures,
         cpu_groups=report.cpu_groups,
         consecutive_failures=report.consecutive_failures,
@@ -379,14 +391,14 @@ def fallback_report(*, backend: str | None = None) -> FallbackReport | None:
     )
 
 
-def available_backends() -> list[str]:
+def available_backends() -> list[Backend]:
     """List the inference backends this build can run on this host.
 
     Returns:
-        list[str]: Backend names in preference order (always includes ``"flex"``).
+        list[Backend]: Backends in preference order (always includes `Backend.FLEX`).
 
     """
-    return list(_available_backends())
+    return [Backend(name) for name in _available_backends()]
 
 
 def analyze(
@@ -395,7 +407,7 @@ def analyze(
     threshold: float | None = None,
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
-    backend: str | None = None,
+    backend: Backend | str | None = None,
     cpu_fallback: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,
@@ -438,7 +450,7 @@ def classify(
     threshold: float | None = None,
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
-    backend: str | None = None,
+    backend: Backend | str | None = None,
     cpu_fallback: bool | None = None,
 ) -> Classification:
     """Classify one text and return its `Classification`.
@@ -469,7 +481,7 @@ def analyze_batch(
     threshold: float | None = None,
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
-    backend: str | None = None,
+    backend: Backend | str | None = None,
     cpu_fallback: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,
@@ -504,7 +516,7 @@ def analyze_each(
     threshold: float | None = None,
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
-    backend: str | None = None,
+    backend: Backend | str | None = None,
     cpu_fallback: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,

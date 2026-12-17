@@ -13,6 +13,7 @@ from is_it_slop import (
     MODEL_VERSION,
     SHORT_TEXT_WARNING_TOKENS,
     Analysis,
+    Backend,
     BackendInfo,
     Basis,
     Chunk,
@@ -216,10 +217,11 @@ class TestBatchInference:
                 classify(texts[0], docs_per_forward=bad)
 
     def test_backend_selection(self) -> None:
-        assert "flex" in available_backends()
+        assert Backend.FLEX in available_backends()
+        assert all(isinstance(backend, Backend) for backend in available_backends())
         assert "auto" not in available_backends()
         text = "Backend selection keeps the score."
-        assert analyze(text, backend="flex") == analyze(text)
+        assert analyze(text, backend="flex") == analyze(text) == analyze(text, backend=Backend.FLEX)
         assert analyze_batch([text], backend="flex")[0] == analyze(text)
         with pytest.raises(ValueError, match="unknown backend"):
             analyze(text, backend="tpu")
@@ -228,7 +230,7 @@ class TestBatchInference:
                 analyze(text, backend="cuda")
             with pytest.raises(ValueError, match="unavailable"):
                 backend_info(backend="cuda")
-        assert backend_info(backend="flex") == BackendInfo(backend="flex", device="flex")
+        assert backend_info(backend="flex") == BackendInfo(backend=Backend.FLEX, device="flex")
         assert fallback_report(backend="flex") is None
         warm_up(backend="flex")
 

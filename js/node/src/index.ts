@@ -4,6 +4,14 @@ export type Classification = "human" | "ai" | "mixed" | "uncertain";
 export type Basis = "score" | "spans" | "contradiction" | "threshold";
 export type Strength = "clear" | "close";
 export type Verdict = "human" | "ai_assisted" | "ai";
+export type Backend =
+  | "auto"
+  | "flex"
+  | "cuda"
+  | "rocm"
+  | "metal"
+  | "wgpu"
+  | "vulkan";
 
 export interface AnalyzeOptions {
   /** Override the four-way calibration with a binary AI threshold in `[0.0, 1.0]`. */
@@ -13,7 +21,7 @@ export interface AnalyzeOptions {
   /** Run forward passes on a thread pool. Scheduling changes speed, never results. */
   concurrent?: boolean;
   /** Inference backend (`"auto"`, `"flex"`, `"cuda"`, ...). Defaults to `IS_IT_SLOP_BACKEND`, else `"auto"`. */
-  backend?: string;
+  backend?: Backend;
   /** Allow Flex fallback after a runtime accelerator failure. Defaults to `IS_IT_SLOP_CPU_FALLBACK`, else `true`. */
   cpuFallback?: boolean;
   /** Include sentence-aligned CRF hotspots (`Analysis.hotspots`). Defaults to `false`. */
@@ -35,8 +43,8 @@ export type BackendSelection = Pick<AnalyzeOptions, "backend">;
 
 /** The backend and device a detector runs on. */
 export interface BackendInfo {
-  /** Backend name, e.g. `"flex"` or `"cuda"`. */
-  backend: string;
+  /** The concrete backend, e.g. `"flex"` or `"cuda"`; never `"auto"`. */
+  backend: Backend;
   /** Device label, e.g. `"flex"` or `"cuda:0"`. */
   device: string;
 }
@@ -44,7 +52,7 @@ export interface BackendInfo {
 /** What the accelerator fallback did after a runtime device failure. */
 export interface FallbackReport {
   /** The accelerator that failed. */
-  backend: string;
+  backend: Backend;
   /** Failed accelerator forward passes since the process started. */
   failures: number;
   /** Groups scored on Flex because of a failure or cooldown. */
@@ -142,7 +150,7 @@ interface NativeAddon {
   shortTextWarningTokens(): number;
   mixedMinShare(): number;
   branchSplitGap(): number;
-  availableBackends(): string[];
+  availableBackends(): Backend[];
   backendInfo(options: NativeOptions): BackendInfo | Error;
   fallbackReport(
     options: NativeOptions,
@@ -331,7 +339,7 @@ export function cliMain(argv: readonly string[]): number {
 }
 
 /** Return the inference backends this build can run on this host. */
-export function availableBackends(): string[] {
+export function availableBackends(): Backend[] {
   return native.availableBackends();
 }
 

@@ -268,8 +268,8 @@ fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
         detector = detector.with_threshold(threshold);
     }
     if let Some(docs) = opts.docs_per_forward {
-        let docs =
-            NonZeroUsize::new(usize::try_from(docs).unwrap_or(usize::MAX)).ok_or_else(|| {
+        let docs = NonZeroUsize::new(usize::try_from(docs).expect("a u32 fits in usize"))
+            .ok_or_else(|| {
                 napi::Error::from_reason("invalid docsPerForward: must be at least 1, got 0")
             })?;
         detector = detector.with_docs_per_forward(docs);

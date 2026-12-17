@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.time.Duration
 
 // Each enum's `wire` is its machine name, as in the CLI's JSON output and the other bindings.
 
@@ -68,8 +69,8 @@ data class FallbackReport(
     val consecutiveFailures: Int,
     /** First line of the most recent device error. */
     val lastError: String?,
-    /** Milliseconds until the next accelerator probe while cooling down. */
-    val retryInMs: Double?,
+    /** Time until the next accelerator probe while cooling down. */
+    val retryIn: Duration?,
 )
 
 /** Score for a single sliding window covering `text.substring(start, end)` (UTF-16 offsets). */
@@ -507,10 +508,10 @@ object IsItSlop {
         val failures = buf.long
         val cpuGroups = buf.long
         val consecutiveFailures = buf.int
-        val retryInMs = buf.double.takeUnless { it.isNaN() }
+        val retryIn = buf.double.takeUnless { it.isNaN() }?.let { Duration.ofNanos((it * 1_000_000.0).toLong()) }
         val hasError = buf.get().toInt() != 0
         val lastError = buf.readString().takeIf { hasError }
-        return FallbackReport(backend, failures, cpuGroups, consecutiveFailures, lastError, retryInMs)
+        return FallbackReport(backend, failures, cpuGroups, consecutiveFailures, lastError, retryIn)
     }
 
     private fun ByteBuffer.readString(): String {
