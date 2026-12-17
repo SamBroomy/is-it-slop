@@ -364,11 +364,10 @@ fn collect_texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
 }
 
 #[pyfunction]
-#[pyo3(signature = (*, backend=None, cpu_fallback=None))]
-fn backend_info(backend: Option<String>, cpu_fallback: Option<bool>) -> PyResult<BackendInfo> {
+#[pyo3(signature = (*, backend=None))]
+fn backend_info(backend: Option<String>) -> PyResult<BackendInfo> {
     let info = Options {
         backend,
-        cpu_fallback,
         ..Options::default()
     }
     .detector()?

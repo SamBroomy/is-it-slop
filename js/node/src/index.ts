@@ -30,6 +30,9 @@ export type ClassifyOptions = Pick<
 /** The options that choose and prepare a backend. */
 export type BackendOptions = Pick<AnalyzeOptions, "backend" | "cpuFallback">;
 
+/** The option that selects a backend. */
+export type BackendSelection = Pick<AnalyzeOptions, "backend">;
+
 /** The backend and device a detector runs on. */
 export interface BackendInfo {
   /** Backend name, e.g. `"flex"` or `"cuda"`. */
@@ -341,7 +344,7 @@ function unwrap<T>(value: T | Error): T {
 }
 
 /** Return the backend and device a detector with these options runs on. */
-export function backendInfo(options?: BackendOptions): BackendInfo {
+export function backendInfo(options?: BackendSelection): BackendInfo {
   return unwrap(native.backendInfo(validateOptions(options)));
 }
 
@@ -350,7 +353,7 @@ export function backendInfo(options?: BackendOptions): BackendInfo {
  * select, or `null` if its device has not failed.
  */
 export function fallbackReport(
-  options?: BackendOptions,
+  options?: BackendSelection,
 ): FallbackReport | null {
   const report = unwrap(native.fallbackReport(validateOptions(options)));
   if (report === null || report === undefined) {

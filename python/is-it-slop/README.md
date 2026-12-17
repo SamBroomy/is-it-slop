@@ -149,7 +149,7 @@ Return the inference backends this build can run on this host (always includes `
 
 Load the embedded model eagerly and prepare the selected accelerator, blocking until it is ready, so the first real call is fast. Raises `RuntimeError` if the accelerator fails to initialise.
 
-**`backend_info(*, backend=None, cpu_fallback=None) -> BackendInfo`**
+**`backend_info(*, backend=None) -> BackendInfo`**
 
 Return the concrete backend and device label (`BackendInfo(backend="cuda", device="cuda:0")`) a call with these options runs on.
 

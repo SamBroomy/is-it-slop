@@ -341,8 +341,8 @@ def warm_up(*, backend: str | None = None, cpu_fallback: bool | None = None) -> 
     _warm_up(backend=backend, cpu_fallback=cpu_fallback)
 
 
-def backend_info(*, backend: str | None = None, cpu_fallback: bool | None = None) -> BackendInfo:
-    """Return the backend and device a call with these options runs on.
+def backend_info(*, backend: str | None = None) -> BackendInfo:
+    """Return the backend and device calls with this `backend` run on.
 
     Returns:
         BackendInfo: The concrete backend and its device label.
@@ -351,7 +351,7 @@ def backend_info(*, backend: str | None = None, cpu_fallback: bool | None = None
         ValueError: If the backend is unknown or unavailable in this build.
 
     """  # ruff: ignore[extraneous-docstring-exception]
-    info = _backend_info(backend=backend, cpu_fallback=cpu_fallback)
+    info = _backend_info(backend=backend)
     return BackendInfo(backend=info.backend, device=info.device)
 
 
