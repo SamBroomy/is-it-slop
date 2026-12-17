@@ -151,23 +151,27 @@ CUDA pays a large per-shape JIT penalty; wgpu is much cheaper to recompile.
 ![Cold start-up, CUDA](benchmarks/plots/cold_startup_cuda.png)
 ![Cold first call, WGPU](benchmarks/plots/cold_first_wgpu.png)
 
-### When a first call should start the device
+### Choosing Flex or the device
 
-On 2026-12-17 (24 logical CPUs, RTX PRO 4000 Blackwell SFF), whole-process wall time for one `analyze_each` call on N mixed documents, then exit: `flex` stays on Flex; `start` names the accelerator, so the call starts warm-up, scores on Flex until the device is ready, and waits for warm-up at exit if the call finishes first. hyperfine medians, 5 runs (3 at 1024+), ms:
+On 2026-12-17 (24 logical CPUs, RTX PRO 4000 Blackwell SFF), whole-process wall time for one `analyze_each` call on N mixed documents, then exit: `flex` names Flex, `auto` picks per call, `device` names the accelerator and prepares it before scoring. hyperfine medians of 3 runs, ms:
 
-| docs | wgpu flex | wgpu start | cuda flex | cuda start |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 219 | 641 | 161 | 1248 |
-| 8 | 247 | 653 | 200 | 1256 |
-| 16 | 607 | 672 | 555 | 1283 |
-| 64 | 705 | 750 | 628 | 1339 |
-| 128 | 938 | 1197 | 844 | 1496 |
-| 256 | 1445 | 1085 | 1369 | 2402 |
-| 512 | 2458 | 1409 | 2363 | 2824 |
-| 1024 | 4564 | 2028 | 4510 | 3202 |
-| 2048 | 8902 | 3298 | 9093 | 3990 |
+| docs | wgpu flex | wgpu auto | wgpu device | cuda flex | cuda auto | cuda device |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 211 | 206 | 677 | 163 | 161 | 1409 |
+| 8 | 248 | 246 | 657 | 197 | 196 | 1416 |
+| 16 | 611 | 621 | 698 | 572 | 562 | 1519 |
+| 32 | 652 | 660 | 726 | 595 | 582 | 1634 |
+| 64 | 724 | 708 | 760 | 683 | 656 | 1892 |
+| 128 | 925 | 1390 | 852 | 840 | 1297 | 1925 |
+| 256 | 1534 | 1570 | 1023 | 1455 | 1828 | 2141 |
+| 384 | 2067 | 1746 | 1198 | 1940 | 2311 | 2267 |
+| 512 | 2542 | 1913 | 1356 | 2473 | 3018 | 2336 |
+| 1024 | 4755 | 2618 | 2062 | 4733 | 3343 | 2752 |
+| 2048 | 9283 | 4158 | 3575 | 9136 | 4158 | 3570 |
 
-A call that finishes before warm-up pays the rest of it at exit: up to ~0.4 s on wgpu and ~1.1 s on CUDA. Starting the device repays itself from ~256 documents on wgpu and ~1,000 on CUDA on this host; a slower CPU moves both lower.
+![One call per process: Flex, auto and the device](benchmarks/plots/first_call_modes.png)
+
+The device alone beats Flex from about 100 documents on wgpu and about 400 on CUDA. `auto` times Flex on the first 64 documents of a process, from the forward-pass time summed over its threads (a small slice waits on its longest document, so its wall time overstates the rate), and prepares the device once the Flex time spent plus the time it predicts for the rest of the call reaches the backend's budget in `engine::start_budget` (wgpu 0.6 s, CUDA 2.5 s). Small calls match Flex. Large calls trail the device by about 0.6 s, the cost of the 64-document sample; calls just past the sample that stay on Flex pay about 0.4 s for scoring in two waves.
 
 ## Tails and ramp-off observations
 
@@ -197,14 +201,14 @@ The sawtooth comes mainly from length-sorted grouping/padding and call shapes, n
 
 Peak RSS was 51/324/353/354 MiB (short) and 476/745/785/779 MiB (corpus) for flex/cuda/vulkan/wgpu. For a one-shot small input, use `auto` (which stays on Flex without starting an accelerator) or plain Flex; the warm throughput matrix above is the right comparison for long-lived workers.
 
-A parameter sweep on 512 mixed documents (2 runs each) gave Flex batch 64/128/256/512 = 4.3/3.3/2.95/2.8 s; Flex batch 256 with threads 1/2/4 = 2.95/2.7/2.65 s; four input files with readers 1 vs 4 = 3.14/3.20 s. CUDA (`--backend cuda`) batch 128/256/512 = 3.3/3.2/3.0 s; batch 256 threads 1/2/4 = 3.2/3.0/2.95 s; `--wait-for-device` took 2.66 s versus 3.0 s for `AllowCpu` on this 512-document run, and four files readers 1 vs 4 = 2.97/2.95 s. Larger batches/workers give roughly 5-10% and keep streaming latency low, so the defaults are batch 256, up to 8 Flex workers, 2 accelerator workers, and 1 reader (up to 4 for multiple inputs). A full-pipeline Flex run on 2,048 mixed documents confirmed the existing internal parallelism: wall times were 11.4 s at 1 worker, 10.3 s at 2, 10.6 s at 4, 10.2 s at 8 and 10.0 s at all 24 logical CPUs (user time ~204-221 s, peak RSS ~0.95-1.06 GiB); 8 workers capture nearly all of the gain without unbounded memory/thread growth, and `--threads 24` remains available for callers who want all CPUs. On eight input files, 8 readers with 1 or 24 workers was 11.86 s and 9.95 s, so readers do not change the steady-state picture.
+A parameter sweep on 512 mixed documents (2 runs each) gave Flex batch 64/128/256/512 = 4.3/3.3/2.95/2.8 s; Flex batch 256 with threads 1/2/4 = 2.95/2.7/2.65 s; four input files with readers 1 vs 4 = 3.14/3.20 s. CUDA (`--backend cuda`) batch 128/256/512 = 3.3/3.2/3.0 s; batch 256 threads 1/2/4 = 3.2/3.0/2.95 s; four files readers 1 vs 4 = 2.97/2.95 s. Larger batches/workers give roughly 5-10% and keep streaming latency low, so the defaults are batch 256, up to 8 Flex workers, 2 accelerator workers, and 1 reader (up to 4 for multiple inputs). A full-pipeline Flex run on 2,048 mixed documents confirmed the existing internal parallelism: wall times were 11.4 s at 1 worker, 10.3 s at 2, 10.6 s at 4, 10.2 s at 8 and 10.0 s at all 24 logical CPUs (user time ~204-221 s, peak RSS ~0.95-1.06 GiB); 8 workers capture nearly all of the gain without unbounded memory/thread growth, and `--threads 24` remains available for callers who want all CPUs. On eight input files, 8 readers with 1 or 24 workers was 11.86 s and 9.95 s, so readers do not change the steady-state picture.
 
 ## Decisions
 
 - **Flex** stays 1 document per forward pass, concurrent; `flex-rayon` was removed (see Warm throughput).
 - **CUDA/ROCm/WGPU/Vulkan** stay 8 documents per forward pass, sequential. Batch 16 helps on some isolated runs but regresses mixed calls at smaller counts because of padding/memory; batch 32/64 and concurrent large batches lose or fail.
 - **Metal** keeps 64 from earlier Apple hardware measurements until the Metal benchmark matrix is rerun.
-- **Warm-up routing:** the CPU model is prepared synchronously and accelerator preparation runs on a background thread. `WarmupPolicy::AllowCpu` (default) scores on Flex until the device is ready, then uses `cpu_route_limit` (Metal: 8 documents; CUDA/ROCm/wgpu/Vulkan: 1 document). `WarmupPolicy::WaitForDevice` blocks and always uses the device. An automatic first call under 256 documents stays on Flex without starting the accelerator: starting it costs a run that finishes first the rest of warm-up at exit, and 256 is where wgpu repays it on a 24-core host (CUDA needs ~1,000 there, fewer on slower CPUs; see "When a first call should start the device"). Later calls start it whatever their size. There is no separate fixed `CPU_UP_TO` threshold.
+- **Routing:** `flex` and a named accelerator use only that backend. `auto` scores a call on Flex until the Flex time spent plus predicted reaches the backend's start budget, then prepares the device on the calling thread and uses it for that call and later ones (`cpu_route_limit` keeps Metal calls under 8 documents on Flex). Preparation never runs on a background thread, so no thread is inside the driver at exit. See "Choosing Flex or the device".
 - **Failure fallback** is separate from warm-up routing: a runtime device error scores the group on Flex and retries the device after a 2 s cooldown, doubling to 5 min; disable with `CpuFallback::Disabled` / `--no-cpu-fallback`.
 - **Ramp-off/overflow:** the CLI pipeline overlaps reading, batching and writing through bounded channels; a count-based tail policy is still deferred until CUDA shape compilation and CPU/GPU overlap are measured end to end.
 - `autotune`, `capture`/CUDA graphs and custom CubeCL kernels remain deferred; `x86-v4`/`apple-amx` wait for suitable hardware.
