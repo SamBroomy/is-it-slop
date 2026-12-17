@@ -43,7 +43,7 @@ from is_it_slop import analyze, analyze_batch, classify
 
 # Analyse a single text
 result = analyze("Your text here")
-print(result.classification)  # Human, AI, Mixed or Uncertain
+print(result.classification.label)  # Human, AI, Mixed or Uncertain
 print(result.basis)  # the rule behind it: score, spans, contradiction or threshold
 print(result.strength)  # clear, or close to the line that decided it
 print(f"AI probability: {result.ai_probability:.2%}")
@@ -56,7 +56,7 @@ verdict = classify("Your text here")
 texts = ["First text", "Second text", "Third text"]
 results = analyze_batch(texts)
 for text, result in zip(texts, results):
-    print(f"{text}: {result.classification} ({result.ai_probability:.1%})")
+    print(f"{text}: {result.classification.label} ({result.ai_probability:.1%})")
 ```
 
 ### Command-Line Interface

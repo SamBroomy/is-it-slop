@@ -232,7 +232,7 @@ Run `is-it-slop --help` for all options.
 from is_it_slop import analyze
 
 result = analyze("Your text here", spans=True, top_sentences=3)
-print(result.classification)  # 'Human', 'AI', 'Mixed', or 'Uncertain'
+print(result.classification.label)  # Human, AI, Mixed or Uncertain
 print(f"AI: {result.ai_probability:.1%} ({result.basis}, {result.strength})")
 ```
 
