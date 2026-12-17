@@ -157,7 +157,6 @@ interface NativeAddon {
   ): RawFallbackReport | null | undefined | Error;
   warmUp(options: NativeOptions): undefined | Error;
   cliMain(argv: string[]): number;
-  releaseKeptDetector(): void;
   analyzeEachNative(
     texts: string[],
     options: NativeOptions,
@@ -213,8 +212,6 @@ function loadNative(): NativeAddon {
 }
 
 const native = loadNative();
-// Dropping the detector the addon keeps between calls waits for any GPU warm-up, before exit.
-process.once("exit", () => native.releaseKeptDetector());
 
 export const MODEL_VERSION: string = native.modelVersion();
 export const DOC_AI_THRESHOLD: number = native.docAiThreshold();

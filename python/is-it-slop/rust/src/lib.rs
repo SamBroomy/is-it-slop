@@ -4,7 +4,7 @@
 //! `analyze`, `analyze_batch`, `analyze_each`, and `classify` API. Offsets are character
 //! (code point) indices, matching Python string slicing.
 
-use std::{num::NonZeroUsize, sync::Mutex};
+use std::num::NonZeroUsize;
 
 use is_it_slop::{
     Analysis, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
@@ -356,38 +356,7 @@ impl Options {
         if let Some(concurrent) = self.concurrent {
             detector = detector.with_concurrency(Concurrency::from(concurrent));
         }
-        keep(&detector);
         Ok(detector)
-    }
-}
-
-/// The detector kept between calls. Dropping a process's last detector waits for any GPU warm-up
-/// still running, so without one kept here a call that starts warm-up would wait for it before
-/// returning; releasing it at exit moves that wait there.
-enum Kept {
-    Empty,
-    Holding(Detector),
-    Released,
-}
-
-static KEPT: Mutex<Kept> = Mutex::new(Kept::Empty);
-
-fn keep(detector: &Detector) {
-    let mut kept = KEPT.lock().expect("kept detector lock poisoned");
-    if matches!(*kept, Kept::Empty) {
-        *kept = Kept::Holding(detector.clone());
-    }
-}
-
-/// Drop the kept detector, waiting for any GPU warm-up; later calls keep none.
-fn release() {
-    let kept = std::mem::replace(
-        &mut *KEPT.lock().expect("kept detector lock poisoned"),
-        Kept::Released,
-    );
-    if let Kept::Holding(detector) = kept {
-        // Waits for warm-up outside the lock.
-        drop(detector);
     }
 }
 
@@ -683,15 +652,5 @@ fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(analyze_each, m)?)?;
     m.add_function(wrap_pyfunction!(cli_main, m)?)?;
 
-    let release = wrap_pyfunction!(release_kept_detector, m)?;
-    m.py()
-        .import("atexit")?
-        .call_method1("register", (release,))?;
     Ok(())
-}
-
-/// Registered with `atexit`: waits for GPU warm-up without holding the GIL.
-#[pyfunction]
-fn release_kept_detector(py: Python<'_>) {
-    py.detach(release);
 }

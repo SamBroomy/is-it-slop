@@ -1,7 +1,7 @@
 //! C ABI bindings for `is-it-slop`.
 //!
-//! Exposes `analyze`, `analyze_batch`, `analyze_each`, `classify`, `warm_up`, `shutdown`,
-//! `backend_info`, `fallback_report`, and the shipped model constants through a `#[repr(C)]`
+//! Exposes `analyze`, `analyze_batch`, `analyze_each`, `classify`, `warm_up`, `backend_info`,
+//! `fallback_report`, and the shipped model constants through a `#[repr(C)]`
 //! interface matching `c/include/is_it_slop.h`.
 //!
 //! Every `extern "C"` entry point checks pointers, validates UTF-8, catches panics with
@@ -18,7 +18,6 @@ use std::{
     num::NonZeroUsize,
     panic::{AssertUnwindSafe, catch_unwind},
     ptr, slice, str,
-    sync::Mutex,
 };
 
 use is_it_slop::{
@@ -563,38 +562,7 @@ fn build_detector(options: IsItSlopOptions) -> Result<Detector, IsItSlopStatus> 
     if options.has_concurrent {
         detector = detector.with_concurrency(Concurrency::from(options.concurrent));
     }
-    keep(&detector);
     Ok(detector)
-}
-
-/// The detector kept between calls. Dropping a process's last detector waits for any GPU warm-up
-/// still running, so without one kept here a call that starts warm-up would wait for it before
-/// returning; releasing it at exit moves that wait there.
-enum Kept {
-    Empty,
-    Holding(Detector),
-    Released,
-}
-
-static KEPT: Mutex<Kept> = Mutex::new(Kept::Empty);
-
-fn keep(detector: &Detector) {
-    let mut kept = KEPT.lock().expect("kept detector lock poisoned");
-    if matches!(*kept, Kept::Empty) {
-        *kept = Kept::Holding(detector.clone());
-    }
-}
-
-/// Drop the kept detector, waiting for any GPU warm-up; later calls keep none.
-fn release() {
-    let kept = std::mem::replace(
-        &mut *KEPT.lock().expect("kept detector lock poisoned"),
-        Kept::Released,
-    );
-    if let Kept::Holding(detector) = kept {
-        // Waits for warm-up outside the lock.
-        drop(detector);
-    }
 }
 
 /// Reads the first `struct_size` bytes of `options` over the defaults.
@@ -778,16 +746,6 @@ pub unsafe extern "C" fn is_it_slop_warm_up(options: *const IsItSlopOptions) -> 
             Err(status) => status,
         }
     })
-}
-
-/// Release the detector the library keeps between calls, waiting for any accelerator warm-up still
-/// running. Call it once before the process exits; later calls still work.
-#[unsafe(no_mangle)]
-pub extern "C" fn is_it_slop_shutdown() {
-    let _ = guarded(|| {
-        release();
-        IsItSlopStatus::Ok
-    });
 }
 
 /// Write the backend and device a detector with `options` runs on.

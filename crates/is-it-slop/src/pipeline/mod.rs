@@ -145,8 +145,16 @@ fn infer_on(
 #[cfg(accelerated)]
 const WARMUP_SLICE: usize = 64;
 
-/// Score `texts` on an accelerator, routing the call slice by slice so a device that becomes ready
-/// partway through takes the rest of the call.
+/// Documents Flex times before the process has a rate to predict from: few, so that a large call
+/// decides early whether to start the device.
+#[cfg(accelerated)]
+const FIRST_SLICE: usize = 16;
+
+/// Score `texts` on an accelerated build, routing the call slice by slice.
+///
+/// [`WarmupPolicy::WaitForDevice`] prepares the device first. Otherwise documents score on Flex
+/// until the device is ready, and this call starts it when [`crate::engine::worth_starting`]; it
+/// then waits for that preparation before returning, so no preparing thread outlives a call.
 #[cfg(accelerated)]
 fn infer_routed(
     texts: &[&str],
@@ -157,30 +165,62 @@ fn infer_routed(
 ) -> Vec<Result<Scored, Error>> {
     use crate::engine::{self, Route};
 
+    if warmup == WarmupPolicy::WaitForDevice {
+        return match engine::wait_for_device(resolved) {
+            Ok(()) => infer_on(texts, resolved, strategy, cpu_fallback),
+            Err(error) => texts.iter().map(|_| Err(error.clone())).collect(),
+        };
+    }
     let _ = crate::model::flex_model();
     let flex = Resolved::flex();
     let mut results = Vec::with_capacity(texts.len());
-    let mut rest = texts;
-    let mut route = engine::route(resolved, cpu_fallback, warmup, rest.len());
-    while !rest.is_empty() {
-        let (now, later) = match route {
-            Ok(Route::FlexWhileWarming) => rest.split_at(WARMUP_SLICE.min(rest.len())),
-            _ => (rest, &[][..]),
+    std::thread::scope(|scope| {
+        let mut preparing = if resolved.explicit {
+            engine::start(scope, resolved)
+        } else {
+            None
         };
-        match route {
-            Ok(Route::Device) => results.extend(infer_on(now, resolved, strategy, cpu_fallback)),
-            Ok(Route::Flex | Route::FlexWhileWarming) => {
-                results.extend(infer_on(now, &flex, None, cpu_fallback));
+        let mut rest = texts;
+        while !rest.is_empty() {
+            // Polled with what is left: a tail below the device's minimum stays on Flex.
+            let route = engine::poll(resolved, cpu_fallback, rest.len());
+            let take = match route {
+                Ok(Route::Cold) => match engine::worth_starting(resolved.backend, bytes(rest)) {
+                    None => FIRST_SLICE,
+                    Some(false) => rest.len(),
+                    Some(true) => {
+                        preparing = preparing.or_else(|| engine::start(scope, resolved));
+                        continue;
+                    }
+                },
+                Ok(Route::Preparing) => WARMUP_SLICE,
+                Ok(Route::Device | Route::Flex) | Err(_) => rest.len(),
+            };
+            let (now, later) = rest.split_at(take.min(rest.len()));
+            match route {
+                Ok(Route::Device) => {
+                    results.extend(infer_on(now, resolved, strategy, cpu_fallback));
+                }
+                Ok(Route::Flex | Route::Preparing | Route::Cold) => {
+                    let started = std::time::Instant::now();
+                    results.extend(infer_on(now, &flex, None, cpu_fallback));
+                    engine::record_flex(bytes(now), started.elapsed());
+                }
+                Err(ref error) => results.extend(now.iter().map(|_| Err(error.clone()))),
             }
-            Err(ref error) => results.extend(now.iter().map(|_| Err(error.clone()))),
+            rest = later;
         }
-        rest = later;
-        if !rest.is_empty() {
-            // Sized by what is left: a tail below the device's minimum stays on Flex.
-            route = engine::poll(resolved, cpu_fallback, rest.len());
+        if let Some(handle) = preparing {
+            // A failed or panicked preparation records itself in the engine state.
+            let _ = handle.join();
         }
-    }
+    });
     results
+}
+
+#[cfg(accelerated)]
+fn bytes(texts: &[&str]) -> usize {
+    texts.iter().map(|text| text.len()).sum()
 }
 
 /// Fallback report for `backend`, or `None` when it is Flex or has never failed.

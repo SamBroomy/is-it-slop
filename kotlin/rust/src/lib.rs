@@ -40,7 +40,6 @@
 use std::{
     num::NonZeroUsize,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::Mutex,
 };
 
 use is_it_slop::{
@@ -260,38 +259,7 @@ fn detector(options: AnalyzeOptions) -> Result<Detector, BindingError> {
     if let Some(concurrent) = options.concurrent {
         detector = detector.with_concurrency(Concurrency::from(concurrent));
     }
-    keep(&detector);
     Ok(detector)
-}
-
-/// The detector kept between calls. Dropping a process's last detector waits for any GPU warm-up
-/// still running, so without one kept here a call that starts warm-up would wait for it before
-/// returning; releasing it at exit moves that wait there.
-enum Kept {
-    Empty,
-    Holding(Detector),
-    Released,
-}
-
-static KEPT: Mutex<Kept> = Mutex::new(Kept::Empty);
-
-fn keep(detector: &Detector) {
-    let mut kept = KEPT.lock().expect("kept detector lock poisoned");
-    if matches!(*kept, Kept::Empty) {
-        *kept = Kept::Holding(detector.clone());
-    }
-}
-
-/// Drop the kept detector, waiting for any GPU warm-up; later calls keep none.
-fn release() {
-    let kept = std::mem::replace(
-        &mut *KEPT.lock().expect("kept detector lock poisoned"),
-        Kept::Released,
-    );
-    if let Kept::Holding(detector) = kept {
-        // Waits for warm-up outside the lock.
-        drop(detector);
-    }
 }
 
 /// Analyse each text and encode all results into the binary wire buffer described at the crate
@@ -563,24 +531,6 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_branchSpli
     _class: JClass<'local>,
 ) -> jfloat {
     BRANCH_SPLIT_GAP
-}
-
-/// `NativeBridge.releaseKeptDetector(): Unit`; the Kotlin library calls it from a shutdown hook.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_releaseKeptDetector<
-    'local,
->(
-    mut env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-) {
-    env.with_env(|env| -> jni::errors::Result<()> {
-        guarded(env, (), |_env| {
-            release();
-            Ok(())
-        });
-        Ok(())
-    })
-    .resolve::<ThrowRuntimeExAndDefault>();
 }
 
 #[cfg(test)]

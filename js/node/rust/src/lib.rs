@@ -9,7 +9,7 @@
     reason = "napi-derive requires owned parameters for JS-to-Rust conversions"
 )]
 
-use std::{num::NonZeroUsize, sync::Mutex};
+use std::num::NonZeroUsize;
 
 use is_it_slop::{
     Analysis, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
@@ -289,38 +289,7 @@ fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
     if let Some(concurrent) = opts.concurrent {
         detector = detector.with_concurrency(Concurrency::from(concurrent));
     }
-    keep(&detector);
     Ok(detector)
-}
-
-/// The detector kept between calls. Dropping a process's last detector waits for any GPU warm-up
-/// still running, so without one kept here a call that starts warm-up would wait for it before
-/// returning; releasing it at exit moves that wait there.
-enum Kept {
-    Empty,
-    Holding(Detector),
-    Released,
-}
-
-static KEPT: Mutex<Kept> = Mutex::new(Kept::Empty);
-
-fn keep(detector: &Detector) {
-    let mut kept = KEPT.lock().expect("kept detector lock poisoned");
-    if matches!(*kept, Kept::Empty) {
-        *kept = Kept::Holding(detector.clone());
-    }
-}
-
-/// Drop the kept detector, waiting for any GPU warm-up; later calls keep none.
-fn release() {
-    let kept = std::mem::replace(
-        &mut *KEPT.lock().expect("kept detector lock poisoned"),
-        Kept::Released,
-    );
-    if let Kept::Holding(detector) = kept {
-        // Waits for warm-up outside the lock.
-        drop(detector);
-    }
 }
 
 /// Return the inference backends this build can run on this host.
@@ -517,11 +486,4 @@ pub fn cli_main(argv: Vec<String>) -> u32 {
             u32::try_from(error.exit_code()).unwrap_or(2)
         }
     }
-}
-
-/// Drop the detector kept between calls, waiting for any GPU warm-up; the JS wrapper calls this
-/// on process exit.
-#[napi]
-pub fn release_kept_detector() {
-    release();
 }
