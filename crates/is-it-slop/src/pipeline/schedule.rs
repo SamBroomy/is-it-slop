@@ -133,6 +133,20 @@ fn group_ranges(
     groups
 }
 
+/// Encode `text` and score it in a forward pass of its own.
+pub(crate) fn score_one(
+    text: &str,
+    forward: impl Fn(&[&[u16]]) -> Result<Vec<RawScores>, Error>,
+) -> Result<Scored, Error> {
+    let (encoded, truncated) = encode(text);
+    let raw = forward(&[encoded.ids.as_slice()])?.remove(0);
+    Ok(Scored {
+        encoded,
+        raw,
+        truncated,
+    })
+}
+
 /// Score non-blank texts under `strategy`, one `forward` per group, results in input order. A
 /// group whose forward pass fails gives that error to each of its documents.
 pub(crate) fn run(
@@ -144,15 +158,7 @@ pub(crate) fn run(
     // document so single calls never touch rayon and medium batches (like CLI 256-doc windows)
     // parallelize tokenization alongside inference with no batch-wide intermediate buffers.
     if strategy.docs_per_forward == NonZeroUsize::MIN {
-        let score_one = |text: &str| {
-            let (encoded, truncated) = encode(text);
-            let raw = forward(&[encoded.ids.as_slice()])?.remove(0);
-            Ok(Scored {
-                encoded,
-                raw,
-                truncated,
-            })
-        };
+        let score_one = |text: &str| score_one(text, &forward);
         #[cfg(feature = "parallel")]
         if matches!(strategy.concurrency, Concurrency::Concurrent) && texts.len() > 1 {
             return texts.par_iter().map(|&text| score_one(text)).collect();

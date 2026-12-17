@@ -2,17 +2,18 @@
 //!
 //! A device takes hundreds of milliseconds to load the model and compile its first kernels, while
 //! Flex is ready in tens of milliseconds, and a warm device scores several times faster than Flex.
-//! So each call of [`Backend::Auto`] picks one: Flex while the Flex time it predicts is less than
-//! preparing would cost, otherwise the device, prepared on the calling thread first (see
-//! [`route`]). Preparation never runs on a thread of its own, so a process never exits while one
-//! is inside the driver. The prepared device is process-wide: later calls use it at once.
+//! So [`Backend::Auto`] starts a call on Flex and moves the documents Flex has not started to the
+//! device once the Flex time it predicts reaches what preparing costs (see [`route`] and
+//! [`Switch`]). Preparation runs inside the call that needs it, never on a thread that outlives
+//! the call, so a process never exits while one is inside the driver. The prepared device is
+//! process-wide: later calls use it at once.
 
 use std::{
     sync::{
-        Arc, Condvar, Mutex,
-        atomic::{AtomicU64, Ordering},
+        Arc, Condvar, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use burn::tensor::Device;
@@ -154,21 +155,18 @@ pub(crate) enum Route {
     Device,
     /// Score them on Flex.
     Flex,
-    /// Flex has never been timed in this process: score the first [`RATE_SLICE`] documents on
-    /// Flex to time it, then route the rest.
-    Sample,
+    /// Score them on Flex through a [`Switch`], which moves the documents not yet started to the
+    /// device once preparing it pays off.
+    FlexFirst,
 }
 
-/// Documents Flex scores to time itself when the process has no rate yet: enough to use Flex's
-/// threads, so the rate is close to what a larger call sees.
-pub(crate) const RATE_SLICE: usize = 64;
-
-/// Where `texts`, the rest of a call, go; preparing the device on this thread when it is chosen.
+/// Where `texts`, a call's documents, go; preparing the device on this thread when it is chosen.
 ///
-/// A named device is always prepared and used. [`Backend::Auto`] uses a device that is ready, and
-/// otherwise prepares it once [`worth_starting`]: until then the call scores on Flex. An automatic
-/// selection whose device fails to prepare scores on Flex (with [`CpuFallback::Enabled`]); a named
-/// device, or [`CpuFallback::Disabled`], reports [`Error::DeviceInit`].
+/// A named device is always prepared and used. [`Backend::Auto`] uses a device that is ready,
+/// prepares it first when the Flex time it predicts for the call already reaches
+/// [`start_budget`], and otherwise starts on Flex. An automatic selection whose device failed to
+/// prepare scores on Flex (with [`CpuFallback::Enabled`]); a named device, or
+/// [`CpuFallback::Disabled`], reports [`Error::DeviceInit`].
 pub(crate) fn route(
     resolved: &Resolved,
     cpu_fallback: CpuFallback,
@@ -200,11 +198,10 @@ pub(crate) fn route(
     if ready {
         return Ok(on_device());
     }
-    match worth_starting(backend, texts) {
-        None => Ok(Route::Sample),
-        Some(false) => Ok(Route::Flex),
-        Some(true) => wait_for_device(resolved).map_or_else(fall_back, |()| Ok(on_device())),
+    if flex_record().worth_starting(backend, Duration::ZERO, bytes(texts)) {
+        return wait_for_device(resolved).map_or_else(fall_back, |()| Ok(on_device()));
     }
+    Ok(Route::FlexFirst)
 }
 
 /// Flex scoring time past which preparing `backend` pays off: about its warm-up time plus the
@@ -219,51 +216,141 @@ const fn start_budget(backend: Backend) -> Duration {
     }
 }
 
-/// Flex scoring this process has timed on accelerated builds: elapsed time, the work behind it,
-/// and the text it scored.
+/// Documents Flex must have scored in this process before its rate predicts anything.
+const TIMED_DOCS: u64 = 32;
+
+/// Flex scoring this process has done on accelerated builds while its device was not ready:
+/// wall time spent, per-document time summed over threads, and the documents and bytes behind it.
 static FLEX_SPENT: AtomicU64 = AtomicU64::new(0);
 static FLEX_WORK: AtomicU64 = AtomicU64::new(0);
+static FLEX_DOCS: AtomicU64 = AtomicU64::new(0);
 static FLEX_BYTES: AtomicU64 = AtomicU64::new(0);
 
-/// One timed run of Flex.
+/// A snapshot of the Flex record.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct FlexTiming {
-    /// Bytes of text scored.
-    pub(crate) bytes: usize,
-    /// Wall-clock time the run took.
-    pub(crate) elapsed: Duration,
-    /// Forward-pass time summed over Flex's threads, divided by their number: what the run would
-    /// take with every thread busy. A small run waits on its longest document, so its elapsed
-    /// time overstates what more text costs.
-    pub(crate) work: Duration,
+struct FlexRecord {
+    spent: Duration,
+    work: Duration,
+    docs: u64,
+    bytes: u64,
 }
 
-impl FlexTiming {
-    /// Add this run to the process's Flex record.
-    pub(crate) fn record(self) {
-        let nanos = |time: Duration| u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
-        FLEX_SPENT.fetch_add(nanos(self.elapsed), Ordering::Relaxed);
-        FLEX_WORK.fetch_add(nanos(self.work), Ordering::Relaxed);
-        FLEX_BYTES.fetch_add(self.bytes as u64, Ordering::Relaxed);
+fn flex_record() -> FlexRecord {
+    FlexRecord {
+        spent: Duration::from_nanos(FLEX_SPENT.load(Ordering::Relaxed)),
+        work: Duration::from_nanos(FLEX_WORK.load(Ordering::Relaxed)),
+        docs: FLEX_DOCS.load(Ordering::Relaxed),
+        bytes: FLEX_BYTES.load(Ordering::Relaxed),
     }
+}
+
+impl FlexRecord {
+    /// Whether preparing `backend` pays off: the Flex time spent, plus `elapsed` of the current
+    /// call, plus what Flex would take for `remaining` bytes, reaches [`start_budget`]. One large
+    /// call prepares the device at once; small calls do once their Flex time adds up. The rate is
+    /// per-document time spread over Flex's threads: a few documents wait on the longest one, so
+    /// their wall time overstates what more text costs. False until [`TIMED_DOCS`] are timed.
+    fn worth_starting(self, backend: Backend, elapsed: Duration, remaining: u64) -> bool {
+        if self.docs < TIMED_DOCS || self.bytes == 0 {
+            return false;
+        }
+        let predicted =
+            self.work.as_nanos() * u128::from(remaining) / u128::from(self.bytes) / flex_threads();
+        (self.spent + elapsed).as_nanos() + predicted >= start_budget(backend).as_nanos()
+    }
+}
+
+/// The threads Flex scores documents on.
+fn flex_threads() -> u128 {
+    #[cfg(feature = "parallel")]
+    let threads = rayon::current_num_threads();
+    #[cfg(not(feature = "parallel"))]
+    let threads = 1;
+    threads as u128
 }
 
 /// The bytes of text in `texts`, the unit Flex time is predicted in.
-pub(crate) fn bytes(texts: &[&str]) -> usize {
-    texts.iter().map(|text| text.len()).sum()
+fn bytes(texts: &[&str]) -> u64 {
+    texts.iter().map(|text| text.len() as u64).sum()
 }
 
-/// Whether preparing `backend` is worth it for `texts`: the Flex time this process has spent plus
-/// the time Flex would take for `texts` reaches [`start_budget`]. One large call prepares the
-/// device at once; a process making small calls prepares it once their Flex time adds up to what
-/// preparing costs. `None` until Flex has been timed.
-fn worth_starting(backend: Backend, texts: &[&str]) -> Option<bool> {
-    let spent = FLEX_SPENT.load(Ordering::Relaxed);
-    let work = FLEX_WORK.load(Ordering::Relaxed);
-    let scored = FLEX_BYTES.load(Ordering::Relaxed);
-    if scored == 0 {
-        return None;
+fn nanos(time: Duration) -> u64 {
+    u64::try_from(time.as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// One call's move from Flex to the device: Flex workers [`claim`](Self::claim) each document
+/// before scoring it and report it [`scored`](Self::scored); once preparing the device pays off,
+/// the worker that notices closes the call to Flex and prepares the device, while documents
+/// already started finish on Flex. The caller scores the unclaimed documents on the device.
+pub(crate) struct Switch<'call> {
+    resolved: &'call Resolved,
+    started: Instant,
+    /// Bytes of the documents not yet claimed.
+    unclaimed: AtomicU64,
+    closed: AtomicBool,
+    prepared: OnceLock<Result<(), Error>>,
+}
+
+impl<'call> Switch<'call> {
+    pub(crate) fn new(resolved: &'call Resolved, texts: &[&str]) -> Self {
+        Self {
+            resolved,
+            started: Instant::now(),
+            unclaimed: AtomicU64::new(bytes(texts)),
+            closed: AtomicBool::new(false),
+            prepared: OnceLock::new(),
+        }
     }
-    let predicted = u128::from(work) * bytes(texts) as u128 / u128::from(scored);
-    Some(u128::from(spent) + predicted >= start_budget(backend).as_nanos())
+
+    /// Whether Flex should score `text`: false once the call has moved to the device.
+    pub(crate) fn claim(&self, text: &str) -> bool {
+        if self.closed.load(Ordering::Acquire) {
+            return false;
+        }
+        self.unclaimed
+            .fetch_sub(text.len() as u64, Ordering::Relaxed);
+        true
+    }
+
+    /// Record that Flex scored `text` in `took`, and move the rest of the call to the device if
+    /// that now pays off.
+    pub(crate) fn scored(&self, text: &str, took: Duration) {
+        FLEX_WORK.fetch_add(nanos(took), Ordering::Relaxed);
+        FLEX_DOCS.fetch_add(1, Ordering::Relaxed);
+        FLEX_BYTES.fetch_add(text.len() as u64, Ordering::Relaxed);
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        let unclaimed = self.unclaimed.load(Ordering::Relaxed);
+        if unclaimed == 0
+            || !flex_record().worth_starting(
+                self.resolved.backend,
+                self.started.elapsed(),
+                unclaimed,
+            )
+        {
+            return;
+        }
+        if self
+            .closed
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            self.prepared.get_or_init(|| wait_for_device(self.resolved));
+        }
+    }
+
+    /// End the Flex part of the call: `None` if it stayed on Flex, else whether the device was
+    /// prepared for the documents Flex left.
+    pub(crate) fn finish(self) -> Option<Result<(), Error>> {
+        if !self.closed.into_inner() {
+            FLEX_SPENT.fetch_add(nanos(self.started.elapsed()), Ordering::Relaxed);
+            return None;
+        }
+        Some(
+            self.prepared
+                .into_inner()
+                .expect("a closed switch prepared the device"),
+        )
+    }
 }

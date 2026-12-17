@@ -130,8 +130,8 @@ fn infer_on(
     })
 }
 
-/// Score `texts` on an accelerated build: on the device or on Flex as [`crate::engine::route`]
-/// decides, after timing Flex on a first slice when the process has no Flex rate yet.
+/// Score `texts` on an accelerated build: on the device, on Flex, or on Flex until
+/// [`engine::Switch`](crate::engine::Switch) moves the documents not yet started to the device.
 #[cfg(accelerated)]
 fn infer_routed(
     texts: &[&str],
@@ -139,66 +139,59 @@ fn infer_routed(
     strategy: Option<Strategy>,
     cpu_fallback: CpuFallback,
 ) -> Vec<Result<Scored, Error>> {
-    use std::{
-        sync::atomic::{AtomicU64, Ordering},
-        time::{Duration, Instant},
-    };
-
-    use crate::engine::{self, FlexTiming, RATE_SLICE, Route};
+    use crate::engine::{self, Route, Switch};
 
     let flex = Resolved::flex();
-    let flex_timed = |texts: &[&str]| {
-        let busy = AtomicU64::new(0);
-        let started = Instant::now();
-        let scored = schedule::run(texts, strategy_for(Backend::Flex), |docs| {
-            let pass = Instant::now();
-            let raw = forward::run_for(Backend::Flex, &flex.device, docs, cpu_fallback);
-            let nanos = u64::try_from(pass.elapsed().as_nanos()).unwrap_or(u64::MAX);
-            busy.fetch_add(nanos, Ordering::Relaxed);
-            raw
-        });
-        FlexTiming {
-            bytes: engine::bytes(texts),
-            elapsed: started.elapsed(),
-            work: Duration::from_nanos(busy.into_inner()) / flex_threads(),
+    match engine::route(resolved, cpu_fallback, texts) {
+        Ok(Route::Device) => infer_on(texts, resolved, strategy, cpu_fallback),
+        Ok(Route::Flex) => infer_on(texts, &flex, None, cpu_fallback),
+        Ok(Route::FlexFirst) => {
+            let switch = Switch::new(resolved, texts);
+            let on_flex = |&text: &&str| {
+                switch.claim(text).then(|| {
+                    let started = std::time::Instant::now();
+                    let scored = schedule::score_one(text, |docs| {
+                        forward::run_for(Backend::Flex, &flex.device, docs, cpu_fallback)
+                    });
+                    switch.scored(text, started.elapsed());
+                    scored
+                })
+            };
+            #[cfg(feature = "parallel")]
+            let flexed: Vec<Option<Result<Scored, Error>>> = {
+                use rayon::prelude::*;
+                texts.par_iter().map(on_flex).collect()
+            };
+            #[cfg(not(feature = "parallel"))]
+            let flexed: Vec<Option<Result<Scored, Error>>> = texts.iter().map(on_flex).collect();
+            let Some(prepared) = switch.finish() else {
+                return flexed
+                    .into_iter()
+                    .map(|scored| scored.expect("an open switch claims every document"))
+                    .collect();
+            };
+            let left: Vec<&str> = texts
+                .iter()
+                .zip(&flexed)
+                .filter_map(|(&text, scored)| scored.is_none().then_some(text))
+                .collect();
+            let rest = match prepared {
+                Ok(()) => infer_on(&left, resolved, strategy, cpu_fallback),
+                Err(_) if cpu_fallback == CpuFallback::Enabled => {
+                    infer_on(&left, &flex, None, cpu_fallback)
+                }
+                Err(error) => left.iter().map(|_| Err(error.clone())).collect(),
+            };
+            let mut rest = rest.into_iter();
+            flexed
+                .into_iter()
+                .map(|scored| {
+                    scored.unwrap_or_else(|| rest.next().expect("a result per document left"))
+                })
+                .collect()
         }
-        .record();
-        scored
-    };
-    let mut results = Vec::with_capacity(texts.len());
-    let mut rest = texts;
-    while !rest.is_empty() {
-        match engine::route(resolved, cpu_fallback, rest) {
-            Ok(Route::Device) => {
-                results.extend(infer_on(rest, resolved, strategy, cpu_fallback));
-                break;
-            }
-            Ok(Route::Flex) => {
-                results.extend(flex_timed(rest));
-                break;
-            }
-            Ok(Route::Sample) => {
-                let (now, later) = rest.split_at(RATE_SLICE.min(rest.len()));
-                results.extend(flex_timed(now));
-                rest = later;
-            }
-            Err(error) => {
-                results.extend(rest.iter().map(|_| Err(error.clone())));
-                break;
-            }
-        }
+        Err(error) => texts.iter().map(|_| Err(error.clone())).collect(),
     }
-    results
-}
-
-/// The threads Flex's concurrent passes run on.
-#[cfg(accelerated)]
-fn flex_threads() -> u32 {
-    #[cfg(feature = "parallel")]
-    let threads = rayon::current_num_threads();
-    #[cfg(not(feature = "parallel"))]
-    let threads = 1;
-    u32::try_from(threads).unwrap_or(u32::MAX)
 }
 
 /// Fallback report for `backend`, or `None` when it is Flex or has never failed.
