@@ -28,12 +28,10 @@ use is_it_slop_eval::{
     evaluation::{fit_temperature, roc_auc, score, threshold_at_best_f1},
 };
 use is_it_slop_model::{ConvLex, ConvLexConfig, pretrained};
-use is_it_slop_preprocessing::encoder::{DocumentEncoder, TextCleaning};
+use is_it_slop_preprocessing::encoder::{DocumentEncoder, MAX_CHUNKS_PER_DOCUMENT, TextCleaning};
 
 /// Documents per forward pass.
 const BATCH: usize = 256;
-/// Chunks of one document that are scored; `MAX_CHUNKS_PER_DOCUMENT` in `is-it-slop`'s pipeline.
-const MAX_CHUNKS_PER_DOCUMENT: usize = 256;
 /// Padded token positions per forward pass, which bounds memory when long documents share one.
 const MAX_TOKEN_POSITIONS_PER_PASS: usize = 262_144;
 

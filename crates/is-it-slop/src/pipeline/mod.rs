@@ -27,17 +27,11 @@ mod cpu;
 mod fallback;
 #[cfg(accelerated)]
 use burn::tensor::Device;
-use is_it_slop_preprocessing::encoder::EncodedText;
+use is_it_slop_preprocessing::encoder::{EncodedText, MAX_CHUNKS_PER_DOCUMENT};
 use schedule::docs;
 pub use schedule::{Concurrency, Strategy};
 
 use crate::{CpuFallback, Error, backend::Backend, calibration::RawScores, resolved::Resolved};
-
-/// Cap on chunks per document (~65k tokens at the shipped encoding).
-///
-/// The chunk axis is dynamic but memory grows with document length, so extremely long inputs
-/// are judged on their first ~65k tokens.
-pub(crate) const MAX_CHUNKS_PER_DOCUMENT: usize = 256;
 
 /// One document after encoding and the forward pass.
 #[derive(Debug)]

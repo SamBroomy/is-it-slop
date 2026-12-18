@@ -23,9 +23,9 @@ pub const CHUNK_SIZE: usize = 256;
 /// Chunks per training window.
 pub const TRAINING_MAX_CHUNKS: usize = 8;
 
-/// Chunks per document when evaluating on a fixed-size grid ([`DocumentEncoder::encode_batch`]).
-/// Inference ([`DocumentEncoder::encode_chunks`]) is not capped.
-pub const EVAL_MAX_CHUNKS: usize = 32;
+/// Chunks of one document that inference and evaluation score (~65k tokens); text past them is
+/// cut, since memory grows with document length.
+pub const MAX_CHUNKS_PER_DOCUMENT: usize = 256;
 
 /// Failures loading or validating encoder artifacts.
 #[derive(Debug, thiserror::Error)]
@@ -630,7 +630,6 @@ mod tests {
         assert_eq!(enc.chunk_size(), 256);
         assert_eq!(enc.max_chunks(), 8);
         assert_eq!(enc.pad_id(), 32_768);
-        assert_eq!(EVAL_MAX_CHUNKS, 32);
         let config = enc.bundle_config();
         assert_eq!(config.tokenizer, "joint-32k");
         assert_eq!((config.vocab_size, config.pad_id), (32_768, 32_768));
@@ -854,7 +853,7 @@ mod tests {
             );
         }
         // The fixed evaluation grid is the one that truncates, at the configured budget.
-        let eval = DocumentEncoder::new().with_grid(CHUNK_SIZE, EVAL_MAX_CHUNKS, 0.10);
+        let eval = DocumentEncoder::new().with_grid(CHUNK_SIZE, 32, 0.10);
         let long = words(40 * 256);
         let [doc] = eval.encode_batch(&[long], &[0.0]).try_into().unwrap();
         assert_eq!(doc.ids.len(), 32 * 256);
