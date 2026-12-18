@@ -155,6 +155,9 @@ jobs:
         run: tsc -p js/node/tsconfig.json
       - name: Pack both
         run: |
+          # npm packs a LICENSE file whatever `files` lists; the repo keeps one copy at the root.
+          cp LICENSE js/node/LICENSE
+          cp LICENSE js/wasm/LICENSE
           mkdir packed
           npm pack ./js/node ./js/wasm --pack-destination packed
           ls -la packed
