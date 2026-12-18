@@ -1,10 +1,10 @@
 # Kotlin/JVM and Android bindings. Run from the repo root as `just kotlin::<recipe>`.
 # JDK 17 comes from the default Nix shell (kotlin/devshell.nix). Recipes that need the Android SDK enter
-# `nix develop .#android` unless its tools are already on PATH, as on CI.
+# `nix develop .#android` unless its tools and `ANDROID_HOME` are already set up, as on CI.
 
 set working-directory := '.'
 
-android := source_directory() + "/../scripts/in-shell.sh android java,cargo-ndk"
+android := source_directory() + "/../scripts/in-shell.sh android java,cargo-ndk,env:ANDROID_HOME"
 
 # Show available Kotlin/Android recipes
 default:

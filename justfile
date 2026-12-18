@@ -227,7 +227,7 @@ test-rust:
     step 'nextest' just test-rust-nextest
     step 'doctests' just test-rust-doc
 
-# Run every binding's tests (JS and Kotlin enter their Nix shell on their own)
+# Run every binding's tests (the Android build is not among them)
 [group('test')]
 [script]
 test-bindings:
