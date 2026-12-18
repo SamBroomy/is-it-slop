@@ -40,22 +40,10 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use owo_colors::OwoColorize;
 
 mod agent;
-#[expect(
-    unnameable_types,
-    reason = "`Cli` field types; the launchers only parse and dispatch a `Cli`"
-)]
 mod config;
 mod failure;
-#[expect(
-    unnameable_types,
-    reason = "`Cli` field types; the launchers only parse and dispatch a `Cli`"
-)]
 mod input;
 mod install_source;
-#[expect(
-    unnameable_types,
-    reason = "`Cli` field types; the launchers only parse and dispatch a `Cli`"
-)]
 mod output;
 mod self_update;
 
@@ -168,7 +156,7 @@ fn output_welcome(render: config::Render) {
 
 /// Top-level commands for is-it-slop
 #[derive(Debug, Subcommand)]
-pub enum Commands {
+pub(crate) enum Commands {
     /// Manage the is-it-slop executable
     #[command(name = "self")]
     Self_(SelfNamespace),
@@ -176,15 +164,15 @@ pub enum Commands {
 
 /// Self management namespace
 #[derive(Debug, Args)]
-pub struct SelfNamespace {
+pub(crate) struct SelfNamespace {
     /// Self subcommand to execute
     #[command(subcommand)]
-    pub command: SelfCommand,
+    pub(crate) command: SelfCommand,
 }
 
 /// Self subcommands
 #[derive(Debug, Subcommand)]
-pub enum SelfCommand {
+pub(crate) enum SelfCommand {
     /// Update to the latest version
     Update {
         /// Install an older release than the installed version
@@ -219,15 +207,15 @@ pub enum SelfCommand {
 pub struct Cli {
     /// Subcommands
     #[command(subcommand)]
-    pub command: Option<Commands>,
+    pub(crate) command: Option<Commands>,
 
     /// Text to analyze ("-" reads stdin)
     #[arg(value_name = "TEXT", conflicts_with = "file")]
-    pub text: Option<String>,
+    pub(crate) text: Option<String>,
 
     /// Read from files ("-" for stdin); repeatable
     #[arg(short, long, value_name = "PATH", help_heading = HEADING_INPUT)]
-    pub file: Vec<PathBuf>,
+    pub(crate) file: Vec<PathBuf>,
 
     /// How each input splits into documents
     #[arg(
@@ -238,28 +226,28 @@ pub struct Cli {
         default_value_t,
         help_heading = HEADING_INPUT
     )]
-    pub input: Framing,
+    pub(crate) input: Framing,
 
     /// Output format (defaults to `agent` inside agent harnesses, `pretty` otherwise)
     #[arg(short, long, value_enum, value_name = "FORMAT", help_heading = HEADING_OUTPUT)]
-    pub output: Option<OutputFormat>,
+    pub(crate) output: Option<OutputFormat>,
 
     /// Force ANSI-free structured output for AI agents (same as --output agent)
     #[arg(long, conflicts_with_all = ["no_agent", "output"], help_heading = HEADING_OUTPUT)]
-    pub agent: bool,
+    pub(crate) agent: bool,
 
     /// Disable automatic agent-harness detection and use human pretty output
     #[arg(long, conflicts_with = "output", help_heading = HEADING_OUTPUT)]
-    pub no_agent: bool,
+    pub(crate) no_agent: bool,
 
     /// How much the pretty and agent formats show.
     #[command(flatten)]
-    pub detail: DetailOptions,
+    pub(crate) detail: DetailOptions,
 
     /// Mark the stretches of text that read as AI, AI-assisted, or human (pretty, agent, json,
     /// jsonl)
     #[arg(long, help_heading = HEADING_OUTPUT)]
-    pub spans: bool,
+    pub(crate) spans: bool,
 
     /// When to colour output (`NO_COLOR` is honoured in auto)
     #[arg(
@@ -269,34 +257,34 @@ pub struct Cli {
         default_value_t,
         help_heading = HEADING_OUTPUT
     )]
-    pub color: ColorChoice,
+    pub(crate) color: ColorChoice,
 
     /// Override calibrated four-way verdicts with a binary AI/Human threshold in [0.0, 1.0]
     #[arg(short = 't', long, help_heading = HEADING_CLASSIFICATION)]
-    pub threshold: Option<Threshold>,
+    pub(crate) threshold: Option<Threshold>,
 
     /// Inference backend to use (default: `IS_IT_SLOP_BACKEND`, else auto)
     #[arg(long, value_enum, value_name = "BACKEND", help_heading = HEADING_INFERENCE)]
-    pub backend: Option<config::BackendChoice>,
+    pub(crate) backend: Option<config::BackendChoice>,
 
     /// Print the resolved backend and device, then exit
     #[arg(long, help_heading = HEADING_INFERENCE)]
-    pub backend_info: bool,
+    pub(crate) backend_info: bool,
 
     /// Never fall back to Flex if the selected accelerator fails; report the documents it could
     /// not score as errors instead (env: `IS_IT_SLOP_CPU_FALLBACK=0`)
     #[arg(long, help_heading = HEADING_INFERENCE)]
-    pub no_cpu_fallback: bool,
+    pub(crate) no_cpu_fallback: bool,
 
     /// Inference threads: the workers, and the CPU threads scoring uses (default: up to 8 workers
     /// on Flex, 2 on accelerators, scoring on every core)
     #[arg(long, value_name = "N", help_heading = HEADING_INFERENCE)]
-    pub threads: Option<NonZeroUsize>,
+    pub(crate) threads: Option<NonZeroUsize>,
 
     /// Input reader threads for multiple input files (default: up to 4 when several files are
     /// given)
     #[arg(long, value_name = "N", help_heading = HEADING_INFERENCE)]
-    pub readers: Option<NonZeroUsize>,
+    pub(crate) readers: Option<NonZeroUsize>,
 
     /// Documents buffered before each inference pass (use 1 for line-by-line streaming)
     #[arg(
@@ -305,11 +293,11 @@ pub struct Cli {
         default_value_t = DEFAULT_BATCH_SIZE,
         help_heading = HEADING_INPUT
     )]
-    pub batch_size: NonZeroUsize,
+    pub(crate) batch_size: NonZeroUsize,
 
     /// Exit 0 = AI, 1 = Human only, 2 = Error, 3 = Mixed, 4 = Uncertain
     #[arg(short, long, help_heading = HEADING_CLASSIFICATION)]
-    pub exit_status: bool,
+    pub(crate) exit_status: bool,
 }
 
 impl Cli {
@@ -324,7 +312,7 @@ impl Cli {
 }
 /// The flags that the pretty and agent formats honour.
 #[derive(Args, Debug, Clone, Copy, Default)]
-pub struct DetailOptions {
+pub(crate) struct DetailOptions {
     /// Pretty and agent: explain each row and add diagnostics; a full block per document
     #[arg(
         short = 'v',
@@ -332,15 +320,15 @@ pub struct DetailOptions {
         conflicts_with = "quiet",
         help_heading = HEADING_OUTPUT
     )]
-    pub verbose: bool,
+    pub(crate) verbose: bool,
 
     /// Pretty and agent: show only the verdict, the overall score and warnings
     #[arg(short = 'q', long, help_heading = HEADING_OUTPUT)]
-    pub quiet: bool,
+    pub(crate) quiet: bool,
 
     /// Pretty and agent: list every 256-token chunk with its own score and text
     #[arg(long, conflicts_with = "quiet", help_heading = HEADING_OUTPUT)]
-    pub chunks: bool,
+    pub(crate) chunks: bool,
 }
 
 impl DetailOptions {

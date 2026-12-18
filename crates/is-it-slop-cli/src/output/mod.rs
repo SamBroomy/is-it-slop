@@ -24,10 +24,11 @@ use serde::Serialize;
 use super::input::DocumentId;
 
 /// One document's outcome: scored, or failed before or during prediction.
+#[cfg(test)]
 pub(crate) type Item<'t> = Result<Analysis<'t>, anyhow::Error>;
 
 /// Writes results in one output format.
-pub trait Sink: Send {
+pub(crate) trait Sink: Send {
     /// Called once before the first item.
     ///
     /// # Errors
@@ -88,7 +89,7 @@ pub trait Sink: Send {
     clippy::struct_excessive_bools,
     reason = "independent display switches, one per command line flag"
 )]
-pub struct SinkOptions {
+pub(crate) struct SinkOptions {
     /// Whether the run can produce more than one document, so results need their id.
     pub labelled: bool,
     /// Whether to emit ANSI colour.
@@ -103,7 +104,7 @@ pub struct SinkOptions {
 
 /// How much the pretty and agent formats show per document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Detail {
+pub(crate) enum Detail {
     /// The verdict, the overall score and warnings.
     Quiet,
     /// The verdict with its evidence. Several documents get one line each.
@@ -115,7 +116,7 @@ pub enum Detail {
 
 /// The output formats `--output` offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
-pub enum OutputFormat {
+pub(crate) enum OutputFormat {
     /// Verdict, score bars on a shared Human -> AI axis, reasons and warnings.
     #[default]
     Pretty,
@@ -138,7 +139,7 @@ pub enum OutputFormat {
 impl OutputFormat {
     /// The name `--output` takes for this format.
     #[must_use]
-    pub fn name(self) -> String {
+    pub(crate) fn name(self) -> String {
         self.to_possible_value()
             .expect("every format has a value")
             .get_name()
@@ -147,7 +148,7 @@ impl OutputFormat {
 
     /// Build the sink for this format.
     #[must_use]
-    pub fn sink(self, options: SinkOptions) -> Box<dyn Sink> {
+    pub(crate) fn sink(self, options: SinkOptions) -> Box<dyn Sink> {
         match self {
             Self::Pretty => Box::new(pretty::Pretty::new(options)),
             Self::Agent => Box::new(agent::Agent::new(options)),
@@ -163,7 +164,7 @@ impl OutputFormat {
 
 /// When to colour output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
-pub enum ColorChoice {
+pub(crate) enum ColorChoice {
     /// Colour when stdout is a terminal and `NO_COLOR` is unset.
     #[default]
     Auto,
@@ -175,7 +176,7 @@ pub enum ColorChoice {
 
 /// How the process exit code reports on the documents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ExitPolicy {
+pub(crate) enum ExitPolicy {
     /// 0 on success, 1 if any document failed.
     #[default]
     Standard,
@@ -190,7 +191,7 @@ impl ExitPolicy {
 
     /// The exit code for a run that failed before scoring anything.
     #[must_use]
-    pub const fn setup_error_code(self) -> u8 {
+    pub(crate) const fn setup_error_code(self) -> u8 {
         match self {
             Self::Standard => 1,
             Self::Classification => 2,
@@ -200,7 +201,7 @@ impl ExitPolicy {
 
 /// Counts of how the run's documents came out; decides the exit code.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct RunSummary {
+pub(crate) struct RunSummary {
     /// Documents classified as AI.
     pub ai: usize,
     /// Documents classified as human.
@@ -215,7 +216,7 @@ pub struct RunSummary {
 
 impl RunSummary {
     /// Count one successful classification.
-    pub const fn record_classification(&mut self, classification: Classification) {
+    pub(crate) const fn record_classification(&mut self, classification: Classification) {
         match classification {
             Classification::Ai => self.ai += 1,
             Classification::Human => self.human += 1,
@@ -225,12 +226,13 @@ impl RunSummary {
     }
 
     /// Count one failed document.
-    pub const fn record_error(&mut self) {
+    pub(crate) const fn record_error(&mut self) {
         self.errors += 1;
     }
 
     /// Count one document's outcome.
-    pub fn record(&mut self, item: &Item<'_>) {
+    #[cfg(test)]
+    pub(crate) fn record(&mut self, item: &Item<'_>) {
         match item {
             Ok(analysis) => self.record_classification(analysis.classification()),
             Err(_) => self.record_error(),
@@ -239,7 +241,7 @@ impl RunSummary {
 
     /// Every document seen, scored or not.
     #[must_use]
-    pub const fn documents(&self) -> usize {
+    pub(crate) const fn documents(&self) -> usize {
         self.ai + self.human + self.mixed + self.uncertain + self.errors
     }
 
@@ -249,7 +251,7 @@ impl RunSummary {
     /// Under [`ExitPolicy::Classification`], priority across documents is:
     /// error (`2`) > AI (`0`) > Mixed (`3`) > Uncertain (`4`) > Human (`1`).
     #[must_use]
-    pub const fn exit_code(&self, policy: ExitPolicy) -> u8 {
+    pub(crate) const fn exit_code(&self, policy: ExitPolicy) -> u8 {
         if !policy.is_classification() {
             return if self.errors > 0 { 1 } else { 0 };
         }
