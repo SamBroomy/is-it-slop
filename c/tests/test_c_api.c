@@ -41,6 +41,8 @@ static void test_backends(void) {
   assert(is_it_slop_analyze("hello", 5, &opts, &a) == IS_IT_SLOP_OK);
   is_it_slop_analysis_free(a);
 
+  // An out-of-range value is what this checks.
+  // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
   opts.backend = (IsItSlopBackend)99;
   assert(is_it_slop_analyze("hello", 5, &opts, &a) ==
          IS_IT_SLOP_ERR_INVALID_BACKEND);
@@ -75,6 +77,7 @@ static void test_backends(void) {
   opts.cpu_fallback = IS_IT_SLOP_CPU_FALLBACK_DISABLED;
   assert(is_it_slop_analyze("hello", 5, &opts, &a) == IS_IT_SLOP_OK);
   is_it_slop_analysis_free(a);
+  // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
   opts.cpu_fallback = (IsItSlopCpuFallback)99;
   assert(is_it_slop_analyze("hello", 5, &opts, &a) ==
          IS_IT_SLOP_ERR_INVALID_CPU_FALLBACK);
@@ -198,7 +201,7 @@ static void test_single_and_options(void) {
 static void test_batch_and_errors(void) {
   const char *texts[3] = {"Hello world.", "   ",
                           "Another sample sentence with UTF-8 café 🚀."};
-  size_t lens[3] = {strlen(texts[0]), strlen(texts[1]), strlen(texts[2])};
+  const size_t lens[3] = {strlen(texts[0]), strlen(texts[1]), strlen(texts[2])};
 
   IsItSlopAnalysisBatch *batch = NULL;
   assert(is_it_slop_analyze_batch(texts, lens, 3, NULL, &batch) ==
