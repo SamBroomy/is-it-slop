@@ -66,9 +66,6 @@
 !/crates/is-it-slop-model/tests/fixtures/*.safetensors
 !/crates/is-it-slop-model/model/*.safetensors
 !/crates/is-it-slop-model/model/*.json
-# Golden-vector fixtures: small trained weights + expected outputs the parity tests assert against.
-!/crates/is-it-slop-eval/tests/fixtures/*.safetensors
-!/crates/is-it-slop-eval/tests/fixtures/*.json
 !/crates/is-it-slop/benches/corpus.jsonl
 !/crates/is-it-slop/tests/fixtures/*.json
 # Benchmark methodology, records and plots
