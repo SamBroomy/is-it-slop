@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 HUMAN, AI = 0, 1
 _TOLERANCE = 1e-9
 ALL = "all"
+CREDENTIALS = ("hf_token", "kaggle")
+"""The values `requires` accepts; `loaders.missing_credentials` checks each."""
 
 
 @dataclass(frozen=True)
@@ -154,6 +156,9 @@ class Source:
         )
         if not has_label:
             msg = f"source {self.name!r} needs `label` or `label_column`"
+            raise ValueError(msg)
+        if self.requires is not None and self.requires not in CREDENTIALS:
+            msg = f"source {self.name!r}: unknown `requires` {self.requires!r} (have {list(CREDENTIALS)})"
             raise ValueError(msg)
         if not self.holdout and not self.take.is_set:
             msg = f"source {self.name!r} needs `take` (or `holdout = true`)"

@@ -79,6 +79,11 @@ def test_quota_rejects_nonsense(bad: object) -> None:
         Quota.parse(bad)
 
 
+def test_a_misspelt_credential_is_rejected() -> None:
+    with pytest.raises(ValueError, match="requires"):
+        source(requires="hf-token").validate()
+
+
 # ---------------------------------------------------------------------------------------------
 # Selection
 # ---------------------------------------------------------------------------------------------
