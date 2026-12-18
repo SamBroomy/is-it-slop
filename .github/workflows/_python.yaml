@@ -20,7 +20,7 @@ jobs:
         # The wheels are built per interpreter (no abi3), so every supported version runs on Linux;
         # macOS and Windows run the newest.
         os: [ubuntu-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
         include:
           - os: macos-latest
             python-version: "3.14"
@@ -32,16 +32,18 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # A fresh venv outside the workspace lock: the other workspace members need Python 3.12+.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
+          activate-environment: true
       - name: Build and test the bindings
         working-directory: python/is-it-slop
         run: |
-          uv sync --dev --no-install-project -q
-          uv run maturin develop --uv -q
-          uv run pytest tests/ -q
+          uv pip install --group dev -q
+          maturin develop --uv -q
+          pytest tests/ -q
 
   workspace:
     name: Training, curation and preprocessing packages

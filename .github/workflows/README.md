@@ -8,7 +8,7 @@ pull request
        changes ── which areas the diff touches (rust, python, js, c, kotlin)
        lint ───── just lint (prek commit-stage hooks)
          ├─ rust    (_rust.yaml)    clippy, tests, docs, crate size; CLI on macOS and Windows
-         ├─ python  (_python.yaml)  bindings on 3.10-3.14 (Linux) and 3.14 (macOS, Windows); training packages
+         ├─ python  (_python.yaml)  bindings on 3.11-3.14 (Linux) and 3.14 (macOS, Windows); training packages
          ├─ js      (_js.yaml)      WASM and Node.js
          ├─ c       (_c.yaml)       C ABI
          ├─ kotlin  (_kotlin.yaml)  JVM tests and the Android AAR
