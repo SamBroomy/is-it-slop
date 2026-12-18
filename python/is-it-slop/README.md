@@ -44,7 +44,7 @@ from is_it_slop import analyze, analyze_batch, classify
 # Analyse a single text
 result = analyze("Your text here")
 print(result.classification.label)  # Human, AI, Mixed or Uncertain
-print(result.basis)  # the rule behind it: score, spans, contradiction or threshold
+print(result.basis)  # the rule behind it: score, spans, contradiction, threshold or too_short
 print(result.strength)  # clear, or close to the line that decided it
 print(f"AI probability: {result.ai_probability:.2%}")
 
@@ -122,7 +122,7 @@ is-it-slop --help
 
 Analyse a single text. Raises `ValueError` if the text is blank, `threshold` is outside `[0.0, 1.0]`, or `backend` is unknown or unavailable, and `RuntimeError` if the accelerator fails with no Flex fallback.
 
-- `threshold`: Optional binary override threshold in `[0.0, 1.0]`. When omitted, returns a calibrated four-way verdict (`human`, `ai`, `mixed`, or `uncertain`) using `DOC_HUMAN_THRESHOLD` and `DOC_AI_THRESHOLD`.
+- `threshold`: Optional binary override threshold in `[0.0, 1.0]`. When omitted, returns a calibrated four-way verdict (`human`, `ai`, `mixed`, or `uncertain`) using `DOC_HUMAN_THRESHOLD` and `DOC_AI_THRESHOLD`; a text under `MIN_JUDGED_TOKENS` tokens is `uncertain`. A `threshold` forces `human` or `ai` even for short texts.
 - `spans`: When `True`, populates `hotspots` with sentence-aligned stretches decoded as `ai`, `ai_assisted`, or `human`.
 - `top_sentences`: When `> 0`, populates `top_ai_sentences` with up to that many highest AI-scoring sentences from the pre-CRF token head.
 - `docs_per_forward`, `concurrent`: Batch scheduling: texts per forward pass (at least `1`) and whether passes run on a thread pool. Unset ones keep the library default. They change speed, never results.
@@ -162,7 +162,7 @@ Return what the accelerator fallback has done in this process (failures, groups 
 `Analysis` is a frozen dataclass with:
 
 - `classification` (`Classification`, a `StrEnum` with `HUMAN == "human"`, `AI == "ai"`, `MIXED == "mixed"`, and `UNCERTAIN == "uncertain"`, matching the CLI's JSON; `.label` gives the display form such as `"AI"`)
-- `basis` (`Basis`, a `StrEnum`): the rule that produced `classification` (`SCORE`, `SPANS`, `CONTRADICTION`, or `THRESHOLD`)
+- `basis` (`Basis`, a `StrEnum`): the rule that produced `classification` (`SCORE`, `SPANS`, `CONTRADICTION`, `THRESHOLD`, or `TOO_SHORT` for a text under `MIN_JUDGED_TOKENS` tokens, which is `UNCERTAIN` whatever its score)
 - `strength` (`Strength`, a `StrEnum`): `CLEAR` or `CLOSE`
 - `human_probability`, `ai_probability` (float): Calibrated probabilities summing to `1.0`
 - `syntactic_ai_probability`, `lexical_ai_probability`, `branch_disagreement` (float): Separate calibrated AI probabilities from the syntactic (structure) and lexical (word-choice) document branches, and their absolute gap
@@ -184,7 +184,7 @@ and methods:
 ```python
 >>> result = analyze("Some text")
 >>> print(result)
-Human (AI: 12.3%)
+Uncertain (AI: 12.3%)
 ```
 
 ### Constants
@@ -192,6 +192,7 @@ Human (AI: 12.3%)
 - `MODEL_VERSION` (`str`): Version of the embedded model.
 - `DOC_AI_THRESHOLD`, `DOC_HUMAN_THRESHOLD` (`float`): Calibrated document cutoffs (`1%` val FPR / `2%` val FNR).
 - `SHORT_TEXT_WARNING_TOKENS` (`int`): Token count below which `is_short_text` is raised (`64`).
+- `MIN_JUDGED_TOKENS` (`int`): Token count below which the default verdict is `UNCERTAIN` with basis `TOO_SHORT` (`16`).
 - `MIXED_MIN_SHARE` (`float`): Minimum opposing token share for `Mixed` (`0.20`).
 - `BRANCH_SPLIT_GAP` (`float`): Minimum branch gap that counts as branch disagreement (`0.25`).
 
