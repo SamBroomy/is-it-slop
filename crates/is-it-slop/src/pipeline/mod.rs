@@ -5,9 +5,10 @@
 //!    shipped config. One pass also records the raw bytes behind every token and chunk.
 //! 2. **Forward pass**: Burn forwards over `[docs, chunks, 256]`, spread over passes and threads by
 //!    the selected backend's [`Strategy`] (one document per pass, concurrent, on Flex; many per
-//!    pass, sequential, on an accelerator, with calls too small to be worth a GPU launch routed to
-//!    a Flex copy of the model). The network's document head aggregates the chunks (learned end to
-//!    end, nothing outside the model recombines chunk scores).
+//!    pass, sequential, on an accelerator). With [`Backend::Auto`] on an accelerated build,
+//!    `crate::engine` decides per call whether documents run on the device or on a Flex copy of the
+//!    model. The network's document head aggregates the chunks (learned end to end, nothing outside
+//!    the model recombines chunk scores).
 //!
 //! Long documents are not truncated at a training-sized window: the chunk axis is dynamic, so every
 //! chunk of the document goes through the same forward pass (up to [`MAX_CHUNKS_PER_DOCUMENT`]),
@@ -102,7 +103,7 @@ pub(crate) fn prewarm(
 
 /// Score non-blank texts on `resolved`, a result per text in input order.
 ///
-/// On an accelerated build, [`crate::engine::route`] decides whether a call runs on the device or
+/// On an accelerated build, `crate::engine::route` decides whether a call runs on the device or
 /// on Flex. `strategy` replaces the backend's own policy for passes on the resolved backend;
 /// documents Flex scores use Flex's policy.
 pub(crate) fn infer_each(
