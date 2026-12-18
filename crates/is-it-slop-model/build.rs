@@ -61,7 +61,7 @@ pub const LENGTH_TEMPERATURE: LengthTemperature = LengthTemperature {{
     coeff: {coeff:?},
 }};
 
-/// Multinomial logistic weights `[3, 6]` mapping `[tok_log_probs(3), chunk_log_priors(3)]` to
+/// Multinomial logistic weights `[3, 6]` mapping `[tok_logits(3), chunk_log_priors(3)]` to
 /// calibrated 3-state CRF unary potentials (`human`, `ai-assisted`, `ai-generated`).
 pub const CRF_UNARY_WEIGHT: [[f32; 6]; 3] = {unary_w:?};
 

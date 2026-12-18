@@ -202,11 +202,14 @@ impl TokenScores {
         for (t, tok) in token_logits.iter().enumerate() {
             let c = (t / chunk_size).min(n_chunks - 1);
             let lp = log_priors[c];
-            let t0 = f64::from(tok[0]);
-            let t1 = f64::from(tok[1]);
-            let t2 = f64::from(tok[2]);
-            let lse = lse3(t0, t1, t2);
-            let feat = [t0 - lse, t1 - lse, t2 - lse, lp[0], lp[1], lp[2]];
+            let feat = [
+                f64::from(tok[0]),
+                f64::from(tok[1]),
+                f64::from(tok[2]),
+                lp[0],
+                lp[1],
+                lp[2],
+            ];
             let mut u = [0.0_f64; 3];
             for s in 0..3 {
                 let mut acc = f64::from(CRF_UNARY_BIAS[s]);

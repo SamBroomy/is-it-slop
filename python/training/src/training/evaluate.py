@@ -123,17 +123,14 @@ def _lse3(a: float, b: float, c: float) -> float:
 
 
 def build_token_features(pos_logits: np.ndarray, bucket_logits: np.ndarray, chunk_size: int = 256) -> np.ndarray:
-    """Build the 6-feature per-token vector `[tok_log_probs(3), chunk_log_priors(3)]` matching Rust `tokens.rs`."""
+    """Build the 6-feature per-token vector `[tok_logits(3), chunk_log_priors(3)]` matching Rust `tokens.rs`."""
     n = len(pos_logits)
     if n == 0:
         return np.empty((0, 6), dtype=np.float64)
-    pl = pos_logits.astype(np.float64)
-    m = pl.max(axis=-1, keepdims=True)
-    pos_log_probs = pl - (m + np.log(np.exp(pl - m).sum(axis=-1, keepdims=True)))
     p_buck = softmax_last(bucket_logits.astype(np.float64))
     chunk_prior = np.log(np.clip(p_buck @ PHI_15X3, 1e-6, 1.0))
     chunk_idx = np.minimum(np.arange(n) // chunk_size, len(chunk_prior) - 1)
-    return np.concatenate([pos_log_probs, chunk_prior[chunk_idx]], axis=-1)
+    return np.concatenate([pos_logits.astype(np.float64), chunk_prior[chunk_idx]], axis=-1)
 
 
 def crf_viterbi_and_marginals(
