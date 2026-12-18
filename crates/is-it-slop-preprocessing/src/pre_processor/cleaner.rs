@@ -94,6 +94,19 @@ const fn map_non_ascii_char(c: char) -> Option<&'static str> {
     }
 }
 
+/// The character a `&#N;` or `&#xH;` entity names; nothing for an invalid code point or a control
+/// character.
+fn decode_numeric_entity(captures: &regex::Captures<'_>) -> String {
+    let code = match (captures.get(1), captures.get(2)) {
+        (Some(decimal), _) => decimal.as_str().parse().ok(),
+        (None, Some(hex)) => u32::from_str_radix(hex.as_str(), 16).ok(),
+        (None, None) => unreachable!("the entity regex captures a decimal or a hex code"),
+    };
+    code.and_then(char::from_u32)
+        .filter(|c| !c.is_control())
+        .map_or_else(String::new, String::from)
+}
+
 fn clean_non_ascii<T: Rewrite>(mut text: T) -> T {
     if text.as_str().is_ascii() {
         return text;
@@ -148,7 +161,7 @@ impl UniversalCleaner {
     fn build(markdown: Option<[(Regex, &'static str); 12]>) -> Self {
         Self {
             markdown,
-            html_numeric: Regex::new("&#([0-9]+);").unwrap(),
+            html_numeric: Regex::new("&#(?:([0-9]{1,7})|[xX]([0-9a-fA-F]{1,6}));").unwrap(),
             partial_apostrophe: Regex::new("&?#39;?").unwrap(),
             partial_quote: Regex::new("&?quot;").unwrap(),
             br_tag: Regex::new(r"<br[ \t\r\n]*/?>").unwrap(),
@@ -168,18 +181,20 @@ impl UniversalCleaner {
             };
         }
 
+        let mut text = text;
+        // Numeric entities decode before the Unicode mapping, so `&#8217;` ends as `'` like a
+        // literal `’` would.
+        if text.as_str().contains("&#") {
+            text = text.replace_regex_with(&self.html_numeric, decode_numeric_entity);
+        }
         let mut text = clean_non_ascii(text);
 
         if has!(text, b'&') {
-            text = text.replace_literal("&#39;", "'");
             text = text.replace_literal("&quot;", "\"");
             text = text.replace_literal("&amp;", "&");
             text = text.replace_literal("&lt;", "<");
             text = text.replace_literal("&gt;", ">");
             text = text.replace_literal("&nbsp;", " ");
-            if text.as_str().contains("&#") {
-                apply!(text, self.html_numeric, "");
-            }
         }
         if text.as_str().contains("#39") {
             apply!(text, self.partial_apostrophe, "'");
@@ -689,9 +704,24 @@ mod tests {
         #[test]
         fn test_html_numeric_entities() {
             let cleaner = UniversalCleaner::new();
-            // Numeric entities are removed entirely
-            assert_eq!(cleaner.clean(Cow::from("test&#65;here")), "testhere");
-            assert_eq!(cleaner.clean(Cow::from("&#160;space")), "space");
+            assert_eq!(cleaner.clean(Cow::from("&#65; to &#90;")), "A to Z");
+            assert_eq!(cleaner.clean(Cow::from("a&#160;space")), "a space");
+            // Decoded before the Unicode mapping, so they end like the literal character would.
+            assert_eq!(cleaner.clean(Cow::from("It&#8217;s")), "It's");
+            assert_eq!(cleaner.clean(Cow::from("It&#x2019;s")), "It's");
+            assert_eq!(cleaner.clean(Cow::from("zero&#8203;width")), "zerowidth");
+            // Invalid code points and control characters are dropped.
+            assert_eq!(cleaner.clean(Cow::from("a&#xD800;b&#0;c")), "abc");
+        }
+
+        #[test]
+        fn numeric_entities_keep_offsets() {
+            let raw = "It&#8217;s";
+            let (text, origin) = UniversalCleaner::new()
+                .clean(Tracked::new(raw))
+                .into_parts();
+            assert_eq!(text, "It's");
+            assert_eq!(origin[2], 2..9);
         }
 
         #[test]
