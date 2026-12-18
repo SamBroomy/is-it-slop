@@ -29,6 +29,7 @@ pub const EVAL_MAX_CHUNKS: usize = 32;
 
 /// Failures loading or validating encoder artifacts.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum EncoderError {
     /// `encoder_config.json` (de)serialization failure.
     #[error(transparent)]
@@ -74,7 +75,8 @@ pub enum EncoderError {
 }
 
 /// The bundle's `encoder_config.json`: everything inference needs to reproduce this encoding.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
 pub struct EncoderBundleConfig {
     /// Which build of this crate produced the bundle; inference must tokenize identically.
     pub preprocessing_version: String,
@@ -133,7 +135,8 @@ pub struct EncodedText {
 ///
 /// The training parquets were cleaned during dataset curation, so the training path tokenizes
 /// them as-is; raw user input at inference gets the universal cleanup first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TextCleaning {
     /// Tokenize the input as-is (training on curated data).
     Off,
@@ -142,7 +145,7 @@ pub enum TextCleaning {
 }
 
 /// Encodes documents into `[max_chunks, chunk_size]` grids of token ids.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DocumentEncoder {
     chunk_size: usize,
     max_chunks: usize,
