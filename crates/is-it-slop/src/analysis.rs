@@ -34,8 +34,10 @@ use crate::{
     tokens::{Hotspot, SentenceScore, TokenScores, TokenShares},
 };
 
-/// Texts shorter than this many tokens are [`Classification::Uncertain`] with
-/// [`Basis::TooShort`] unless a [`Threshold`] forces a binary verdict. On holdout documents cut to
+/// The fewest tokens a text needs for a verdict.
+///
+/// Shorter texts are [`Classification::Uncertain`] with [`Basis::TooShort`] unless a
+/// [`Threshold`] forces a binary verdict. On holdout documents cut to
 /// fewer tokens the document score barely ranks AI above human (AUC 0.49 at one token, 0.66 at
 /// 8-15, 0.72 at 16-23), so a verdict below this would be little better than a guess.
 pub const MIN_JUDGED_TOKENS: usize = 16;
