@@ -19,7 +19,7 @@ use is_it_slop::{
     tuning::Concurrency,
 };
 use serde::Serialize;
-use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
+use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
 /// Options forwarded from JS into `analyze_each_json`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -270,10 +270,8 @@ pub fn branch_split_gap() -> f32 {
 ///
 /// Never in practice: this build has only the Flex backend, which cannot fail to prepare.
 #[wasm_bindgen]
-pub fn warm_up() -> Result<(), JsValue> {
-    Detector::new()
-        .warm_up()
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+pub fn warm_up() -> Result<(), JsError> {
+    Ok(Detector::new().warm_up()?)
 }
 
 /// Analyze a JSON-encoded `string[]` and return a JSON-encoded `(Analysis | null)[]`.
@@ -287,9 +285,9 @@ pub fn analyze_each_raw(
     concurrent: Option<bool>,
     flags: u32,
     top_sentences: u32,
-) -> Result<String, JsValue> {
+) -> Result<String, JsError> {
     let texts: Vec<String> = serde_json::from_str(texts_json)
-        .map_err(|e| JsValue::from_str(&format!("invalid texts payload: {e}")))?;
+        .map_err(|e| JsError::new(&format!("invalid texts payload: {e}")))?;
     let opts = AnalyzeOptions {
         threshold,
         docs_per_forward: docs_per_forward.map(|n| usize::try_from(n).unwrap_or(usize::MAX)),
@@ -297,7 +295,7 @@ pub fn analyze_each_raw(
         spans: (flags & 1) != 0,
         top_sentences: usize::try_from(top_sentences).unwrap_or(0),
     };
-    analyze_each_json(&texts, opts).map_err(|e| JsValue::from_str(&e.to_string()))
+    Ok(analyze_each_json(&texts, opts)?)
 }
 
 #[cfg(test)]
