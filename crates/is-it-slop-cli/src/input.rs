@@ -571,18 +571,19 @@ mod tests {
 
     #[test]
     fn a_line_that_is_not_utf8_is_skipped_but_a_failing_reader_ends_the_lines() {
-        let bytes: &[u8] = b"caf\xe9\nnext line\n";
-        let lines: Vec<_> = numbered_lines(Box::new(bytes)).collect();
-        assert_eq!(lines.len(), 2);
-        assert!(lines[0].1.is_err());
-        assert_eq!(lines[1].1.as_deref().unwrap(), "next line");
-
         struct Broken;
         impl Read for Broken {
             fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
                 Err(io::ErrorKind::IsADirectory.into())
             }
         }
+
+        let bytes: &[u8] = b"caf\xe9\nnext line\n";
+        let lines: Vec<_> = numbered_lines(Box::new(bytes)).collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].1.is_err());
+        assert_eq!(lines[1].1.as_deref().unwrap(), "next line");
+
         let lines: Vec<_> = numbered_lines(Box::new(BufReader::new(Broken))).collect();
         assert_eq!(lines.len(), 1, "one error, then no more lines");
         assert!(lines[0].1.is_err());
