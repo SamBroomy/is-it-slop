@@ -9,9 +9,7 @@ use std::{borrow::Cow, ops::Range};
 
 use crate::{
     as_strs,
-    pre_processor::{
-        PAD_ID, TokenId, VOCAB_SIZE, text_cleaner_for_inference, token_len, tokenize, tokenize_one,
-    },
+    pre_processor::{PAD_ID, TextCleaner, TokenId, VOCAB_SIZE, token_len, tokenize, tokenize_one},
 };
 
 /// The tokenizer name a bundle's `encoder_config.json` records.
@@ -289,7 +287,7 @@ impl DocumentEncoder {
                 tokenize(&trimmed)
             }
             TextCleaning::Inference => {
-                let cleaner = text_cleaner_for_inference();
+                let cleaner = TextCleaner::inference();
                 let cleaned: Vec<String> = cleaner.clean_batch(texts);
                 let trimmed: Vec<&str> = cleaned.iter().map(|t| t.trim()).collect();
                 tokenize(&trimmed)
@@ -301,7 +299,7 @@ impl DocumentEncoder {
     fn cleaned<'a>(&self, text: &'a str) -> Cow<'a, str> {
         match self.cleaning {
             TextCleaning::Off => Cow::Borrowed(text.trim()),
-            TextCleaning::Inference => match text_cleaner_for_inference().clean(text) {
+            TextCleaning::Inference => match TextCleaner::inference().clean(text) {
                 Cow::Borrowed(cleaned) => Cow::Borrowed(cleaned.trim()),
                 Cow::Owned(cleaned) => {
                     let trimmed = cleaned.trim();
@@ -401,7 +399,7 @@ impl DocumentEncoder {
                     .collect();
                 (raw.to_owned(), origin)
             }
-            TextCleaning::Inference => text_cleaner_for_inference().clean_with_offsets(raw),
+            TextCleaning::Inference => TextCleaner::inference().clean_with_offsets(raw),
         };
         let start = text.len() - text.trim_start().len();
         let end = (start + text.trim().len()).max(start);

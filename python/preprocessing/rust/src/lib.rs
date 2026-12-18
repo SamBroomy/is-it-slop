@@ -37,9 +37,9 @@ fn clean_for_training(
     let texts = texts(iterable)?;
     Ok(py.detach(|| {
         let cleaner = if strip_markdown {
-            is_it_slop_preprocessing::pre_processor::text_cleaner_for_training()
+            is_it_slop_preprocessing::pre_processor::TextCleaner::training()
         } else {
-            is_it_slop_preprocessing::pre_processor::text_cleaner_for_training_keeping_markdown()
+            is_it_slop_preprocessing::pre_processor::TextCleaner::training_keeping_markdown()
         };
         cleaner.clean_batch(&texts)
     }))
@@ -50,7 +50,7 @@ fn clean_for_training(
 fn clean_for_inference(py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     let texts = texts(iterable)?;
     Ok(py.detach(|| {
-        is_it_slop_preprocessing::pre_processor::text_cleaner_for_inference().clean_batch(&texts)
+        is_it_slop_preprocessing::pre_processor::TextCleaner::inference().clean_batch(&texts)
     }))
 }
 
