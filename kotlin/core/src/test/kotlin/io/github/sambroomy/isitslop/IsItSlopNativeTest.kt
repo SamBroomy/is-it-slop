@@ -107,6 +107,15 @@ class IsItSlopNativeTest {
         assertEquals(BackendInfo(Backend.Flex, "flex"), IsItSlop.backendInfo(Backend.Flex))
         assertNull(IsItSlop.fallbackReport(Backend.Flex))
         IsItSlop.warmUpBlocking(Backend.Flex)
+        // Every name is one Rust knows: it runs, or this build or host lacks it.
+        for (backend in Backend.entries) {
+            if (backend == Backend.Auto || backend in available) {
+                IsItSlop.backendInfo(backend)
+            } else {
+                val error = assertFailsWith<IllegalArgumentException> { IsItSlop.backendInfo(backend) }
+                assertTrue("unavailable" in error.message.orEmpty(), error.message)
+            }
+        }
         if (!available.contains(Backend.Cuda)) {
             assertFailsWith<IllegalArgumentException> { IsItSlop.backendInfo(Backend.Cuda) }
             assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeBlocking(humanText, backend = Backend.Cuda) }

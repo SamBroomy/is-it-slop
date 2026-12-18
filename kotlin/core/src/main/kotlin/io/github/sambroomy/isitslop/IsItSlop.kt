@@ -193,16 +193,20 @@ class IsItSlopException(
  * [SentenceScore] are UTF-16 code units, matching [String.substring].
  */
 object IsItSlop {
-    val MODEL_VERSION: String by lazy { runNative { NativeBridge.modelVersion() } }
-    val DOC_AI_THRESHOLD: Float by lazy { runNative { NativeBridge.docAiThreshold() } }
-    val DOC_HUMAN_THRESHOLD: Float by lazy { runNative { NativeBridge.docHumanThreshold() } }
-    val SHORT_TEXT_WARNING_TOKENS: Int by lazy { runNative { NativeBridge.shortTextWarningTokens() } }
-    val MIXED_MIN_SHARE: Float by lazy { runNative { NativeBridge.mixedMinShare() } }
-    val BRANCH_SPLIT_GAP: Float by lazy { runNative { NativeBridge.branchSplitGap() } }
+    @JvmStatic val MODEL_VERSION: String by lazy { runNative { NativeBridge.modelVersion() } }
 
-    /**
-     * The inference backends this build can run on this host.
-     */
+    @JvmStatic val DOC_AI_THRESHOLD: Float by lazy { runNative { NativeBridge.docAiThreshold() } }
+
+    @JvmStatic val DOC_HUMAN_THRESHOLD: Float by lazy { runNative { NativeBridge.docHumanThreshold() } }
+
+    @JvmStatic val SHORT_TEXT_WARNING_TOKENS: Int by lazy { runNative { NativeBridge.shortTextWarningTokens() } }
+
+    @JvmStatic val MIXED_MIN_SHARE: Float by lazy { runNative { NativeBridge.mixedMinShare() } }
+
+    @JvmStatic val BRANCH_SPLIT_GAP: Float by lazy { runNative { NativeBridge.branchSplitGap() } }
+
+    /** The inference backends this build can run on this host. */
+    @JvmStatic
     fun availableBackends(): List<Backend> =
         runNative {
             NativeBridge
