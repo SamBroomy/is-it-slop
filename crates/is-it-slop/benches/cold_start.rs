@@ -22,7 +22,7 @@ use std::{num::NonZeroUsize, process::Command, time::Instant};
 
 use is_it_slop::{
     Detector,
-    tuning::{Concurrency, Strategy, default_strategy},
+    tuning::{Concurrency, Strategy},
 };
 
 const CORPUS: &str = include_str!("corpus.jsonl");
@@ -52,7 +52,7 @@ fn on_device() -> Detector {
 fn child(mode: &str) -> (f64, f64) {
     let (detector, n) = match mode {
         "default" => (common::detector(), 1),
-        "device" => (on_device().with_strategy(default_strategy()), 1),
+        "device" => (on_device().with_strategy(Strategy::host_default()), 1),
         "device_batch" => (
             on_device().with_strategy(Strategy::new(
                 NonZeroUsize::new(64).expect("non-zero"),

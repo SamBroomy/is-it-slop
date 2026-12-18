@@ -17,7 +17,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use is_it_slop::{Analysis, Backend, Chunk, Detector, tuning::default_strategy};
+use is_it_slop::{Analysis, Backend, Chunk, Detector, tuning::Strategy};
 use is_it_slop_preprocessing::pre_processor::tokenize;
 
 /// The goldens come from the CPU backend; GPU kernels sum in a different order and drift by
@@ -235,7 +235,7 @@ fn shipped_model_reproduces_the_golden_outputs() {
     } else {
         predictor
             .with_cpu_fallback(is_it_slop::CpuFallback::Disabled)
-            .with_strategy(default_strategy())
+            .with_strategy(Strategy::host_default())
     };
     let path = fixture_path();
 
@@ -280,7 +280,7 @@ fn shipped_model_reproduces_the_golden_outputs() {
     // Explicitly select the primary backend's policy for the whole batch as well.
     let primary = predictor
         .clone()
-        .with_strategy(default_strategy())
+        .with_strategy(Strategy::host_default())
         .analyze_each(&texts);
     for (case, got) in golden.cases.iter().zip(&primary) {
         assert_matches(

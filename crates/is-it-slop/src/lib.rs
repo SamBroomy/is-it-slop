@@ -105,7 +105,7 @@ pub mod decision {
 /// Scheduling knobs for tuning throughput on particular hardware. The defaults suit the selected
 /// backend, and every setting gives the same predictions; only the time taken differs.
 pub mod tuning {
-    pub use crate::pipeline::{Concurrency, Strategy, default_strategy};
+    pub use crate::pipeline::{Concurrency, Strategy};
 }
 
 /// What a process's accelerator fallback did after a runtime device failure.
@@ -265,7 +265,7 @@ impl Detector {
     /// The scheduling this detector uses on its resolved backend.
     #[must_use]
     pub fn strategy(&self) -> Strategy {
-        let default = pipeline::strategy_for(self.resolved.backend);
+        let default = Strategy::for_backend(self.resolved.backend);
         Strategy::new(
             self.docs_per_forward
                 .unwrap_or_else(|| default.docs_per_forward()),
@@ -541,7 +541,7 @@ mod tests {
     fn strategy_settings_fill_the_rest_from_the_resolved_backend() {
         use tuning::Concurrency;
 
-        let default = pipeline::strategy_for(Detector::new().backend_info().backend);
+        let default = Strategy::for_backend(Detector::new().backend_info().backend);
         assert_eq!(Detector::new().strategy_override(), None);
         assert_eq!(Detector::new().strategy(), default);
         let two = NonZeroUsize::new(2).unwrap();
@@ -570,16 +570,16 @@ mod tests {
 
         let docs = |n| NonZeroUsize::new(n).unwrap();
         assert_eq!(
-            pipeline::strategy_for(Backend::Flex),
+            Strategy::for_backend(Backend::Flex),
             Strategy::new(docs(1), Concurrency::Concurrent)
         );
         assert_eq!(
-            pipeline::strategy_for(Backend::Metal),
+            Strategy::for_backend(Backend::Metal),
             Strategy::new(docs(64), Concurrency::Sequential)
         );
         for backend in [Backend::Cuda, Backend::Rocm, Backend::Wgpu, Backend::Vulkan] {
             assert_eq!(
-                pipeline::strategy_for(backend),
+                Strategy::for_backend(backend),
                 Strategy::new(docs(8), Concurrency::Sequential),
                 "{backend} default strategy"
             );
