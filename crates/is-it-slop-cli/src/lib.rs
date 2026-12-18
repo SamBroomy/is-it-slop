@@ -729,6 +729,10 @@ fn produce_batches(
                 }
                 Ok(LoadItem::End) => break,
                 Err(_) => {
+                    // A reader drops its sender without `End` only by panicking.
+                    if let Err(panic) = handles.remove(location).join() {
+                        std::panic::resume_unwind(panic);
+                    }
                     anyhow::bail!(
                         "input reader for location {} stopped unexpectedly",
                         location + 1
