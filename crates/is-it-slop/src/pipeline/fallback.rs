@@ -221,7 +221,7 @@ pub(crate) fn run(
             let record = state.record_failure(now(), first_line);
             if record.first_failure {
                 tracing::warn!(
-                    "the {} device failed ({first_line}); scoring on the CPU for now (retrying in {}s)",
+                    "the {} device failed ({first_line}); scoring on flex for now (retrying in {}s)",
                     backend.as_str(),
                     record.retry_after.as_secs(),
                 );
