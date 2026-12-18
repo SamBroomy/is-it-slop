@@ -72,11 +72,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: ${{ matrix.target }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
+          package-manager-cache: false
           node-version: "24"
       - name: Install zig and cargo-zigbuild
         if: ${{ contains(matrix.package, 'linux') }}
@@ -85,6 +83,8 @@ jobs:
           tool: cargo-zigbuild
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         if: ${{ contains(matrix.package, 'linux') }}
+        with:
+          use-cache: false
       - name: Build the addon (Linux)
         if: ${{ contains(matrix.package, 'linux') }}
         shell: bash
@@ -136,14 +136,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
         with:
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
+          package-manager-cache: false
           node-version: "24"
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just,wasm-bindgen-cli@0.2.130
-      - run: npm install --global typescript@7
+      - run: npm install --global typescript@7 # zizmor: ignore[adhoc-packages] the packages have no lockfile; tsc only compiles
       - name: Set versions
         working-directory: js/node
         env:
@@ -175,6 +175,7 @@ jobs:
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
+          package-manager-cache: false
           node-version: "24"
           registry-url: https://registry.npmjs.org
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

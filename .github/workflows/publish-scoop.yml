@@ -26,6 +26,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: SamBroomy/scoop-is-it-slop
+          # zizmor: ignore[artipacked] the commit step pushes with this token
           token: ${{ secrets.SCOOP_BUCKET_TOKEN }}
           path: bucket-repo
       - name: Write manifest

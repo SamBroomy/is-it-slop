@@ -22,7 +22,7 @@ on:
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_INCREMENTAL: 0
@@ -50,9 +50,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: ${{ matrix.target }}
       - name: Install zig and cargo-zigbuild
         if: ${{ matrix.zig }}
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
@@ -60,6 +57,8 @@ jobs:
           tool: cargo-zigbuild
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         if: ${{ matrix.zig }}
+        with:
+          use-cache: false
       - name: Build (Linux)
         if: ${{ contains(matrix.platform, 'linux') }}
         shell: bash
@@ -94,12 +93,15 @@ jobs:
     needs: native
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    permissions:
+      contents: write
     env:
       HAVE_SIGNING: ${{ secrets.SIGNING_KEY != '' && secrets.MAVEN_CENTRAL_USERNAME != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG }}
+          persist-credentials: false
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -110,13 +112,13 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: platforms;android-35 build-tools;35.0.0 ndk;27.0.12077973
 
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-disabled: true
 
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked

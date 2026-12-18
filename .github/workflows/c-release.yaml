@@ -51,9 +51,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: ${{ matrix.target }}
       - name: Install zig and cargo-zigbuild
         if: ${{ contains(matrix.target, 'linux') }}
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
@@ -61,6 +58,8 @@ jobs:
           tool: cargo-zigbuild
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         if: ${{ contains(matrix.target, 'linux') }}
+        with:
+          use-cache: false
       - name: Build (Linux)
         if: ${{ contains(matrix.target, 'linux') }}
         shell: bash

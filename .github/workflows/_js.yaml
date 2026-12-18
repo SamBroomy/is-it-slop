@@ -35,7 +35,7 @@ jobs:
           tool: just,wasm-bindgen-cli@0.2.130
       # `just js::build-*` compiles the TypeScript wrappers; the flake pins the same major.
       - name: Install the TypeScript compiler
-        run: npm install --global typescript@7
+        run: npm install --global typescript@7 # zizmor: ignore[adhoc-packages] the packages have no lockfile; tsc only compiles
       - name: Test the WASM package
         run: just js::test-wasm
       - name: Test the Node.js addon
