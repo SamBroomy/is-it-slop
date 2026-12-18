@@ -586,7 +586,7 @@ fn token_spans(tokens: &[TokenId], origin: &[Range<usize>]) -> Vec<TokenSpan> {
 }
 
 /// Cargo's compatibility rule: the same major, and also the same minor while the major is 0.
-/// Pre-release and build tags are ignored; anything unparseable is incompatible.
+/// Pre-release and build tags are ignored; anything unparsable is incompatible.
 fn compatible_versions(a: &str, b: &str) -> bool {
     fn major_minor(version: &str) -> Option<(u64, u64)> {
         let mut parts = version.split(['.', '-', '+']);

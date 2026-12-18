@@ -285,7 +285,7 @@ def _top_level_dicts(text: str) -> list[str]:
 def parse_conversation(raw: str | None) -> list[dict[str, str]]:
     """Parse the numpy-repr conversation string some arena exports use into `{role, content}` turns.
 
-    `content` is the concatenated text of the turn's text parts. Unparseable input gives `[]`.
+    `content` is the concatenated text of the turn's text parts. Unparsable input gives `[]`.
     """
     if not raw:
         return []
