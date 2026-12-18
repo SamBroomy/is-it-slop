@@ -117,7 +117,6 @@
             uv
             pkg-config
             prek
-            powershell
             shellcheck
             actionlint
             nixfmt
