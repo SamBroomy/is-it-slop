@@ -22,6 +22,7 @@ from is_it_slop import (
     Hotspot,
     SentenceScore,
     Strength,
+    Truncation,
     Verdict,
     analyze,
     analyze_batch,
@@ -120,6 +121,19 @@ class TestSingleInference:
         result = analyze(long_text)
         assert isinstance(result, Analysis)
         assert result.num_chunks >= 2
+
+    def test_truncation_reports_what_the_model_read(self) -> None:
+        short = analyze("A short text.")
+        assert not short.is_truncated
+        assert short.truncation is None
+
+        text = "The quick brown fox jumps over the lazy dog. " * 10_000
+        result = analyze(text)
+        assert result.is_truncated
+        cut = result.truncation
+        assert isinstance(cut, Truncation)
+        assert cut.tokens_read == result.token_count
+        assert 0 < cut.chars_read < cut.chars_total == len(text)
 
     def test_deterministic_inference(self) -> None:
         text = "Deterministic test text."

@@ -107,6 +107,7 @@ mod tests {
         for flag in ["short_text", "mixed_content", "truncated"] {
             assert!(rows[0]["warnings"][flag].is_boolean(), "{flag}");
         }
+        assert!(rows[0]["truncation"].is_null());
         assert_eq!(rows[0]["chunks"]["count"], 1);
         assert!(rows[0]["chunks"]["dispersion"].is_null());
         assert_eq!(rows[0]["chunks"]["items"].as_array().unwrap().len(), 1);

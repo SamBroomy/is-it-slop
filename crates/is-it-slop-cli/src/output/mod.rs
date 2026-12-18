@@ -295,6 +295,8 @@ pub(super) struct OkRow {
     tokens: TokensRow,
     chunks: ChunksRow,
     warnings: WarningsRow,
+    /// What the model read of a text past its cap; `null` otherwise.
+    truncation: Option<TruncationRow>,
     /// Present only with `--spans`.
     #[serde(skip_serializing_if = "Option::is_none")]
     spans: Option<Vec<SpanRow>>,
@@ -346,6 +348,13 @@ struct WarningsRow {
     short_text: bool,
     truncated: bool,
     mixed_content: bool,
+}
+
+#[derive(Serialize)]
+struct TruncationRow {
+    tokens_read: usize,
+    chars_read: usize,
+    chars_total: usize,
 }
 
 #[derive(Serialize)]
@@ -446,6 +455,11 @@ fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> OkRow {
             truncated: warnings.truncated,
             mixed_content: warnings.mixed_content,
         },
+        truncation: analysis.truncation().map(|cut| TruncationRow {
+            tokens_read: cut.tokens_read,
+            chars_read: cut.chars_read,
+            chars_total: cut.chars_total,
+        }),
         spans,
     }
 }

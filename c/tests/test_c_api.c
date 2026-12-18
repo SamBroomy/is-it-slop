@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void test_constants(void) {
@@ -223,6 +224,33 @@ static void test_too_short_to_judge(void) {
   is_it_slop_analysis_free(forced);
 }
 
+static void test_truncation(void) {
+  const char *text = "A short text with nothing cut off.";
+  IsItSlopAnalysis *a = NULL;
+  assert(is_it_slop_analyze(text, strlen(text), NULL, &a) == IS_IT_SLOP_OK);
+  assert(!a->is_truncated && !a->has_truncation);
+  assert(a->truncation.tokens_read == 0 && a->truncation.chars_total == 0);
+  is_it_slop_analysis_free(a);
+
+  /* Far past the 256-chunk cap. */
+  const char *sentence = "The quick brown fox jumps over the lazy dog. ";
+  const size_t sentence_len = strlen(sentence);
+  const size_t long_len = sentence_len * 10000;
+  char *long_text = malloc(long_len);
+  assert(long_text != NULL);
+  for (size_t i = 0; i < long_len; ++i) {
+    long_text[i] = sentence[i % sentence_len];
+  }
+  assert(is_it_slop_analyze(long_text, long_len, NULL, &a) == IS_IT_SLOP_OK);
+  assert(a->is_truncated && a->has_truncation);
+  assert(a->truncation.tokens_read == a->token_count);
+  assert(a->truncation.chars_read > 0);
+  assert(a->truncation.chars_read < a->truncation.chars_total);
+  assert(a->truncation.chars_total == long_len); /* ASCII: scalars == bytes */
+  is_it_slop_analysis_free(a);
+  free(long_text);
+}
+
 static void test_batch_and_errors(void) {
   const char *texts[3] = {"Hello world.", "   ",
                           "Another sample sentence with UTF-8 café 🚀."};
@@ -275,6 +303,7 @@ int main(void) {
   test_backends();
   test_single_and_options();
   test_too_short_to_judge();
+  test_truncation();
   test_batch_and_errors();
   printf("All C API tests passed!\n");
   return 0;

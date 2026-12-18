@@ -169,6 +169,7 @@ Return what the accelerator fallback has done in this process (failures, groups 
 - `num_chunks` (int) and `chunk_dispersion` (float | None): Per-chunk count and std dev (`None` for single-chunk texts)
 - `token_count` (int): Number of tokens the model read
 - `is_short_text`, `is_mixed_content`, `is_truncated` (bool): Reliability warnings
+- `truncation` (`Truncation` | None): For a text past the model's 256-chunk cap (`is_truncated`), the `tokens_read`, `chars_read` (Unicode code points, as Python slices count them) and `chars_total`; `None` otherwise
 - `ai_share`, `ai_assisted_share`, `human_share` (float): CRF-decoded token shares summing to `1.0`
 - `raw_token_ai_mean` (float): Mean pre-CRF per-token AI probability
 - `threshold` (float | None): The `threshold` the analysis was made with

@@ -25,6 +25,8 @@
 //!   - `ai_share: f32`, `ai_assisted_share: f32`, `human_share: f32`
 //!   - `raw_token_ai_mean: f32`
 //!   - `threshold: f32` (`NaN` when the analysis has no threshold override)
+//!   - when the `truncated` flag is set: `tokens_read: u32`, `chars_read: u32`, `chars_total: u32`
+//!     (Unicode scalar values, not UTF-16 units)
 //!   - `chunks_len: u32`, then `chunks_len` × `(start_utf16: u32, end_utf16: u32, ai_prob: f32)`
 //!   - `has_hotspots: u8`, `hotspots_len: u32`, then `hotspots_len` × `(start_utf16: u32,
 //!     end_utf16: u32, verdict: u8, tokens: u32, ai_prob: f32)`
@@ -156,6 +158,11 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
     push_f32(buf, shares.human());
     push_f32(buf, analysis.raw_token_ai_mean());
     push_f32(buf, analysis.threshold().map_or(f32::NAN, Threshold::value));
+    if let Some(cut) = analysis.truncation() {
+        push_u32(buf, cut.tokens_read);
+        push_u32(buf, cut.chars_read);
+        push_u32(buf, cut.chars_total);
+    }
 
     let mut cursor = Cursor::new(text);
     let chunks = analysis.chunks();

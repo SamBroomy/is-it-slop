@@ -23,6 +23,7 @@ export type {
   Hotspot,
   SentenceScore,
   Strength,
+  Truncation,
   Verdict,
 } from "./shared.js";
 

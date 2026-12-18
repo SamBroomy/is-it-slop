@@ -91,6 +91,18 @@ pub struct NativeSentenceScore {
     pub ai_probability: f64,
 }
 
+/// How much of a too-long text the model read.
+#[derive(Debug)]
+#[napi(object)]
+pub struct NativeTruncation {
+    /// Tokens read.
+    pub tokens_read: u32,
+    /// Unicode code points from the start of the text that those tokens cover (not UTF-16 units).
+    pub chars_read: u32,
+    /// Unicode code points in the whole text (not UTF-16 units).
+    pub chars_total: u32,
+}
+
 /// Full document analysis result serialized as a plain JS object.
 #[derive(Debug)]
 #[napi(object)]
@@ -132,6 +144,8 @@ pub struct NativeAnalysis {
     pub is_mixed_content: bool,
     /// True when the document exceeded the maximum window cap.
     pub is_truncated: bool,
+    /// How much of the text the model read (`Some` when `is_truncated`).
+    pub truncation: Option<NativeTruncation>,
     /// Per-window scores.
     pub chunks: Vec<NativeChunk>,
     /// Optional CRF hotspots (`Some` when `spans = true`).
@@ -223,6 +237,11 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
         is_short_text: warnings.short_text,
         is_mixed_content: warnings.mixed_content,
         is_truncated: warnings.truncated,
+        truncation: analysis.truncation().map(|cut| NativeTruncation {
+            tokens_read: to_u32(cut.tokens_read),
+            chars_read: to_u32(cut.chars_read),
+            chars_total: to_u32(cut.chars_total),
+        }),
         chunks,
         hotspots,
         top_ai_sentences,

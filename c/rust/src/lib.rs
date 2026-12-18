@@ -281,6 +281,18 @@ pub struct IsItSlopSentenceScore {
     pub ai_probability: f32,
 }
 
+/// How much of a too-long text the model read, always from its start.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct IsItSlopTruncation {
+    /// Tokens read.
+    pub tokens_read: usize,
+    /// Unicode scalar values from the start of the text that those tokens cover (not bytes).
+    pub chars_read: usize,
+    /// Unicode scalar values in the whole text (not bytes).
+    pub chars_total: usize,
+}
+
 /// Heap-allocated analysis result for one text. Free with [`is_it_slop_analysis_free`].
 #[repr(C)]
 #[derive(Debug)]
@@ -323,6 +335,10 @@ pub struct IsItSlopAnalysis {
     pub is_mixed_content: bool,
     /// Warning: input exceeded the model's maximum chunk cap.
     pub is_truncated: bool,
+    /// Whether `truncation` is valid (equal to `is_truncated`).
+    pub has_truncation: bool,
+    /// How much of the text the model read (all zero when `has_truncation` is `false`).
+    pub truncation: IsItSlopTruncation,
     /// Pointer to `chunks_len` chunks (`NULL` when empty).
     pub chunks: *const IsItSlopChunk,
     /// Number of entries in `chunks`.
@@ -425,6 +441,7 @@ fn build_analysis(analysis: &Analysis<'_>, options: IsItSlopOptions) -> *mut IsI
     let shares = analysis.shares();
     let warnings = analysis.warnings();
     let dispersion = analysis.chunk_dispersion();
+    let truncation = analysis.truncation();
     let threshold = analysis.threshold();
     let (token_probabilities, token_probabilities_len) =
         vec_into_raw_parts(analysis.token_probabilities().to_vec());
@@ -497,6 +514,19 @@ fn build_analysis(analysis: &Analysis<'_>, options: IsItSlopOptions) -> *mut IsI
         is_short_text: warnings.short_text,
         is_mixed_content: warnings.mixed_content,
         is_truncated: warnings.truncated,
+        has_truncation: truncation.is_some(),
+        truncation: truncation.map_or(
+            IsItSlopTruncation {
+                tokens_read: 0,
+                chars_read: 0,
+                chars_total: 0,
+            },
+            |cut| IsItSlopTruncation {
+                tokens_read: cut.tokens_read,
+                chars_read: cut.chars_read,
+                chars_total: cut.chars_total,
+            },
+        ),
         chunks,
         chunks_len,
         has_hotspots: options.spans,

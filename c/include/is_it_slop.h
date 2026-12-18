@@ -135,6 +135,14 @@ typedef struct IsItSlopSentenceScore {
   float ai_probability;
 } IsItSlopSentenceScore;
 
+/* How much of a too-long text the model read, always from its start. Counts
+   are tokens and Unicode scalar values (not bytes). */
+typedef struct IsItSlopTruncation {
+  size_t tokens_read;
+  size_t chars_read;
+  size_t chars_total;
+} IsItSlopTruncation;
+
 typedef struct IsItSlopAnalysis {
   float ai_probability;
   float human_probability;
@@ -155,6 +163,9 @@ typedef struct IsItSlopAnalysis {
   bool is_short_text;
   bool is_mixed_content;
   bool is_truncated;
+  /* has_truncation equals is_truncated; truncation is all zero without it. */
+  bool has_truncation;
+  IsItSlopTruncation truncation;
   const IsItSlopChunk *chunks;
   size_t chunks_len;
   bool has_hotspots;

@@ -51,6 +51,16 @@ export interface SentenceScore {
   aiProbability: number;
 }
 
+/**
+ * How much of a too-long text the model read, always from its start. The character counts are
+ * Unicode code points, not UTF-16 code units: use `[...text].length` to compare, not `text.length`.
+ */
+export interface Truncation {
+  tokensRead: number;
+  charsRead: number;
+  charsTotal: number;
+}
+
 export interface Analysis {
   aiProbability: number;
   humanProbability: number;
@@ -70,6 +80,8 @@ export interface Analysis {
   isShortText: boolean;
   isMixedContent: boolean;
   isTruncated: boolean;
+  /** The part of the text the model read, or `null` unless `isTruncated`. */
+  truncation: Truncation | null;
   chunks: Chunk[];
   hotspots: Hotspot[] | null;
   topAiSentences: SentenceScore[];

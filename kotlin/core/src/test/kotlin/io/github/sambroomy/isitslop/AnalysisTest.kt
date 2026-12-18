@@ -31,6 +31,7 @@ class AnalysisTest {
                 isShortText = false,
                 isMixedContent = false,
                 isTruncated = false,
+                truncation = null,
                 chunks = listOf(Chunk(0, 500, 0.8f)),
                 hotspots = null,
                 topAiSentences = emptyList(),
@@ -61,7 +62,7 @@ class AnalysisTest {
         buf.put(2) // Mixed
         buf.put(1) // Spans
         buf.put(1) // Close
-        buf.put(3) // short_text | mixed_content
+        buf.put(7) // short_text | mixed_content | truncated
         buf.putInt(1) // numChunks
         buf.putFloat(Float.NaN) // chunkDispersion -> null
         buf.putInt(42) // tokenCount
@@ -70,6 +71,9 @@ class AnalysisTest {
         buf.putFloat(0.5f) // humanShare
         buf.putFloat(0.45f) // rawTokenAiMean
         buf.putFloat(0.6f) // threshold
+        buf.putInt(90) // truncation.tokensRead
+        buf.putInt(300) // truncation.charsRead
+        buf.putInt(500) // truncation.charsTotal
         buf.putInt(1) // chunksLen
         buf.putInt(0)
         buf.putInt(12)
@@ -106,7 +110,8 @@ class AnalysisTest {
         assertEquals(Strength.Close, first.strength)
         assertTrue(first.isShortText)
         assertTrue(first.isMixedContent)
-        assertEquals(false, first.isTruncated)
+        assertTrue(first.isTruncated)
+        assertEquals(Truncation(tokensRead = 90, charsRead = 300, charsTotal = 500), first.truncation)
         assertNull(first.chunkDispersion)
         assertEquals(1, first.chunks.size)
         assertEquals(Verdict.AiAssisted, first.hotspots?.single()?.verdict)
