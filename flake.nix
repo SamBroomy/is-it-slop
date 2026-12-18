@@ -144,12 +144,10 @@
             deslopPlease
           ];
 
-          # The binding shells build native extensions and test binaries, so they carry their own C
-          # compiler and linker; the default shell uses the host's (see `default` below).
+          # The Android shell carries its own C compiler and linker; the others use the host's.
           ccPackages = [ pkgs.stdenv.cc ];
 
-          # Per-module tools live next to each module's justfile; `just <module>::<recipe>` enters the
-          # matching shell through scripts/in-shell.sh when its tools are missing.
+          # Per-module tools live next to each module's justfile.
           rustTargetsHook = import ./nix/rust-targets.nix;
           js = import ./js/devshell.nix { inherit pkgs rustTargetsHook; };
           kotlin = import ./kotlin/devshell.nix {
@@ -174,30 +172,19 @@
             };
         in
         {
-          default = mkShell { };
+          # Every module but Android: the JDK, Node and WASM tools cost ~0.7 GB and let editors and
+          # every `just` recipe find them without switching shells.
+          default = mkShell {
+            packages = kotlin.jvm.packages ++ js.packages;
+            inherit (kotlin.jvm) env;
+            inherit (js) shellHook;
+          };
 
           # Cross-target C/C++ toolchains are only needed when checking other triples; keep them out
           # of the everyday shells (large closure) and use `nix develop .#cross`.
           cross = mkShell { shellHook = import ./nix/cross.nix { inherit pkgs; }; };
 
-          kotlin = mkShell {
-            packages = ccPackages ++ kotlin.jvm.packages;
-            inherit (kotlin.jvm) env;
-          };
-
-          js = mkShell {
-            packages = ccPackages ++ js.packages;
-            inherit (js) shellHook;
-          };
-
-          # Everything needed to build and test Rust, Python, C, Kotlin/JVM, JS/WASM, and JS/Node locally
-          # without pulling the ~2 GB unfree Android SDK (`nix develop .#android` adds Android on top of `kotlin`).
-          bindings = mkShell {
-            packages = ccPackages ++ kotlin.jvm.packages ++ js.packages;
-            inherit (kotlin.jvm) env;
-            inherit (js) shellHook;
-          };
-
+          # The ~2 GB unfree Android SDK and NDK; `just kotlin::build-aar` enters it when needed.
           android = mkShell {
             packages = ccPackages ++ kotlin.android.packages;
             inherit (kotlin.android) env shellHook;

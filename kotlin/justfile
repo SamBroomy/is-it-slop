@@ -1,10 +1,9 @@
 # Kotlin/JVM and Android bindings. Run from the repo root as `just kotlin::<recipe>`.
-# Recipes that need JDK 17 or the Android SDK run in the matching Nix shell (kotlin/devshell.nix) unless
-# those tools are already on PATH, as on CI.
+# JDK 17 comes from the default Nix shell (kotlin/devshell.nix). Recipes that need the Android SDK enter
+# `nix develop .#android` unless its tools are already on PATH, as on CI.
 
 set working-directory := '.'
 
-jvm := source_directory() + "/../scripts/in-shell.sh kotlin java"
 android := source_directory() + "/../scripts/in-shell.sh android java,cargo-ndk"
 
 # Show available Kotlin/Android recipes
@@ -29,7 +28,7 @@ test-rust:
 # Run pure-JVM Kotlin tests against the host-built JNI library
 [group('test')]
 test-jvm:
-    {{ jvm }} ./gradlew :core:test
+    ./gradlew :core:test
 
 # Build the Android release AAR (runs cargo-ndk for all 4 ABIs)
 [group('build')]
@@ -44,4 +43,4 @@ publish-local:
 # Clean Gradle build outputs
 [group('dev')]
 clean:
-    {{ jvm }} ./gradlew clean
+    ./gradlew clean

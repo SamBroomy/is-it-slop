@@ -39,7 +39,7 @@ The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` (ru
 # Rust JNI glue unit tests (no JVM required)
 just kotlin::test-rust
 
-# Pure-JVM Kotlin tests (builds host libis_it_slop_kotlin and runs :core:test; runs in the Nix `kotlin` shell for JDK 17 unless java is on PATH)
+# Pure-JVM Kotlin tests (builds host libis_it_slop_kotlin and runs :core:test; JDK 17 comes from the default Nix shell)
 just kotlin::test-jvm
 
 # Android release AAR (requires Android SDK 35, NDK 27, cargo-ndk; runs in the Nix `android` shell unless they are on PATH)

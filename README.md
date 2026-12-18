@@ -346,7 +346,7 @@ just check
 just eval::evaluate --data-dir data/6.0.0
 ```
 
-Run these from `nix develop` (or direnv). Recipes that need tools outside the default shell (JDK, Node, WASM tools, Android SDK) run through `nix develop .#<shell>` when those tools are not on PATH, so they also work from the default shell and on CI. Each module's tools are declared in its `devshell.nix` (`kotlin/`, `js/`), composed into the shells in `flake.nix`; `nix develop .#bindings` has all of them without the Android SDK.
+Run these from `nix develop` (or direnv). The default shell has every tool except the Android SDK, whose recipes enter `nix develop .#android` when its tools are not on PATH. Each module's tools are declared in its `devshell.nix` (`kotlin/`, `js/`) and composed in `flake.nix`.
 
 Package registries and release channels are listed in [`docs/publishing.md`](docs/publishing.md).
 
