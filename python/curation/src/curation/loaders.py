@@ -543,11 +543,11 @@ _MONTHS = (
 )
 _DATELINE_PATTERNS = (
     # City/country + wire agency, e.g. "BOGOTA, Colombia (CNN) -- " or "NEW YORK (AP) — "
-    r"(?m)^[A-Z][A-Z .'-]{1,28}(?:,\s*[A-Za-z. ]{2,20})?\s*\((?:CNN|AP|AFP|Reuters|UPI|Bloomberg)\)\s*(?:--|\u2014|-)?\s*",
+    r"(?m)^[A-Z][A-Z .'-]{1,28}(?:,[ \t]*[A-Za-z. ]{2,20})?[ \t]*\((?:CNN|AP|AFP|Reuters|UPI|Bloomberg)\)[ \t]*(?:--|\u2014|-)?[ \t]*",
     # Historical newswire city + date, e.g. "PHILADELPHIA, May 21. " or "MINNEAPOLIS, MINN, May 2.-"
-    rf"(?m)^[A-Z][A-Z .'-]{{1,28}}(?:,\s*[A-Z][A-Za-z.]{{1,15}})?,?\s+{_MONTHS}\s+\d{{1,2}}\.?(?:--|-|\u2014|\.)?\s*",
+    rf"(?m)^[A-Z][A-Z .'-]{{1,28}}(?:,[ \t]*[A-Z][A-Za-z.]{{1,15}})?,[ \t]+{_MONTHS}[ \t]+\d{{1,2}}\.?(?:--|-|\u2014|\.)?[ \t]*",
     # Wire city + dash, e.g. "WASHINGTON — " or "NEW YORK, N.Y. -- "
-    r"(?m)^[A-Z][A-Z\s]{2,25}(?:,\s*[A-Z][A-Za-z.]{1,12})?\s*(?:\u2014|--)\s*",
+    r"(?m)^[A-Z][A-Z ]{2,25}(?:,[ \t]*[A-Z][A-Za-z.]{1,12})?[ \t]*(?:\u2014|--)[ \t]*",
 )
 
 
@@ -560,11 +560,13 @@ def strip_datelines(text: pl.Expr) -> pl.Expr:
 
 def strip_citations(text: pl.Expr) -> pl.Expr:
     """Remove 1-indexed inline numeric citation markers (`[1]`, `[1, 2]`, `[3-5]`) in prose."""
-    # Requiring 1-indexed numbers followed by punctuation/whitespace/EOS catches both attached
-    # citations (`Wasteland[2][3].`) and spaced ones (`trials [1, 2],`) without touching `arr[0]`
-    # or `arr[1]=x`.
-    pattern = r"(?:\[[1-9]\d*(?:[\s,\u2013-]+[1-9]\d*)*\])+([.,;!?)\s]|$)"
-    return text.str.replace_all(pattern, "${1}").str.replace_all(r"[ \t]+([.,;:!?])", "${1}")
+    # Two targeted passes avoid rewriting unrelated `x : int` or code indexing (`arr[1] = x`):
+    # first strip whitespace-preceded citations (absorbing the leading space), then word-attached
+    # citations directly before sentence punctuation or end-of-string.
+    cite = r"(?:\[[1-9]\d*(?:[\s,\u2013-]+[1-9]\d*)*\])+"
+    spaced = rf"[ \t]+{cite}([.,;!?)\s]|$)"
+    attached = rf"{cite}([.,;!?)]|$)"
+    return text.str.replace_all(spaced, "${1}").str.replace_all(attached, "${1}")
 
 
 def flatten_paragraphs(text: pl.Expr) -> pl.Expr:

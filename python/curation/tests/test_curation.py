@@ -740,12 +740,16 @@ def test_strip_datelines_and_citations() -> None:
             "PHILADELPHIA, May 21. This was centennial day.",
             "WASHINGTON — Officials announced the plan.",
             "TO ENSURE ETHICAL USE, READ THIS.",
+            "SUMMARY\n-- item",
+            "THE June 3 meeting starts.",
         ],
         "cite": [
             "Water to the Wasteland[2][3][11]. Next sentence.",
             "Clinical trials [1, 2], and follow-up [5] showed gains.",
             "if arr[0] == arr[1]: return arr[1]-1",
             "Policies (DOCPs) [5] that hold.",
+            "arr[1] = x",
+            "def f(x : int) -> int: return x",
         ],
     })
     out = df.select(wire=strip_datelines(pl.col("wire")), cite=strip_citations(pl.col("cite")))
@@ -754,10 +758,14 @@ def test_strip_datelines_and_citations() -> None:
         "This was centennial day.",
         "Officials announced the plan.",
         "TO ENSURE ETHICAL USE, READ THIS.",
+        "SUMMARY\n-- item",
+        "THE June 3 meeting starts.",
     ]
     assert out["cite"].to_list() == [
         "Water to the Wasteland. Next sentence.",
-        "Clinical trials, and follow-up  showed gains.",
+        "Clinical trials, and follow-up showed gains.",
         "if arr[0] == arr[1]: return arr[1]-1",
-        "Policies (DOCPs)  that hold.",
+        "Policies (DOCPs) that hold.",
+        "arr[1] = x",
+        "def f(x : int) -> int: return x",
     ]

@@ -73,7 +73,7 @@ repo           = "fancyzhx/ag_news"
 files          = ["data/*.parquet"]
 label          = 0
 domain         = "news"
-remove_pattern = "\\s*\\((?:AP|AFP|Reuters|UPI|Bloomberg)\\)\\s*|\\b(?:AP|AFP|Reuters|UPI|Bloomberg)\\s*[-—]\\s*"  # 20%/12% wire attributions
+remove_pattern = "\\((?:AP|AFP|Reuters|UPI|Bloomberg)\\)\\s*|\\b(?:AP|AFP|Reuters|UPI|Bloomberg)\\s*[-—]\\s*"  # 20%/12% wire attributions
 take           = 20000
 
 [[source]]

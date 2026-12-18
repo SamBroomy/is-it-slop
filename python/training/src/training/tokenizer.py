@@ -2,9 +2,10 @@
 
 The tokenizer is trained on 100,000 human and 100,000 AI documents sampled from the training
 split plus the synthetic hard-negative mirror pairs (`BobBurgers/is-it-slop-synthetic`), and
-committed as `crates/is-it-slop-preprocessing/assets/joint-32k.tiktoken.gz`. Retraining it would
-change every token id and so invalidate the model, which is why the output is checked against a
-pinned hash (`ASSET_SHA256`) rather than replaced. Rebuild only to reproduce or audit:
+committed as `crates/is-it-slop-preprocessing/assets/joint-32k.tiktoken.gz`. Retraining it changes
+every token id and so invalidates the model, which is why `ASSET_SHA256` stays pinned to the
+currently embedded model's asset until a new model bundle is exported. Rebuild to reproduce or prepare
+a fresh model:
 
     training tokenizer --data-dir data/7.0.0 \
         --hn-repo BobBurgers/is-it-slop-synthetic \
