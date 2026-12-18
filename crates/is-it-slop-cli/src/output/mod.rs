@@ -215,11 +215,18 @@ pub(crate) struct RunSummary {
     pub uncertain: usize,
     /// Documents that could not be scored.
     pub errors: usize,
+    /// Tokens read across the scored documents.
+    pub tokens: usize,
 }
 
 impl RunSummary {
-    /// Count one successful classification.
-    pub(crate) const fn record_classification(&mut self, classification: Classification) {
+    /// Count one successful classification of a document the model read `tokens` of.
+    pub(crate) const fn record_classification(
+        &mut self,
+        classification: Classification,
+        tokens: usize,
+    ) {
+        self.tokens += tokens;
         match classification {
             Classification::Ai => self.ai += 1,
             Classification::Human => self.human += 1,
@@ -237,7 +244,9 @@ impl RunSummary {
     #[cfg(test)]
     pub(crate) fn record(&mut self, item: &Item<'_>) {
         match item {
-            Ok(analysis) => self.record_classification(analysis.classification()),
+            Ok(analysis) => {
+                self.record_classification(analysis.classification(), analysis.token_count());
+            }
             Err(_) => self.record_error(),
         }
     }
@@ -599,7 +608,10 @@ pub(super) mod tests {
             "no documents means no AI found"
         );
 
-        summary.record(&Ok(analyzed_as("A short text.", Classification::Human)));
+        let human = analyzed_as("A short text.", Classification::Human);
+        let human_tokens = human.token_count();
+        summary.record(&Ok(human));
+        assert_eq!(summary.tokens, human_tokens);
         assert_eq!(summary.exit_code(ExitPolicy::Standard), 0);
         assert_eq!(summary.exit_code(ExitPolicy::Classification), 1);
 
@@ -614,7 +626,8 @@ pub(super) mod tests {
                 human: 1,
                 mixed: 0,
                 uncertain: 0,
-                errors: 1
+                errors: 1,
+                tokens: summary.tokens,
             }
         );
         assert_eq!(summary.documents(), 3);

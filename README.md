@@ -172,6 +172,9 @@ $ is-it-slop --no-cpu-fallback "Your text"       # fail instead of falling back 
 
 # Pipeline tuning for batches (defaults: 256 per pass, up to 8 Flex or 2 accelerator workers, up to 4 readers)
 $ is-it-slop -f texts.jsonl -i jsonl -o jsonl --batch-size 256 --threads 2 --readers 4
+
+# Documents, tokens, scoring time and throughput on stderr as one key=value line, for any output format
+$ is-it-slop -f texts.jsonl -i jsonl -o jsonl --stats
 ```
 
 Without the flag, `--backend` reads `IS_IT_SLOP_BACKEND` and `--no-cpu-fallback` reads `IS_IT_SLOP_CPU_FALLBACK=0`. Values ignore case, a blank value counts as unset, and an unknown one is an error. The language bindings read the same variables for options left unset; the Rust library reads none of them (see `Backend::from_env`).

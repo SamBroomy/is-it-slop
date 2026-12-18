@@ -26,6 +26,7 @@ use std::{
     num::NonZeroUsize,
     path::PathBuf,
     thread,
+    time::Instant,
 };
 
 use anyhow::{Context as _, Result};
@@ -46,6 +47,7 @@ mod input;
 mod install_source;
 mod output;
 mod self_update;
+mod stats;
 
 // Public only for the integration tests in `tests/cli.rs`.
 #[doc(hidden)]
@@ -244,6 +246,11 @@ pub struct Cli {
     /// Disable automatic agent-harness detection and use human pretty output
     #[arg(long, conflicts_with = "output", help_heading = HEADING_OUTPUT)]
     pub(crate) no_agent: bool,
+
+    /// Print run statistics to stderr when done: documents, tokens, scoring time, throughput
+    /// (not printed if writing the results fails)
+    #[arg(long, help_heading = HEADING_OUTPUT)]
+    pub(crate) stats: bool,
 
     /// How much the pretty and agent formats show.
     #[command(flatten)]
@@ -475,6 +482,7 @@ fn run(config: &Config) -> Result<u8, Failure> {
         .transpose()
         .context("building the scoring thread pool")?;
     let worker_detector = detector.clone();
+    let started = Instant::now();
     let result = drive(
         input,
         move |batch| match &pool {
@@ -489,10 +497,24 @@ fn run(config: &Config) -> Result<u8, Failure> {
             readers,
         },
     );
+    let elapsed = started.elapsed();
     if let Some(report) = detector.fallback_report() {
         eprintln!("warning: {report}");
     }
-    Ok(result?.exit_code(config.exit))
+    // A run that fails to write its results loses its summary, so it has no stats line.
+    let summary = result?;
+    if config.stats {
+        eprintln!(
+            "{}",
+            stats::RunStats {
+                summary,
+                elapsed,
+                backend,
+                threads
+            }
+        );
+    }
+    Ok(summary.exit_code(config.exit))
 }
 
 /// Documents handed to the detector per pass.
@@ -563,6 +585,7 @@ struct Batch {
 enum WorkerItem {
     Ok {
         classification: Classification,
+        tokens: usize,
         bytes: Vec<u8>,
     },
     Err {
@@ -651,10 +674,11 @@ fn drive(
                         match item {
                             WorkerItem::Ok {
                                 classification,
+                                tokens,
                                 bytes,
                             } => {
                                 sink.emit_pre_rendered(out, &bytes)?;
-                                summary.record_classification(classification);
+                                summary.record_classification(classification, tokens);
                             }
                             WorkerItem::Err { id, error } => {
                                 out.flush()?;
@@ -899,6 +923,7 @@ fn process_batch(
                     match sink.emit(&mut bytes, &document.id, &analysis) {
                         Ok(()) => WorkerItem::Ok {
                             classification: analysis.classification(),
+                            tokens: analysis.token_count(),
                             bytes,
                         },
                         Err(error) => WorkerItem::Err {
@@ -1168,6 +1193,7 @@ mod tests {
                     }
                     BatchInput::Document(document) => WorkerItem::Ok {
                         classification: Classification::Human,
+                        tokens: 1,
                         bytes: format!("{}\n", document.text).into_bytes(),
                     },
                     BatchInput::SourceError(_) => unreachable!("the input is well formed"),
