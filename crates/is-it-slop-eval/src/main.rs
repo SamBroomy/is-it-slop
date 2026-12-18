@@ -32,6 +32,10 @@ use is_it_slop_preprocessing::encoder::{DocumentEncoder, TextCleaning};
 
 /// Documents per forward pass.
 const BATCH: usize = 256;
+/// Chunks of one document that are scored; `MAX_CHUNKS_PER_DOCUMENT` in `is-it-slop`'s pipeline.
+const MAX_CHUNKS_PER_DOCUMENT: usize = 256;
+/// Padded token positions per forward pass, which bounds memory when long documents share one.
+const MAX_TOKEN_POSITIONS_PER_PASS: usize = 262_144;
 
 #[derive(Parser, Debug)]
 struct Cli {
@@ -56,7 +60,7 @@ struct EvaluateArgs {
     /// A bundle written by `training export`; the model embedded in the crate if absent.
     #[arg(long)]
     bundle_dir: Option<PathBuf>,
-    /// Rows per split, for smoke runs (a stride sample, since the parquets are grouped by label).
+    /// Rows per split, for smoke runs (an even stride through the file).
     #[arg(long)]
     limit: Option<usize>,
     /// Also write `<split>.scores.txt`: one calibrated AI probability per row, in row order.
@@ -147,35 +151,61 @@ fn load(data_dir: &Path, limit: Option<usize>, name: &str) -> Result<SplitData> 
 }
 
 /// The raw document logits of `split` and the token count of each document, one per row.
+///
+/// Every chunk of a document is scored, up to the same cap inference applies, so long documents
+/// get the result the crate would give them.
 fn logits(bundle: &Bundle, split: &SplitData, device: &Device) -> (Vec<f32>, Vec<usize>) {
     use burn::tensor::{Int, Tensor};
 
-    let (chunks, size) = (bundle.encoder.max_chunks(), bundle.encoder.chunk_size());
-    let encoded = bundle.encoder.encode_batch(&split.texts, &split.labels);
+    let size = bundle.encoder.chunk_size();
     let pad = bundle.encoder.pad_id();
-    let mut out = Vec::with_capacity(encoded.len());
-    let mut tokens = Vec::with_capacity(encoded.len());
-    for docs in encoded.chunks(BATCH) {
-        tokens.extend(
-            docs.iter()
-                .map(|doc| doc.ids.iter().filter(|&&id| id != pad).count()),
-        );
-        let ids: Vec<i64> = docs
-            .iter()
-            .flat_map(|doc| doc.ids.iter().map(|&id| i64::from(id)))
-            .collect();
-        let ids =
-            Tensor::<1, Int>::from_ints(ids.as_slice(), device).reshape([docs.len(), chunks, size]);
-        out.extend(
-            bundle
-                .model
-                .forward(ids)
-                .doc_logits
-                .into_data()
-                .convert::<f32>()
-                .try_to_vec::<f32>()
-                .expect("logits are readable as f32"),
-        );
+    let mut encoded = bundle.encoder.encode_batch_chunks(&split.texts);
+    for ids in &mut encoded {
+        ids.truncate(MAX_CHUNKS_PER_DOCUMENT * size);
+    }
+    let tokens = encoded
+        .iter()
+        .map(|ids| ids.iter().filter(|&&id| id != pad).count())
+        .collect();
+
+    // Shortest first, so the documents of one pass pad to similar lengths.
+    let mut order: Vec<usize> = (0..encoded.len()).collect();
+    order.sort_by_key(|&row| encoded[row].len());
+    let mut out = vec![0.0; encoded.len()];
+    let mut start = 0;
+    while start < order.len() {
+        let mut end = start + 1;
+        while end < order.len()
+            && end - start < BATCH
+            && (end + 1 - start) * encoded[order[end]].len() <= MAX_TOKEN_POSITIONS_PER_PASS
+        {
+            end += 1;
+        }
+        let group = &order[start..end];
+        let width = encoded[group[group.len() - 1]].len();
+        let mut ids = vec![i64::from(pad); group.len() * width];
+        for (slot, &row) in group.iter().enumerate() {
+            for (to, &id) in ids[slot * width..].iter_mut().zip(&encoded[row]) {
+                *to = i64::from(id);
+            }
+        }
+        let ids = Tensor::<1, Int>::from_ints(ids.as_slice(), device).reshape([
+            group.len(),
+            width / size,
+            size,
+        ]);
+        let doc_logits = bundle
+            .model
+            .forward(ids)
+            .doc_logits
+            .into_data()
+            .convert::<f32>()
+            .try_to_vec::<f32>()
+            .expect("logits are readable as f32");
+        for (&row, logit) in group.iter().zip(doc_logits) {
+            out[row] = logit;
+        }
+        start = end;
     }
     (out, tokens)
 }
