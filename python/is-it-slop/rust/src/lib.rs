@@ -381,7 +381,7 @@ impl Options {
 }
 
 // The first device probe (`available_backends`, `Detector::with_backend`) initialises the driver,
-// which can take seconds, so detectors are built with the GIL released, like inference.
+// which can take seconds, so every detector is built inside `py.detach`, like inference.
 
 #[pyfunction(name = "available_backends")]
 fn available_backends_py(py: Python<'_>) -> Vec<&'static str> {
@@ -464,16 +464,18 @@ fn analyze(
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<AnalysisResult> {
-    let detector = Options {
+    let options = Options {
         threshold,
         docs_per_forward,
         concurrent,
         backend,
         cpu_fallback,
-    }
-    .detector()?;
+    };
     py.detach(|| {
-        let analysis = detector.analyze(text).map_err(|e| analysis_error(&e))?;
+        let analysis = options
+            .detector()?
+            .analyze(text)
+            .map_err(|e| analysis_error(&e))?;
         Ok(AnalysisResult::from_analysis(
             &analysis,
             spans,
@@ -493,16 +495,16 @@ fn classify(
     backend: Option<String>,
     cpu_fallback: Option<bool>,
 ) -> PyResult<&'static str> {
-    let detector = Options {
+    let options = Options {
         threshold,
         docs_per_forward,
         concurrent,
         backend,
         cpu_fallback,
-    }
-    .detector()?;
+    };
     py.detach(|| {
-        detector
+        options
+            .detector()?
             .classify(text)
             .map(is_it_slop::Classification::as_str)
             .map_err(|e| analysis_error(&e))
@@ -527,14 +529,13 @@ fn analyze_batch(
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<Vec<AnalysisResult>> {
-    let detector = Options {
+    let options = Options {
         threshold,
         docs_per_forward,
         concurrent,
         backend,
         cpu_fallback,
-    }
-    .detector()?;
+    };
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
         return Err(PyValueError::new_err(
@@ -542,7 +543,8 @@ fn analyze_batch(
         ));
     }
     py.detach(|| {
-        let analyses = detector
+        let analyses = options
+            .detector()?
             .analyze_batch(&texts)
             .map_err(|e| analysis_error(&e))?;
         Ok(analyses
@@ -570,20 +572,20 @@ fn analyze_each(
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<Vec<Option<AnalysisResult>>> {
-    let detector = Options {
+    let options = Options {
         threshold,
         docs_per_forward,
         concurrent,
         backend,
         cpu_fallback,
-    }
-    .detector()?;
+    };
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
         return Ok(Vec::new());
     }
     py.detach(|| {
-        detector
+        options
+            .detector()?
             .analyze_each(&texts)
             .into_iter()
             .map(|result| match result {
