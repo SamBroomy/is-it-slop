@@ -22,8 +22,8 @@ use std::{
 
 use is_it_slop::{
     Analysis, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
-    Detector, Error, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, Verdict,
-    available_backends,
+    Detector, Error, MIN_JUDGED_TOKENS, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
+    Threshold, Verdict, available_backends,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
     tuning::Concurrency,
 };
@@ -162,6 +162,8 @@ pub enum IsItSlopBasis {
     Contradiction = 2,
     /// Custom binary threshold override.
     Threshold = 3,
+    /// Fewer than `MIN_JUDGED_TOKENS` tokens; always `Uncertain`.
+    TooShort = 4,
 }
 
 /// How firmly the evidence supports the classification.
@@ -372,7 +374,8 @@ const fn map_basis(b: Basis) -> IsItSlopBasis {
         Basis::Score => IsItSlopBasis::Score,
         Basis::Spans => IsItSlopBasis::Spans,
         Basis::Contradiction => IsItSlopBasis::Contradiction,
-        _ => IsItSlopBasis::Threshold,
+        Basis::Threshold => IsItSlopBasis::Threshold,
+        _ => IsItSlopBasis::TooShort,
     }
 }
 
@@ -688,6 +691,13 @@ pub extern "C" fn is_it_slop_doc_human_threshold() -> f32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn is_it_slop_short_text_warning_tokens() -> usize {
     SHORT_TEXT_WARNING_TOKENS
+}
+
+/// Return the token count below which the default verdict is `Uncertain` with basis `TooShort`
+/// (`MIN_JUDGED_TOKENS`).
+#[unsafe(no_mangle)]
+pub extern "C" fn is_it_slop_min_judged_tokens() -> usize {
+    MIN_JUDGED_TOKENS
 }
 
 /// Return the minimum opposing token share for `Mixed` (`MIXED_MIN_SHARE`).

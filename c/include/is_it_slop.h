@@ -61,7 +61,9 @@ typedef enum IsItSlopBasis {
   IS_IT_SLOP_BASIS_SCORE = 0,
   IS_IT_SLOP_BASIS_SPANS = 1,
   IS_IT_SLOP_BASIS_CONTRADICTION = 2,
-  IS_IT_SLOP_BASIS_THRESHOLD = 3
+  IS_IT_SLOP_BASIS_THRESHOLD = 3,
+  /* Under is_it_slop_min_judged_tokens() tokens; always UNCERTAIN. */
+  IS_IT_SLOP_BASIS_TOO_SHORT = 4
 } IsItSlopBasis;
 
 typedef enum IsItSlopStrength {
@@ -184,6 +186,7 @@ size_t is_it_slop_available_backends(IsItSlopBackend *out, size_t capacity);
 float is_it_slop_doc_ai_threshold(void);
 float is_it_slop_doc_human_threshold(void);
 size_t is_it_slop_short_text_warning_tokens(void);
+size_t is_it_slop_min_judged_tokens(void);
 float is_it_slop_mixed_min_share(void);
 float is_it_slop_branch_split_gap(void);
 const char *is_it_slop_status_message(int status);
