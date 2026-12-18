@@ -67,6 +67,14 @@ struct SentenceScoreDto {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct TruncationDto {
+    tokens_read: usize,
+    chars_read: usize,
+    chars_total: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AnalysisDto<'a> {
     ai_probability: f32,
     human_probability: f32,
@@ -86,6 +94,7 @@ struct AnalysisDto<'a> {
     is_short_text: bool,
     is_mixed_content: bool,
     is_truncated: bool,
+    truncation: Option<TruncationDto>,
     chunks: Vec<ChunkDto>,
     hotspots: Option<Vec<HotspotDto>>,
     top_ai_sentences: Vec<SentenceScoreDto>,
@@ -165,6 +174,11 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
         is_short_text: warnings.short_text,
         is_mixed_content: warnings.mixed_content,
         is_truncated: warnings.truncated,
+        truncation: analysis.truncation().map(|cut| TruncationDto {
+            tokens_read: cut.tokens_read,
+            chars_read: cut.chars_read,
+            chars_total: cut.chars_total,
+        }),
         chunks,
         hotspots,
         top_ai_sentences,

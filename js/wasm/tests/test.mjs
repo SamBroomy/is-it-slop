@@ -126,6 +126,20 @@ test("UTF-16 offsets slice surrogate pairs accurately", () => {
   }
 });
 
+test("truncation reports what the model read", () => {
+  const short = analyze(HUMAN_TEXT);
+  assert.equal(short.isTruncated, false);
+  assert.equal(short.truncation, null);
+
+  const text = "The quick brown fox jumps over the lazy dog. ".repeat(10_000);
+  const long = analyze(text);
+  assert.equal(long.isTruncated, true);
+  const cut = long.truncation;
+  assert.equal(cut.tokensRead, long.tokenCount);
+  assert.ok(cut.charsRead > 0 && cut.charsRead < cut.charsTotal);
+  assert.equal(cut.charsTotal, text.length);
+});
+
 test("validates invalid inputs", () => {
   assert.throws(() => analyze(""), RangeError);
   assert.throws(() => analyze("   \n\t "), RangeError);
