@@ -73,23 +73,15 @@ uvx is-it-slop "Your text here"
 uv add is-it-slop
 ```
 
-> The model (~8.7 MB) ships inside the crate and is embedded in the binary. No downloads at build or run time, no Python required.
-
-### Library Install
-
-#### Python Library
+### Libraries
 
 ```shell
-pip install is-it-slop
-# or with uv:
-uv add is-it-slop
+cargo add is-it-slop             # Rust
+npm install is-it-slop           # Node.js (native addon)
+npm install is-it-slop-wasm      # browsers, Bun, Deno and edge runtimes
 ```
 
-#### Rust Library
-
-```shell
-cargo add is-it-slop
-```
+Kotlin/JVM, Android and C are covered under [Usage](#kotlin--jvm--android). The model (~8.7 MB) is embedded in every binary and package, so nothing is downloaded at build or run time.
 
 ## Usage
 
@@ -335,8 +327,8 @@ js/
 ## Development
 
 ```bash
-# Build
-cargo build --release -p is-it-slop --features cli
+# Build the CLI as releases do
+just cli::build
 
 # Format every source
 just fmt
@@ -344,7 +336,7 @@ just fmt
 # Lint every source (pre-commit stage hooks)
 just lint
 
-# Test
+# Test Rust and every binding (the bindings need `nix develop .#bindings`)
 just test
 
 # Full local CI (lint, pre-push hooks, Python tests)

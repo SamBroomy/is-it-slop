@@ -49,11 +49,11 @@ push to main
 | **Publish WinGet manifest** | `publish-winget.yml` | called by `release.yml` | Opens a `microsoft/winget-pkgs` PR for `SamBroomy.IsItSlop` from the MSIs |
 | **Publish AUR package** | `publish-aur.yml` | called by `release.yml` | Pushes the `is-it-slop-bin` PKGBUILD to the AUR |
 
-Release binding jobs pass platform backend features to the Rust crates (see `docs/gpu-wheels.md`): Linux x86_64 uses `cuda,rocm,wgpu`, Linux arm64 uses `cuda,wgpu` (ROCm does not compile on aarch64 here), Windows x64 uses `cuda,wgpu`, Windows arm64 uses `wgpu`, and macOS uses `metal`. The Kotlin Android AAR includes wgpu with Flex fallback (runtime validation on an Android device/emulator is still pending), and WASM stays Flex-only. Dry-run `pypi.yaml`, `npm-release.yaml` and `c-release.yaml` before tagging to check the feature builds on each runner image.
+Release binding jobs compile each platform's GPU backends into its artifact; the matrix is in [`docs/gpu-wheels.md`](../../docs/gpu-wheels.md). Release builds use no caches, so a cache written by another run cannot reach a published artifact. Dry-run `pypi.yaml`, `npm-release.yaml`, `c-release.yaml` and `kotlin-release.yaml` before tagging to check the feature builds on each runner image.
 
 Require the `CI passed` status (`ci-ok`) in branch protection. Adding a language job only means adding it to `ci.yaml` and to `ci-ok`'s `needs`.
 
-The lint job syncs the Python workspace, runs `just lint` in the flake's dev shell (the prek commit-stage hooks, including the local ty hook, and the pinned nightly rustfmt), and fails if a hook changed a file. The language workflows run the heavier pre-push checks (`just clippy`, `just test-rust`, `just cargo-docs`, `just python::typecheck`, and so on).
+The lint job syncs the Python workspace, runs `just lint` in the flake's dev shell (the prek commit-stage hooks, including the local ty hook, the pinned nightly rustfmt, and actionlint and zizmor over the workflows), and fails if a hook changed a file. The language workflows run the heavier pre-push checks (`just clippy`, `just test-rust`, `just cargo-docs`, `just python::typecheck`, and so on).
 
 `release.yml` is generated: change `dist-workspace.toml` and run `dist generate`, never edit it by hand (CI fails on drift). release-plz creates the release, so dist runs with `create-release = false` and only uploads to it.
 
@@ -82,6 +82,7 @@ Repositories and accounts to create once:
 | Scoop | Repo `SamBroomy/scoop-is-it-slop` (empty, default branch `main`) |
 | WinGet | A fork of `microsoft/winget-pkgs` under `SamBroomy`. Submit the first version by hand (e.g. `komac new SamBroomy.IsItSlop`); the workflow can only update a package that already exists |
 | AUR | An AUR account with an SSH key. The first push creates `is-it-slop-bin` |
+| crates.io | Trusted publisher for workflow `release-plz.yaml`, environment `crates` |
 | PyPI | Trusted publisher for workflow `pypi.yaml`, environment `pypi` |
 | npm | An npm account that owns the names `is-it-slop`, `is-it-slop-wasm` and `is-it-slop-<platform>` (see `js/node/platforms.json`), and a GitHub environment `npm` holding `NPM_TOKEN` |
 

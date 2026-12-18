@@ -4,7 +4,7 @@ Each ecosystem has a standard distribution channel. This table records what we p
 
 | Ecosystem | Registry | What we publish | User install | Registry account / signing |
 | --- | --- | --- | --- | --- |
-| Rust libraries | crates.io | `is-it-slop-preprocessing`, `is-it-slop-model`, `is-it-slop`, `is-it-slop-cli` source crates via release-plz | `cargo add is-it-slop`, `cargo install is-it-slop-cli` | crates.io token for release-plz |
+| Rust libraries | crates.io | `is-it-slop-preprocessing`, `is-it-slop-model`, `is-it-slop`, `is-it-slop-cli` source crates via release-plz | `cargo add is-it-slop`, `cargo install is-it-slop-cli` | crates.io trusted publisher for `release-plz.yaml` (environment `crates`) |
 | CLI binaries | GitHub Releases, Homebrew, Scoop, WinGet, AUR, Nix, `.deb` | dist-built archives for 10 targets, installers, MSI, `.deb` | Installer script, package manager, `cargo binstall` | GitHub token, tap/bucket tokens, WinGet PAT, AUR SSH key |
 | Python | PyPI | CPython 3.10-3.14 wheels per platform (manylinux/musllinux, macOS x64/arm64, Windows x64) plus an sdist fallback; CLI via console script | `pip install is-it-slop`, `uv add is-it-slop`, `uvx is-it-slop` | PyPI trusted publisher (`pypi` environment) |
 | Node.js / TypeScript | npm | Main `is-it-slop` package (library and `is-it-slop` bin), one optional native package per platform, and `is-it-slop-wasm` | `npm install is-it-slop`, `npm install -g is-it-slop`, `npx is-it-slop` (also pnpm/yarn/bun) | npm account and `NPM_TOKEN` in `npm` environment |
@@ -39,7 +39,7 @@ The C ABI makes additional bindings relatively cheap. Go modules (through `proxy
 
 ## Release workflow setup
 
-- crates.io: release-plz token and trusted publishing setup.
+- crates.io: trusted publisher for workflow `release-plz.yaml`, environment `crates`; `RELEASE_PLZ_TOKEN` lets the tag and release it creates trigger the other workflows.
 - PyPI: trusted publisher for workflow `pypi.yaml`, environment `pypi`.
 - npm: account/names for the platform packages and `is-it-slop-wasm`, `NPM_TOKEN` in environment `npm`.
 - Maven Central: account with Central Portal token and GPG key in `MAVEN_CENTRAL_*`/`SIGNING_KEY*`; JVM native libraries and the Android AAR are built by `kotlin-release.yaml`.
