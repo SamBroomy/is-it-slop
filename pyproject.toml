@@ -11,16 +11,24 @@ dev = [
 [tool.ty.terminal]
 error-on-warning = true
 
-# Rules that are off by default and catch real mistakes here; the unsound-* and
-# truthiness-test-of-none-union rules stay off because untyped libraries return `Any` and
-# `if value:` on an optional string is intended.
+# ty's strict set: every rule that is off by default, plus the strict analysis modes. Ruff's
+# `ALL` selection covers the annotation side (ANN, PYI, PGH).
 [tool.ty.rules]
-blanket-ignore-comment        = "error"
-division-by-zero              = "error"
-missing-type-argument         = "error"
-possibly-missing-attribute    = "error"
-possibly-missing-import       = "error"
-possibly-unresolved-reference = "error"
+blanket-ignore-comment            = "error"
+division-by-zero                  = "error"
+dynamic-function-decorator-return = "error"
+missing-type-argument             = "error"
+possibly-missing-attribute        = "error"
+possibly-missing-import           = "error"
+possibly-unresolved-reference     = "error"
+unsound-assignment                = "error"
+unsound-return                    = "error"
+unsound-yield                     = "error"
+unsupported-dynamic-base          = "error"
+
+[tool.ty.analysis]
+strict-equality-semantics = true
+strict-generic-narrowing  = true
 
 # torch comes from training's `cpu` or `cu135` extra (see its README), which a plain sync leaves out.
 [[tool.ty.overrides]]
@@ -28,6 +36,16 @@ include = ["python/training/**"]
 
 [tool.ty.overrides.rules]
 import-not-found = "ignore"
+
+# torch modules, polars rows, `json.loads` and `re` groups return `Any`; flagging every annotated
+# return of one would take a `cast` per call site.
+[[tool.ty.overrides]]
+include = ["python/curation/**", "python/training/**"]
+
+[tool.ty.overrides.rules]
+unsound-assignment = "ignore"
+unsound-return     = "ignore"
+unsound-yield      = "ignore"
 
 [tool.uv.workspace]
 members = [
