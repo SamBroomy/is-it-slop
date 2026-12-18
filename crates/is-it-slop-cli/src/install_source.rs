@@ -91,8 +91,19 @@ pub enum InstallSource {
     Unknown,
 }
 
-/// Where dist's installers put the binary, relative to the home directory.
-const STANDALONE_DIR: &str = ".local/bin";
+/// The directory dist's installers put the binary in: the first of `install-path` in
+/// `dist-workspace.toml` whose variable is set.
+fn standalone_dir(home: Option<&Path>) -> Option<PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    var("XDG_BIN_HOME")
+        .map(PathBuf::from)
+        .or_else(|| var("XDG_DATA_HOME").map(|data| PathBuf::from(data).join("../bin")))
+        .or_else(|| home.map(|home| home.join(".local/bin")))
+}
+
+fn canonical(path: PathBuf) -> PathBuf {
+    simplify(path.canonicalize().unwrap_or(path))
+}
 
 impl InstallSource {
     /// Classify the running executable.
@@ -101,13 +112,19 @@ impl InstallSource {
         let Ok(exe) = std::env::current_exe() else {
             return Self::Unknown;
         };
-        let exe = simplify(exe.canonicalize().unwrap_or(exe));
-        let home = dirs::home_dir().map(|home| simplify(home.canonicalize().unwrap_or(home)));
+        let exe = canonical(exe);
+        let home = dirs::home_dir().map(canonical);
         let cargo_home = std::env::var_os("CARGO_HOME")
             .map(PathBuf::from)
             .or_else(|| home.as_ref().map(|home| home.join(".cargo")))
-            .map(|path| simplify(path.canonicalize().unwrap_or(path)));
-        Self::classify(&exe, home.as_deref(), cargo_home.as_deref(), system_owner)
+            .map(canonical);
+        let standalone = standalone_dir(home.as_deref()).map(canonical);
+        Self::classify(
+            &exe,
+            standalone.as_deref(),
+            cargo_home.as_deref(),
+            system_owner,
+        )
     }
 
     /// The source of a Python console script, whose executable is the interpreter: told apart
@@ -127,7 +144,7 @@ impl InstallSource {
     /// `owner` names the system package manager that owns a file under `/usr` or `/opt`.
     fn classify(
         exe: &Path,
-        home: Option<&Path>,
+        standalone: Option<&Path>,
         cargo_home: Option<&Path>,
         owner: impl Fn(&Path) -> Option<Manager>,
     ) -> Self {
@@ -148,8 +165,7 @@ impl InstallSource {
             Self::Managed(Manager::WindowsInstaller)
         } else if cargo_home.is_some_and(|cargo| exe.starts_with(cargo.join("bin"))) {
             Self::Managed(Manager::Cargo)
-        } else if home.is_some_and(|home| exe.parent() == Some(home.join(STANDALONE_DIR).as_path()))
-        {
+        } else if standalone.is_some_and(|dir| exe.parent() == Some(dir)) {
             Self::Standalone
         } else if exe.starts_with("/usr") || exe.starts_with("/opt") {
             owner(exe).map_or(Self::Unknown, Self::Managed)
@@ -210,7 +226,7 @@ mod tests {
     fn classify(exe: &str) -> InstallSource {
         InstallSource::classify(
             Path::new(exe),
-            Some(Path::new("/home/me")),
+            Some(Path::new("/home/me/.local/bin")),
             Some(Path::new("/home/me/.cargo")),
             |_| Some(Manager::Apt),
         )
