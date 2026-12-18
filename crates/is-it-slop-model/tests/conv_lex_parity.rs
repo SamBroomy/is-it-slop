@@ -73,6 +73,7 @@ fn assert_matches_pytorch(model: &ConvLex, parity: &[u8], device: &Device, what:
         chunk_mixed_logits,
         chunk_mask,
         pos_logits,
+        ..
     } = model.forward(ids);
     let syn_v = to_vec(syn_logits);
     let lex_v = to_vec(lex_logits);
