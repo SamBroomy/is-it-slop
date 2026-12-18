@@ -6,7 +6,7 @@ lazy from pathlib import Path
 import numpy as np
 import pytest
 
-torch = pytest.importorskip("torch")  # an optional extra, see the package README
+torch = pytest.importorskip("torch")  # the cpu or cu132 extra, see the package README
 
 from training.calibrate import (  # ruff: ignore[module-import-not-at-top-of-file]
     Calibration,

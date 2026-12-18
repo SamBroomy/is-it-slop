@@ -23,9 +23,11 @@ dependencies    = [
 training = "training.cli:main"
 
 [project.optional-dependencies]
-# Not in the default set, so `uv sync --all-packages` (CI) does not pull in a CUDA build of torch.
-# Install it for the machine you train on: `uv sync --package training --extra torch`.
-torch = ["torch>=2.6"]
+# torch is not in the default set; pick the build for the machine: `uv sync --package training
+# --extra cpu` (CI, laptops) or `--extra cu132` (CUDA 13.2 builds, Linux and Windows; macOS falls
+# back to the CPU build). The two are exclusive.
+cpu   = ["torch>=2.16"]
+cu132 = ["torch>=2.16"]
 
 [dependency-groups]
 dev = ["pytest>=9.2.0"]
@@ -36,3 +38,22 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.uv]
+conflicts = [[{ extra = "cpu" }, { extra = "cu132" }]]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu132", extra = "cu132", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+
+[[tool.uv.index]]
+name     = "pytorch-cpu"
+url      = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name     = "pytorch-cu132"
+url      = "https://download.pytorch.org/whl/cu132"
+explicit = true

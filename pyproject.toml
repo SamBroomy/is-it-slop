@@ -8,8 +8,7 @@ dev = [
     "ty>=1.4.0",
 ]
 
-# torch is an optional extra of python/training (see its README), so it is not in the environment
-# CI checks with; everything that depends on it is checked where it is installed.
+# torch comes from training's `cpu` or `cu132` extra (see its README), which a plain sync leaves out.
 [[tool.ty.overrides]]
 include = ["python/training/**"]
 
