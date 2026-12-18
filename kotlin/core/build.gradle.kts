@@ -40,7 +40,7 @@ dependencies {
 mavenPublishing {
     configure(
         KotlinJvm(
-            javadocJar = JavadocJar.None(),
+            javadocJar = JavadocJar.Empty(),
             sourcesJar = SourcesJar.Sources(),
         )
     )

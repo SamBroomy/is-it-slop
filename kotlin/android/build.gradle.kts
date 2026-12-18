@@ -1,6 +1,7 @@
 import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
 import com.vanniktech.maven.publish.JavadocJar
 import com.vanniktech.maven.publish.SourcesJar
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.library)
@@ -34,12 +35,14 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     sourceSets["main"].java.srcDir("../core/src/main/kotlin")
     sourceSets["main"].jniLibs.srcDir(rustJniLibs)
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
 }
 
 fun registerCargoNdk(name: String, abis: List<String>, features: List<String>) =
@@ -70,7 +73,7 @@ mavenPublishing {
     configure(
         AndroidSingleVariantLibrary(
             variant = "release",
-            javadocJar = JavadocJar.None(),
+            javadocJar = JavadocJar.Empty(),
             sourcesJar = SourcesJar.Sources(),
         )
     )
