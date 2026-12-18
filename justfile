@@ -199,6 +199,11 @@ lint-shell:
     [ -n "$files" ] || exit 0
     shellcheck -e SC3043 $files
 
+# Check spelling across the repo (configured in typos.toml)
+[group('lint')]
+lint-typos:
+    typos
+
 # Lint every source: the commit-stage hooks run each module's `lint` and the root file linters
 [group('lint')]
 lint:

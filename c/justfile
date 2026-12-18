@@ -10,11 +10,12 @@ default:
 build:
     cargo build -p is-it-slop-c --release
 
-# Check C header and test formatting and static analysis (`clang-format` + `cppcheck`)
+# Check C header and test formatting and static analysis (`clang-format`, `clang-tidy`, `cppcheck`)
 [group('lint')]
 lint:
     clang-format --dry-run --Werror include/*.h tests/*.c
-    cppcheck --error-exitcode=1 --std=c99 --enable=warning,performance,portability --suppress=missingIncludeSystem -I include tests/test_c_api.c
+    clang-tidy --quiet include/*.h tests/*.c
+    cppcheck --error-exitcode=1 --std=c99 --enable=warning,style,performance,portability --suppress=missingIncludeSystem -I include tests/test_c_api.c
 
 # Format C header and test sources in place
 [group('lint')]
@@ -25,8 +26,8 @@ fmt:
 [group('test')]
 test: build
     cargo test -p is-it-slop-c --release
-    gcc -std=c99 -Wall -Wextra -Werror \
-        -I include tests/test_c_api.c \
+    gcc $(cat compile_flags.txt) -Werror \
+        tests/test_c_api.c \
         -L ../target/release -Wl,-rpath,../target/release -lis_it_slop_c -lm \
         -o ../target/release/test_c_api
     ../target/release/test_c_api

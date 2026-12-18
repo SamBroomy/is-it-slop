@@ -136,6 +136,7 @@
             ktlint
             clang-tools
             cppcheck
+            typos
             cargo-shear
             cargo-nextest
             cargo-hack

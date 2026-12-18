@@ -14,12 +14,12 @@ default:
 # Lint Kotlin sources with ktlint
 [group('lint')]
 lint:
-    ktlint "core/src/**/*.kt"
+    ktlint "core/src/**/*.kt" "**/*.kts"
 
 # Format Kotlin sources in place with ktlint
 [group('lint')]
 fmt:
-    ktlint --format "core/src/**/*.kt"
+    ktlint --format "core/src/**/*.kt" "**/*.kts"
 
 # Run the Rust JNI glue tests (fast, no JVM required)
 [group('test')]
