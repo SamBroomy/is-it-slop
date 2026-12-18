@@ -14,7 +14,10 @@ mod pretty;
 mod score;
 mod tsv;
 
-use std::io::{self, Write};
+use std::{
+    io::{self, Write},
+    ops::Range,
+};
 
 use clap::ValueEnum;
 use explain::Decision;
@@ -390,7 +393,7 @@ fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> OkRow {
         .chunks()
         .iter()
         .map(|chunk| {
-            let (start, end) = cursor.range(chunk.range());
+            let Range { start, end } = cursor.range(chunk.range());
             ChunkRow {
                 start: start.char,
                 end: end.char,
@@ -404,7 +407,7 @@ fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> OkRow {
             .hotspots()
             .iter()
             .map(|spot| {
-                let (start, end) = cursor.range(spot.range());
+                let Range { start, end } = cursor.range(spot.range());
                 SpanRow {
                     class: spot.verdict().as_str(),
                     start: start.char,

@@ -5,10 +5,10 @@
 //!    shipped config. One pass also records the raw bytes behind every token and chunk.
 //! 2. **Forward pass**: Burn forwards over `[docs, chunks, 256]`, spread over passes and threads by
 //!    the selected backend's [`Strategy`] (one document per pass, concurrent, on Flex; many per
-//!    pass, sequential, on an accelerator). With [`Backend::Auto`] on an accelerated build,
-//!    `crate::engine` decides per call whether documents run on the device or on a Flex copy of the
-//!    model. The network's document head aggregates the chunks (learned end to end, nothing outside
-//!    the model recombines chunk scores).
+//!    pass, sequential, on an accelerator). With [`Backend::Auto`](crate::Backend::Auto) on an
+//!    accelerated build, `crate::engine` decides per call whether documents run on the device or on
+//!    a Flex copy of the model. The network's document head aggregates the chunks (learned end to
+//!    end, nothing outside the model recombines chunk scores).
 //!
 //! Long documents are not truncated at a training-sized window: the chunk axis is dynamic, so every
 //! chunk of the document goes through the same forward pass (up to [`MAX_CHUNKS_PER_DOCUMENT`]),
@@ -22,16 +22,16 @@ mod schedule;
 #[cfg(accelerated)]
 pub(crate) use forward::ForwardError;
 
-mod cpu;
 #[cfg(any(accelerated, test))]
 mod fallback;
 #[cfg(accelerated)]
 use burn::tensor::Device;
 use is_it_slop_preprocessing::encoder::{EncodedText, MAX_CHUNKS_PER_DOCUMENT};
-use schedule::docs;
 pub use schedule::{Concurrency, Strategy};
 
-use crate::{CpuFallback, Error, backend::Backend, calibration::RawScores, resolved::Resolved};
+#[cfg(accelerated)]
+use crate::backend::Backend;
+use crate::{CpuFallback, Error, calibration::RawScores, resolved::Resolved};
 
 /// One document after encoding and the forward pass.
 #[derive(Debug)]
@@ -42,33 +42,6 @@ pub(crate) struct Scored {
     pub raw: RawScores,
     /// Whether the document had more chunks than [`MAX_CHUNKS_PER_DOCUMENT`].
     pub truncated: bool,
-}
-
-// Scheduling policy on accelerator backends (cuda, rocm, metal, wgpu, vulkan).
-//
-// A pass has a near-constant launch and sync cost plus little per-document work, and passes
-// serialize on the device queue. Batching amortizes the launch cost, length-sorted grouping keeps
-// padding small, and sequential passes avoid device contention and peak-memory spikes. The
-// per-pass token budget caps the storage-buffer binding size; defaults and measurements are in
-// `docs/benchmarks.md`.
-
-/// The scheduling policy for a resolved concrete backend.
-#[must_use]
-pub(crate) const fn strategy_for(backend: Backend) -> Strategy {
-    match backend {
-        Backend::Flex => cpu::STRATEGY,
-        Backend::Metal => Strategy::new(docs(64), Concurrency::Sequential),
-        Backend::Cuda | Backend::Rocm | Backend::Wgpu | Backend::Vulkan => {
-            Strategy::new(docs(8), Concurrency::Sequential)
-        }
-        Backend::Auto => panic!("resolve the backend before selecting its strategy"),
-    }
-}
-
-/// The default scheduling policy for the backend [`Backend::Auto`] picks on this host.
-#[must_use]
-pub fn default_strategy() -> Strategy {
-    strategy_for(Resolved::auto().backend)
 }
 
 /// Calls of [`Backend::Auto`] below this many documents route to Flex on a ready accelerator; a
@@ -120,7 +93,7 @@ fn infer_on(
     strategy: Option<Strategy>,
     cpu_fallback: CpuFallback,
 ) -> Vec<Result<Scored, Error>> {
-    let strategy = strategy.unwrap_or_else(|| strategy_for(resolved.backend));
+    let strategy = strategy.unwrap_or_else(|| Strategy::for_backend(resolved.backend));
     schedule::run(texts, strategy, |docs| {
         forward::run_for(resolved.backend, &resolved.device, docs, cpu_fallback)
     })

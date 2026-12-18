@@ -4,7 +4,7 @@
 //! `analyze`, `analyze_batch`, `analyze_each`, and `classify` API. Offsets are character
 //! (code point) indices, matching Python string slicing.
 
-use std::num::NonZeroUsize;
+use std::{num::NonZeroUsize, ops::Range};
 
 use is_it_slop::{
     Analysis, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
@@ -198,7 +198,7 @@ impl AnalysisResult {
             .chunks()
             .iter()
             .map(|chunk| {
-                let (start, end) = cursor.range(chunk.range());
+                let Range { start, end } = cursor.range(chunk.range());
                 Chunk {
                     start: start.char,
                     end: end.char,
@@ -211,7 +211,7 @@ impl AnalysisResult {
                 .hotspots()
                 .iter()
                 .map(|spot| {
-                    let (start, end) = cursor.range(spot.range());
+                    let Range { start, end } = cursor.range(spot.range());
                     Hotspot {
                         start: start.char,
                         end: end.char,
@@ -226,7 +226,7 @@ impl AnalysisResult {
             .top_ai_sentences(top_sentences)
             .iter()
             .map(|sentence| {
-                let (start, end) = cursor.range(sentence.range());
+                let Range { start, end } = cursor.range(sentence.range());
                 SentenceScore {
                     start: start.char,
                     end: end.char,

@@ -18,9 +18,9 @@ This crate provides the text side of the is-it-slop pipeline — the one impleme
 use is_it_slop_preprocessing::encoder::DocumentEncoder;
 
 // Training: encode documents onto the 256-token chunk grid.
-let texts = ["some document", "another document"];
+let documents = [("some document", 0.0), ("another document", 1.0)];
 let encoder = DocumentEncoder::new();
-let encoded = encoder.encode_batch(&texts, &[0.0, 1.0]);
+let encoded = encoder.encode_batch(&documents);
 
 // Inference: reconstruct the exact shipped encoding from the bundle's config.
 // let encoder = DocumentEncoder::from_bundle(config_json)?;

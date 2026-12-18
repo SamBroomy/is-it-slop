@@ -41,6 +41,7 @@
 
 use std::{
     num::NonZeroUsize,
+    ops::Range,
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
@@ -168,7 +169,7 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
     let chunks = analysis.chunks();
     push_u32(buf, chunks.len());
     for chunk in &chunks {
-        let (start, end) = cursor.range(chunk.range());
+        let Range { start, end } = cursor.range(chunk.range());
         push_u32(buf, start.utf16);
         push_u32(buf, end.utf16);
         push_f32(buf, chunk.ai_probability());
@@ -179,7 +180,7 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
         buf.push(1);
         push_u32(buf, spots.len());
         for spot in &spots {
-            let (start, end) = cursor.range(spot.range());
+            let Range { start, end } = cursor.range(spot.range());
             push_u32(buf, start.utf16);
             push_u32(buf, end.utf16);
             buf.push(verdict_code(spot.verdict()));
@@ -194,7 +195,7 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
     let sentences = analysis.top_ai_sentences(options.top_sentences);
     push_u32(buf, sentences.len());
     for sentence in &sentences {
-        let (start, end) = cursor.range(sentence.range());
+        let Range { start, end } = cursor.range(sentence.range());
         push_u32(buf, start.utf16);
         push_u32(buf, end.utf16);
         push_u32(buf, sentence.tokens());

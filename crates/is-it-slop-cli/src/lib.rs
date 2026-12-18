@@ -47,6 +47,8 @@ mod install_source;
 mod output;
 mod self_update;
 
+// Public only for the integration tests in `tests/cli.rs`.
+#[doc(hidden)]
 pub use agent::AGENT_ENV_VARS;
 use config::{Config, Environment};
 use failure::Failure;
@@ -498,6 +500,8 @@ fn run(config: &Config) -> Result<u8, Failure> {
 /// The backend's scheduling strategy decides how a pass is spread over forwards and threads. Bounds
 /// memory and how much output waits on the model at once; 256 also holds four of the accelerator
 /// backends' 64-document passes.
+// Public only for the integration tests in `tests/cli.rs`.
+#[doc(hidden)]
 pub const BATCH_SIZE: usize = 256;
 
 const DEFAULT_BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(BATCH_SIZE).expect("BATCH_SIZE > 0");

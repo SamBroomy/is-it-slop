@@ -1,7 +1,7 @@
 //! How a batch of documents is spread over forward passes and threads.
 //!
-//! The two knobs trade against each other differently per backend, which is why the defaults live
-//! in the backend module (`cpu` or `accelerated`) and the bench sweeps both.
+//! The two knobs trade against each other differently per backend, which is why each backend has
+//! its own default ([`Strategy::for_backend`]) and the bench sweeps both.
 
 use std::num::NonZeroUsize;
 
@@ -10,7 +10,7 @@ use is_it_slop_preprocessing::encoder::EncodedText;
 use rayon::prelude::*;
 
 use super::{MAX_CHUNKS_PER_DOCUMENT, Scored};
-use crate::{Error, calibration::RawScores, model::ENCODER};
+use crate::{Backend, Error, calibration::RawScores, model::ENCODER, resolved::Resolved};
 
 /// Token positions one forward pass may hold.
 ///
@@ -63,6 +63,35 @@ impl Strategy {
         Self {
             docs_per_forward,
             concurrency,
+        }
+    }
+
+    /// The default strategy for the backend [`Backend::Auto`] picks on this host.
+    #[must_use]
+    pub fn host_default() -> Self {
+        Self::for_backend(Resolved::auto().backend)
+    }
+
+    /// The default strategy for a resolved concrete backend; measurements are in
+    /// `docs/benchmarks.md`.
+    ///
+    /// Flex: a CPU forward runs on one thread and costs linear in chunk slots, so putting
+    /// documents together in a pass only adds padding, while independent passes on rayon's pool
+    /// scale with cores.
+    ///
+    /// Accelerators: a pass has a near-constant launch and sync cost plus little per-document
+    /// work, and passes serialize on the device queue. Batching amortizes the launch cost,
+    /// length-sorted grouping keeps padding small, and sequential passes avoid device contention
+    /// and peak-memory spikes.
+    #[must_use]
+    pub(crate) const fn for_backend(backend: Backend) -> Self {
+        match backend {
+            Backend::Flex => Self::new(docs(1), Concurrency::Concurrent),
+            Backend::Metal => Self::new(docs(64), Concurrency::Sequential),
+            Backend::Cuda | Backend::Rocm | Backend::Wgpu | Backend::Vulkan => {
+                Self::new(docs(8), Concurrency::Sequential)
+            }
+            Backend::Auto => panic!("resolve the backend before selecting its strategy"),
         }
     }
 
@@ -333,7 +362,7 @@ mod tests {
         let failing = |docs: &[&[u16]]| {
             if docs.iter().any(|doc| doc.len() > ENCODER.chunk_size()) {
                 Err(Error::Device {
-                    backend: crate::Backend::Cuda,
+                    backend: Backend::Cuda,
                     message: "out of memory".to_owned(),
                 })
             } else {
