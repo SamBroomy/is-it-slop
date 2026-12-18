@@ -198,7 +198,7 @@ class Chunk:
 
 @dataclass(frozen=True, slots=True)
 class Hotspot:
-    """A sentence-aligned stretch of the text with a single provenance verdict."""
+    """A sentence-aligned stretch of the text with a single provenance verdict (character offsets into the input text)."""
 
     start: int
     end: int
@@ -460,7 +460,9 @@ def classify(
         Classification: Verdict for the text.
 
     Raises:
-        ValueError: If text is blank, threshold is not in [0, 1], or docs_per_forward is below 1.
+        ValueError: If text is blank, threshold is not in [0, 1], docs_per_forward is below 1, or the backend is
+            unknown or unavailable.
+        RuntimeError: If the accelerator fails and the failure cannot fall back to Flex.
 
     """  # ruff: ignore[extraneous-docstring-exception]
     _validate_options(threshold=threshold, docs_per_forward=docs_per_forward)
@@ -494,7 +496,8 @@ def analyze_batch(
 
     Raises:
         ValueError: If texts is empty, any text is blank, threshold is not in [0, 1], docs_per_forward is below 1,
-            or top_sentences is negative.
+            top_sentences is negative, or the backend is unknown or unavailable.
+        RuntimeError: If the accelerator fails and the failure cannot fall back to Flex.
 
     """  # ruff: ignore[extraneous-docstring-exception]
     _validate_options(threshold=threshold, docs_per_forward=docs_per_forward, top_sentences=top_sentences)
@@ -528,7 +531,9 @@ def analyze_each(
         list[Analysis | None]: One entry per input text, in input order.
 
     Raises:
-        ValueError: If threshold is not in [0, 1], docs_per_forward is below 1, or top_sentences is negative.
+        ValueError: If threshold is not in [0, 1], docs_per_forward is below 1, top_sentences is negative, or the
+            backend is unknown or unavailable.
+        RuntimeError: If the accelerator fails and the failure cannot fall back to Flex.
 
     """  # ruff: ignore[extraneous-docstring-exception]
     _validate_options(threshold=threshold, docs_per_forward=docs_per_forward, top_sentences=top_sentences)
