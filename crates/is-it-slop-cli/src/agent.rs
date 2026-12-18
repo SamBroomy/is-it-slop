@@ -30,7 +30,7 @@ pub(crate) fn detect_with(env: impl Fn(&str) -> Option<OsString>) -> Option<&'st
 }
 
 /// Set to `1` to force agent mode or `0` to turn detection off.
-pub(crate) const AGENT_ENV: &str = "IS_IT_SLOP_AGENT";
+pub const AGENT_ENV: &str = "IS_IT_SLOP_AGENT";
 
 /// Whether to default to agent output in `env`: [`AGENT_ENV`] if set, else harness detection.
 ///

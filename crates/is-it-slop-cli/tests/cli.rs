@@ -11,14 +11,18 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use is_it_slop_cli::{AGENT_ENV_VARS, BATCH_SIZE};
+use is_it_slop_cli::{AGENT_ENV, AGENT_ENV_VARS, BATCH_SIZE};
 
 /// Inference settings the runs below must not inherit from the test's environment.
 const INFERENCE_ENV_VARS: [&str; 2] = ["IS_IT_SLOP_BACKEND", "IS_IT_SLOP_CPU_FALLBACK"];
 
 fn run_with_env(args: &[&str], stdin: &str, extra_env: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_is-it-slop"));
-    for var in AGENT_ENV_VARS.iter().chain(&INFERENCE_ENV_VARS) {
+    for var in AGENT_ENV_VARS
+        .iter()
+        .chain(&[AGENT_ENV])
+        .chain(&INFERENCE_ENV_VARS)
+    {
         cmd.env_remove(var);
     }
     for &(k, v) in extra_env {
