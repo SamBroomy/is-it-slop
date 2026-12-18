@@ -42,7 +42,6 @@
 !/python/**/rust/Cargo.toml
 !/.cargo/config.toml
 !/python/**/README.md
-!.pre-commit-config.yaml
 !prek.toml
 !/.github/workflows/**/*.yaml
 # dist generates release.yml and calls its custom jobs by `<name>.yml`.
@@ -58,7 +57,6 @@
 !.editorconfig
 !.clang-format
 !.zed/settings.json
-!.vscode/settings.json
 !assets/*.svg
 !assets/*.png
 !data/.gitkeep
@@ -131,4 +129,3 @@
 
 # Dataset curation: the packaged sources file
 !/python/curation/src/curation/*.toml
-!/scripts/*.py

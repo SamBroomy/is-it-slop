@@ -13,7 +13,7 @@ repo  = "builtin"
 hooks = [
     { id = "check-added-large-files", args = ["--maxkb=500"], exclude = '^(uv\.lock|crates/is-it-slop-model/model/model\.f16\.safetensors)$' },
     { id = "check-case-conflict" },
-    { id = "check-jsonc", types = ["json"], exclude = '^\.vscode/' },
+    { id = "check-jsonc", types = ["json"] },
     { id = "check-merge-conflict" },
     { id = "check-executables-have-shebangs" },
     { id = "check-shebang-scripts-are-executable" },
