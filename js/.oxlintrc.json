@@ -1,6 +1,7 @@
 {
   "categories": {
-    "correctness": "warn"
+    "correctness": "warn",
+    "suspicious": "warn"
   },
   "rules": {
     "eslint/prefer-const": "error",

@@ -18,7 +18,7 @@ use crate::{
 
 /// The `--backend` value on the command line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
-pub enum BackendChoice {
+pub(crate) enum BackendChoice {
     /// First available accelerator, else Flex
     #[default]
     Auto,
@@ -59,7 +59,8 @@ impl std::fmt::Display for BackendChoice {
 /// What the process sees around it; read once, and passed in so tests can vary it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Environment {
-    /// Running inside a coding-agent harness, so the default format is `agent`.
+    /// Running inside a coding-agent harness (or `IS_IT_SLOP_AGENT=1`), so the default format is
+    /// `agent`.
     pub agent_harness: bool,
     /// Stdin is a terminal, so with no other input there is nothing to read.
     pub stdin_is_terminal: bool,
@@ -69,14 +70,18 @@ pub(crate) struct Environment {
 
 impl Environment {
     /// Read the real environment.
-    #[must_use]
-    pub(crate) fn detect() -> Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns a usage error if `IS_IT_SLOP_AGENT` is set to a value it does not accept.
+    pub(crate) fn detect() -> Result<Self, clap::Error> {
         use std::io::IsTerminal;
-        Self {
-            agent_harness: crate::agent::is_agent_env(),
+        Ok(Self {
+            agent_harness: crate::agent::agent_mode_with(|name| std::env::var_os(name))
+                .map_err(|message| usage(ErrorKind::InvalidValue, &message))?,
             stdin_is_terminal: std::io::stdin().is_terminal(),
             stdout_supports_color: supports_color::on(supports_color::Stream::Stdout).is_some(),
-        }
+        })
     }
 
     /// Whether to colour output under `choice`.
@@ -258,6 +263,8 @@ pub(crate) struct Config {
     pub threads: Option<NonZeroUsize>,
     /// Input reader threads; `None` sizes them for the input.
     pub readers: Option<NonZeroUsize>,
+    /// Print run statistics to stderr when done.
+    pub stats: bool,
 }
 
 /// The threshold `-o binary` uses when `--threshold` is not given: where the calibrated
@@ -332,6 +339,7 @@ impl Config {
             detector,
             threads: cli.threads,
             readers: cli.readers,
+            stats: cli.stats,
         })
     }
 
@@ -394,7 +402,7 @@ pub(crate) fn usage(kind: ErrorKind, message: &str) -> clap::Error {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use clap::{Parser, ValueEnum};
+    use clap::Parser;
 
     use super::*;
 
@@ -634,8 +642,8 @@ pub(crate) mod tests {
             let cli = Cli::try_parse_from(argv).unwrap();
             assert!(Config::from_cli(&cli, env).is_err(), "{argv:?}");
         }
-        assert!(Cli::try_parse_from(["is-it-slop", "--threads", "0", "hello"]).is_err());
-        assert!(Cli::try_parse_from(["is-it-slop", "--readers", "0", "hello"]).is_err());
+        Cli::try_parse_from(["is-it-slop", "--threads", "0", "hello"]).unwrap_err();
+        Cli::try_parse_from(["is-it-slop", "--readers", "0", "hello"]).unwrap_err();
     }
 
     #[test]

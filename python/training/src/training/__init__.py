@@ -1,6 +1,6 @@
 """Trains the ConvLex AI-text detector and exports it for the Rust crate.
 
-    just training::train ...
+    just pytraining::train ...
 
 See the README for the pipeline: tokenize the curated splits, train, calibrate, export.
 """

@@ -16,7 +16,7 @@
 //!   - `lexical_ai_probability: f32`
 //!   - `branch_disagreement: f32`
 //!   - `classification: u8` (`0=Human, 1=AI, 2=Mixed, 3=Uncertain`)
-//!   - `basis: u8` (`0=Score, 1=Spans, 2=Contradiction, 3=Threshold`)
+//!   - `basis: u8` (`0=Score, 1=Spans, 2=Contradiction, 3=Threshold, 4=TooShort`)
 //!   - `strength: u8` (`0=Clear, 1=Close`)
 //!   - `warning_flags: u8` (`1=short_text, 2=mixed_content, 4=truncated`)
 //!   - `num_chunks: u32`
@@ -25,6 +25,8 @@
 //!   - `ai_share: f32`, `ai_assisted_share: f32`, `human_share: f32`
 //!   - `raw_token_ai_mean: f32`
 //!   - `threshold: f32` (`NaN` when the analysis has no threshold override)
+//!   - when the `truncated` flag is set: `tokens_read: u32`, `chars_read: u32`, `chars_total: u32`
+//!     (Unicode scalar values, not UTF-16 units)
 //!   - `chunks_len: u32`, then `chunks_len` × `(start_utf16: u32, end_utf16: u32, ai_prob: f32)`
 //!   - `has_hotspots: u8`, `hotspots_len: u32`, then `hotspots_len` × `(start_utf16: u32,
 //!     end_utf16: u32, verdict: u8, tokens: u32, ai_prob: f32)`
@@ -39,12 +41,13 @@
 
 use std::{
     num::NonZeroUsize,
+    ops::Range,
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
 use is_it_slop::{
     Analysis, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
-    Detector, EnvError, Error, FallbackReport, MODEL_VERSION, ParseError,
+    Detector, EnvError, Error, FallbackReport, MIN_JUDGED_TOKENS, MODEL_VERSION, ParseError,
     SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, ThresholdError, Verdict,
     available_backends as slop_available,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
@@ -56,6 +59,7 @@ use jni::{
     errors::ThrowRuntimeExAndDefault,
     jni_str,
     objects::{JClass, JObjectArray, JString},
+    refs::IntoAuto,
     strings::JNIString,
     sys::{jboolean, jbyteArray, jfloat, jint, jstring},
 };
@@ -88,6 +92,46 @@ fn push_f32(buf: &mut Vec<u8>, v: f32) {
     buf.extend_from_slice(&v.to_le_bytes());
 }
 
+// Wire codes read by `decodeAnalysis` in IsItSlop.kt. A core variant without an arm here
+// must fail loudly rather than decode as a neighbouring variant.
+const fn classification_code(c: Classification) -> u8 {
+    match c {
+        Classification::Human => 0,
+        Classification::Ai => 1,
+        Classification::Mixed => 2,
+        Classification::Uncertain => 3,
+        _ => panic!("unmapped core Classification variant: add it to the Kotlin binding"),
+    }
+}
+
+const fn basis_code(b: Basis) -> u8 {
+    match b {
+        Basis::Score => 0,
+        Basis::Spans => 1,
+        Basis::Contradiction => 2,
+        Basis::Threshold => 3,
+        Basis::TooShort => 4,
+        _ => panic!("unmapped core Basis variant: add it to the Kotlin binding"),
+    }
+}
+
+const fn strength_code(s: Strength) -> u8 {
+    match s {
+        Strength::Clear => 0,
+        Strength::Close => 1,
+        _ => panic!("unmapped core Strength variant: add it to the Kotlin binding"),
+    }
+}
+
+const fn verdict_code(v: Verdict) -> u8 {
+    match v {
+        Verdict::Human => 0,
+        Verdict::AiAssisted => 1,
+        Verdict::Ai => 2,
+        _ => panic!("unmapped core Verdict variant: add it to the Kotlin binding"),
+    }
+}
+
 fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeOptions) {
     let text = analysis.text();
     let branches = analysis.branch_scores();
@@ -99,22 +143,9 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
     push_f32(buf, branches.syntactic_ai_probability());
     push_f32(buf, branches.lexical_ai_probability());
     push_f32(buf, branches.disagreement());
-    buf.push(match analysis.classification() {
-        Classification::Human => 0,
-        Classification::Ai => 1,
-        Classification::Mixed => 2,
-        _ => 3,
-    });
-    buf.push(match analysis.basis() {
-        Basis::Score => 0,
-        Basis::Spans => 1,
-        Basis::Contradiction => 2,
-        _ => 3,
-    });
-    buf.push(match analysis.strength() {
-        Strength::Clear => 0,
-        _ => 1,
-    });
+    buf.push(classification_code(analysis.classification()));
+    buf.push(basis_code(analysis.basis()));
+    buf.push(strength_code(analysis.strength()));
     let flags = u8::from(warnings.short_text)
         | (u8::from(warnings.mixed_content) << 1)
         | (u8::from(warnings.truncated) << 2);
@@ -128,12 +159,17 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
     push_f32(buf, shares.human());
     push_f32(buf, analysis.raw_token_ai_mean());
     push_f32(buf, analysis.threshold().map_or(f32::NAN, Threshold::value));
+    if let Some(cut) = analysis.truncation() {
+        push_u32(buf, cut.tokens_read);
+        push_u32(buf, cut.chars_read);
+        push_u32(buf, cut.chars_total);
+    }
 
     let mut cursor = Cursor::new(text);
     let chunks = analysis.chunks();
     push_u32(buf, chunks.len());
     for chunk in &chunks {
-        let (start, end) = cursor.range(chunk.range());
+        let Range { start, end } = cursor.range(chunk.range());
         push_u32(buf, start.utf16);
         push_u32(buf, end.utf16);
         push_f32(buf, chunk.ai_probability());
@@ -144,14 +180,10 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
         buf.push(1);
         push_u32(buf, spots.len());
         for spot in &spots {
-            let (start, end) = cursor.range(spot.range());
+            let Range { start, end } = cursor.range(spot.range());
             push_u32(buf, start.utf16);
             push_u32(buf, end.utf16);
-            buf.push(match spot.verdict() {
-                Verdict::Human => 0,
-                Verdict::AiAssisted => 1,
-                _ => 2,
-            });
+            buf.push(verdict_code(spot.verdict()));
             push_u32(buf, spot.tokens());
             push_f32(buf, spot.probability());
         }
@@ -163,7 +195,7 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
     let sentences = analysis.top_ai_sentences(options.top_sentences);
     push_u32(buf, sentences.len());
     for sentence in &sentences {
-        let (start, end) = cursor.range(sentence.range());
+        let Range { start, end } = cursor.range(sentence.range());
         push_u32(buf, start.utf16);
         push_u32(buf, end.utf16);
         push_u32(buf, sentence.tokens());
@@ -336,7 +368,9 @@ fn read_texts(
     let len = texts.len(env)?;
     (0..len)
         .map(|i| {
-            let element = texts.get_element(env, i)?;
+            // Free each element's local reference now: Android 7's local reference table holds
+            // 512, so a large batch would overflow it before the native call returns.
+            let element = texts.get_element(env, i)?.auto();
             Ok(element.try_to_string(env)?)
         })
         .collect()
@@ -500,6 +534,15 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_shortTextW
     i32::try_from(SHORT_TEXT_WARNING_TOKENS).expect("SHORT_TEXT_WARNING_TOKENS fits i32")
 }
 
+/// `NativeBridge.minJudgedTokens(): Int`
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_minJudgedTokens<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jint {
+    i32::try_from(MIN_JUDGED_TOKENS).expect("MIN_JUDGED_TOKENS fits i32")
+}
+
 /// `NativeBridge.mixedMinShare(): Float`
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_mixedMinShare<'local>(
@@ -522,6 +565,38 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_branchSpli
 mod tests {
     use super::*;
 
+    /// Core has no variant list, so a new variant must be added here too.
+    #[test]
+    fn enum_codes_are_distinct_and_dense() {
+        fn assert_dense(codes: &[u8]) {
+            for (i, &code) in codes.iter().enumerate() {
+                assert_eq!(usize::from(code), i, "codes must be 0..n in order");
+            }
+        }
+        assert_dense(&[
+            classification_code(Classification::Human),
+            classification_code(Classification::Ai),
+            classification_code(Classification::Mixed),
+            classification_code(Classification::Uncertain),
+        ]);
+        assert_dense(&[
+            basis_code(Basis::Score),
+            basis_code(Basis::Spans),
+            basis_code(Basis::Contradiction),
+            basis_code(Basis::Threshold),
+            basis_code(Basis::TooShort),
+        ]);
+        assert_dense(&[
+            strength_code(Strength::Clear),
+            strength_code(Strength::Close),
+        ]);
+        assert_dense(&[
+            verdict_code(Verdict::Human),
+            verdict_code(Verdict::AiAssisted),
+            verdict_code(Verdict::Ai),
+        ]);
+    }
+
     #[test]
     fn encodes_utf16_offsets_and_blanks() {
         let emoji = "Hello 🚀 world. Second sentence here.";
@@ -541,25 +616,21 @@ mod tests {
 
     #[test]
     fn rejects_invalid_threshold() {
-        assert!(
-            analyze_each_bytes(
-                &["hello"],
-                AnalyzeOptions {
-                    threshold: Some(1.5),
-                    ..AnalyzeOptions::default()
-                }
-            )
-            .is_err()
-        );
-        assert!(
-            analyze_each_bytes(
-                &["hello"],
-                AnalyzeOptions {
-                    docs_per_forward: Some(0),
-                    ..AnalyzeOptions::default()
-                }
-            )
-            .is_err()
-        );
+        analyze_each_bytes(
+            &["hello"],
+            AnalyzeOptions {
+                threshold: Some(1.5),
+                ..AnalyzeOptions::default()
+            },
+        )
+        .unwrap_err();
+        analyze_each_bytes(
+            &["hello"],
+            AnalyzeOptions {
+                docs_per_forward: Some(0),
+                ..AnalyzeOptions::default()
+            },
+        )
+        .unwrap_err();
     }
 }

@@ -1,7 +1,12 @@
 import { createRequire } from "node:module";
 
 export type Classification = "human" | "ai" | "mixed" | "uncertain";
-export type Basis = "score" | "spans" | "contradiction" | "threshold";
+export type Basis =
+  | "score"
+  | "spans"
+  | "contradiction"
+  | "threshold"
+  | "too_short";
 export type Strength = "clear" | "close";
 export type Verdict = "human" | "ai_assisted" | "ai";
 /** Every backend name, `"auto"` first; `availableBackends()` lists the ones this host can run. */
@@ -20,19 +25,19 @@ export type ConcreteBackend = Exclude<Backend, "auto">;
 
 export interface AnalyzeOptions {
   /** Override the four-way calibration with a binary AI threshold in `[0.0, 1.0]`. */
-  threshold?: number;
+  threshold?: number | undefined;
   /** Texts per forward pass, at least `1`. Scheduling changes speed, never results. */
-  docsPerForward?: number;
+  docsPerForward?: number | undefined;
   /** Run forward passes on a thread pool. Scheduling changes speed, never results. */
-  concurrent?: boolean;
+  concurrent?: boolean | undefined;
   /** Inference backend (`"auto"`, `"flex"`, `"cuda"`, ...). Defaults to `IS_IT_SLOP_BACKEND`, else `"auto"`. */
-  backend?: Backend;
+  backend?: Backend | undefined;
   /** Allow Flex fallback after a runtime accelerator failure. Defaults to `IS_IT_SLOP_CPU_FALLBACK`, else `true`. */
-  cpuFallback?: boolean;
+  cpuFallback?: boolean | undefined;
   /** Include sentence-aligned CRF hotspots (`Analysis.hotspots`). Defaults to `false`. */
-  spans?: boolean;
+  spans?: boolean | undefined;
   /** Number of highest-scoring AI-leaning sentences to return. Defaults to `0`. */
-  topSentences?: number;
+  topSentences?: number | undefined;
 }
 
 export type ClassifyOptions = Pick<
@@ -95,6 +100,16 @@ export interface SentenceScore {
   aiProbability: number;
 }
 
+/**
+ * How much of a too-long text the model read, always from its start. The character counts are
+ * Unicode code points, not UTF-16 code units: use `[...text].length` to compare, not `text.length`.
+ */
+export interface Truncation {
+  tokensRead: number;
+  charsRead: number;
+  charsTotal: number;
+}
+
 export interface Analysis {
   aiProbability: number;
   humanProbability: number;
@@ -114,6 +129,8 @@ export interface Analysis {
   isShortText: boolean;
   isMixedContent: boolean;
   isTruncated: boolean;
+  /** The part of the text the model read, or `null` unless `isTruncated`. */
+  truncation: Truncation | null;
   chunks: Chunk[];
   hotspots: Hotspot[] | null;
   topAiSentences: SentenceScore[];
@@ -131,11 +148,12 @@ type AnalysisData = Omit<Analysis, "classificationAt" | "isAiAt">;
 
 interface RawNativeAnalysis extends Omit<
   AnalysisData,
-  "chunkDispersion" | "hotspots" | "threshold"
+  "chunkDispersion" | "hotspots" | "threshold" | "truncation"
 > {
   chunkDispersion?: number | null;
   hotspots?: Hotspot[] | null;
   threshold?: number | null;
+  truncation?: Truncation | null;
 }
 
 interface NativeOptions {
@@ -153,6 +171,7 @@ interface NativeAddon {
   docAiThreshold(): number;
   docHumanThreshold(): number;
   shortTextWarningTokens(): number;
+  minJudgedTokens(): number;
   mixedMinShare(): number;
   branchSplitGap(): number;
   availableBackends(): ConcreteBackend[];
@@ -212,6 +231,7 @@ function loadNative(): NativeAddon {
     throw new Error(
       `is-it-slop has no prebuilt binary for ${process.platform}-${process.arch}: ` +
         `the optional dependency ${name} is not installed (was it installed with --no-optional?)`,
+      { cause: error },
     );
   }
 }
@@ -223,6 +243,7 @@ export const DOC_AI_THRESHOLD: number = native.docAiThreshold();
 export const DOC_HUMAN_THRESHOLD: number = native.docHumanThreshold();
 export const SHORT_TEXT_WARNING_TOKENS: number =
   native.shortTextWarningTokens();
+export const MIN_JUDGED_TOKENS: number = native.minJudgedTokens();
 export const MIXED_MIN_SHARE: number = native.mixedMinShare();
 export const BRANCH_SPLIT_GAP: number = native.branchSplitGap();
 
@@ -331,6 +352,7 @@ function normalizeAnalysis(
     chunkDispersion: item.chunkDispersion ?? null,
     hotspots: item.hotspots ?? null,
     threshold: item.threshold ?? null,
+    truncation: item.truncation ?? null,
   };
   return Object.assign(Object.create(analysisMethods), data);
 }

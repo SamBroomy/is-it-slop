@@ -13,7 +13,7 @@ repo  = "builtin"
 hooks = [
     { id = "check-added-large-files", args = ["--maxkb=500"], exclude = '^(uv\.lock|crates/is-it-slop-model/model/model\.f16\.safetensors)$' },
     { id = "check-case-conflict" },
-    { id = "check-jsonc", types = ["json"], exclude = '^\.vscode/' },
+    { id = "check-jsonc", types = ["json"] },
     { id = "check-merge-conflict" },
     { id = "check-executables-have-shebangs" },
     { id = "check-shebang-scripts-are-executable" },
@@ -29,7 +29,7 @@ hooks = [
 repo  = "local"
 hooks = [
     { id = "just-fmt", name = "just fmt", description = "Check justfile formatting", entry = "just fmt-check-just", language = "system", files = '(^|/)justfile$|\.just$', pass_filenames = false },
-    { id = "pwsh-syntax", name = "pwsh syntax check", description = "Parse-check PowerShell scripts with pwsh", entry = "sh -ec 'for f in \"$@\"; do PS1_FILE=\"$f\" pwsh -NoLogo -NoProfile -Command \"$errors = $null; $tokens = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $env:PS1_FILE), [ref]$tokens, [ref]$errors); if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }\"; done' --", language = "system", files = '\.ps1$' },
+    { id = "typos", name = "typos", description = "Check spelling", entry = "just lint-typos", language = "system", pass_filenames = false },
     { id = "shellcheck", name = "shellcheck", description = "Lint shell scripts", entry = "just lint-shell", language = "system", files = '\.sh$', pass_filenames = false },
     { id = "nix-lint", name = "nix lint", description = "Check Nix formatting and lint with nixfmt, statix, deadnix and nixf-tidy", entry = "just lint-nix", language = "system", files = '\.nix$', pass_filenames = false },
     { id = "rustfmt", name = "rustfmt check", description = "Check Rust formatting with the pinned nightly rustfmt", entry = "just fmt-check-rust", language = "system", files = '\.rs$', types = ["rust"], pass_filenames = false },
@@ -41,7 +41,7 @@ hooks = [
     { id = "deslop-please", name = "deslop-please", description = "Check structural lint rules", entry = "just lint-deslop", language = "system", files = '(\.rs$|Cargo\.toml$|\.(ts|mts|js|mjs|pyi?|kt)$)', pass_filenames = false },
     { id = "cargo-shear", name = "cargo shear", description = "Find unused Rust dependencies", entry = "just lint-cargo-shear", language = "system", files = '(^|/)Cargo\.toml$', types = ["toml"], pass_filenames = false },
     { id = "js-lint", name = "js lint", description = "Lint and type-check JS/TS bindings", entry = "just js::lint", language = "system", files = '^js/.*\.(ts|mts|js|mjs|json)$', exclude = '^js/(wasm/pkg|[^/]+/(dist|node_modules))/', pass_filenames = false },
-    { id = "kotlin-lint", name = "kotlin lint", description = "Lint Kotlin sources", entry = "just kotlin::lint", language = "system", files = '^kotlin/core/src/.*\.kt$', pass_filenames = false },
+    { id = "kotlin-lint", name = "kotlin lint", description = "Lint Kotlin sources", entry = "just kotlin::lint", language = "system", files = '^kotlin/.*\.kts?$', pass_filenames = false },
     { id = "c-lint", name = "c lint", description = "Check C formatting and static analysis", entry = "just c::lint", language = "system", files = '^c/.*\.[ch]$', pass_filenames = false },
     { id = "uv-lock", name = "uv lock check", description = "Check uv.lock is up to date", entry = "just python::uv-lock", language = "system", files = '(^|/)(pyproject\.toml|uv\.lock)$', pass_filenames = false },
     { id = "uv-sync", name = "uv sync", description = "Sync the Python workspace with the locked dependencies", entry = "just python::uv-sync", language = "system", files = '(^|/)(pyproject\.toml|uv\.lock)$', pass_filenames = false, stages = ["pre-push", "manual"] },

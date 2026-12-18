@@ -11,7 +11,7 @@ use core::fmt;
 ///
 /// When a detector is configured with an explicit custom [`Threshold`](crate::Threshold), the
 /// verdict collapses to binary `Human` or `AI`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
@@ -61,7 +61,7 @@ impl Classification {
 
 /// Which rule produced a [`Classification`], so callers can explain a verdict without
 /// re-deriving the decision.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
@@ -77,10 +77,13 @@ pub enum Basis {
     Contradiction,
     /// A custom binary threshold. Always `Human` or `AI`.
     Threshold,
+    /// The text has fewer than [`MIN_JUDGED_TOKENS`](crate::MIN_JUDGED_TOKENS) tokens, too few
+    /// for its score to mean much. Always `Uncertain`; the score is still reported.
+    TooShort,
 }
 
 /// How firmly the evidence supports a [`Classification`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
@@ -116,6 +119,7 @@ impl Basis {
             Self::Spans => "spans",
             Self::Contradiction => "contradiction",
             Self::Threshold => "threshold",
+            Self::TooShort => "too_short",
         }
     }
 }
@@ -178,6 +182,7 @@ mod tests {
             Basis::Spans,
             Basis::Contradiction,
             Basis::Threshold,
+            Basis::TooShort,
         ] {
             assert_eq!(
                 serde_json::to_string(&basis).unwrap(),

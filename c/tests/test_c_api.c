@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void test_constants(void) {
@@ -12,6 +13,7 @@ static void test_constants(void) {
   float ai = is_it_slop_doc_ai_threshold();
   assert(hu > 0.0f && hu < ai && ai < 1.0f);
   assert(is_it_slop_short_text_warning_tokens() == 64);
+  assert(is_it_slop_min_judged_tokens() == 16);
   assert(is_it_slop_mixed_min_share() > 0.0f &&
          is_it_slop_mixed_min_share() < 0.5f);
   assert(is_it_slop_branch_split_gap() > 0.0f &&
@@ -41,6 +43,8 @@ static void test_backends(void) {
   assert(is_it_slop_analyze("hello", 5, &opts, &a) == IS_IT_SLOP_OK);
   is_it_slop_analysis_free(a);
 
+  // An out-of-range value is what this checks.
+  // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
   opts.backend = (IsItSlopBackend)99;
   assert(is_it_slop_analyze("hello", 5, &opts, &a) ==
          IS_IT_SLOP_ERR_INVALID_BACKEND);
@@ -69,11 +73,13 @@ static void test_backends(void) {
                 "backend unavailable") == 0);
   assert(strcmp(is_it_slop_status_message(IS_IT_SLOP_ERR_INVALID_CPU_FALLBACK),
                 "invalid cpu_fallback") == 0);
+  assert(strcmp(is_it_slop_status_message(99), "unknown status") == 0);
 
   opts.backend = IS_IT_SLOP_BACKEND_FLEX;
   opts.cpu_fallback = IS_IT_SLOP_CPU_FALLBACK_DISABLED;
   assert(is_it_slop_analyze("hello", 5, &opts, &a) == IS_IT_SLOP_OK);
   is_it_slop_analysis_free(a);
+  // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
   opts.cpu_fallback = (IsItSlopCpuFallback)99;
   assert(is_it_slop_analyze("hello", 5, &opts, &a) ==
          IS_IT_SLOP_ERR_INVALID_CPU_FALLBACK);
@@ -194,10 +200,61 @@ static void test_single_and_options(void) {
   is_it_slop_analysis_free(NULL);
 }
 
+static void test_too_short_to_judge(void) {
+  const char *text = "See you at 3pm.";
+  size_t len = strlen(text);
+  IsItSlopOptions opts = is_it_slop_options_default();
+
+  IsItSlopAnalysis *a = NULL;
+  assert(is_it_slop_analyze(text, len, &opts, &a) == IS_IT_SLOP_OK);
+  assert(a->token_count < is_it_slop_min_judged_tokens());
+  assert(a->classification == IS_IT_SLOP_CLASS_UNCERTAIN);
+  assert(a->basis == IS_IT_SLOP_BASIS_TOO_SHORT);
+  assert(a->strength == IS_IT_SLOP_STRENGTH_CLOSE);
+  assert(a->ai_probability > 0.0f && a->ai_probability < 1.0f);
+  is_it_slop_analysis_free(a);
+
+  opts.has_threshold = true;
+  opts.threshold = 0.0f;
+  IsItSlopAnalysis *forced = NULL;
+  assert(is_it_slop_analyze(text, len, &opts, &forced) == IS_IT_SLOP_OK);
+  assert(forced->classification == IS_IT_SLOP_CLASS_AI);
+  assert(forced->basis == IS_IT_SLOP_BASIS_THRESHOLD);
+  assert(forced->is_short_text);
+  is_it_slop_analysis_free(forced);
+}
+
+static void test_truncation(void) {
+  const char *text = "A short text with nothing cut off.";
+  IsItSlopAnalysis *a = NULL;
+  assert(is_it_slop_analyze(text, strlen(text), NULL, &a) == IS_IT_SLOP_OK);
+  assert(!a->is_truncated && !a->has_truncation);
+  assert(a->truncation.tokens_read == 0 && a->truncation.chars_total == 0);
+  is_it_slop_analysis_free(a);
+
+  /* Far past the 256-chunk cap. */
+  const char *sentence = "The quick brown fox jumps over the lazy dog. ";
+  const size_t sentence_len = strlen(sentence);
+  const size_t long_len = sentence_len * 10000;
+  char *long_text = malloc(long_len);
+  assert(long_text != NULL);
+  for (size_t i = 0; i < long_len; ++i) {
+    long_text[i] = sentence[i % sentence_len];
+  }
+  assert(is_it_slop_analyze(long_text, long_len, NULL, &a) == IS_IT_SLOP_OK);
+  assert(a->is_truncated && a->has_truncation);
+  assert(a->truncation.tokens_read == a->token_count);
+  assert(a->truncation.chars_read > 0);
+  assert(a->truncation.chars_read < a->truncation.chars_total);
+  assert(a->truncation.chars_total == long_len); /* ASCII: scalars == bytes */
+  is_it_slop_analysis_free(a);
+  free(long_text);
+}
+
 static void test_batch_and_errors(void) {
   const char *texts[3] = {"Hello world.", "   ",
                           "Another sample sentence with UTF-8 café 🚀."};
-  size_t lens[3] = {strlen(texts[0]), strlen(texts[1]), strlen(texts[2])};
+  const size_t lens[3] = {strlen(texts[0]), strlen(texts[1]), strlen(texts[2])};
 
   IsItSlopAnalysisBatch *batch = NULL;
   assert(is_it_slop_analyze_batch(texts, lens, 3, NULL, &batch) ==
@@ -245,6 +302,8 @@ int main(void) {
   test_constants();
   test_backends();
   test_single_and_options();
+  test_too_short_to_judge();
+  test_truncation();
   test_batch_and_errors();
   printf("All C API tests passed!\n");
   return 0;

@@ -73,23 +73,15 @@ uvx is-it-slop "Your text here"
 uv add is-it-slop
 ```
 
-> The model (~8.7 MB) ships inside the crate and is embedded in the binary. No downloads at build or run time, no Python required.
-
-### Library Install
-
-#### Python Library
+### Libraries
 
 ```shell
-pip install is-it-slop
-# or with uv:
-uv add is-it-slop
+cargo add is-it-slop             # Rust
+npm install is-it-slop           # Node.js (native addon)
+npm install is-it-slop-wasm      # browsers, Bun, Deno and edge runtimes
 ```
 
-#### Rust Library
-
-```shell
-cargo add is-it-slop
-```
+Kotlin/JVM, Android and C are covered under [Usage](#kotlin--jvm--android). The model (~8.7 MB) is embedded in every binary and package, so nothing is downloaded at build or run time.
 
 ## Usage
 
@@ -110,9 +102,9 @@ $ is-it-slop -f gettysburg.txt
   • Structure and word choice both read human.
 ```
 
-Every row shares one axis, Human on the left and AI on the right. `Overall` is the calibrated score; the dotted middle band is too close to call. `Sentences` is how much of the text reads human, AI-assisted or AI. `Structure` and `Word choice` are the two signals behind the score; when their dots are far apart they disagree. The summary says whether the verdict is clear or a close call: near its cutoff, signals split, or short text. `--verbose` explains each row in place, `--quiet` keeps only the verdict, the score and warnings. Texts under 64 tokens calibrate much worse, and the output warns when the input is that short.
+Every row shares one axis, Human on the left and AI on the right. `Overall` is the calibrated score; the dotted middle band is too close to call. `Sentences` is how much of the text reads human, AI-assisted or AI. `Structure` and `Word choice` are the two signals behind the score; when their dots are far apart they disagree. The summary says whether the verdict is clear or a close call: near its cutoff, signals split, or short text. `--verbose` explains each row in place, `--quiet` keeps only the verdict, the score and warnings. Texts under 64 tokens calibrate much worse, and the output warns when the input is that short. Under 16 tokens the score barely separates human from AI, so the verdict is `Uncertain` with basis `too_short` and the summary says `Too short to judge`, though the score is still shown. From 16 to 63 tokens a score between the cutoffs is `Uncertain` with the summary `Short text, inconclusive`; `--threshold` still forces AI or Human.
 
-With several documents, the pretty output gives one row each and a summary (`--verbose` for full blocks). Inside a coding-agent harness the default switches to `-o agent`, ANSI-free `key: value` text for the agent to read.
+With several documents, the pretty output gives one row each and a summary (`--verbose` for full blocks). Inside a coding-agent harness the default switches to `-o agent`, ANSI-free `key: value` text for the agent to read; `IS_IT_SLOP_AGENT=1` or `0` forces it on or off for a whole environment, and `--agent`, `--no-agent` or `-o` override both (any other value of the variable is an error).
 
 Output formats for scripts, selected with `-o`:
 
@@ -180,6 +172,9 @@ $ is-it-slop --no-cpu-fallback "Your text"       # fail instead of falling back 
 
 # Pipeline tuning for batches (defaults: 256 per pass, up to 8 Flex or 2 accelerator workers, up to 4 readers)
 $ is-it-slop -f texts.jsonl -i jsonl -o jsonl --batch-size 256 --threads 2 --readers 4
+
+# Documents, tokens, scoring time and throughput on stderr as one key=value line, for any output format
+$ is-it-slop -f texts.jsonl -i jsonl -o jsonl --stats
 ```
 
 Without the flag, `--backend` reads `IS_IT_SLOP_BACKEND` and `--no-cpu-fallback` reads `IS_IT_SLOP_CPU_FALLBACK=0`. Values ignore case, a blank value counts as unset, and an unknown one is an error. The language bindings read the same variables for options left unset; the Rust library reads none of them (see `Backend::from_env`).
@@ -296,7 +291,7 @@ Text → Clean → Tokenize (joint-32k BPE) → 256-token chunks → ConvLexV2 �
 - **Tokenizer.** A byte-level BPE with 32,768 tokens (`joint-32k`), trained on the cleaned training split and embedded in `is-it-slop-preprocessing`. Every byte is representable, so there are no unknown tokens, and token ids are the embedding rows directly. The training code (Python) tokenizes with the same Rust code that inference runs.
 - **Chunks.** A document is cut into 256-token chunks and the network reads all of them, with no truncation up to 256 chunks (about 65k tokens). Padding is masked out of every reduction, so a document's result does not depend on what it is batched with.
 - **ConvLexV2.** Two branches over the same token embeddings: a syntactic branch (four dilated depthwise convolutions with dilations 1, 2, 4, 8 — 61 tokens of context) and a lexical branch (a width-2 convolution over token pairs). Each pools its chunks into a document logit and the document logit is their mean. About 4.3M parameters, 8.7 MB in half precision.
-- **Calibration.** Length-aware temperature scaling `sigmoid(logit / (T0 + Tc / sqrt(L)))` fitted on the validation split, with calibrated four-way thresholds (`Human`, `Uncertain`, `Mixed`, `AI`) chosen by FPR/FNR budgets. A verdict is a clear call when the score is at least one logit past its cutoff and the two branches agree, and a close call otherwise.
+- **Calibration.** Length-aware temperature scaling `sigmoid(logit / (T0 + Tc / sqrt(L)))` fitted on the validation split, with calibrated four-way thresholds (`Human`, `Uncertain`, `Mixed`, `AI`) chosen by FPR/FNR budgets. A verdict is a clear call when the score is at least one logit past its cutoff and the two branches agree, and a close call otherwise. Texts under 16 tokens are `Uncertain` as too short to judge: on holdout documents cut that short, AUC is 0.66 or below.
 - **Token scores.** A 3-class token head (`human`, `ai_assisted`, `ai`) combined with a 15-bucket chunk head is decoded with a pure-Rust 3-state Potts CRF, snapped to sentence boundaries, and cleaned by absorbing short glitches into their longest neighbour. Runs of tokens in one class become the spans `--spans` shows.
 
 ### Held-out results
@@ -335,8 +330,8 @@ js/
 ## Development
 
 ```bash
-# Build
-cargo build --release -p is-it-slop --features cli
+# Build the CLI as releases do
+just cli::build
 
 # Format every source
 just fmt
@@ -344,7 +339,7 @@ just fmt
 # Lint every source (pre-commit stage hooks)
 just lint
 
-# Test
+# Test Rust and every binding (recipes enter the Nix shell they need, see below)
 just test
 
 # Full local CI (lint, pre-push hooks, Python tests)
@@ -353,6 +348,8 @@ just check
 # Evaluate the embedded model on a dataset
 just eval::evaluate --data-dir data/6.0.0
 ```
+
+Run these from `nix develop` (or direnv). The default shell has every tool except the Android SDK, whose recipes enter `nix develop .#android` when its tools are not on PATH. Each module's tools are declared in its `devshell.nix` (`kotlin/`, `js/`) and composed in `flake.nix`.
 
 Package registries and release channels are listed in [`docs/publishing.md`](docs/publishing.md).
 

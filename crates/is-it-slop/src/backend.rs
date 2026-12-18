@@ -161,11 +161,6 @@ pub(crate) const AUTO_ORDER: [Backend; 5] = [
     Backend::Flex,
 ];
 
-/// The device for a concrete backend, or `None` when it is not compiled or no device is found.
-pub(crate) fn device_for(backend: Backend) -> Option<Device> {
-    probe(backend)
-}
-
 pub(crate) const fn compiled(backend: Backend) -> bool {
     match backend {
         Backend::Auto | Backend::Flex => true,
@@ -300,7 +295,7 @@ mod tests {
             assert_eq!(backend.as_str(), name);
             assert_eq!(backend.to_string(), name);
         }
-        assert!("tpu".parse::<Backend>().is_err());
+        "tpu".parse::<Backend>().unwrap_err();
         assert_eq!("CUDA".parse::<Backend>(), Ok(Backend::Cuda));
         assert_eq!(" flex ".parse::<Backend>(), Ok(Backend::Flex));
     }

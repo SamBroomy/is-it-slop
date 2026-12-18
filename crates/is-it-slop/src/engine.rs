@@ -57,7 +57,9 @@ impl BackendState {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().expect("accelerator warmup lock poisoned")
+        self.state
+            .lock()
+            .expect("accelerator preparation lock poisoned")
     }
 
     /// Record the outcome of a preparation and wake its waiters.
@@ -71,13 +73,12 @@ impl BackendState {
 
     /// Prepare `backend` on this thread; the caller has moved the state to `Running`.
     fn prepare(&self, backend: Backend, device: &Device) {
-        let guard = InitGuard {
+        let mut guard = InitGuard {
             backend: self,
             completed: false,
         };
         let model = crate::model::model_for(backend);
         let result = crate::pipeline::prewarm(backend, device, model).map_err(InitError::from);
-        let mut guard = guard;
         guard.completed = true;
         self.finish(result);
     }
@@ -96,7 +97,7 @@ const fn state_for(backend: Backend) -> &'static BackendState {
         Backend::Metal => &METAL,
         Backend::Wgpu => &WGPU,
         Backend::Vulkan => &VULKAN,
-        Backend::Auto | Backend::Flex => panic!("only accelerators have warm-up state"),
+        Backend::Auto | Backend::Flex => panic!("only accelerators are prepared"),
     }
 }
 
@@ -136,7 +137,7 @@ pub(crate) fn wait_for_device(resolved: &Resolved) -> Result<(), Error> {
                 current = state
                     .ready
                     .wait(current)
-                    .expect("accelerator warmup lock poisoned");
+                    .expect("accelerator preparation lock poisoned");
             }
             State::Idle => {
                 *current = State::Running;

@@ -2,7 +2,7 @@
 //! same thing: a one-line summary of the verdict, the reasons behind it, and reliability warnings.
 
 use is_it_slop::{
-    Analysis, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
+    Analysis, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MIN_JUDGED_TOKENS,
     SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, decision::MIXED_MIN_SHARE,
 };
 
@@ -63,7 +63,7 @@ pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
             _ => "Leans AI-generated, but it is a close call.".to_owned(),
         },
         (Classification::Uncertain, Basis::Score) if analysis.warnings().short_text => format!(
-            "Too short to judge reliably ({} tokens).",
+            "Short text, inconclusive ({} tokens).",
             analysis.token_count()
         ),
         (Classification::Uncertain, Basis::Score) if branches.is_split() => {
@@ -80,6 +80,10 @@ pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
             pct(ai)
         ),
         (_, Basis::Spans) => mixed_summary(analysis),
+        (_, Basis::TooShort) => format!(
+            "Too short to judge: {} tokens, under {MIN_JUDGED_TOKENS}.",
+            analysis.token_count()
+        ),
         (class, Basis::Threshold) => {
             let side = if class.is_ai() {
                 "at or above"
@@ -161,6 +165,10 @@ pub(crate) fn reasons(analysis: &Analysis<'_>) -> Vec<String> {
             "{} of the text reads human, so the AI score is not trusted.",
             pct(shares.human())
         )),
+        (_, Basis::TooShort) => out.push(format!(
+            "Under {MIN_JUDGED_TOKENS} tokens the score ({} AI) is too unreliable to decide on.",
+            pct(analysis.ai_probability())
+        )),
         _ => {}
     }
 
@@ -233,8 +241,14 @@ pub(crate) fn warnings(analysis: &Analysis<'_>) -> Vec<String> {
             analysis.token_count()
         ));
     }
-    if flags.truncated {
-        out.push("Long text: only the first part was read.".to_owned());
+    if let Some(cut) = analysis.truncation() {
+        out.push(format!(
+            "Long text: only the first {} tokens were read, {} of {} characters ({:.1}%).",
+            cut.tokens_read,
+            cut.chars_read,
+            cut.chars_total,
+            percent(cut.chars_read, cut.chars_total),
+        ));
     }
     // Without a threshold, mixed content is the Mixed verdict itself.
     if flags.mixed_content && analysis.basis() == Basis::Threshold {
@@ -256,9 +270,18 @@ pub(crate) fn warning_flags(analysis: &Analysis<'_>) -> Vec<&'static str> {
     .collect()
 }
 
+/// `part` as a percentage of `whole`, for display.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "character counts stay far below 2^52"
+)]
+fn percent(part: usize, whole: usize) -> f64 {
+    part as f64 * 100.0 / whole as f64
+}
+
 #[cfg(test)]
 mod tests {
-    use is_it_slop::{Detector, Threshold};
+    use is_it_slop::Detector;
 
     use super::*;
 
@@ -339,18 +362,35 @@ mod tests {
     }
 
     #[test]
-    fn short_uncertain_text_says_it_is_too_short() {
+    fn short_uncertain_text_is_inconclusive_not_too_short_to_judge() {
+        let analysis = Detector::new()
+            .analyze(
+                "The meeting moved to Thursday because the room was booked, so please bring \
+                 your notes and a laptop to the second floor.",
+            )
+            .unwrap();
+        assert_eq!(
+            (analysis.classification(), analysis.basis()),
+            (Classification::Uncertain, Basis::Score)
+        );
+        assert!(analysis.warnings().short_text);
+        assert_eq!(summary(&analysis), "Short text, inconclusive (24 tokens).");
+    }
+
+    #[test]
+    fn text_under_the_floor_says_it_is_too_short_to_judge() {
         let analysis = Detector::new().analyze("See you at 3pm.").unwrap();
-        assert_eq!(analysis.classification(), Classification::Uncertain);
+        assert_eq!(
+            (analysis.classification(), analysis.basis()),
+            (Classification::Uncertain, Basis::TooShort)
+        );
         assert!(
-            summary(&analysis).starts_with("Too short"),
+            summary(&analysis).starts_with("Too short to judge"),
             "{}",
             summary(&analysis)
         );
         assert!(
-            reasons(&analysis)
-                .iter()
-                .any(|r| r.contains("too close to call")),
+            reasons(&analysis)[0].contains("too unreliable to decide on"),
             "{:?}",
             reasons(&analysis)
         );

@@ -4,11 +4,11 @@
 //! `analyze`, `analyze_batch`, `analyze_each`, and `classify` API. Offsets are character
 //! (code point) indices, matching Python string slicing.
 
-use std::num::NonZeroUsize;
+use std::{num::NonZeroUsize, ops::Range};
 
 use is_it_slop::{
     Analysis, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
-    MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, available_backends,
+    MIN_JUDGED_TOKENS, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, available_backends,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
     offsets::Cursor,
     tuning::Concurrency,
@@ -51,6 +51,8 @@ struct AnalysisResult {
     #[pyo3(get)]
     is_truncated: bool,
     #[pyo3(get)]
+    truncation: Option<Truncation>,
+    #[pyo3(get)]
     ai_share: f32,
     #[pyo3(get)]
     ai_assisted_share: f32,
@@ -68,6 +70,28 @@ struct AnalysisResult {
     threshold: Option<f64>,
     #[pyo3(get)]
     token_probabilities: Vec<f32>,
+}
+
+/// How much of a too-long text the model read.
+#[pyclass(from_py_object)]
+#[derive(Debug, Clone)]
+struct Truncation {
+    #[pyo3(get)]
+    tokens_read: usize,
+    #[pyo3(get)]
+    chars_read: usize,
+    #[pyo3(get)]
+    chars_total: usize,
+}
+
+#[pymethods]
+impl Truncation {
+    fn __repr__(&self) -> String {
+        format!(
+            "Truncation(tokens_read={}, chars_read={}, chars_total={})",
+            self.tokens_read, self.chars_read, self.chars_total
+        )
+    }
 }
 
 /// One 256-token chunk the model scored.
@@ -174,7 +198,7 @@ impl AnalysisResult {
             .chunks()
             .iter()
             .map(|chunk| {
-                let (start, end) = cursor.range(chunk.range());
+                let Range { start, end } = cursor.range(chunk.range());
                 Chunk {
                     start: start.char,
                     end: end.char,
@@ -187,7 +211,7 @@ impl AnalysisResult {
                 .hotspots()
                 .iter()
                 .map(|spot| {
-                    let (start, end) = cursor.range(spot.range());
+                    let Range { start, end } = cursor.range(spot.range());
                     Hotspot {
                         start: start.char,
                         end: end.char,
@@ -202,7 +226,7 @@ impl AnalysisResult {
             .top_ai_sentences(top_sentences)
             .iter()
             .map(|sentence| {
-                let (start, end) = cursor.range(sentence.range());
+                let Range { start, end } = cursor.range(sentence.range());
                 SentenceScore {
                     start: start.char,
                     end: end.char,
@@ -226,6 +250,11 @@ impl AnalysisResult {
             is_short_text: warnings.short_text,
             is_mixed_content: warnings.mixed_content,
             is_truncated: warnings.truncated,
+            truncation: analysis.truncation().map(|cut| Truncation {
+                tokens_read: cut.tokens_read,
+                chars_read: cut.chars_read,
+                chars_total: cut.chars_total,
+            }),
             ai_share: shares.ai(),
             ai_assisted_share: shares.ai_assisted(),
             human_share: shares.human(),
@@ -351,12 +380,17 @@ impl Options {
     }
 }
 
+// The first device probe (`available_backends`, `Detector::with_backend`) initialises the driver,
+// which can take seconds, so every detector is built inside `py.detach`, like inference.
+
 #[pyfunction(name = "available_backends")]
-fn available_backends_py() -> Vec<&'static str> {
-    available_backends()
-        .into_iter()
-        .map(Backend::as_str)
-        .collect()
+fn available_backends_py(py: Python<'_>) -> Vec<&'static str> {
+    py.detach(|| {
+        available_backends()
+            .into_iter()
+            .map(Backend::as_str)
+            .collect()
+    })
 }
 
 fn collect_texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
@@ -365,13 +399,12 @@ fn collect_texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
 
 #[pyfunction]
 #[pyo3(signature = (*, backend=None))]
-fn backend_info(backend: Option<String>) -> PyResult<BackendInfo> {
-    let info = Options {
+fn backend_info(py: Python<'_>, backend: Option<String>) -> PyResult<BackendInfo> {
+    let options = Options {
         backend,
         ..Options::default()
-    }
-    .detector()?
-    .backend_info();
+    };
+    let info = py.detach(|| options.detector())?.backend_info();
     Ok(BackendInfo {
         backend: info.backend.as_str(),
         device: info.device,
@@ -380,13 +413,12 @@ fn backend_info(backend: Option<String>) -> PyResult<BackendInfo> {
 
 #[pyfunction]
 #[pyo3(signature = (*, backend=None))]
-fn fallback_report(backend: Option<String>) -> PyResult<Option<FallbackReport>> {
-    let report = Options {
+fn fallback_report(py: Python<'_>, backend: Option<String>) -> PyResult<Option<FallbackReport>> {
+    let options = Options {
         backend,
         ..Options::default()
-    }
-    .detector()?
-    .fallback_report();
+    };
+    let report = py.detach(|| options.detector())?.fallback_report();
     Ok(report.map(|report| FallbackReport {
         summary: report.to_string(),
         backend: report.backend.as_str(),
@@ -401,14 +433,17 @@ fn fallback_report(backend: Option<String>) -> PyResult<Option<FallbackReport>> 
 #[pyfunction]
 #[pyo3(signature = (*, backend=None, cpu_fallback=None))]
 fn warm_up(py: Python<'_>, backend: Option<String>, cpu_fallback: Option<bool>) -> PyResult<()> {
-    let detector = Options {
+    let options = Options {
         backend,
         cpu_fallback,
         ..Options::default()
-    }
-    .detector()?;
-    py.detach(|| detector.warm_up())
-        .map_err(|e| analysis_error(&e))
+    };
+    py.detach(|| {
+        options
+            .detector()?
+            .warm_up()
+            .map_err(|e| analysis_error(&e))
+    })
 }
 
 #[pyfunction]
@@ -429,16 +464,18 @@ fn analyze(
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<AnalysisResult> {
-    let detector = Options {
+    let options = Options {
         threshold,
         docs_per_forward,
         concurrent,
         backend,
         cpu_fallback,
-    }
-    .detector()?;
+    };
     py.detach(|| {
-        let analysis = detector.analyze(text).map_err(|e| analysis_error(&e))?;
+        let analysis = options
+            .detector()?
+            .analyze(text)
+            .map_err(|e| analysis_error(&e))?;
         Ok(AnalysisResult::from_analysis(
             &analysis,
             spans,
@@ -458,16 +495,16 @@ fn classify(
     backend: Option<String>,
     cpu_fallback: Option<bool>,
 ) -> PyResult<&'static str> {
-    let detector = Options {
+    let options = Options {
         threshold,
         docs_per_forward,
         concurrent,
         backend,
         cpu_fallback,
-    }
-    .detector()?;
+    };
     py.detach(|| {
-        detector
+        options
+            .detector()?
             .classify(text)
             .map(is_it_slop::Classification::as_str)
             .map_err(|e| analysis_error(&e))
@@ -492,14 +529,13 @@ fn analyze_batch(
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<Vec<AnalysisResult>> {
-    let detector = Options {
+    let options = Options {
         threshold,
         docs_per_forward,
         concurrent,
         backend,
         cpu_fallback,
-    }
-    .detector()?;
+    };
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
         return Err(PyValueError::new_err(
@@ -507,7 +543,8 @@ fn analyze_batch(
         ));
     }
     py.detach(|| {
-        let analyses = detector
+        let analyses = options
+            .detector()?
             .analyze_batch(&texts)
             .map_err(|e| analysis_error(&e))?;
         Ok(analyses
@@ -535,20 +572,20 @@ fn analyze_each(
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<Vec<Option<AnalysisResult>>> {
-    let detector = Options {
+    let options = Options {
         threshold,
         docs_per_forward,
         concurrent,
         backend,
         cpu_fallback,
-    }
-    .detector()?;
+    };
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
         return Ok(Vec::new());
     }
     py.detach(|| {
-        detector
+        options
+            .detector()?
             .analyze_each(&texts)
             .into_iter()
             .map(|result| match result {
@@ -568,7 +605,9 @@ fn analyze_each(
 #[pyfunction]
 fn cli_main(py: Python<'_>) -> PyResult<()> {
     use clap::Parser;
-    use is_it_slop_cli::{Cli, InstallSource, dispatch};
+    use is_it_slop_cli::{Cli, InstallSource, dispatch, init_logging};
+
+    init_logging();
 
     // `sys.argv` rather than `std::env::args()`, which is empty in an extension module on musl.
     // Its first element is the script, which clap takes as the binary name.
@@ -600,6 +639,7 @@ fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("DOC_HUMAN_THRESHOLD", DOC_HUMAN_THRESHOLD)?;
     m.add("MODEL_VERSION", MODEL_VERSION)?;
     m.add("SHORT_TEXT_WARNING_TOKENS", SHORT_TEXT_WARNING_TOKENS)?;
+    m.add("MIN_JUDGED_TOKENS", MIN_JUDGED_TOKENS)?;
     m.add("MIXED_MIN_SHARE", MIXED_MIN_SHARE)?;
     m.add("BRANCH_SPLIT_GAP", BRANCH_SPLIT_GAP)?;
 
@@ -607,6 +647,7 @@ fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Chunk>()?;
     m.add_class::<Hotspot>()?;
     m.add_class::<SentenceScore>()?;
+    m.add_class::<Truncation>()?;
     m.add_class::<BackendInfo>()?;
     m.add_class::<FallbackReport>()?;
     m.add_function(wrap_pyfunction!(warm_up, m)?)?;

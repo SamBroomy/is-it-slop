@@ -14,9 +14,3 @@
 *.bin -text
 *.node -text
 *.wasm -text
-
-# Jupyter notebooks - auto-generated JSON, collapse in diffs
-notebooks/**/*.ipynb linguist-generated=true
-
-# Large plotting utilities - exclude from language stats
-notebooks/plots.py linguist-vendored=true

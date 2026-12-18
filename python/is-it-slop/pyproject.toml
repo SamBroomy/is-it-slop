@@ -5,7 +5,7 @@ description     = "Detect AI-generated slop text using machine learning."
 authors         = [
     { name = "SamBroomy", email = "36888606+SamBroomy@users.noreply.github.com" },
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 keywords        = [
     "AI-text-detector",
     "Burn",
@@ -30,11 +30,11 @@ classifiers     = [
     "Operating System :: Unix",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: Implementation :: PyPy",
     "Programming Language :: Rust",
@@ -71,3 +71,8 @@ manifest-path = "rust/Cargo.toml"
 module-name   = "is_it_slop._is_it_slop_rust_bindings"
 profile       = "dist"
 python-source = "src"
+
+[tool.pytest]
+filterwarnings = ["error"]
+strict         = true
+testpaths      = ["tests"]

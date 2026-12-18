@@ -1,11 +1,11 @@
 [workspace]
-# Use a single tag without package name prefix
-git_tag_name        = "v{{ version }}"
-dependencies_update = true
-semver_check        = true
-# All packages share the same version
-allow_dirty         = false
-changelog_update    = false
+# One `vX.Y.Z` tag for the workspace, without a package-name prefix.
+git_tag_name     = "v{{ version }}"
+# Prerelease versions (`-rc.1`) get a GitHub prerelease.
+git_release_type = "auto"
+semver_check     = true
+allow_dirty      = false
+changelog_update = false
 
 [[package]]
 name               = "is-it-slop-preprocessing"

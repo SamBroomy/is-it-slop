@@ -4,7 +4,9 @@ Every number is fitted on the validation split and nothing else; the holdout sta
 result. `Calibration` matches the shipped `calibration.json` schema in `crates/is-it-slop-model`:
 
 - `temperature` and `length_temperature_coeff` turn a document logit into a probability:
-  `sigmoid(logit / (temperature + length_temperature_coeff / sqrt(max(tokens, 8))))`.
+  `sigmoid(logit / (temperature + length_temperature_coeff / sqrt(max(tokens, 8))))`. They are fitted on
+  the validation split plus class-balanced 16-96 token prefixes of its documents, since inputs that short
+  at inference are mostly cut-off prose, which the naturally short validation documents do not cover.
 - `doc_ai_threshold` is the calibrated probability above which a document reads as `AI`, fitted on
   the validation split at a 1% false positive rate.
 - `doc_human_threshold` is the calibrated probability below which a document reads as `Human`,
@@ -26,7 +28,8 @@ import numpy as np
 from scipy.optimize import minimize
 from sklearn.linear_model import LogisticRegression
 
-from .evaluate import (
+from training.data import build_short_crops
+from training.evaluate import (
     build_token_features,
     crf_viterbi_and_marginals,
     eval_docs_span,
@@ -41,7 +44,7 @@ if TYPE_CHECKING:
 
     import torch
 
-    from .model import ConvLex
+    from training.model import ConvLex
 
 MIN_LENGTH_TOKENS = 8
 """Documents shorter than this are treated as this long when picking their temperature."""
@@ -54,6 +57,12 @@ TARGET_DOC_FPR = 0.01
 
 TARGET_DOC_FNR = 0.02
 """Validation false negative rate used to fit `doc_human_threshold`."""
+
+SHORT_CROPS_PER_CLASS = 4000
+"""Validation prefixes of each class added to the length temperature fit."""
+
+SHORT_CROP_SEED = 16
+"""Seed of the validation prefixes; keep it to reproduce a shipped file."""
 
 CRF_MIN_RUN = 24
 """Minimum contiguous token run length kept after CRF decoding and sentence snapping."""
@@ -105,7 +114,7 @@ def fit_length_temperature(labels: np.ndarray, logits: np.ndarray, lengths: np.n
     y = labels.astype(np.float64)
 
     def softplus(x: float) -> float:
-        return float(np.log1p(np.exp(x)))
+        return float(np.logaddexp(0.0, x))
 
     def nll(params: np.ndarray) -> float:
         temp = np.maximum(softplus(params[0]) + softplus(params[1]) * inv_sqrt_len, 0.05)
@@ -225,7 +234,16 @@ def fit_calibration(
     logits = ev.doc_logits
 
     lengths = offsets[1:] - offsets[:-1]
-    temperature, coeff = fit_length_temperature(labels, logits, lengths)
+    crop_ids, crop_offsets, crop_labels = build_short_crops(
+        ids, offsets, labels, SHORT_CROPS_PER_CLASS, SHORT_CROP_SEED
+    )
+    crop_logits = eval_docs_span(model, crop_ids, crop_offsets, model.chunk_size, model.pad_id, device).doc_logits
+    temperature, coeff = fit_length_temperature(
+        np.concatenate([labels, crop_labels]),
+        np.concatenate([logits, crop_logits]),
+        np.concatenate([lengths, crop_offsets[1:] - crop_offsets[:-1]]),
+    )
+    # The thresholds stay fitted on the validation documents as they are.
     probs = sigmoid(logits / document_temperature(temperature, coeff, lengths))
     doc_ai_threshold = threshold_at_fpr(labels, probs)
     doc_human_threshold = threshold_at_fnr(labels, probs)

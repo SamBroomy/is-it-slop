@@ -5,7 +5,7 @@ description     = "Trains the ConvLex AI-text detector and exports it for the Ru
 authors         = [
     { name = "SamBroomy", email = "36888606+SamBroomy@users.noreply.github.com" },
 ]
-requires-python = ">=3.12"
+requires-python = ">=3.15"
 readme          = "README.md"
 license         = { text = "MIT" }
 dependencies    = [
@@ -23,16 +23,39 @@ dependencies    = [
 training = "training.cli:main"
 
 [project.optional-dependencies]
-# Not in the default set, so `uv sync --all-packages` (CI) does not pull in a CUDA build of torch.
-# Install it for the machine you train on: `uv sync --package training --extra torch`.
-torch = ["torch>=2.6"]
+# torch is not in the default set; pick the build for the machine: `uv sync --package training
+# --extra cpu` (CI, laptops) or `--extra cu135` (CUDA 13.5 builds, Linux and Windows; macOS falls
+# back to the CPU build). The two are exclusive.
+cpu   = ["torch>=2.16"]
+cu135 = ["torch>=2.16"]
 
 [dependency-groups]
 dev = ["pytest>=9.2.0"]
 
 [build-system]
-requires      = ["uv_build>=0.13.12,<0.14"]
+requires      = ["uv_build>=0.14.0,<0.15"]
 build-backend = "uv_build"
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
+[tool.pytest]
+filterwarnings = ["error"]
+strict         = true
+testpaths      = ["tests"]
+
+[tool.uv]
+conflicts = [[{ extra = "cpu" }, { extra = "cu135" }]]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu135", extra = "cu135", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+
+[[tool.uv.index]]
+name     = "pytorch-cpu"
+url      = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name     = "pytorch-cu135"
+url      = "https://download.pytorch.org/whl/cu135"
+explicit = true

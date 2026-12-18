@@ -20,14 +20,13 @@ import numpy as np
 import torch
 from safetensors.torch import load_file, save_file
 
-from .export import REPO
-from .model import ConvLex, ModelConfig
+from training.config import ModelConfig
+from training.model import ConvLex
 
 if TYPE_CHECKING:
     import argparse
     from pathlib import Path
 
-FIXTURES = REPO / "crates/is-it-slop-model/tests/fixtures"
 SAMPLE_DOCS = 32
 MIN_FILL = 0.10
 MAX_CHUNKS = 32

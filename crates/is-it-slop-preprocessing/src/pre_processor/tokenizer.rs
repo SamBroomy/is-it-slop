@@ -8,16 +8,14 @@
 //!
 //! Automatically switches between sequential and parallel processing based on workload:
 //!
-//! - Parallel: >= 1,000 texts OR >= 1MB total bytes
-//! - Sequential: smaller workloads (avoids thread overhead)
+//! - Parallel: >= 1,000 texts, or >= 8 texts totalling >= 1 MB
+//! - Sequential: anything smaller, including one text of any size (avoids thread overhead)
 
 use std::sync::LazyLock;
 
 use bpe::byte_pair_encoding::BytePairEncoding;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
-#[cfg(feature = "parallel")]
-use rayon::slice::ParallelSlice; // For par_chunks
 use regex_automata::{Anchored, Input, meta::Regex};
 
 use super::{TokenId, VOCAB_SIZE};
@@ -191,8 +189,8 @@ pub fn tokenize_one(text: &str) -> Vec<TokenId> {
 
 /// Tokenize texts with `joint-32k`.
 ///
-/// Automatically parallelizes for large workloads (>= 1,000 texts or >= 1MB bytes) when the
-/// `parallel` feature is enabled.
+/// With the `parallel` feature, large workloads (>= 1,000 texts, or >= 8 texts totalling >= 1 MB)
+/// run in parallel.
 ///
 /// # Arguments
 /// * `texts` - Input documents
@@ -298,8 +296,8 @@ mod tests {
 
     #[cfg(feature = "parallel")]
     #[test]
-    fn test_tokenize_1mb_single_text_parallel() {
-        // Single text >= 1MB should now use SEQUENTIAL (< 8 texts threshold)
+    fn test_tokenize_1mb_single_text_sequential() {
+        // Fewer than 8 texts never parallelize, whatever their size.
         let large_text = "a".repeat(1_000_000);
         let texts = vec![large_text.as_str()];
 
@@ -356,14 +354,14 @@ mod tests {
 
         // 7 texts: never parallelize (even with huge size)
         let huge_text = "a".repeat(2_000_000); // 2MB each
-        let seven_huge: Vec<_> = (0..7).map(|_| huge_text.as_str()).collect();
+        let seven_huge: Vec<_> = std::iter::repeat_n(huge_text.as_str(), 7).collect();
         assert!(
             !should_use_parallel(&seven_huge),
             "< 8 texts never parallelize"
         );
 
         // 8 texts with enough bytes: should parallelize
-        let eight_huge: Vec<_> = (0..8).map(|_| huge_text.as_str()).collect();
+        let eight_huge: Vec<_> = std::iter::repeat_n(huge_text.as_str(), 8).collect();
         assert!(
             should_use_parallel(&eight_huge),
             "8 texts with >= 1MB should parallelize"
@@ -371,7 +369,7 @@ mod tests {
 
         // 8 texts without enough bytes: should not parallelize
         let small_text = "hello";
-        let eight_small: Vec<_> = (0..8).map(|_| small_text).collect();
+        let eight_small: Vec<_> = std::iter::repeat_n(small_text, 8).collect();
         assert!(
             !should_use_parallel(&eight_small),
             "8 small texts below byte threshold should not parallelize"
@@ -601,7 +599,7 @@ mod tests {
 
         // 8 large texts (at threshold, enough bytes)
         let large_text = "a".repeat(150_000); // 150KB each, 8 * 150KB = 1.2MB
-        let eight_large: Vec<_> = (0..8).map(|_| large_text.as_str()).collect();
+        let eight_large: Vec<_> = std::iter::repeat_n(large_text.as_str(), 8).collect();
         assert!(
             should_use_parallel(&eight_large),
             "8 texts with >= 1MB should parallelize"

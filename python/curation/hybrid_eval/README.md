@@ -3,8 +3,7 @@
 Text that is partly human and partly machine, for checking how a detector treats it, plus a few stress tests and one comparison set against another tool. **Eval only: none of this feeds training.** [`build_hybrid_eval.py`](build_hybrid_eval.py) downloads public sources and writes one parquet each plus a `MANIFEST.json` (row counts, what was dropped or repaired, which sources were skipped) in a common schema (columns are listed at the top of the script):
 
 ```sh
-uv run --script build_hybrid_eval.py --out-dir ~/src/scratch/is-it-slop-experiments/hybrid_eval \
-    --env-file ~/src/personal/is-it-slop/.env
+uv run --script build_hybrid_eval.py --out-dir /path/to/hybrid_eval --env-file /path/to/.env
 ```
 
 Every row has a `kind` (`human`, `machine`, `hybrid`, or `unlabelled` for the WildAI comparison set) and a `provenance` saying how a hybrid came about. A hybrid has no binary `label`. `ai_fraction` and `spans` (code-point offsets into `text`) are set only where the source supports them; `edit_score` is a source's own graded edit measure.
@@ -21,7 +20,7 @@ After loading, the script removes duplicates **within and across datasets**, com
 | `duplicate_within_dataset` | an exact repeat inside one dataset |
 | `shared_prefix_with:<dataset>` | a human or machine text whose first 200 characters match a higher-priority dataset |
 
-Variants of one document inside a dataset are kept (Beemo's edits, MixSet's revisions), and hybrids are compared exactly only: two datasets that polish the same original give different texts that start alike, and those graded variants are the point. 5,981 rows were removed in all, for example MixSet and APT-Eval's 300 shared human originals (kept in MixSet), 230 SeqXGPT texts labelled both human and AI, and EditLens test splits that repeat texts. A partial build (`--only`) deduplicates only what it loaded.
+Variants of one document inside a dataset are kept (Beemo's edits, MixSet's revisions), and hybrids are compared exactly only: two datasets that polish the same original give different texts that start alike, and those graded variants are what the set measures. 5,981 rows were removed in all, for example MixSet and APT-Eval's 300 shared human originals (kept in MixSet), 230 SeqXGPT texts labelled both human and AI, and EditLens test splits that repeat texts. A partial build (`--only`) deduplicates only what it loaded.
 
 A source that cannot be loaded (a gated dataset without a token, no network, a removed file) is **skipped with a warning that says why** and is listed under `_skipped` in the manifest, so an incomplete set is never silent. `--strict` makes that a failing exit code. A gated dataset needs its terms accepted on Hugging Face and an `HF_TOKEN` of that account, from the environment or `--env-file`.
 

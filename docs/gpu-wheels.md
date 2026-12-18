@@ -2,7 +2,7 @@
 
 Release workflows build one artifact per platform with the relevant accelerator backends compiled in, instead of separate backend wheels or extras. Binary size is not a concern for language bindings, and one combined artifact keeps installation, versioning and the runtime API simple.
 
-The Rust crate and CLI compile multiple backends together and choose one at run time. `auto` probes the compiled backends in order (`cuda`, `rocm`, `metal`, `wgpu`, then `flex`); `available_backends()` reports what the host can actually run. The native bindings expose `backend`, `available_backends()`, `cpu_fallback` and `warm_up()`; WASM stays Flex-only.
+The Rust crate and CLI compile multiple backends together and choose one at run time. `auto` takes the first accelerator the host can run, in the order `cuda`, `rocm`, `metal`, `wgpu`, and decides per call whether Flex or that device scores it (see `docs/benchmarks.md`, "Choosing Flex or the device"); `available_backends()` reports what the host can run. The native bindings expose `backend`, `available_backends()`, `cpu_fallback` and `warm_up()`; WASM stays Flex-only.
 
 ## Binding matrix
 

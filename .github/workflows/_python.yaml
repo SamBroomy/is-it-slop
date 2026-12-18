@@ -20,48 +20,59 @@ jobs:
         # The wheels are built per interpreter (no abi3), so every supported version runs on Linux;
         # macOS and Windows run the newest.
         os: [ubuntu-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         include:
           - os: macos-latest
-            python-version: "3.14"
+            python-version: "3.15"
           - os: windows-latest
-            python-version: "3.14"
+            python-version: "3.15"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.100.1
-      - uses: Swatinem/rust-cache@v2
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The workspace lock is pinned to the workspace Python (3.15), so the published binding is
+      # tested on every Python its wheels support as a built wheel in an isolated environment.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-          python-version: ${{ matrix.python-version }}
-      - name: Build and test the bindings
+      - name: Build the wheel
         working-directory: python/is-it-slop
+        shell: bash
         run: |
-          uv sync --dev --no-install-project -q
-          uv run maturin develop --uv -q
-          uv run pytest tests/ -q
+          uv python install "$PYTHON"
+          uvx maturin build --out dist --interpreter "$(uv python find --no-project "$PYTHON")"
+        env:
+          PYTHON: ${{ matrix.python-version }}
+      - name: Test the wheel
+        working-directory: python/is-it-slop
+        shell: bash
+        run: uv run --isolated --no-project --python "$PYTHON" --with pytest --with dist/*.whl pytest tests/ -q
+        env:
+          PYTHON: ${{ matrix.python-version }}
 
   workspace:
     name: Training, curation and preprocessing packages
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.100.1
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-python@v7
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: ".python-version"
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-      - uses: taiki-e/install-action@just
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: just
       - name: Type check and test
         run: |
-          uv sync --all-packages --all-groups --locked -q
+          uv sync --all-packages --all-groups --extra cpu --locked -q
           just python::typecheck
           uv run pytest python/preprocessing/tests python/curation/tests python/training/tests -q
       - name: Minimize uv cache

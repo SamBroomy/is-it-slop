@@ -7,6 +7,7 @@ DOC_AI_THRESHOLD: float
 DOC_HUMAN_THRESHOLD: float
 MODEL_VERSION: str
 SHORT_TEXT_WARNING_TOKENS: int
+MIN_JUDGED_TOKENS: int
 MIXED_MIN_SHARE: float
 BRANCH_SPLIT_GAP: float
 
@@ -40,6 +41,14 @@ class SentenceScore:
     @property
     def ai_probability(self) -> float: ...
 
+class Truncation:
+    @property
+    def tokens_read(self) -> int: ...
+    @property
+    def chars_read(self) -> int: ...
+    @property
+    def chars_total(self) -> int: ...
+
 class AnalysisResult:
     @property
     def human_probability(self) -> float: ...
@@ -69,6 +78,8 @@ class AnalysisResult:
     def is_mixed_content(self) -> bool: ...
     @property
     def is_truncated(self) -> bool: ...
+    @property
+    def truncation(self) -> Truncation | None: ...
     @property
     def ai_share(self) -> float: ...
     @property

@@ -23,7 +23,7 @@ from huggingface_hub import HfApi, get_token, hf_hub_download
 from huggingface_hub.errors import LocalEntryNotFoundError
 from polars.io.plugins import register_io_source
 
-from .config import AI, HUMAN, Source
+from curation.config import AI, HUMAN, Source
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -285,7 +285,7 @@ def _top_level_dicts(text: str) -> list[str]:
 def parse_conversation(raw: str | None) -> list[dict[str, str]]:
     """Parse the numpy-repr conversation string some arena exports use into `{role, content}` turns.
 
-    `content` is the concatenated text of the turn's text parts. Unparseable input gives `[]`.
+    `content` is the concatenated text of the turn's text parts. Unparsable input gives `[]`.
     """
     if not raw:
         return []
@@ -293,7 +293,7 @@ def parse_conversation(raw: str | None) -> list[dict[str, str]]:
     for chunk in _top_level_dicts(raw):
         try:
             turn: Any = ast.literal_eval(_unwrap_numpy(chunk))
-        except (ValueError, SyntaxError):
+        except ValueError, SyntaxError:
             continue
         content = turn.get("content")
         if isinstance(content, tuple | list):

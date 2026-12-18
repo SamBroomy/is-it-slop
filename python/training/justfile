@@ -1,7 +1,8 @@
 # Model training. From the repo root: `just pytraining::train ...`.
-# Needs the torch extra: `uv sync --package training --extra torch`.
+# train and export need torch: the `cu135` build by default, `TRAINING_TORCH=cpu` without a GPU.
 
 package := "training"
+torch := env("TRAINING_TORCH", "cu135")
 
 default:
     @just --list
@@ -14,14 +15,14 @@ prepare data_dir cache_dir:
 # Train a model; see `training train --help`
 [no-cd]
 train *args:
-    uv run --package {{ package }} --extra torch training train {{ args }}
+    uv run --package {{ package }} --extra {{ torch }} training train {{ args }}
 
 # Calibrate a checkpoint and write the files the crate embeds
 [no-cd]
 export checkpoint cache_dir *args:
-    uv run --package {{ package }} --extra torch training export --checkpoint {{ checkpoint }} --cache-dir {{ cache_dir }} {{ args }}
+    uv run --package {{ package }} --extra {{ torch }} training export --checkpoint {{ checkpoint }} --cache-dir {{ cache_dir }} {{ args }}
 
 # Offline tests
 [no-cd]
 test:
-    uv run --package {{ package }} pytest python/training/tests -q
+    uv run --package {{ package }} --extra cpu pytest python/training/tests -q

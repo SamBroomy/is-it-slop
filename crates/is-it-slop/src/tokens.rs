@@ -20,11 +20,11 @@ use crate::{
 
 /// Exact triangular basis projecting 15 ordered AI-fraction buckets onto `[human, ai_assisted,
 /// ai]`.
-const PHI_15X3: [[f64; 3]; 15] = {
-    let mut out = [[0.0; 3]; 15];
+const PHI_15X3: [[f64; 3]; BUCKETS] = {
+    let mut out = [[0.0; 3]; BUCKETS];
     let mut b = 0;
-    while b < 15 {
-        let x = (b as f64) / 14.0;
+    while b < BUCKETS {
+        let x = buckets::center(b);
         let p0 = 1.0 - 2.0 * x;
         let p1 = 1.0 - 2.0 * (x - 0.5).abs();
         let p2 = 2.0 * x - 1.0;
@@ -38,7 +38,8 @@ const PHI_15X3: [[f64; 3]; 15] = {
 
 /// The fraction of a document's tokens decoded as AI-generated, AI-assisted, or human-written.
 ///
-/// The three shares add up to 1.0 (up to rounding); a document with no tokens is all human (0 AI).
+/// The three shares add up to 1.0 (up to rounding). A document with no tokens has no decoded
+/// sentences to share out, so all three are 0.0.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct TokenShares {
@@ -80,7 +81,7 @@ impl fmt::Display for TokenShares {
 }
 
 /// Decoded provenance class for a token or span.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
@@ -351,12 +352,12 @@ impl TokenScores {
             return TokenShares {
                 ai: 0.0,
                 ai_assisted: 0.0,
-                human: 1.0,
+                human: 0.0,
             };
         }
-        let mut c0 = 0usize;
-        let mut c1 = 0usize;
-        let mut c2 = 0usize;
+        let mut c0 = 0_usize;
+        let mut c1 = 0_usize;
+        let mut c2 = 0_usize;
         for &s in &self.states {
             match s {
                 2 => c2 += 1,
@@ -441,7 +442,7 @@ fn argmax3(a: f64, b: f64, c: f64) -> u8 {
 /// Exact 3-state linear-chain Potts CRF Viterbi decode and Forward-Backward marginals.
 fn crf_viterbi_and_marginals(unary: &[[f64; 3]], taus: &[f64]) -> (Vec<u8>, Vec<[f64; 3]>) {
     let n = unary.len();
-    let mut bp = vec![[0u8; 3]; n];
+    let mut bp = vec![[0_u8; 3]; n];
     let mut dp = unary[0];
 
     for t in 1..n {
@@ -464,7 +465,7 @@ fn crf_viterbi_and_marginals(unary: &[[f64; 3]], taus: &[f64]) -> (Vec<u8>, Vec<
         dp = next;
     }
 
-    let mut path = vec![0u8; n];
+    let mut path = vec![0_u8; n];
     let mut last = argmax3(dp[0], dp[1], dp[2]);
     path[n - 1] = last;
     for t in (0..n - 1).rev() {
@@ -574,12 +575,12 @@ fn snap_to_sentences(path: &mut [u8], marginals: &[[f64; 3]], ranges: &[Range<us
         if range.len() <= 1 {
             continue;
         }
-        let mut counts = [0usize; 3];
+        let mut counts = [0_usize; 3];
         for &s in &path[range.clone()] {
             counts[usize::from(s.min(2))] += 1;
         }
         let max_c = counts[0].max(counts[1]).max(counts[2]);
-        let mut best_state = 0u8;
+        let mut best_state = 0_u8;
         let mut best_marg = f64::NEG_INFINITY;
         for (s, &cnt) in counts.iter().enumerate() {
             if cnt == max_c {
@@ -612,7 +613,7 @@ fn merge_short_runs(path: &mut [u8], min_run: usize) {
         return;
     }
     if path.len() < min_run * 2 {
-        let mut counts = [0usize; 3];
+        let mut counts = [0_usize; 3];
         for &s in path.iter() {
             counts[usize::from(s.min(2))] += 1;
         }
@@ -796,9 +797,9 @@ mod tests {
 
     #[test]
     fn merge_short_runs_absorbs_glitches_into_longer_neighbour() {
-        let mut path = vec![0u8; 30];
-        path.extend(vec![2u8; 5]);
-        path.extend(vec![0u8; 30]);
+        let mut path = vec![0_u8; 30];
+        path.extend(vec![2_u8; 5]);
+        path.extend(vec![0_u8; 30]);
         merge_short_runs(&mut path, 10);
         assert!(path.iter().all(|&s| s == 0));
     }
@@ -958,7 +959,7 @@ mod tests {
         let scores = TokenScores {
             probabilities: [vec![0.05; 30], vec![0.5; 30], vec![0.95; 30]].concat(),
             raw_probabilities: [vec![0.05; 30], vec![0.5; 30], vec![0.95; 30]].concat(),
-            states: [vec![0u8; 30], vec![1u8; 30], vec![2u8; 30]].concat(),
+            states: [vec![0_u8; 30], vec![1_u8; 30], vec![2_u8; 30]].concat(),
         };
         let shares = scores.shares();
         assert!((shares.human() - 1.0 / 3.0).abs() < 1e-6);
@@ -1031,12 +1032,12 @@ mod tests {
     }
 
     #[test]
-    fn no_tokens_is_all_human() {
+    fn no_tokens_has_no_shares() {
         let scores = TokenScores::decode_crf(&[], &[], &[], 256, "", &[]);
         let shares = scores.shares();
         assert_eq!(
             (shares.ai(), shares.ai_assisted(), shares.human()),
-            (0.0, 0.0, 1.0)
+            (0.0, 0.0, 0.0)
         );
     }
 }

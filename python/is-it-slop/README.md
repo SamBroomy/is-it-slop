@@ -12,7 +12,7 @@ Python bindings for the is-it-slop AI text detection library, written and served
 - **Pre-trained model**: Embedded at compile time, no downloads required
 - **Simple API**: Single function call for predictions
 - **Batch processing**: Efficient multi-text inference
-- **Long documents**: The chunked model takes arbitrarily long inputs without truncation
+- **Long documents**: The chunked model reads up to 256 chunks of 256 tokens (65,536 tokens) and reports how much of a longer text it read
 - **Command-line interface**: CLI included, no separate installation needed
 - **Cross-platform**: Linux, macOS (Apple Silicon and Intel), Windows
 
@@ -44,7 +44,7 @@ from is_it_slop import analyze, analyze_batch, classify
 # Analyse a single text
 result = analyze("Your text here")
 print(result.classification.label)  # Human, AI, Mixed or Uncertain
-print(result.basis)  # the rule behind it: score, spans, contradiction or threshold
+print(result.basis)  # the rule behind it: score, spans, contradiction, threshold or too_short
 print(result.strength)  # clear, or close to the line that decided it
 print(f"AI probability: {result.ai_probability:.2%}")
 
@@ -122,7 +122,7 @@ is-it-slop --help
 
 Analyse a single text. Raises `ValueError` if the text is blank, `threshold` is outside `[0.0, 1.0]`, or `backend` is unknown or unavailable, and `RuntimeError` if the accelerator fails with no Flex fallback.
 
-- `threshold`: Optional binary override threshold in `[0.0, 1.0]`. When omitted, returns a calibrated four-way verdict (`human`, `ai`, `mixed`, or `uncertain`) using `DOC_HUMAN_THRESHOLD` and `DOC_AI_THRESHOLD`.
+- `threshold`: Optional binary override threshold in `[0.0, 1.0]`. When omitted, returns a calibrated four-way verdict (`human`, `ai`, `mixed`, or `uncertain`) using `DOC_HUMAN_THRESHOLD` and `DOC_AI_THRESHOLD`; a text under `MIN_JUDGED_TOKENS` tokens is `uncertain`. A `threshold` forces `human` or `ai` even for short texts.
 - `spans`: When `True`, populates `hotspots` with sentence-aligned stretches decoded as `ai`, `ai_assisted`, or `human`.
 - `top_sentences`: When `> 0`, populates `top_ai_sentences` with up to that many highest AI-scoring sentences from the pre-CRF token head.
 - `docs_per_forward`, `concurrent`: Batch scheduling: texts per forward pass (at least `1`) and whether passes run on a thread pool. Unset ones keep the library default. They change speed, never results.
@@ -147,7 +147,7 @@ Return the inference backends this build can run on this host (always includes `
 
 **`warm_up(*, backend=None, cpu_fallback=None) -> None`**
 
-Load the embedded model eagerly and prepare the selected accelerator, blocking until it is ready, so the first real call is fast. Raises `RuntimeError` if the accelerator fails to initialise.
+Load the embedded model eagerly and prepare the selected accelerator, blocking until it is ready, so the first real call is fast. Raises `ValueError` if `backend` is unknown or unavailable, and `RuntimeError` if the accelerator fails to initialise.
 
 **`backend_info(*, backend=None) -> BackendInfo`**
 
@@ -162,29 +162,30 @@ Return what the accelerator fallback has done in this process (failures, groups 
 `Analysis` is a frozen dataclass with:
 
 - `classification` (`Classification`, a `StrEnum` with `HUMAN == "human"`, `AI == "ai"`, `MIXED == "mixed"`, and `UNCERTAIN == "uncertain"`, matching the CLI's JSON; `.label` gives the display form such as `"AI"`)
-- `basis` (`Basis`, a `StrEnum`): the rule that produced `classification` (`SCORE`, `SPANS`, `CONTRADICTION`, or `THRESHOLD`)
+- `basis` (`Basis`, a `StrEnum`): the rule that produced `classification` (`SCORE`, `SPANS`, `CONTRADICTION`, `THRESHOLD`, or `TOO_SHORT` for a text under `MIN_JUDGED_TOKENS` tokens, which is `UNCERTAIN` whatever its score)
 - `strength` (`Strength`, a `StrEnum`): `CLEAR` or `CLOSE`
 - `human_probability`, `ai_probability` (float): Calibrated probabilities summing to `1.0`
 - `syntactic_ai_probability`, `lexical_ai_probability`, `branch_disagreement` (float): Separate calibrated AI probabilities from the syntactic (structure) and lexical (word-choice) document branches, and their absolute gap
 - `num_chunks` (int) and `chunk_dispersion` (float | None): Per-chunk count and std dev (`None` for single-chunk texts)
 - `token_count` (int): Number of tokens the model read
 - `is_short_text`, `is_mixed_content`, `is_truncated` (bool): Reliability warnings
-- `ai_share`, `ai_assisted_share`, `human_share` (float): CRF-decoded token shares summing to `1.0`
+- `truncation` (`Truncation` | None): For a text past the model's 256-chunk cap (`is_truncated`), the `tokens_read`, `chars_read` (Unicode code points, as Python slices count them) and `chars_total`; `None` otherwise
+- `ai_share`, `ai_assisted_share`, `human_share` (float): CRF-decoded token shares summing to `1.0`, or all `0.0` for a text with no tokens
 - `raw_token_ai_mean` (float): Mean pre-CRF per-token AI probability
 - `threshold` (float | None): The `threshold` the analysis was made with
 - `chunks` (tuple[`Chunk`, ...]): Per-chunk character ranges and calibrated AI and human probabilities (`text[c.start:c.end]` is the chunk)
 - `hotspots` (tuple[`Hotspot`, ...] | None): With `spans=True`, stretches decoded as `ai`, `ai_assisted`, or `human`
 - `top_ai_sentences` (tuple[`SentenceScore`, ...]): With `top_sentences=N`, up to `N` highest AI-scoring sentences (`text[s.start:s.end]`)
+- `token_probabilities` (tuple[float, ...]): Per-token CRF AI probability, `token_count` long
 
 and methods:
 
 - `classification_at(threshold)`, `is_ai_at(threshold)`: Binary verdict at another threshold, without running the model again (raises `ValueError` outside `[0.0, 1.0]`)
-- `token_probabilities` (tuple[float, ...]): Per-token CRF AI probability, `token_count` long
 
 ```python
 >>> result = analyze("Some text")
 >>> print(result)
-Human (AI: 12.3%)
+Uncertain (AI: 12.3%)
 ```
 
 ### Constants
@@ -192,6 +193,7 @@ Human (AI: 12.3%)
 - `MODEL_VERSION` (`str`): Version of the embedded model.
 - `DOC_AI_THRESHOLD`, `DOC_HUMAN_THRESHOLD` (`float`): Calibrated document cutoffs (`1%` val FPR / `2%` val FNR).
 - `SHORT_TEXT_WARNING_TOKENS` (`int`): Token count below which `is_short_text` is raised (`64`).
+- `MIN_JUDGED_TOKENS` (`int`): Token count below which the default verdict is `UNCERTAIN` with basis `TOO_SHORT` (`16`).
 - `MIXED_MIN_SHARE` (`float`): Minimum opposing token share for `Mixed` (`0.20`).
 - `BRANCH_SPLIT_GAP` (`float`): Minimum branch gap that counts as branch disagreement (`0.25`).
 
@@ -205,7 +207,7 @@ print(f"Model version: {MODEL_VERSION}")
 
 1. **Text Cleaning**: Normalizes HTML entities, encoding artifacts, and whitespace
 2. **Tokenization**: A 32k-token byte-level BPE (`joint-32k`)
-3. **Encoding**: Tiles the token ids into 256-token chunks — no truncation, however long the document
+3. **Encoding**: Tiles the token ids into 256-token chunks, up to 256 chunks; a longer text is truncated and reported in `truncation`
 4. **Inference**: One forward pass of the ConvLexV2 network (Burn; Flex CPU by default, optional accelerator builds); its document head aggregates the chunks itself, and a 3-class per-token head decoded through a Potts CRF with sentence-boundary snapping gives the AI, AI-assisted, and human shares
 5. **Calibration**: The document logit is temperature-scaled, with a higher temperature for short texts, so the reported probability is meaningful
 

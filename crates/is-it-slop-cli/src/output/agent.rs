@@ -84,7 +84,7 @@ impl Agent {
         analysis: &Analysis<'_>,
     ) -> io::Result<()> {
         if self.labelled {
-            writeln!(out, "--- {id} ---")?;
+            writeln!(out, "--- {} ---", id.single_line())?;
         }
         let branches = analysis.branch_scores();
         let shares = analysis.shares();

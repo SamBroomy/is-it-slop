@@ -36,6 +36,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
             manylinux: manylinux_2_28
             features: cuda,rocm,wgpu
+            smoke-test: true
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-musl
             manylinux: musllinux_1_2
@@ -53,52 +54,72 @@ jobs:
             target: x86_64-pc-windows-msvc
             manylinux: null
             features: cuda,wgpu
+            smoke-test: true
           # macOS runners
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             manylinux: null
             features: metal
+            smoke-test: true
           - runner: macos-latest
             target: aarch64-apple-darwin
             manylinux: null
             features: metal
+            smoke-test: true
         python-crate:
           - path: python/is-it-slop
             name: is-it-slop
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      # maturin builds for each interpreter it finds; the manylinux/musllinux containers bring their own.
       - name: "Set up Python"
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version-file: ".python-version"
-      - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
+          python-version: |
+            3.11
+            3.12
+            3.13
+            3.14
+            3.15
       - name: Build wheels
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           target: ${{ matrix.platform.target }}
-          args: --profile dist --features ${{ matrix.platform.features }} --out dist --interpreter 3.10 3.11 3.12 3.13 3.14
-          sccache: true
+          args: --profile dist --features ${{ matrix.platform.features }} --out dist --interpreter 3.11 3.12 3.13 3.14 3.15
           rust-toolchain: 1.100.1
           manylinux: ${{ matrix.platform.manylinux }}
           working-directory: ${{ matrix.python-crate.path }}
           before-script-linux: |
-            # Install dependencies based on package manager
-            if command -v apt-get &> /dev/null; then
-              # Debian/Ubuntu (not used in manylinux containers)
-              apt-get update
-              apt-get install -y libssl-dev pkg-config g++
-            elif command -v dnf &> /dev/null; then
+            if command -v dnf &> /dev/null; then
               # manylinux_2_28 (AlmaLinux 8)
-              dnf install -y openssl-devel pkgconfig gcc-c++
+              dnf install -y pkgconfig gcc-c++
             elif command -v apk &> /dev/null; then
               # musllinux (Alpine)
-              apk add --no-cache openssl-dev pkgconfig g++
+              apk add --no-cache pkgconfig g++
             fi
+      - name: Install uv
+        if: matrix.platform.smoke-test
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: false
+      # Wheels built for the runner's own platform run the binding tests against the release build,
+      # on the oldest and newest supported Python.
+      - name: Smoke test the wheels
+        if: matrix.platform.smoke-test
+        shell: bash
+        working-directory: ${{ matrix.python-crate.path }}
+        run: |
+          for py in 3.11 3.15; do
+            wheel=$(ls dist/*-cp${py/./}-*.whl)
+            uv run --isolated --no-project --python "$py" --with pytest --with "$wheel" pytest tests/ -q
+          done
       - name: Upload wheels
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels-${{ matrix.platform.target }}-${{ matrix.python-crate.name }}
           path: ${{ matrix.python-crate.path }}/dist
@@ -114,23 +135,24 @@ jobs:
           - path: python/is-it-slop
             name: is-it-slop
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || github.ref }}
-      - uses: actions/setup-python@v7
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version-file: ".python-version"
-      - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
+          version: latest-known
+          require-checksums: true
+          enable-cache: false
+      # `--no-sources` builds as pip and other frontends will, without the workspace's uv sources.
       - name: Build sdist
-        uses: PyO3/maturin-action@v1
-        with:
-          command: sdist
-          args: --out dist
-          rust-toolchain: 1.100.1
-          working-directory: ${{ matrix.python-crate.path }}
+        run: uv build --package "$PACKAGE" --sdist --no-sources --out-dir "$CRATE_PATH/dist"
+        env:
+          PACKAGE: ${{ matrix.python-crate.name }}
+          CRATE_PATH: ${{ matrix.python-crate.path }}
       - name: Upload sdist
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdist-${{ matrix.python-crate.name }}
           path: ${{ matrix.python-crate.path }}/dist
@@ -147,10 +169,9 @@ jobs:
       name: pypi
     permissions:
       id-token: write
-      contents: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: "{wheels-*,sdist-*}"
           merge-multiple: true
@@ -162,12 +183,17 @@ jobs:
           echo ""
           echo "Total: $(find dist -type f | wc -l) files"
       - name: Generate artifact attestation
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: "dist/*"
+      # PEP 740 attestations, which `uv publish` uploads with the files PyPI shows them for.
+      - name: Generate PyPI attestations
+        uses: astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a # v0.0.7
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: false
       - name: Publish to PyPI
         run: uv publish

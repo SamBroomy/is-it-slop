@@ -3,8 +3,7 @@
 These describe *how* a text is written, not which words it uses: length, sentence and word shape,
 punctuation habits, markdown, and how varied the vocabulary is. They are computed on the text as
 collected (after the source's repairs, before the model's cleaner), so markdown the cleaner removes
-is still counted: that is the point, because markdown is something to measure, not something the
-model should learn from.
+is still counted: markdown is something to measure, not something the model should learn from.
 
 Counts are per 100 words (or per 100 characters where noted) so documents of different length compare.
 Every feature is a Float32 column named `f_<name>`.

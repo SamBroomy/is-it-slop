@@ -22,8 +22,8 @@ use std::{
 
 use is_it_slop::{
     Analysis, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
-    Detector, Error, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, Verdict,
-    available_backends,
+    Detector, Error, MIN_JUDGED_TOKENS, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
+    Threshold, Verdict, available_backends,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
     tuning::Concurrency,
 };
@@ -162,6 +162,8 @@ pub enum IsItSlopBasis {
     Contradiction = 2,
     /// Custom binary threshold override.
     Threshold = 3,
+    /// Fewer than `MIN_JUDGED_TOKENS` tokens; always `Uncertain`.
+    TooShort = 4,
 }
 
 /// How firmly the evidence supports the classification.
@@ -279,6 +281,18 @@ pub struct IsItSlopSentenceScore {
     pub ai_probability: f32,
 }
 
+/// How much of a too-long text the model read, always from its start.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct IsItSlopTruncation {
+    /// Tokens read.
+    pub tokens_read: usize,
+    /// Unicode scalar values from the start of the text that those tokens cover (not bytes).
+    pub chars_read: usize,
+    /// Unicode scalar values in the whole text (not bytes).
+    pub chars_total: usize,
+}
+
 /// Heap-allocated analysis result for one text. Free with [`is_it_slop_analysis_free`].
 #[repr(C)]
 #[derive(Debug)]
@@ -321,6 +335,10 @@ pub struct IsItSlopAnalysis {
     pub is_mixed_content: bool,
     /// Warning: input exceeded the model's maximum chunk cap.
     pub is_truncated: bool,
+    /// Whether `truncation` is valid (equal to `is_truncated`).
+    pub has_truncation: bool,
+    /// How much of the text the model read (all zero when `has_truncation` is `false`).
+    pub truncation: IsItSlopTruncation,
     /// Pointer to `chunks_len` chunks (`NULL` when empty).
     pub chunks: *const IsItSlopChunk,
     /// Number of entries in `chunks`.
@@ -363,7 +381,8 @@ const fn map_classification(c: Classification) -> IsItSlopClassification {
         Classification::Human => IsItSlopClassification::Human,
         Classification::Ai => IsItSlopClassification::Ai,
         Classification::Mixed => IsItSlopClassification::Mixed,
-        _ => IsItSlopClassification::Uncertain,
+        Classification::Uncertain => IsItSlopClassification::Uncertain,
+        _ => panic!("unmapped core Classification variant: add it to the C binding"),
     }
 }
 
@@ -372,14 +391,17 @@ const fn map_basis(b: Basis) -> IsItSlopBasis {
         Basis::Score => IsItSlopBasis::Score,
         Basis::Spans => IsItSlopBasis::Spans,
         Basis::Contradiction => IsItSlopBasis::Contradiction,
-        _ => IsItSlopBasis::Threshold,
+        Basis::Threshold => IsItSlopBasis::Threshold,
+        Basis::TooShort => IsItSlopBasis::TooShort,
+        _ => panic!("unmapped core Basis variant: add it to the C binding"),
     }
 }
 
 const fn map_strength(s: Strength) -> IsItSlopStrength {
     match s {
         Strength::Clear => IsItSlopStrength::Clear,
-        _ => IsItSlopStrength::Close,
+        Strength::Close => IsItSlopStrength::Close,
+        _ => panic!("unmapped core Strength variant: add it to the C binding"),
     }
 }
 
@@ -387,7 +409,8 @@ const fn map_verdict(v: Verdict) -> IsItSlopVerdict {
     match v {
         Verdict::Ai => IsItSlopVerdict::Ai,
         Verdict::AiAssisted => IsItSlopVerdict::AiAssisted,
-        _ => IsItSlopVerdict::Human,
+        Verdict::Human => IsItSlopVerdict::Human,
+        _ => panic!("unmapped core Verdict variant: add it to the C binding"),
     }
 }
 
@@ -418,6 +441,7 @@ fn build_analysis(analysis: &Analysis<'_>, options: IsItSlopOptions) -> *mut IsI
     let shares = analysis.shares();
     let warnings = analysis.warnings();
     let dispersion = analysis.chunk_dispersion();
+    let truncation = analysis.truncation();
     let threshold = analysis.threshold();
     let (token_probabilities, token_probabilities_len) =
         vec_into_raw_parts(analysis.token_probabilities().to_vec());
@@ -490,6 +514,19 @@ fn build_analysis(analysis: &Analysis<'_>, options: IsItSlopOptions) -> *mut IsI
         is_short_text: warnings.short_text,
         is_mixed_content: warnings.mixed_content,
         is_truncated: warnings.truncated,
+        has_truncation: truncation.is_some(),
+        truncation: truncation.map_or(
+            IsItSlopTruncation {
+                tokens_read: 0,
+                chars_read: 0,
+                chars_total: 0,
+            },
+            |cut| IsItSlopTruncation {
+                tokens_read: cut.tokens_read,
+                chars_read: cut.chars_read,
+                chars_total: cut.chars_total,
+            },
+        ),
         chunks,
         chunks_len,
         has_hotspots: options.spans,
@@ -614,7 +651,7 @@ pub struct IsItSlopFallbackReport {
 }
 
 /// # Safety
-/// `ptr` must be valid for `len` bytes when `len > 0` (or `NULL` only if `len == 0` is rejected).
+/// `ptr` must be `NULL` or valid for `len` readable bytes.
 unsafe fn read_utf8<'a>(ptr: *const c_char, len: usize) -> Result<&'a str, IsItSlopStatus> {
     if ptr.is_null() {
         return Err(IsItSlopStatus::NullPointer);
@@ -632,7 +669,7 @@ fn guarded(body: impl FnOnce() -> IsItSlopStatus) -> IsItSlopStatus {
     catch_unwind(AssertUnwindSafe(body)).unwrap_or(IsItSlopStatus::Panic)
 }
 
-/// NUL-terminated static model version string (for example `"6.2.0"`).
+/// NUL-terminated static model version string.
 static MODEL_VERSION_C: std::sync::LazyLock<std::ffi::CString> = std::sync::LazyLock::new(|| {
     std::ffi::CString::new(MODEL_VERSION).expect("MODEL_VERSION contains no NUL bytes")
 });
@@ -688,6 +725,13 @@ pub extern "C" fn is_it_slop_doc_human_threshold() -> f32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn is_it_slop_short_text_warning_tokens() -> usize {
     SHORT_TEXT_WARNING_TOKENS
+}
+
+/// Return the token count below which the default verdict is `Uncertain` with basis `TooShort`
+/// (`MIN_JUDGED_TOKENS`).
+#[unsafe(no_mangle)]
+pub extern "C" fn is_it_slop_min_judged_tokens() -> usize {
+    MIN_JUDGED_TOKENS
 }
 
 /// Return the minimum opposing token share for `Mixed` (`MIXED_MIN_SHARE`).
@@ -824,12 +868,9 @@ pub unsafe extern "C" fn is_it_slop_analyze(
         unsafe { *out = ptr::null_mut() };
 
         // SAFETY: `text`/`len` validated by caller contract.
-        let Ok(text) = (unsafe { read_utf8(text, len) }) else {
-            return if text.is_null() {
-                IsItSlopStatus::NullPointer
-            } else {
-                IsItSlopStatus::InvalidUtf8
-            };
+        let text = match unsafe { read_utf8(text, len) } {
+            Ok(s) => s,
+            Err(status) => return status,
         };
         // SAFETY: `options` is null or valid per `# Safety`.
         let (opts, detector) = match unsafe { configure(options) } {
@@ -1149,17 +1190,67 @@ pub extern "C" fn is_it_slop_status_message(status: c_int) -> *const c_char {
         7 => c"invalid docs_per_forward".as_ptr(),
         8 => c"invalid backend".as_ptr(),
         9 => c"backend unavailable".as_ptr(),
+        5 => c"internal panic".as_ptr(),
+        6 => c"unknown error".as_ptr(),
         10 => c"invalid cpu_fallback".as_ptr(),
         12 => c"invalid options struct_size".as_ptr(),
         13 => c"device failure".as_ptr(),
         14 => c"invalid IS_IT_SLOP_* environment variable".as_ptr(),
-        _ => c"internal error".as_ptr(),
+        _ => c"unknown status".as_ptr(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Core has no variant list, so a new variant must be added here too. The C names must
+    /// match the core machine names.
+    #[test]
+    fn enum_maps_are_distinct_and_named_like_core() {
+        let classifications = [
+            (Classification::Human, IsItSlopClassification::Human, 0),
+            (Classification::Ai, IsItSlopClassification::Ai, 1),
+            (Classification::Mixed, IsItSlopClassification::Mixed, 2),
+            (
+                Classification::Uncertain,
+                IsItSlopClassification::Uncertain,
+                3,
+            ),
+        ];
+        for (core, mapped, value) in classifications {
+            assert_eq!(map_classification(core), mapped);
+            assert_eq!(mapped as i32, value, "{}", core.as_str());
+        }
+        let bases = [
+            (Basis::Score, IsItSlopBasis::Score, 0),
+            (Basis::Spans, IsItSlopBasis::Spans, 1),
+            (Basis::Contradiction, IsItSlopBasis::Contradiction, 2),
+            (Basis::Threshold, IsItSlopBasis::Threshold, 3),
+            (Basis::TooShort, IsItSlopBasis::TooShort, 4),
+        ];
+        for (core, mapped, value) in bases {
+            assert_eq!(map_basis(core), mapped);
+            assert_eq!(mapped as i32, value, "{}", core.as_str());
+        }
+        let strengths = [
+            (Strength::Clear, IsItSlopStrength::Clear, 0),
+            (Strength::Close, IsItSlopStrength::Close, 1),
+        ];
+        for (core, mapped, value) in strengths {
+            assert_eq!(map_strength(core), mapped);
+            assert_eq!(mapped as i32, value, "{}", core.as_str());
+        }
+        let verdicts = [
+            (Verdict::Human, IsItSlopVerdict::Human, 0),
+            (Verdict::AiAssisted, IsItSlopVerdict::AiAssisted, 1),
+            (Verdict::Ai, IsItSlopVerdict::Ai, 2),
+        ];
+        for (core, mapped, value) in verdicts {
+            assert_eq!(map_verdict(core), mapped);
+            assert_eq!(mapped as i32, value, "{}", core.as_str());
+        }
+    }
 
     #[test]
     fn single_and_batch_round_trip() {

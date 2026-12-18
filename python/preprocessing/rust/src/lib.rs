@@ -8,8 +8,8 @@
 //! tokenize(["Some raw text"])  # their ids
 //! ```
 //!
-//! Both take any iterable of strings (a list, a polars `Series`, a generator) and return a list.
-//! Internal: not part of the supported public API.
+//! Each function takes any iterable of strings (a list, a polars `Series`, a generator) and returns
+//! a list. Internal: not part of the supported public API.
 
 #![expect(
     clippy::fn_params_excessive_bools,
@@ -37,20 +37,20 @@ fn clean_for_training(
     let texts = texts(iterable)?;
     Ok(py.detach(|| {
         let cleaner = if strip_markdown {
-            is_it_slop_preprocessing::pre_processor::text_cleaner_for_training()
+            is_it_slop_preprocessing::pre_processor::TextCleaner::training()
         } else {
-            is_it_slop_preprocessing::pre_processor::text_cleaner_for_training_keeping_markdown()
+            is_it_slop_preprocessing::pre_processor::TextCleaner::training_keeping_markdown()
         };
         cleaner.clean_batch(&texts)
     }))
 }
 
-/// Clean texts with the inference-time universal cleaner (no dataset-artifact stripping).
+/// Clean texts with the inference-time universal cleaner.
 #[pyfunction]
 fn clean_for_inference(py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     let texts = texts(iterable)?;
     Ok(py.detach(|| {
-        is_it_slop_preprocessing::pre_processor::text_cleaner_for_inference().clean_batch(&texts)
+        is_it_slop_preprocessing::pre_processor::TextCleaner::inference().clean_batch(&texts)
     }))
 }
 

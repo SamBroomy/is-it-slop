@@ -26,6 +26,7 @@ use std::{
     num::NonZeroUsize,
     path::PathBuf,
     thread,
+    time::Instant,
 };
 
 use anyhow::{Context as _, Result};
@@ -46,14 +47,18 @@ mod input;
 mod install_source;
 mod output;
 mod self_update;
+mod stats;
 
-pub use agent::AGENT_ENV_VARS;
+// Public only for the integration tests in `tests/cli.rs`.
+#[doc(hidden)]
+pub use agent::{AGENT_ENV, AGENT_ENV_VARS};
 use config::{Config, Environment};
 use failure::Failure;
 use input::{Document, DocumentId, Framing, Input, SourceError};
 pub use install_source::{InstallSource, Manager};
 use is_it_slop::{
-    Backend, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Threshold,
+    Backend, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, MIN_JUDGED_TOKENS,
+    Threshold,
 };
 use output::{ColorChoice, Detail, ExitPolicy, OutputFormat, RunSummary, Sink, SinkOptions};
 
@@ -66,17 +71,19 @@ fn after_long_help() -> String {
 \u{1b}[1;33mVerdicts:\u{1b}[0m
     \u{1b}[1mHuman\u{1b}[0m      The overall score is at or below {human:.1}% AI.
     \u{1b}[1mAI\u{1b}[0m         The overall score is at or above {ai:.1}% AI (fitted at 1% false positives).
+{AFTER_LONG_HELP_MIXED}    \u{1b}[1mUncertain\u{1b}[0m  The score is between the cutoffs, it reads AI while the sentences read
+               human, or the text has under {MIN_JUDGED_TOKENS} tokens, too few to judge.
 {AFTER_LONG_HELP_REST}"
     )
 }
 
-const AFTER_LONG_HELP_REST: &str = "\
-    \u{1b}[1mMixed\u{1b}[0m      Substantial parts read human and others AI, or much of the text is
+// Starts on the opening line: a `\` line continuation would also strip the Mixed row's indent.
+const AFTER_LONG_HELP_MIXED: &str = "    \u{1b}[1mMixed\u{1b}[0m      Substantial parts read human and others AI, or much of the text is
                AI-assisted (human writing rewritten by AI). Decided sentence by sentence,
                whatever the overall score.
-    \u{1b}[1mUncertain\u{1b}[0m  The score is between the cutoffs, or it reads AI while the sentences read
-               human.
-  --threshold replaces this with a binary AI/Human decision at that cutoff.
+";
+
+const AFTER_LONG_HELP_REST: &str = "  --threshold replaces this with a binary AI/Human decision at that cutoff, even for short texts.
 
 \u{1b}[1;33mReading the output:\u{1b}[0m
   Every row is drawn on the same axis: Human on the left, AI on the right.
@@ -88,6 +95,8 @@ const AFTER_LONG_HELP_REST: &str = "\
                  signals disagree and the verdict is less settled.
   The summary says whether the verdict is clear or a close call (strength=clear|close in agent,
   JSON and TSV output): a close call is near its cutoff, has split signals, or is a short text.
+  Under 16 tokens the summary says 'Too short to judge'; from 16 to 63 tokens an undecided score
+  says 'Short text, inconclusive'.
   Below the reasons come the most AI-like sentences. --verbose adds explanations under each row,
   the word-level score and chunk spread. With several documents, pretty and agent output give
   one line each; --verbose gives each a full block.
@@ -115,7 +124,8 @@ const AFTER_LONG_HELP_REST: &str = "\
 \u{1b}[1;33mAgent mode:\u{1b}[0m
   When invoked inside a coding agent harness (Claude Code, Codex, Pi, Gemini, Cursor, etc.),
   default output switches to ANSI-free structured text (`-o agent`). --verbose and --quiet apply
-  to it as to pretty. Override with --agent or --no-agent, or pick a format with --output.
+  to it as to pretty. IS_IT_SLOP_AGENT=1 or 0 forces it on or off for a whole environment;
+  --agent, --no-agent and --output override both; any other value is an error.
 
 \u{1b}[1;33mExit status:\u{1b}[0m
   0 on success, 1 if any document could not be scored, 2 for an invalid command line.
@@ -153,7 +163,7 @@ fn output_welcome(render: config::Render) {
 
 /// Top-level commands for is-it-slop
 #[derive(Debug, Subcommand)]
-pub enum Commands {
+pub(crate) enum Commands {
     /// Manage the is-it-slop executable
     #[command(name = "self")]
     Self_(SelfNamespace),
@@ -161,15 +171,15 @@ pub enum Commands {
 
 /// Self management namespace
 #[derive(Debug, Args)]
-pub struct SelfNamespace {
+pub(crate) struct SelfNamespace {
     /// Self subcommand to execute
     #[command(subcommand)]
-    pub command: SelfCommand,
+    pub(crate) command: SelfCommand,
 }
 
 /// Self subcommands
 #[derive(Debug, Subcommand)]
-pub enum SelfCommand {
+pub(crate) enum SelfCommand {
     /// Update to the latest version
     Update {
         /// Install an older release than the installed version
@@ -204,15 +214,15 @@ pub enum SelfCommand {
 pub struct Cli {
     /// Subcommands
     #[command(subcommand)]
-    pub command: Option<Commands>,
+    pub(crate) command: Option<Commands>,
 
     /// Text to analyze ("-" reads stdin)
     #[arg(value_name = "TEXT", conflicts_with = "file")]
-    pub text: Option<String>,
+    pub(crate) text: Option<String>,
 
     /// Read from files ("-" for stdin); repeatable
     #[arg(short, long, value_name = "PATH", help_heading = HEADING_INPUT)]
-    pub file: Vec<PathBuf>,
+    pub(crate) file: Vec<PathBuf>,
 
     /// How each input splits into documents
     #[arg(
@@ -223,28 +233,33 @@ pub struct Cli {
         default_value_t,
         help_heading = HEADING_INPUT
     )]
-    pub input: Framing,
+    pub(crate) input: Framing,
 
     /// Output format (defaults to `agent` inside agent harnesses, `pretty` otherwise)
     #[arg(short, long, value_enum, value_name = "FORMAT", help_heading = HEADING_OUTPUT)]
-    pub output: Option<OutputFormat>,
+    pub(crate) output: Option<OutputFormat>,
 
     /// Force ANSI-free structured output for AI agents (same as --output agent)
     #[arg(long, conflicts_with_all = ["no_agent", "output"], help_heading = HEADING_OUTPUT)]
-    pub agent: bool,
+    pub(crate) agent: bool,
 
     /// Disable automatic agent-harness detection and use human pretty output
     #[arg(long, conflicts_with = "output", help_heading = HEADING_OUTPUT)]
-    pub no_agent: bool,
+    pub(crate) no_agent: bool,
+
+    /// Print run statistics to stderr when done: documents, tokens, scoring time, throughput
+    /// (not printed if writing the results fails)
+    #[arg(long, help_heading = HEADING_OUTPUT)]
+    pub(crate) stats: bool,
 
     /// How much the pretty and agent formats show.
     #[command(flatten)]
-    pub detail: DetailOptions,
+    pub(crate) detail: DetailOptions,
 
     /// Mark the stretches of text that read as AI, AI-assisted, or human (pretty, agent, json,
     /// jsonl)
     #[arg(long, help_heading = HEADING_OUTPUT)]
-    pub spans: bool,
+    pub(crate) spans: bool,
 
     /// When to colour output (`NO_COLOR` is honoured in auto)
     #[arg(
@@ -254,34 +269,34 @@ pub struct Cli {
         default_value_t,
         help_heading = HEADING_OUTPUT
     )]
-    pub color: ColorChoice,
+    pub(crate) color: ColorChoice,
 
     /// Override calibrated four-way verdicts with a binary AI/Human threshold in [0.0, 1.0]
     #[arg(short = 't', long, help_heading = HEADING_CLASSIFICATION)]
-    pub threshold: Option<Threshold>,
+    pub(crate) threshold: Option<Threshold>,
 
     /// Inference backend to use (default: `IS_IT_SLOP_BACKEND`, else auto)
     #[arg(long, value_enum, value_name = "BACKEND", help_heading = HEADING_INFERENCE)]
-    pub backend: Option<config::BackendChoice>,
+    pub(crate) backend: Option<config::BackendChoice>,
 
     /// Print the resolved backend and device, then exit
     #[arg(long, help_heading = HEADING_INFERENCE)]
-    pub backend_info: bool,
+    pub(crate) backend_info: bool,
 
     /// Never fall back to Flex if the selected accelerator fails; report the documents it could
     /// not score as errors instead (env: `IS_IT_SLOP_CPU_FALLBACK=0`)
     #[arg(long, help_heading = HEADING_INFERENCE)]
-    pub no_cpu_fallback: bool,
+    pub(crate) no_cpu_fallback: bool,
 
     /// Inference threads: the workers, and the CPU threads scoring uses (default: up to 8 workers
     /// on Flex, 2 on accelerators, scoring on every core)
     #[arg(long, value_name = "N", help_heading = HEADING_INFERENCE)]
-    pub threads: Option<NonZeroUsize>,
+    pub(crate) threads: Option<NonZeroUsize>,
 
     /// Input reader threads for multiple input files (default: up to 4 when several files are
     /// given)
     #[arg(long, value_name = "N", help_heading = HEADING_INFERENCE)]
-    pub readers: Option<NonZeroUsize>,
+    pub(crate) readers: Option<NonZeroUsize>,
 
     /// Documents buffered before each inference pass (use 1 for line-by-line streaming)
     #[arg(
@@ -290,11 +305,11 @@ pub struct Cli {
         default_value_t = DEFAULT_BATCH_SIZE,
         help_heading = HEADING_INPUT
     )]
-    pub batch_size: NonZeroUsize,
+    pub(crate) batch_size: NonZeroUsize,
 
     /// Exit 0 = AI, 1 = Human only, 2 = Error, 3 = Mixed, 4 = Uncertain
     #[arg(short, long, help_heading = HEADING_CLASSIFICATION)]
-    pub exit_status: bool,
+    pub(crate) exit_status: bool,
 }
 
 impl Cli {
@@ -309,7 +324,7 @@ impl Cli {
 }
 /// The flags that the pretty and agent formats honour.
 #[derive(Args, Debug, Clone, Copy, Default)]
-pub struct DetailOptions {
+pub(crate) struct DetailOptions {
     /// Pretty and agent: explain each row and add diagnostics; a full block per document
     #[arg(
         short = 'v',
@@ -317,15 +332,15 @@ pub struct DetailOptions {
         conflicts_with = "quiet",
         help_heading = HEADING_OUTPUT
     )]
-    pub verbose: bool,
+    pub(crate) verbose: bool,
 
     /// Pretty and agent: show only the verdict, the overall score and warnings
     #[arg(short = 'q', long, help_heading = HEADING_OUTPUT)]
-    pub quiet: bool,
+    pub(crate) quiet: bool,
 
     /// Pretty and agent: list every 256-token chunk with its own score and text
     #[arg(long, conflicts_with = "quiet", help_heading = HEADING_OUTPUT)]
-    pub chunks: bool,
+    pub(crate) chunks: bool,
 }
 
 impl DetailOptions {
@@ -363,9 +378,29 @@ const HEADING_OUTPUT: &str = "Output";
 const HEADING_CLASSIFICATION: &str = "Classification";
 const HEADING_INFERENCE: &str = "Inference";
 
-/// Run a parsed command line and return the process exit code. `install_source` is asked only for
-/// `self update`, so a host whose executable is not the CLI (the Python and Node.js launchers)
-/// can say how it was installed.
+/// Send warnings from is-it-slop itself (a GPU that fails and falls back to flex) to stderr; the
+/// GPU runtime's own retry chatter stays off. Does nothing when a subscriber is already installed.
+pub fn init_logging() {
+    use tracing_subscriber::{
+        filter::{LevelFilter, Targets},
+        prelude::*,
+    };
+
+    let _ = tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(io::stderr)
+                .without_time()
+                .with_target(false),
+        )
+        .with(Targets::new().with_target("is_it_slop", LevelFilter::WARN))
+        .try_init();
+}
+
+/// Run a parsed command line and return the process exit code.
+///
+/// `install_source` is asked only for `self update`, so a host whose executable is not the CLI (the
+/// Python and Node.js launchers) can say how it was installed.
 #[must_use]
 pub fn dispatch(cli: &Cli, install_source: impl FnOnce() -> InstallSource) -> u8 {
     match &cli.command {
@@ -395,7 +430,7 @@ fn execute(cli: &Cli) -> Result<u8, Failure> {
         print!("{}", backend_info_text(cli)?);
         return Ok(0);
     }
-    run(&Config::from_cli(cli, Environment::detect())?)
+    run(&Config::from_cli(cli, Environment::detect()?)?)
 }
 
 /// The backend the command line resolves to; a backend this host cannot run is a usage error, as
@@ -447,6 +482,7 @@ fn run(config: &Config) -> Result<u8, Failure> {
         .transpose()
         .context("building the scoring thread pool")?;
     let worker_detector = detector.clone();
+    let started = Instant::now();
     let result = drive(
         input,
         move |batch| match &pool {
@@ -461,15 +497,33 @@ fn run(config: &Config) -> Result<u8, Failure> {
             readers,
         },
     );
+    let elapsed = started.elapsed();
     if let Some(report) = detector.fallback_report() {
         eprintln!("warning: {report}");
     }
-    Ok(result?.exit_code(config.exit))
+    // A run that fails to write its results loses its summary, so it has no stats line.
+    let summary = result?;
+    if config.stats {
+        eprintln!(
+            "{}",
+            stats::RunStats {
+                summary,
+                elapsed,
+                backend,
+                threads
+            }
+        );
+    }
+    Ok(summary.exit_code(config.exit))
 }
 
-/// Documents handed to the detector per pass; the backend's scheduling strategy decides how
-/// a pass is spread over forwards and threads. Bounds memory and how much output waits on the
-/// model at once; 256 also holds four of the accelerator backends' 64-document passes.
+/// Documents handed to the detector per pass.
+///
+/// The backend's scheduling strategy decides how a pass is spread over forwards and threads. Bounds
+/// memory and how much output waits on the model at once; 256 also holds four of the accelerator
+/// backends' 64-document passes.
+// Public only for the integration tests in `tests/cli.rs`.
+#[doc(hidden)]
 pub const BATCH_SIZE: usize = 256;
 
 const DEFAULT_BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(BATCH_SIZE).expect("BATCH_SIZE > 0");
@@ -531,6 +585,7 @@ struct Batch {
 enum WorkerItem {
     Ok {
         classification: Classification,
+        tokens: usize,
         bytes: Vec<u8>,
     },
     Err {
@@ -602,7 +657,7 @@ fn drive(
     drop(result_tx);
 
     let mut pending: BTreeMap<usize, BatchResult> = BTreeMap::new();
-    let mut next_seq = 0usize;
+    let mut next_seq = 0_usize;
     let mut summary = RunSummary::default();
     let mut failure: Option<Failure> = sink.begin(out).err().map(Failure::Output);
     let mut worker_panicked = false;
@@ -619,10 +674,11 @@ fn drive(
                         match item {
                             WorkerItem::Ok {
                                 classification,
+                                tokens,
                                 bytes,
                             } => {
                                 sink.emit_pre_rendered(out, &bytes)?;
-                                summary.record_classification(classification);
+                                summary.record_classification(classification, tokens);
                             }
                             WorkerItem::Err { id, error } => {
                                 out.flush()?;
@@ -709,14 +765,14 @@ fn produce_batches(
         receivers.push(Some(rx));
     }
     let spawn_limit = readers.max(1).min(count);
-    let mut next_spawn = 0usize;
+    let mut next_spawn = 0_usize;
     let mut handles = Vec::with_capacity(count);
     while next_spawn < spawn_limit {
         spawn_reader(next_spawn, locations, &mut senders, &mut handles)?;
         next_spawn += 1;
     }
     let mut batch = Vec::with_capacity(batch_size);
-    let mut seq = 0usize;
+    let mut seq = 0_usize;
     for (location, receiver) in receivers.iter_mut().enumerate() {
         let receiver = receiver.take().expect("each location has a receiver");
         loop {
@@ -729,6 +785,10 @@ fn produce_batches(
                 }
                 Ok(LoadItem::End) => break,
                 Err(_) => {
+                    // A reader drops its sender without `End` only by panicking.
+                    if let Err(panic) = handles.remove(location).join() {
+                        std::panic::resume_unwind(panic);
+                    }
                     anyhow::bail!(
                         "input reader for location {} stopped unexpectedly",
                         location + 1
@@ -840,7 +900,8 @@ fn process_batch(
     batch: Batch,
 ) -> Vec<WorkerItem> {
     let items = batch.items;
-    let mut outcomes: Vec<Option<WorkerItem>> = (0..items.len()).map(|_| None).collect();
+    let mut outcomes: Vec<Option<WorkerItem>> =
+        std::iter::repeat_with(|| None).take(items.len()).collect();
     {
         let texts: Vec<&str> = items
             .iter()
@@ -862,6 +923,7 @@ fn process_batch(
                     match sink.emit(&mut bytes, &document.id, &analysis) {
                         Ok(()) => WorkerItem::Ok {
                             classification: analysis.classification(),
+                            tokens: analysis.token_count(),
                             bytes,
                         },
                         Err(error) => WorkerItem::Err {
@@ -894,7 +956,7 @@ fn process_batch(
 #[cfg(test)]
 mod tests {
     use config::{Classify, Render, tests::every_command_line};
-    use output::{ExitPolicy, Item};
+    use output::Item;
 
     use super::*;
 
@@ -1079,6 +1141,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn help_verdict_rows_share_one_indent() {
+        let help = after_long_help();
+        for verdict in ["Human", "AI", "Mixed", "Uncertain"] {
+            let row = format!("\n    \u{1b}[1m{verdict}\u{1b}[0m");
+            assert!(help.contains(&row), "{verdict} row is not indented");
+        }
+    }
+
     fn backend_info(argv: &[&str]) -> Result<String, clap::Error> {
         backend_info_text(
             &Cli::try_parse_from([&["is-it-slop", "--backend-info"], argv].concat()).unwrap(),
@@ -1122,6 +1193,7 @@ mod tests {
                     }
                     BatchInput::Document(document) => WorkerItem::Ok {
                         classification: Classification::Human,
+                        tokens: 1,
                         bytes: format!("{}\n", document.text).into_bytes(),
                     },
                     BatchInput::SourceError(_) => unreachable!("the input is well formed"),

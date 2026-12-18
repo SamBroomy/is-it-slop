@@ -12,12 +12,12 @@ import torch
 from sklearn.metrics import roc_auc_score
 from torch.nn import functional
 
-from .model import N_BUCKETS
+from training.config import N_BUCKETS
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from .model import ConvLex
+    from training.model import ConvLex
 
 BUCKET_CENTERS = np.linspace(0.0, 1.0, N_BUCKETS, dtype=np.float32)
 """Centers of the 15 ordered per-chunk AI-fraction buckets."""
@@ -31,6 +31,12 @@ PHI_15X3 = np.stack(
     axis=-1,
 ).astype(np.float64)
 """Triangular projection mapping 15 chunk buckets onto `[human, ai_assisted, ai]`."""
+
+MAX_EVAL_CHUNKS = 256
+"""Chunks of one document that are scored: `MAX_CHUNKS_PER_DOCUMENT` in `crates/is-it-slop-preprocessing/src/encoder/mod.rs`."""
+
+MAX_CHUNKS_PER_PASS = 1280
+"""Chunks scored in one forward pass, which bounds memory now that one document can be 256 chunks."""
 
 
 @dataclass(frozen=True)
@@ -367,7 +373,7 @@ def eval_docs_span(
     chunk_size: int,
     pad_id: int,
     device: torch.device,
-    max_eval_chunks: int = 32,
+    max_eval_chunks: int = MAX_EVAL_CHUNKS,
     min_fill: float = 0.10,
     batch_size: int = 256,
     *,
@@ -395,11 +401,11 @@ def eval_docs_span(
         b_start = 0
         while b_start < n_docs:
             first_c = int(n_chunks[order[b_start]])
-            step = max(8, min(batch_size, 1024 // max(1, first_c)))
+            step = max(1, min(batch_size, MAX_CHUNKS_PER_PASS // first_c))
             batch_idx = order[b_start : b_start + step]
             max_c = int(n_chunks[batch_idx[-1]])
-            while len(batch_idx) > 8 and len(batch_idx) * max_c > 1280:
-                step = max(8, len(batch_idx) // 2)
+            while len(batch_idx) > 1 and len(batch_idx) * max_c > MAX_CHUNKS_PER_PASS:
+                step = max(1, len(batch_idx) // 2)
                 batch_idx = order[b_start : b_start + step]
                 max_c = int(n_chunks[batch_idx[-1]])
             b_start += len(batch_idx)
@@ -478,11 +484,10 @@ def eval_hybrid_suite(
     ev = eval_docs_span(model, syn_ids, syn_off, chunk_size, pad_id, device, return_details=True)
     all_y, all_raw = [], []
     true_fracs, pred_fracs = [], []
+    scored = np.array([len(p) > 0 for p in ev.pos_logits], dtype=np.bool_)
 
-    for i in range(len(kinds)):
+    for i in np.flatnonzero(scored):
         p_logits = ev.pos_logits[i]
-        if len(p_logits) == 0:
-            continue
         y_seq = lbl_seqs[i][: len(p_logits)]
         p_cls = softmax_last(p_logits)
         p_ai = 0.5 * p_cls[:, 1] + p_cls[:, 2]
@@ -504,7 +509,7 @@ def eval_hybrid_suite(
 
     tf = np.array(true_fracs)
     pf = np.array(pred_fracs)
-    cross_mask = kinds == "cross"
+    cross_mask = kinds[scored] == "cross"
     return {
         "hybrid_tok_auc_raw": round(tok_auc, 4),
         "hybrid_span_f1": round(span_f1, 4),
@@ -512,6 +517,6 @@ def eval_hybrid_suite(
         "hybrid_frac_mae_all": round(float(np.mean(np.abs(pf - tf))), 4),
         "hybrid_frac_mae_cross": round(float(np.mean(np.abs(pf[cross_mask] - tf[cross_mask]))), 4),
         "hybrid_frac_corr": round(float(np.corrcoef(tf, pf)[0, 1]), 4),
-        "cross_chunk_std_mean": round(float(ev.chunk_std[cross_mask].mean()), 4),
+        "cross_chunk_std_mean": round(float(ev.chunk_std[kinds == "cross"].mean()), 4),
         "pure_chunk_std_mean": round(float(ev.chunk_std[np.isin(kinds, ["pure_hu", "pure_ai"])].mean()), 4),
     }

@@ -34,6 +34,14 @@ use crate::{
     tokens::{Hotspot, SentenceScore, TokenScores, TokenShares},
 };
 
+/// The fewest tokens a text needs for a verdict.
+///
+/// Shorter texts are [`Classification::Uncertain`] with [`Basis::TooShort`] unless a
+/// [`Threshold`] forces a binary verdict. On holdout documents cut to
+/// fewer tokens the document score barely ranks AI above human (AUC 0.49 at one token, 0.66 at
+/// 8-15, 0.72 at 16-23), so a verdict below this would be little better than a guess.
+pub const MIN_JUDGED_TOKENS: usize = 16;
+
 /// Documents at least this long, with at least [`MIXED_MIN_SHARE`] of tokens in both the AI and
 /// the human share, read as mixed. Shorter ones have too few tokens for the shares to be stable.
 const MIXED_MIN_TOKENS: usize = SHORT_TEXT_WARNING_TOKENS;
@@ -50,7 +58,9 @@ const MIXED_ASSISTED_MIN_SHARE: f32 = 0.35;
 const MIXED_ASSISTED_MAX_AI: f32 = 0.50;
 
 /// How far, in log-odds, a `Human` or `AI` score must sit past its cut-off to be
-/// [`Strength::Clear`]. At the shipped cut-offs, one unit takes the AI band's edge from about 87%
+/// [`Strength::Clear`].
+///
+/// At the shipped cut-offs, one unit takes the AI band's edge from about 87%
 /// to about 95%, and the Human band's edge from about 18% to about 7%.
 pub const STRENGTH_LOGIT_MARGIN: f32 = 1.0;
 
@@ -76,8 +86,23 @@ pub struct Warnings {
     /// The token shares meet a `Mixed` rule (see [`Analysis::classification`]), whatever the
     /// verdict.
     pub mixed_content: bool,
-    /// The text was longer than the model reads; the result covers its first part.
+    /// The text was longer than the model reads; the result covers its first part, which
+    /// [`Analysis::truncation`] measures.
     pub truncated: bool,
+}
+
+/// The part of a too-long text the model read, always from its start; see
+/// [`Analysis::truncation`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct Truncation {
+    /// Tokens read.
+    pub tokens_read: usize,
+    /// Characters from the start of the text that those tokens cover.
+    pub chars_read: usize,
+    /// Characters in the whole text.
+    pub chars_total: usize,
 }
 
 /// One chunk of the text the model scored: a stretch of the input and the chunk's AI probability.
@@ -220,6 +245,8 @@ impl<'t> Analysis<'t> {
     /// Verdict for this text.
     ///
     /// With the default detector this returns one of four states:
+    /// - [`Classification::Uncertain`] with [`Basis::TooShort`] when the text has fewer than
+    ///   [`MIN_JUDGED_TOKENS`] tokens, whatever its score.
     /// - [`Classification::Mixed`] when both AI and human token shares are substantial, or the
     ///   AI-assisted share is substantial on its own.
     /// - [`Classification::Ai`] when `ai_probability >= DOC_AI_THRESHOLD` and the token head does
@@ -228,7 +255,9 @@ impl<'t> Analysis<'t> {
     /// - [`Classification::Uncertain`] otherwise.
     ///
     /// If the detector was configured with an explicit [`Threshold`], this collapses to binary
-    /// [`Classification::Ai`] or [`Classification::Human`] at that threshold.
+    /// [`Classification::Ai`] or [`Classification::Human`] at that threshold, even for texts under
+    /// [`MIN_JUDGED_TOKENS`]: the caller asked for a forced decision. [`Warnings::short_text`]
+    /// still flags them.
     #[must_use]
     pub fn classification(&self) -> Classification {
         self.decide().0
@@ -243,6 +272,9 @@ impl<'t> Analysis<'t> {
     fn decide(&self) -> (Classification, Basis) {
         if let Some(threshold) = self.threshold {
             return (self.classification_at(threshold), Basis::Threshold);
+        }
+        if self.token_count() < MIN_JUDGED_TOKENS {
+            return (Classification::Uncertain, Basis::TooShort);
         }
         if self.is_mixed_content() {
             return (Classification::Mixed, Basis::Spans);
@@ -319,6 +351,20 @@ impl<'t> Analysis<'t> {
         self.tokens.len()
     }
 
+    /// How much of the text the model read, when it was too long to read whole
+    /// ([`Warnings::truncated`]).
+    #[must_use]
+    pub fn truncation(&self) -> Option<Truncation> {
+        self.truncated.then(|| {
+            let end = self.spans.last().map_or(0, |token| token.span.end);
+            Truncation {
+                tokens_read: self.token_count(),
+                chars_read: self.text[..end].chars().count(),
+                chars_total: self.text.chars().count(),
+            }
+        })
+    }
+
     /// The fraction of tokens decoded as AI-written, AI-assisted, or human-written.
     #[must_use]
     pub const fn shares(&self) -> TokenShares {
@@ -348,8 +394,8 @@ impl<'t> Analysis<'t> {
     }
 
     /// Runs of consecutive tokens sharing a decoded class (`AI`, `AI-assisted`, or `Human`), with
-    /// the stretch of the text each covers. Runs shorter than `crf_min_run` are absorbed into
-    /// their longest neighbour before building hotspots.
+    /// the stretch of the text each covers. Runs are snapped to sentences, and a run shorter than
+    /// the model's minimum run length is absorbed into its longer neighbour.
     #[must_use]
     pub fn hotspots(&self) -> Vec<Hotspot<'t>> {
         self.tokens.hotspots(self.text, &self.spans)
@@ -570,7 +616,7 @@ mod tests {
         assert_eq!(uncertain.classification(), Classification::Uncertain);
         assert_eq!(uncertain.strength(), Strength::Close);
 
-        let short = fake("", -12.0, &[0], &[tok_hu(); 10]);
+        let short = fake("", -12.0, &[0], &[tok_hu(); 20]);
         assert_eq!(
             (short.classification(), short.strength()),
             (Classification::Human, Strength::Close)
@@ -582,6 +628,43 @@ mod tests {
             (mixed.classification(), mixed.strength()),
             (Classification::Mixed, Strength::Clear)
         );
+    }
+
+    #[test]
+    fn texts_under_the_floor_are_too_short_unless_a_threshold_forces_a_verdict() {
+        let decided = |a: Analysis<'_>| (a.classification(), a.basis(), a.strength());
+        for n in [0, MIN_JUDGED_TOKENS - 1] {
+            let analysis = fake("", 8.0, &[14], &vec![tok_ai(); n]);
+            assert!(
+                analysis.ai_probability() > DOC_AI_THRESHOLD,
+                "the score is kept"
+            );
+            assert_eq!(
+                decided(analysis),
+                (Classification::Uncertain, Basis::TooShort, Strength::Close),
+                "{n} tokens"
+            );
+        }
+        assert_eq!(
+            decided(fake("", 8.0, &[14], &[tok_ai(); MIN_JUDGED_TOKENS])),
+            (Classification::Ai, Basis::Score, Strength::Close),
+            "judged, but close under the short-text warning"
+        );
+        for n in [0, MIN_JUDGED_TOKENS - 1, MIN_JUDGED_TOKENS] {
+            let forced = fake_with(
+                "",
+                Some(Threshold::new(0.5)),
+                8.0,
+                &[14],
+                &vec![tok_ai(); n],
+            );
+            assert!(forced.warnings().short_text, "{n} tokens");
+            assert_eq!(
+                decided(forced),
+                (Classification::Ai, Basis::Threshold, Strength::Close),
+                "{n} tokens"
+            );
+        }
     }
 
     #[test]

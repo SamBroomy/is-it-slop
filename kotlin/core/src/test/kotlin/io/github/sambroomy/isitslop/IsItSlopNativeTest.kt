@@ -29,6 +29,7 @@ class IsItSlopNativeTest {
         assertTrue(IsItSlop.DOC_AI_THRESHOLD in 0f..1f)
         assertTrue(IsItSlop.DOC_HUMAN_THRESHOLD in 0f..IsItSlop.DOC_AI_THRESHOLD)
         assertTrue(IsItSlop.SHORT_TEXT_WARNING_TOKENS > 0)
+        assertEquals(16, IsItSlop.MIN_JUDGED_TOKENS)
         assertTrue(IsItSlop.MIXED_MIN_SHARE in 0f..1f)
         assertTrue(IsItSlop.BRANCH_SPLIT_GAP in 0f..1f)
     }
@@ -71,6 +72,16 @@ class IsItSlopNativeTest {
     }
 
     @Test
+    fun veryShortTextIsUncertainAsTooShortUnlessAThresholdForcesIt() {
+        val short = IsItSlop.analyzeBlocking("See you at 3pm.")
+        assertEquals(Classification.Uncertain, short.classification)
+        assertEquals(Basis.TooShort, short.basis)
+        assertEquals(Strength.Close, short.strength)
+        assertTrue(short.aiProbability > 0f && short.aiProbability < 1f)
+        assertEquals(Basis.Threshold, IsItSlop.analyzeBlocking("See you at 3pm.", threshold = 0.0f).basis)
+    }
+
+    @Test
     fun thresholdRoundTripsAndReclassifiesWithoutRerunning() {
         val base = IsItSlop.analyzeBlocking(humanText)
         assertNull(base.threshold)
@@ -80,6 +91,21 @@ class IsItSlopNativeTest {
             assertEquals(at.classification, base.classificationAt(t))
             assertEquals(at.classification == Classification.Ai, base.isAiAt(t))
         }
+    }
+
+    @Test
+    fun truncationReportsWhatTheModelRead() {
+        val short = IsItSlop.analyzeBlocking(humanText)
+        assertEquals(false, short.isTruncated)
+        assertNull(short.truncation)
+
+        val text = "The quick brown fox jumps over the lazy dog. ".repeat(10_000)
+        val long = IsItSlop.analyzeBlocking(text)
+        assertTrue(long.isTruncated)
+        val cut = assertNotNull(long.truncation)
+        assertEquals(long.tokenCount, cut.tokensRead)
+        assertTrue(cut.charsRead in 1 until cut.charsTotal)
+        assertEquals(text.length, cut.charsTotal)
     }
 
     @Test
@@ -107,6 +133,15 @@ class IsItSlopNativeTest {
         assertEquals(BackendInfo(Backend.Flex, "flex"), IsItSlop.backendInfo(Backend.Flex))
         assertNull(IsItSlop.fallbackReport(Backend.Flex))
         IsItSlop.warmUpBlocking(Backend.Flex)
+        // Every name is one Rust knows: it runs, or this build or host lacks it.
+        for (backend in Backend.entries) {
+            if (backend == Backend.Auto || backend in available) {
+                IsItSlop.backendInfo(backend)
+            } else {
+                val error = assertFailsWith<IllegalArgumentException> { IsItSlop.backendInfo(backend) }
+                assertTrue("unavailable" in error.message.orEmpty(), error.message)
+            }
+        }
         if (!available.contains(Backend.Cuda)) {
             assertFailsWith<IllegalArgumentException> { IsItSlop.backendInfo(Backend.Cuda) }
             assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeBlocking(humanText, backend = Backend.Cuda) }

@@ -9,9 +9,10 @@
 //! - **Lexical**: a width-2 convolution over overlapping token pairs, then a per-chunk mean and
 //!   max.
 //!
-//! Each branch pools its chunk vectors with tamed reductions (bounded soft attention, mean, and
-//! standard deviation — no hard max OR-gate) into a document logit; the document logit is their
-//! mean. The chunk axis is dynamic, and padding is masked out of every reduction.
+//! Each branch pools its chunk vectors into a document logit with tamed reductions, no hard max
+//! over chunks: the syntactic branch with bounded soft attention, mean and standard deviation,
+//! the lexical branch with mean and standard deviation. The document logit is their mean.
+//! The chunk axis is dynamic, and padding is masked out of every reduction.
 //!
 //! Auxiliary heads produce per-chunk 15-bucket AI-fraction distributions, per-chunk mixed
 //! authorship logits, and 3-class per-token provenance logits (`human`, `ai-assisted`,
@@ -49,10 +50,10 @@ pub struct ConvLexConfig {
     #[config(default = 64)]
     pub embed_dim: usize,
     /// Channel width of both branches.
-    #[config(default = 128)]
+    #[config(default = 288)]
     pub trunk_dim: usize,
     /// Width of a chunk vector.
-    #[config(default = 256)]
+    #[config(default = 384)]
     pub hidden: usize,
     /// Ordered AI-fraction buckets emitted per chunk.
     #[config(default = 15)]
@@ -141,6 +142,7 @@ pub struct ConvLex {
 
 /// The model's raw outputs for one batch.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ConvLexOutput {
     /// Document logits, `[batch]`: the mean of the two branch logits.
     pub doc_logits: Tensor<1>,

@@ -9,17 +9,17 @@
     reason = "wasm-bindgen exports are called across the JS/WASM boundary"
 )]
 
-use std::num::NonZeroUsize;
+use std::{num::NonZeroUsize, ops::Range};
 
 use is_it_slop::{
-    Analysis, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error, MODEL_VERSION,
-    SHORT_TEXT_WARNING_TOKENS, Threshold, ThresholdError,
+    Analysis, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error, MIN_JUDGED_TOKENS,
+    MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, ThresholdError,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
     offsets::Cursor,
     tuning::Concurrency,
 };
 use serde::Serialize;
-use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
+use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
 /// Options forwarded from JS into `analyze_each_json`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -67,6 +67,14 @@ struct SentenceScoreDto {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct TruncationDto {
+    tokens_read: usize,
+    chars_read: usize,
+    chars_total: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AnalysisDto<'a> {
     ai_probability: f32,
     human_probability: f32,
@@ -86,6 +94,7 @@ struct AnalysisDto<'a> {
     is_short_text: bool,
     is_mixed_content: bool,
     is_truncated: bool,
+    truncation: Option<TruncationDto>,
     chunks: Vec<ChunkDto>,
     hotspots: Option<Vec<HotspotDto>>,
     top_ai_sentences: Vec<SentenceScoreDto>,
@@ -103,7 +112,7 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
         .chunks()
         .iter()
         .map(|chunk| {
-            let (start, end) = cursor.range(chunk.range());
+            let Range { start, end } = cursor.range(chunk.range());
             let ai_probability = chunk.ai_probability();
             ChunkDto {
                 start: start.utf16,
@@ -119,7 +128,7 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
             .hotspots()
             .iter()
             .map(|spot| {
-                let (start, end) = cursor.range(spot.range());
+                let Range { start, end } = cursor.range(spot.range());
                 HotspotDto {
                     start: start.utf16,
                     end: end.utf16,
@@ -135,7 +144,7 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
         .top_ai_sentences(options.top_sentences)
         .iter()
         .map(|sentence| {
-            let (start, end) = cursor.range(sentence.range());
+            let Range { start, end } = cursor.range(sentence.range());
             SentenceScoreDto {
                 start: start.utf16,
                 end: end.utf16,
@@ -165,6 +174,11 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
         is_short_text: warnings.short_text,
         is_mixed_content: warnings.mixed_content,
         is_truncated: warnings.truncated,
+        truncation: analysis.truncation().map(|cut| TruncationDto {
+            tokens_read: cut.tokens_read,
+            chars_read: cut.chars_read,
+            chars_total: cut.chars_total,
+        }),
         chunks,
         hotspots,
         top_ai_sentences,
@@ -250,6 +264,14 @@ pub fn short_text_warning_tokens() -> u32 {
     u32::try_from(SHORT_TEXT_WARNING_TOKENS).expect("SHORT_TEXT_WARNING_TOKENS fits u32")
 }
 
+/// Return the token count below which the default verdict is `"uncertain"` with basis
+/// `"too_short"`.
+#[must_use]
+#[wasm_bindgen]
+pub fn min_judged_tokens() -> u32 {
+    u32::try_from(MIN_JUDGED_TOKENS).expect("MIN_JUDGED_TOKENS fits u32")
+}
+
 /// Return the minimum span share required for `Mixed`.
 #[must_use]
 #[wasm_bindgen]
@@ -270,10 +292,8 @@ pub fn branch_split_gap() -> f32 {
 ///
 /// Never in practice: this build has only the Flex backend, which cannot fail to prepare.
 #[wasm_bindgen]
-pub fn warm_up() -> Result<(), JsValue> {
-    Detector::new()
-        .warm_up()
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+pub fn warm_up() -> Result<(), JsError> {
+    Ok(Detector::new().warm_up()?)
 }
 
 /// Analyze a JSON-encoded `string[]` and return a JSON-encoded `(Analysis | null)[]`.
@@ -287,9 +307,9 @@ pub fn analyze_each_raw(
     concurrent: Option<bool>,
     flags: u32,
     top_sentences: u32,
-) -> Result<String, JsValue> {
+) -> Result<String, JsError> {
     let texts: Vec<String> = serde_json::from_str(texts_json)
-        .map_err(|e| JsValue::from_str(&format!("invalid texts payload: {e}")))?;
+        .map_err(|e| JsError::new(&format!("invalid texts payload: {e}")))?;
     let opts = AnalyzeOptions {
         threshold,
         docs_per_forward: docs_per_forward.map(|n| usize::try_from(n).unwrap_or(usize::MAX)),
@@ -297,7 +317,7 @@ pub fn analyze_each_raw(
         spans: (flags & 1) != 0,
         top_sentences: usize::try_from(top_sentences).unwrap_or(0),
     };
-    analyze_each_json(&texts, opts).map_err(|e| JsValue::from_str(&e.to_string()))
+    Ok(analyze_each_json(&texts, opts)?)
 }
 
 #[cfg(test)]

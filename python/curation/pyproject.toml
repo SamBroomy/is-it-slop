@@ -5,7 +5,7 @@ description     = "Builds the human/AI text dataset the is-it-slop model is trai
 authors         = [
     { name = "SamBroomy", email = "36888606+SamBroomy@users.noreply.github.com" },
 ]
-requires-python = ">=3.12"
+requires-python = ">=3.15"
 readme          = "README.md"
 license         = { text = "MIT" }
 dependencies    = [
@@ -25,11 +25,13 @@ curation = "curation.cli:main"
 dev = ["pytest>=9.2.0"]
 
 [build-system]
-requires      = ["uv_build>=0.13.12,<0.14"]
+requires      = ["uv_build>=0.14.0,<0.15"]
 build-backend = "uv_build"
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
+[tool.pytest]
+filterwarnings = ["error"]
+strict         = true
+testpaths      = ["tests"]
 
 [tool.uv.sources]
 is-it-slop-preprocessing = { workspace = true }

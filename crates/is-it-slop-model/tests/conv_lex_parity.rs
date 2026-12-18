@@ -73,6 +73,7 @@ fn assert_matches_pytorch(model: &ConvLex, parity: &[u8], device: &Device, what:
         chunk_mixed_logits,
         chunk_mask,
         pos_logits,
+        ..
     } = model.forward(ids);
     let syn_v = to_vec(syn_logits);
     let lex_v = to_vec(lex_logits);
@@ -155,7 +156,7 @@ fn as_f16(weights: &[u8]) -> Vec<u8> {
                 .iter()
                 .flat_map(|b| f16::from_f32(f32::from_le_bytes(*b)).to_le_bytes())
                 .collect();
-            (name.to_string(), view.shape().to_vec(), bytes)
+            (name.to_owned(), view.shape().to_vec(), bytes)
         })
         .collect();
     let views = converted.iter().map(|(name, shape, bytes)| {

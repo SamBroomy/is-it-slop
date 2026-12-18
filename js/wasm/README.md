@@ -27,9 +27,11 @@ const res = analyze(text);
 
 All `start`/`end` offsets are UTF-16 code units matching `String.prototype.slice`.
 
+For a text past the model's 256-chunk cap, `isTruncated` is set and `truncation` (`null` otherwise) gives `tokensRead`, `charsRead` and `charsTotal`. These characters are Unicode code points, not UTF-16 code units, so they differ from `text.length` for astral characters like emoji.
+
 Each `Analysis` also has `threshold` (the option it was made with, or `null`), `tokenProbabilities` (per-token CRF AI probabilities, `tokenCount` long), and `classificationAt(threshold)` / `isAiAt(threshold)` to reclassify it at another threshold without running the model again.
 
-The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` options tune batch scheduling; unset ones keep the library default. They change speed, never results. This build is single-threaded, so `concurrent` has no effect here. String fields use machine names matching the CLI's JSON: `classification` is `"human"`, `"ai"`, `"mixed"` or `"uncertain"`, and a hotspot `verdict` is `"human"`, `"ai_assisted"` or `"ai"`.
+The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` options tune batch scheduling; unset ones keep the library default. They change speed, never results. This build is single-threaded, so `concurrent` has no effect here. String fields use machine names matching the CLI's JSON: `classification` is `"human"`, `"ai"`, `"mixed"` or `"uncertain"`, `basis` is `"score"`, `"spans"`, `"contradiction"`, `"threshold"` or `"too_short"` (a text under `MIN_JUDGED_TOKENS` tokens is `"uncertain"` unless a `threshold` forces a verdict), and a hotspot `verdict` is `"human"`, `"ai_assisted"` or `"ai"`.
 
 ## Building and testing
 

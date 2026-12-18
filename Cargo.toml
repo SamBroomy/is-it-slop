@@ -92,6 +92,9 @@ tempfile  = "3.23.0"
 # dist copies the CLI's `homepage` into the Homebrew formula, which wants one even when it equals `repository`.
 redundant_homepage = "allow"
 
+# Every stable Clippy group is on and noisy pedantic lints are named off; the nursery group is off
+# and its useful lints are named individually. Shared options live in `clippy.toml`. CI denies
+# warnings with `cargo clippy -- -D warnings`.
 [workspace.lints.clippy]
 # --- Groups: everything stable except `nursery` and `restriction`. ---
 all         = { level = "warn", priority = -2 }
@@ -114,31 +117,64 @@ too_many_lines          = "allow"  # long model/training functions are intention
 unreadable_literal      = "allow"  # experiment constants and model dimensions
 
 # --- Extra lints from outside the enabled groups (all `restriction`). ---
-allow_attributes                = "warn"  # prefer [`expect`] over `allow`
-allow_attributes_without_reason = "warn"  # every suppression must say why
-clone_on_ref_ptr                = "warn"  # `Rc::clone(&x)` makes cheap clones visible
-dbg_macro                       = "deny"
-disallowed_methods              = "deny"  # catch_unwind only at FFI boundaries; see clippy.toml
-expect_used                     = "allow"  # `expect("reason")` is the sanctioned panic
-fn_params_excessive_bools       = "warn"  # use an enum or two methods instead
-map_err_ignore                  = "warn"  # don't drop the upstream error in `map_err`
-missing_assert_message          = "warn"  # assertions say what went wrong
+allow_attributes                     = "warn"  # prefer [`expect`] over `allow`
+allow_attributes_without_reason      = "warn"  # every suppression must say why
+assertions_on_result_states          = "warn"  # `r.unwrap()` shows the error that `assert!(r.is_ok())` hides
+cfg_not_test                         = "warn"
+clone_on_ref_ptr                     = "warn"  # `Rc::clone(&x)` makes cheap clones visible
+dbg_macro                            = "deny"
+deref_by_slicing                     = "warn"
+disallowed_methods                   = "deny"  # catch_unwind only at the C and JNI boundaries; see clippy.toml
+empty_drop                           = "warn"
+empty_structs_with_brackets          = "warn"
+exit                                 = "warn"  # `process::exit` outside `main` skips destructors and unflushed output
+expect_used                          = "allow"  # `expect("reason")` is the sanctioned panic
+filetype_is_file                     = "warn"
+float_cmp_const                      = "warn"
+fn_params_excessive_bools            = "warn"  # use an enum or two methods instead
+fn_to_numeric_cast_any               = "warn"
+get_unwrap                           = "warn"
+infinite_loop                        = "warn"
+iter_over_hash_type                  = "warn"  # hash order is random; output must be deterministic
+lossy_float_literal                  = "warn"
+map_err_ignore                       = "warn"  # don't drop the upstream error in `map_err`
+map_with_unused_argument_over_ranges = "warn"
+mem_forget                           = "warn"
+missing_assert_message               = "warn"  # assertions say what went wrong
 # Public API only: raised to `warn` at the `is-it-slop` crate root. The support
 # crates are implementation detail, so they do not need `# Errors` / `# Panics`.
-missing_errors_doc              = "allow"
-missing_panics_doc              = "allow"
-multiple_unsafe_ops_per_block   = "warn"  # one unsafe operation per block
-panic_in_result_fn              = "warn"  # a `Result` function should not also panic
-print_stderr                    = "allow"  # the CLI writes diagnostics to stderr
-print_stdout                    = "allow"  # the CLI writes its output to stdout
-rc_buffer                       = "warn"  # `Rc<Vec<T>>` -> `Rc<[T]>`
-self_named_module_files         = "warn"  # folder modules use `mod.rs`; leaves use `foo.rs`; no hybrid
-string_add                      = "warn"  # build strings with `format!` / `push_str`
-todo                            = "warn"
-undocumented_unsafe_blocks      = "warn"  # every `unsafe` block needs `// SAFETY:`
-unimplemented                   = "deny"
-unwrap_used                     = "warn"  # tests are exempt; see `clippy.toml`
-wildcard_imports                = "warn"  # preludes and `use super::*` in tests are exempt
+missing_errors_doc                   = "allow"
+missing_panics_doc                   = "allow"
+mixed_read_write_in_expression       = "warn"
+multiple_unsafe_ops_per_block        = "warn"  # one unsafe operation per block
+needless_raw_strings                 = "warn"
+non_zero_suggestions                 = "warn"
+panic_in_result_fn                   = "warn"  # a `Result` function should not also panic
+partial_pub_fields                   = "warn"  # a struct is either plain public data or fully encapsulated
+pathbuf_init_then_push               = "warn"
+precedence_bits                      = "warn"
+print_stderr                         = "allow"  # the CLI writes diagnostics to stderr
+print_stdout                         = "allow"  # the CLI writes its output to stdout
+rc_buffer                            = "warn"  # `Rc<Vec<T>>` -> `Rc<[T]>`
+renamed_function_params              = "warn"
+rest_pat_in_fully_bound_structs      = "warn"
+same_name_method                     = "warn"
+self_named_module_files              = "warn"  # folder modules use `mod.rs`; leaves use `foo.rs`; no hybrid
+str_to_string                        = "warn"  # `&str` -> `String` is `to_owned`
+string_add                           = "warn"  # build strings with `format!` / `push_str`
+string_lit_chars_any                 = "warn"
+todo                                 = "warn"
+try_err                              = "warn"
+undocumented_unsafe_blocks           = "warn"  # every `unsafe` block needs `// SAFETY:`
+unimplemented                        = "deny"
+unnecessary_safety_comment           = "warn"
+unnecessary_safety_doc               = "warn"
+unnecessary_self_imports             = "warn"
+unseparated_literal_suffix           = "warn"  # `1.0_f32`, not `1.0f32`
+unused_result_ok                     = "warn"  # `.ok()` only to discard a `Result` hides the error
+unwrap_used                          = "warn"  # tests are exempt; see `clippy.toml`
+verbose_file_reads                   = "warn"
+wildcard_imports                     = "warn"  # preludes and `use super::*` in tests are exempt
 
 # --- Nursery lints we opt into by name (the group is off). ---
 as_ptr_cast_mut                     = "warn"
@@ -152,6 +188,7 @@ empty_enums                         = "warn"
 equatable_if_let                    = "warn"
 fallible_impl_from                  = "warn"
 future_not_send                     = "warn"
+imprecise_flops                     = "warn"
 iter_on_empty_collections           = "warn"
 iter_on_single_items                = "warn"
 iter_with_drain                     = "warn"
@@ -172,6 +209,7 @@ significant_drop_tightening         = "warn"
 single_option_map                   = "warn"
 string_lit_as_bytes                 = "warn"
 suspicious_operation_groupings      = "warn"
+too_long_first_doc_paragraph        = "warn"  # the first paragraph is the one-line summary in listings
 trailing_empty_array                = "warn"
 trait_duplication_in_bounds         = "warn"
 transmute_undefined_repr            = "warn"
@@ -190,41 +228,48 @@ while_float                         = "warn"
 deprecated                    = "warn"
 elided_lifetimes_in_paths     = "warn"
 future_incompatible           = { level = "warn", priority = -1 }
+impl_trait_redundant_captures = "warn"
+macro_use_extern_crate        = "warn"
+meta_variable_misuse          = "warn"
 missing_debug_implementations = "warn"
 missing_docs                  = "warn"
+non_ascii_idents              = "warn"
 nonstandard_style             = { level = "warn", priority = -1 }
+redundant_imports             = "warn"
+redundant_lifetimes           = "warn"
 rust_2018_idioms              = { level = "warn", priority = -1 }
 rust_2021_prelude_collisions  = "warn"
 trivial_casts                 = "warn"
 trivial_numeric_casts         = "warn"
+unit_bindings                 = "warn"
+unnameable_types              = "warn"  # a public item's signature names a type callers cannot import
 unreachable_pub               = "warn"
 unsafe_op_in_unsafe_fn        = "warn"
 unused_import_braces          = "warn"
+unused_lifetimes              = "warn"
+unused_macro_rules            = "warn"
 unused_qualifications         = "warn"
+
+# `cargo doc` denies warnings in CI (`just cargo-docs`).
+[workspace.lints.rustdoc]
+missing_crate_level_docs = "warn"
+private_doc_tests        = "warn"  # put examples on the public item a reader sees
+unescaped_backticks      = "warn"
 
 # Optimise dependencies in debug builds: unoptimised burn makes model inference, and so every
 # test that runs the model, minutes slower. Workspace crates stay unoptimised for fast rebuilds.
 [profile.dev.package."*"]
 opt-level = 3
 
-# The profile that 'cargo dist' will build with
+# Release artifacts: dist's CLI builds and the binding release workflows (`--profile dist`).
+# Unwinding stays on: the C and JNI glue catch panics at the FFI boundary, and abort saves little.
+# "s" over "z": the Flex CLI scores as fast as at opt-level 3 and ~13% faster than at "z", for
+# +0.4 MB (+2%); opt-level 3 adds 2.5 MB.
 [profile.dist]
-inherits = "minimal-size"
-
-# Curated lint set. Every stable Clippy group is on; noisy pedantic lints are turned
-# off by name. The `nursery` group is deliberately NOT enabled: instead, the nursery
-# lints that have proven useful here are listed individually at the bottom. Shared
-# options (bool parameters, unwrap-in-tests) live in `clippy.toml`. CI turns warnings
-# into errors with `cargo clippy -- -D warnings`; do not add `#![deny(warnings)]`.
-
-[profile.minimal-size]
 inherits      = "release"
-opt-level     = "z"
-# Unwinding stays on: panics must stay catchable (e.g. the Android JNI glue) and abort saves little.
+opt-level     = "s"
 strip         = true
-# Enable Full LTO for the best optimizations
 lto           = "fat"
-# Reduce codegen units to 1 for better optimizations
 codegen-units = 1
 
 [profile.profiling]

@@ -9,11 +9,12 @@
     reason = "napi-derive requires owned parameters for JS-to-Rust conversions"
 )]
 
-use std::num::NonZeroUsize;
+use std::{num::NonZeroUsize, ops::Range};
 
 use is_it_slop::{
     Analysis, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
-    MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, available_backends as slop_available,
+    MIN_JUDGED_TOKENS, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold,
+    available_backends as slop_available,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
     offsets::Cursor,
     tuning::Concurrency,
@@ -90,6 +91,18 @@ pub struct NativeSentenceScore {
     pub ai_probability: f64,
 }
 
+/// How much of a too-long text the model read.
+#[derive(Debug)]
+#[napi(object)]
+pub struct NativeTruncation {
+    /// Tokens read.
+    pub tokens_read: u32,
+    /// Unicode code points from the start of the text that those tokens cover (not UTF-16 units).
+    pub chars_read: u32,
+    /// Unicode code points in the whole text (not UTF-16 units).
+    pub chars_total: u32,
+}
+
 /// Full document analysis result serialized as a plain JS object.
 #[derive(Debug)]
 #[napi(object)]
@@ -106,7 +119,7 @@ pub struct NativeAnalysis {
     pub branch_disagreement: f64,
     /// Top-level classification (`"human"`, `"ai"`, `"mixed"` or `"uncertain"`).
     pub classification: String,
-    /// Decision basis (`"score"`, `"spans"`, `"contradiction"`, `"threshold"`).
+    /// Decision basis (`"score"`, `"spans"`, `"contradiction"`, `"threshold"`, `"too_short"`).
     pub basis: String,
     /// Decision margin (`"clear"` or `"close"`).
     pub strength: String,
@@ -131,6 +144,8 @@ pub struct NativeAnalysis {
     pub is_mixed_content: bool,
     /// True when the document exceeded the maximum window cap.
     pub is_truncated: bool,
+    /// How much of the text the model read (`Some` when `is_truncated`).
+    pub truncation: Option<NativeTruncation>,
     /// Per-window scores.
     pub chunks: Vec<NativeChunk>,
     /// Optional CRF hotspots (`Some` when `spans = true`).
@@ -160,7 +175,7 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
         .chunks()
         .iter()
         .map(|chunk| {
-            let (start, end) = cursor.range(chunk.range());
+            let Range { start, end } = cursor.range(chunk.range());
             let ai_probability = f64::from(chunk.ai_probability());
             NativeChunk {
                 start: to_u32(start.utf16),
@@ -176,7 +191,7 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
             .hotspots()
             .iter()
             .map(|spot| {
-                let (start, end) = cursor.range(spot.range());
+                let Range { start, end } = cursor.range(spot.range());
                 NativeHotspot {
                     start: to_u32(start.utf16),
                     end: to_u32(end.utf16),
@@ -192,7 +207,7 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
         .top_ai_sentences(top_sentences)
         .iter()
         .map(|sentence| {
-            let (start, end) = cursor.range(sentence.range());
+            let Range { start, end } = cursor.range(sentence.range());
             NativeSentenceScore {
                 start: to_u32(start.utf16),
                 end: to_u32(end.utf16),
@@ -222,6 +237,11 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
         is_short_text: warnings.short_text,
         is_mixed_content: warnings.mixed_content,
         is_truncated: warnings.truncated,
+        truncation: analysis.truncation().map(|cut| NativeTruncation {
+            tokens_read: to_u32(cut.tokens_read),
+            chars_read: to_u32(cut.chars_read),
+            chars_total: to_u32(cut.chars_total),
+        }),
         chunks,
         hotspots,
         top_ai_sentences,
@@ -379,6 +399,14 @@ pub fn short_text_warning_tokens() -> u32 {
     u32::try_from(SHORT_TEXT_WARNING_TOKENS).expect("SHORT_TEXT_WARNING_TOKENS fits u32")
 }
 
+/// Return the token count below which the default verdict is `"uncertain"` with basis
+/// `"too_short"`.
+#[must_use]
+#[napi]
+pub fn min_judged_tokens() -> u32 {
+    u32::try_from(MIN_JUDGED_TOKENS).expect("MIN_JUDGED_TOKENS fits u32")
+}
+
 /// Return the minimum span share required for `Mixed`.
 #[must_use]
 #[napi]
@@ -465,8 +493,9 @@ pub fn analyze_each_native_async(
 #[must_use]
 pub fn cli_main(argv: Vec<String>) -> u32 {
     use clap::Parser;
-    use is_it_slop_cli::{Cli, InstallSource, Manager, dispatch};
+    use is_it_slop_cli::{Cli, InstallSource, Manager, dispatch, init_logging};
 
+    init_logging();
     match Cli::try_parse_from(argv) {
         Ok(cli) => u32::from(dispatch(&cli, || InstallSource::Managed(Manager::Npm))),
         Err(error) => {

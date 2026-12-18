@@ -1,10 +1,8 @@
-//! The sklearn-checked evaluation oracle: AUC, threshold fitting, and threshold metrics.
+//! The evaluation metrics: ROC AUC, the best-F1 threshold, temperature scaling and threshold
+//! metrics.
 //!
-//! Ports the evaluation half of `notebooks/hierarchical_train.py` (removed; last present at commit
-//! e1384e6, see git history) (`roc_auc_score`, `precision_recall_curve`, `threshold_at_precision`,
-//! `threshold_at_best_f1`, `score`), each unit-tested against values computed by the sklearn
-//! implementation it replaces. Labels are `{0.0, 1.0}` floats and scores are probabilities (or
-//! anything monotone in them, for AUC).
+//! Each is unit-tested against the sklearn function it matches. Labels are `{0.0, 1.0}`
+//! floats and scores are probabilities (or anything monotone in them, for AUC).
 
 /// Area under the ROC curve via the Mann-Whitney U statistic, with average ranks for ties.
 ///
@@ -26,7 +24,7 @@ pub fn roc_auc(labels: &[f32], scores: &[f32]) -> f64 {
 
     // Average ranks over tied score runs (1-based ranks, as in the U statistic). The comparison
     // is deliberately exact: only bitwise-equal scores are a tie, matching sklearn.
-    let mut ranks = vec![0.0f64; scores.len()];
+    let mut ranks = vec![0.0_f64; scores.len()];
     let mut i = 0;
     #[expect(
         clippy::float_cmp,
@@ -83,7 +81,7 @@ fn pr_curve(labels: &[f32], probs: &[f32]) -> Vec<PrPoint> {
     );
 
     let mut points = Vec::new();
-    let (mut tp, mut fp) = (0.0f64, 0.0f64);
+    let (mut tp, mut fp) = (0.0_f64, 0.0_f64);
     #[expect(
         clippy::float_cmp,
         reason = "ties are defined by bitwise-equal scores, as in sklearn"
@@ -105,30 +103,6 @@ fn pr_curve(labels: &[f32], probs: &[f32]) -> Vec<PrPoint> {
     }
     points.reverse();
     points
-}
-
-/// Lowest threshold whose precision on the AI class still clears `target`, maximising recall.
-///
-/// Magika's rule (Section V-D): fix precision, take the best remaining recall. For slop detection
-/// the class worth protecting is human text, so precision on "AI" is the constraint that matters —
-/// it bounds how often a human is wrongly accused. Falls back to the best-F1 threshold when no
-/// threshold reaches the target.
-#[must_use]
-pub fn threshold_at_precision(labels: &[f32], probs: &[f32], target: f64) -> f32 {
-    // Recall is non-increasing in the threshold, so the first qualifying point (ascending
-    // thresholds) carries the maximum recall among them — sklearn's argmax picks the same one.
-    pr_curve(labels, probs)
-        .iter()
-        .find(|p| p.precision >= target)
-        .map_or_else(
-            || {
-                tracing::warn!(
-                    "no threshold reaches precision {target:.2}; falling back to best F1"
-                );
-                threshold_at_best_f1(labels, probs)
-            },
-            |point| point.threshold,
-        )
 }
 
 /// The threshold with the highest F1, first one on ties.
@@ -172,13 +146,13 @@ pub fn fit_temperature(labels: &[f32], logits: &[f32]) -> f64 {
             .zip(logits)
             .map(|(&y, &z)| {
                 let z = f64::from(z) / t;
-                z.max(0.0) - z * f64::from(y) + (1.0 + (-z.abs()).exp()).ln()
+                z.max(0.0) - z * f64::from(y) + (-z.abs()).exp().ln_1p()
             })
             .sum::<f64>()
             / labels.len() as f64
     };
-    let (mut lo, mut hi) = (0.05f64.ln(), 20f64.ln());
-    let phi = (5f64.sqrt() - 1.0) / 2.0;
+    let (mut lo, mut hi) = (0.05_f64.ln(), 20_f64.ln());
+    let phi = (5_f64.sqrt() - 1.0) / 2.0;
     let (mut a, mut b) = (hi - phi * (hi - lo), lo + phi * (hi - lo));
     let (mut fa, mut fb) = (nll(a.exp()), nll(b.exp()));
     for _ in 0..60 {
@@ -197,15 +171,6 @@ pub fn fit_temperature(labels: &[f32], logits: &[f32]) -> f64 {
         }
     }
     f64::midpoint(lo, hi).exp()
-}
-
-/// AUC of a confidence signal at ranking correct predictions above errors (0.5 = no signal).
-///
-/// `None` when every prediction is correct or every one wrong — there is no ranking to measure.
-#[must_use]
-pub fn confidence_ranking_auc(correct: &[f32], confidence: &[f32]) -> Option<f64> {
-    let right = correct.iter().filter(|&&c| c > 0.5).count();
-    (right > 0 && right < correct.len()).then(|| roc_auc(correct, confidence))
 }
 
 /// Classification metrics at one decision threshold, `sklearn.metrics` semantics
@@ -231,7 +196,7 @@ pub struct ThresholdMetrics {
 /// Score `prob >= threshold` predictions against the labels.
 #[must_use]
 pub fn score(labels: &[f32], probs: &[f32], threshold: f32) -> ThresholdMetrics {
-    let (mut tp, mut fp, mut tn, mut fn_) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let (mut tp, mut fp, mut tn, mut fn_) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
     for (&label, &prob) in labels.iter().zip(probs) {
         match (label > 0.5, prob >= threshold) {
             (true, true) => tp += 1.0,
@@ -278,8 +243,8 @@ mod tests {
         }
     }
 
-    // Oracle cases computed with sklearn's precision_recall_curve and the Python
-    // threshold_at_precision / threshold_at_best_f1 / score they feed.
+    // Oracle cases computed with sklearn's precision_recall_curve and the threshold_at_best_f1 /
+    // score they feed.
     const A: (&[f32], &[f32]) = (&[0., 0., 1., 1.], &[0.1, 0.4, 0.35, 0.8]);
     const B: (&[f32], &[f32]) = (
         &[1., 0., 1., 1., 0., 0., 1., 0.],
@@ -288,35 +253,8 @@ mod tests {
     const C: (&[f32], &[f32]) = (&[0., 0., 0., 1., 1.], &[0.1, 0.2, 0.3, 0.7, 0.9]);
 
     #[test]
-    fn threshold_at_precision_matches_sklearn() {
-        let cases = [
-            (A, 0.99, 0.8f32),
-            (A, 0.7, 0.8),
-            (A, 0.6, 0.35),
-            (B, 0.7, 0.65),
-            (B, 0.6, 0.5),
-            (C, 0.99, 0.7),
-            (C, 0.6, 0.3),
-        ];
-        for ((labels, probs), target, want) in cases {
-            let got = threshold_at_precision(labels, probs, target);
-            assert!(
-                (got - want).abs() < 1e-9,
-                "target {target}: got {got}, sklearn says {want}"
-            );
-        }
-    }
-
-    #[test]
-    fn unreachable_precision_falls_back_to_best_f1() {
-        // No point on B's curve reaches precision 0.99; sklearn's port falls back to 0.65.
-        let got = threshold_at_precision(B.0, B.1, 0.99);
-        assert!((got - 0.65).abs() < 1e-9, "got {got}, sklearn says 0.65");
-    }
-
-    #[test]
     fn threshold_at_best_f1_matches_sklearn() {
-        let cases = [(A, 0.35f32), (B, 0.65), (C, 0.7)];
+        let cases = [(A, 0.35_f32), (B, 0.65), (C, 0.7)];
         for ((labels, probs), want) in cases {
             let got = threshold_at_best_f1(labels, probs);
             assert!((got - want).abs() < 1e-9, "got {got}, sklearn says {want}");
@@ -334,7 +272,7 @@ mod tests {
         // of positives is sigmoid(z / 2), so the NLL-optimal temperature is 2 (up to count
         // rounding).
         let (mut labels, mut logits) = (Vec::new(), Vec::new());
-        for z in [-4.0f32, -2.0, 0.0, 2.0, 4.0] {
+        for z in [-4.0_f32, -2.0, 0.0, 2.0, 4.0] {
             let p = 1.0 / (1.0 + (-z / 2.0).exp());
             let pos = (1000.0 * p).round() as usize;
             for i in 0..1000 {
@@ -347,19 +285,11 @@ mod tests {
     }
 
     #[test]
-    fn confidence_ranking_needs_both_outcomes() {
-        assert!(confidence_ranking_auc(&[1.0, 1.0], &[0.9, 0.1]).is_none());
-        // Confidence perfectly ranks the correct prediction above the error.
-        let auc = confidence_ranking_auc(&[1.0, 0.0, 1.0], &[0.9, 0.1, 0.8]);
-        assert_eq!(auc, Some(1.0));
-    }
-
-    #[test]
     fn score_matches_sklearn() {
         // sklearn accuracy/precision/recall/f1/mcc on case B at three thresholds.
         let cases = [
             (
-                0.5f32,
+                0.5_f32,
                 0.625,
                 0.6,
                 0.75,

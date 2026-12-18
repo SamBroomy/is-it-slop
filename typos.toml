@@ -1,0 +1,14 @@
+# typos: spell-check identifiers and prose. Text samples (test fixtures, bench corpora) are
+# human writing with its own misspellings, so they are skipped.
+[files]
+extend-exclude = ["*.jsonl", ".git/", "c/compile_flags.txt", "crates/is-it-slop/tests/fixtures/", "data/"]
+
+[default.extend-words]
+arange = "arange"  # torch.arange
+caf    = "caf"  # the bytes of "café" in Latin-1, cut before the é
+cpy    = "cpy"  # Ruff's copyright rule prefix
+fpr    = "fpr"  # false positive rate
+gam    = "gam"  # CRF gamma
+mis    = "mis"  # "mis-decoded"
+optin  = "optin"  # clang-analyzer-optin checks
+thr    = "thr"  # threshold

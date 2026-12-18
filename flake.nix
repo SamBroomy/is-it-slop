@@ -117,15 +117,17 @@
             uv
             pkg-config
             prek
-            powershell
             shellcheck
             actionlint
+            zizmor
             nixfmt
             statix
             deadnix
             nixf
             tombi
-            yamllint
+            # Only its wrapped binary: as a plain input, yamllint's Python setup hook exports PYTHONPATH and
+            # _PYTHON_SYSCONFIGDATA_NAME for Python 3.14, which make maturin name extensions cp314 in any venv.
+            (pkgs.writeShellScriptBin "yamllint" ''exec ${pkgs.yamllint}/bin/yamllint "$@"'')
             yamlfmt
             rumdl
             oxlint
@@ -134,7 +136,7 @@
             ktlint
             clang-tools
             cppcheck
-            wasm-tools
+            typos
             cargo-shear
             cargo-nextest
             cargo-hack
@@ -142,118 +144,50 @@
             deslopPlease
           ];
 
-          # The binding shells build native extensions and test binaries, so they carry their own C
-          # compiler and linker; the default shell uses the host's (see `default` below).
+          # The Android shell carries its own C compiler and linker; the others use the host's.
           ccPackages = [ pkgs.stdenv.cc ];
 
-          kotlinPackages = with pkgs; [
-            jdk17
-          ];
+          # Per-module tools live next to each module's justfile.
+          rustTargetsHook = import ./nix/rust-targets.nix;
+          js = import ./js/devshell.nix { inherit pkgs rustTargetsHook; };
+          kotlin = import ./kotlin/devshell.nix {
+            inherit
+              nixpkgs
+              pkgs
+              system
+              rustTargetsHook
+              ;
+          };
 
-          jsPackages = with pkgs; [
-            nodejs
-            wasm-bindgen-cli
-            binaryen
-          ];
-
-          checkRustTargetsHook = targets: ''
-            required_targets="${targets}"
-            installed_targets="$(rustup target list --installed 2>/dev/null | tr '\n' ' ' || true)"
-            missing_targets=""
-            for target in $required_targets; do
-              case " $installed_targets " in
-                *" $target "*) ;;
-                *) missing_targets="$missing_targets $target" ;;
-              esac
-            done
-            if [ -n "$missing_targets" ]; then
-              echo "Installing missing Rust targets:$missing_targets"
-              rustup target add $missing_targets
-            fi
-          '';
-
-          # Cross C/C++ compilers for cross-target `cargo check` / tests on x86_64 Linux.
-          # cc-rs looks for the target-prefixed compiler in C/C++ build scripts, not just rustc's target.
-          crossShellHook =
-            pkgs.lib.optionalString (pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isx86_64)
-              ''
-                export CC_aarch64_unknown_linux_gnu="${pkgs.pkgsCross.aarch64-multiplatform.stdenv.cc}/bin/aarch64-unknown-linux-gnu-gcc"
-                export CXX_aarch64_unknown_linux_gnu="${pkgs.pkgsCross.aarch64-multiplatform.stdenv.cc}/bin/aarch64-unknown-linux-gnu-g++"
-                export AR_aarch64_unknown_linux_gnu="${pkgs.pkgsCross.aarch64-multiplatform.stdenv.cc}/bin/aarch64-unknown-linux-gnu-ar"
-                export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="${pkgs.pkgsCross.aarch64-multiplatform.stdenv.cc}/bin/aarch64-unknown-linux-gnu-gcc"
-                export CC_x86_64_unknown_linux_musl="${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-gcc"
-                export CXX_x86_64_unknown_linux_musl="${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-g++"
-                export AR_x86_64_unknown_linux_musl="${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-ar"
-                export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-gcc"
-              '';
-
-          # Android SDK and NDK are unfree and ~2 GB, so keep them in an opt-in shell (`nix develop .#android`).
-          androidPkgs = import nixpkgs {
-            inherit system;
-            config = {
-              allowUnfree = true;
-              android_sdk.accept_license = true;
+          # mkShellNoCC avoids injecting Nix's cc-wrapper/glibc over host CUDA and system linkers on non-NixOS Linux.
+          mkShell =
+            {
+              packages ? [ ],
+              env ? { },
+              shellHook ? "",
+            }:
+            pkgs.mkShellNoCC {
+              inherit env shellHook;
+              packages = basePackages ++ packages;
             };
-          };
-          ndkVersion = "27.0.12077973";
-          buildToolsVersion = "35.0.0";
-          androidComposition = androidPkgs.androidenv.composeAndroidPackages {
-            platformVersions = [ "35" ];
-            buildToolsVersions = [ buildToolsVersion ];
-            includeNDK = true;
-            ndkVersions = [ ndkVersion ];
-          };
-          androidSdk = androidComposition.androidsdk;
-          androidSdkRoot = "${androidSdk}/libexec/android-sdk";
         in
         {
-          # mkShellNoCC avoids injecting Nix's cc-wrapper/glibc over host CUDA and system linkers on non-NixOS Linux.
-          default = pkgs.mkShellNoCC {
-            packages = basePackages;
+          # Every module but Android: the JDK, Node and WASM tools cost ~0.7 GB and let editors and
+          # every `just` recipe find them without switching shells.
+          default = mkShell {
+            packages = kotlin.jvm.packages ++ js.packages;
+            inherit (kotlin.jvm) env;
+            inherit (js) shellHook;
           };
 
           # Cross-target C/C++ toolchains are only needed when checking other triples; keep them out
           # of the everyday shells (large closure) and use `nix develop .#cross`.
-          cross = pkgs.mkShellNoCC {
-            packages = basePackages;
-            shellHook = crossShellHook;
-          };
+          cross = mkShell { shellHook = import ./nix/cross.nix { inherit pkgs; }; };
 
-          kotlin = pkgs.mkShellNoCC {
-            packages = basePackages ++ ccPackages ++ kotlinPackages;
-            JAVA_HOME = "${pkgs.jdk17.home}";
-          };
-
-          js = pkgs.mkShellNoCC {
-            packages = basePackages ++ ccPackages ++ jsPackages;
-            shellHook = checkRustTargetsHook "wasm32-unknown-unknown";
-          };
-
-          # Everything needed to build and test Rust, Python, C, Kotlin/JVM, JS/WASM, and JS/Node locally
-          # without pulling the ~2 GB unfree Android SDK (`nix develop .#android` adds Android on top of `kotlin`).
-          bindings = pkgs.mkShellNoCC {
-            packages = basePackages ++ ccPackages ++ kotlinPackages ++ jsPackages;
-            JAVA_HOME = "${pkgs.jdk17.home}";
-            shellHook = checkRustTargetsHook "wasm32-unknown-unknown";
-          };
-
-          android = androidPkgs.mkShellNoCC {
-            packages =
-              basePackages
-              ++ ccPackages
-              ++ kotlinPackages
-              ++ (with androidPkgs; [
-                cargo-ndk
-                androidSdk
-              ]);
-
-            JAVA_HOME = "${pkgs.jdk17.home}";
-            ANDROID_HOME = androidSdkRoot;
-            ANDROID_SDK_ROOT = androidSdkRoot;
-            ANDROID_NDK_HOME = "${androidSdkRoot}/ndk/${ndkVersion}";
-            GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidSdkRoot}/build-tools/${buildToolsVersion}/aapt2";
-
-            shellHook = checkRustTargetsHook "aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android";
+          # The ~2 GB unfree Android SDK and NDK; `just kotlin::build-aar` enters it when needed.
+          android = mkShell {
+            packages = ccPackages ++ kotlin.android.packages;
+            inherit (kotlin.android) env shellHook;
           };
         }
       );

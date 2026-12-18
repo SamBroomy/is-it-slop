@@ -80,12 +80,11 @@ mod tokens;
 
 use std::num::NonZeroUsize;
 
-pub use analysis::{Analysis, Chunk, Warnings};
+pub use analysis::{Analysis, Chunk, MIN_JUDGED_TOKENS, Truncation, Warnings};
 pub use backend::{Backend, BackendInfo, available_backends};
 pub use calibration::BranchScores;
 pub use classification::{Basis, Classification, Strength};
 pub use error::{Error, Result};
-use is_it_slop_preprocessing::as_strs;
 pub use model::{DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS};
 use resolved::Resolved;
 pub use settings::{BACKEND_ENV, CPU_FALLBACK_ENV, CpuFallback, EnvError, ParseError};
@@ -106,7 +105,7 @@ pub mod decision {
 /// Scheduling knobs for tuning throughput on particular hardware. The defaults suit the selected
 /// backend, and every setting gives the same predictions; only the time taken differs.
 pub mod tuning {
-    pub use crate::pipeline::{Concurrency, Strategy, default_strategy};
+    pub use crate::pipeline::{Concurrency, Strategy};
 }
 
 /// What a process's accelerator fallback did after a runtime device failure.
@@ -266,7 +265,7 @@ impl Detector {
     /// The scheduling this detector uses on its resolved backend.
     #[must_use]
     pub fn strategy(&self) -> Strategy {
-        let default = pipeline::strategy_for(self.resolved.backend);
+        let default = Strategy::for_backend(self.resolved.backend);
         Strategy::new(
             self.docs_per_forward
                 .unwrap_or_else(|| default.docs_per_forward()),
@@ -370,7 +369,8 @@ impl Detector {
     ///   in that pass.
     #[must_use]
     pub fn analyze_each<'t, T: AsRef<str>>(&self, texts: &'t [T]) -> Vec<Result<Analysis<'t>>> {
-        self.analyze_strs(&as_strs(texts))
+        let texts: Vec<&str> = texts.iter().map(AsRef::as_ref).collect();
+        self.analyze_strs(&texts)
     }
 
     fn analyze_strs<'t>(&self, texts: &[&'t str]) -> Vec<Result<Analysis<'t>>> {
@@ -496,7 +496,7 @@ mod tests {
         let texts = ["Real text here.", "   ", "", "More real text."];
         let results = Detector::new().analyze_each(&texts);
         assert_eq!(results.len(), 4);
-        assert!(results[0].is_ok());
+        results[0].as_ref().unwrap();
         assert_eq!(results[1].as_ref().err(), Some(&Error::EmptyInput));
         assert_eq!(results[2].as_ref().err(), Some(&Error::EmptyInput));
         let alone = analyze("More real text.").unwrap();
@@ -508,15 +508,17 @@ mod tests {
     #[test]
     fn analyze_batch_is_all_or_nothing() {
         let detector = Detector::new();
-        assert!(detector.analyze_batch(&["Real text here.", "   "]).is_err());
-        assert!(detector.analyze_batch::<&str>(&[]).is_err());
+        detector
+            .analyze_batch(&["Real text here.", "   "])
+            .unwrap_err();
+        detector.analyze_batch::<&str>(&[]).unwrap_err();
         assert_eq!(detector.analyze_batch(&["One.", "Two."]).unwrap().len(), 2);
     }
 
     #[test]
     fn blank_text_is_an_error() {
-        assert!(analyze("").is_err());
-        assert!(analyze("   \n\t  ").is_err());
+        analyze("").unwrap_err();
+        analyze("   \n\t  ").unwrap_err();
     }
 
     #[test]
@@ -539,7 +541,7 @@ mod tests {
     fn strategy_settings_fill_the_rest_from_the_resolved_backend() {
         use tuning::Concurrency;
 
-        let default = pipeline::strategy_for(Detector::new().backend_info().backend);
+        let default = Strategy::for_backend(Detector::new().backend_info().backend);
         assert_eq!(Detector::new().strategy_override(), None);
         assert_eq!(Detector::new().strategy(), default);
         let two = NonZeroUsize::new(2).unwrap();
@@ -568,16 +570,16 @@ mod tests {
 
         let docs = |n| NonZeroUsize::new(n).unwrap();
         assert_eq!(
-            pipeline::strategy_for(Backend::Flex),
+            Strategy::for_backend(Backend::Flex),
             Strategy::new(docs(1), Concurrency::Concurrent)
         );
         assert_eq!(
-            pipeline::strategy_for(Backend::Metal),
+            Strategy::for_backend(Backend::Metal),
             Strategy::new(docs(64), Concurrency::Sequential)
         );
         for backend in [Backend::Cuda, Backend::Rocm, Backend::Wgpu, Backend::Vulkan] {
             assert_eq!(
-                pipeline::strategy_for(backend),
+                Strategy::for_backend(backend),
                 Strategy::new(docs(8), Concurrency::Sequential),
                 "{backend} default strategy"
             );
@@ -682,6 +684,21 @@ mod tests {
         assert!(analysis.num_chunks() > 8, "got {}", analysis.num_chunks());
         assert!(analysis.chunk_dispersion().is_some());
         assert!(!analysis.warnings().truncated);
+        assert_eq!(analysis.truncation(), None);
+    }
+
+    #[test]
+    fn texts_past_the_chunk_cap_report_how_much_was_read() {
+        let chunk_cap_tokens = is_it_slop_preprocessing::encoder::MAX_CHUNKS_PER_DOCUMENT * 256;
+        let long = "Every sentence in this text adds a few more tokens to read. ".repeat(10_000);
+        let analysis = analyze(&long).unwrap();
+        assert!(analysis.warnings().truncated);
+        let cut = analysis.truncation().unwrap();
+        assert_eq!(cut.tokens_read, analysis.token_count());
+        assert!(cut.tokens_read <= chunk_cap_tokens);
+        assert!(cut.tokens_read > chunk_cap_tokens - 256);
+        assert_eq!(cut.chars_total, long.chars().count());
+        assert!(0 < cut.chars_read && cut.chars_read < cut.chars_total);
     }
 
     #[test]

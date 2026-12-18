@@ -10,7 +10,7 @@ curation (data/<v>/*.parquet)
   -> just eval::evaluate       check the exported model in Burn on the splits
 ```
 
-torch is an extra so that `uv sync --all-packages` (CI) does not install a CUDA build. On the training machine: `uv sync --package training --extra torch`.
+torch is not in the default set, so `uv sync --all-packages` installs no torch. Pick the build with an extra: `uv sync --package training --extra cu135` on a CUDA machine (Linux, Windows), `--extra cpu` elsewhere and in CI. The two extras are exclusive and come from the PyTorch indexes configured in `pyproject.toml`.
 
 ## Commands
 
@@ -20,7 +20,7 @@ just pytraining::train --name run --cache-dir /path/to/cache --runs-dir /path/to
 just pytraining::export /path/to/runs/run/best_val.pt /path/to/cache
 ```
 
-`train` defaults follow the shipped `ConvLex` shape: a 288-wide trunk (`hidden=384`), 16 epochs, an EMA of the weights from epoch 4, 3-class per-token supervision with short-span CutMix, and distillation from teacher logits if `--teacher-logits` is given.
+`train` defaults follow the shipped `ConvLex` shape: a 288-wide trunk (`hidden=384`), 16 epochs, an EMA of the weights from epoch 4, 3-class per-token supervision with short-span CutMix, 5% of windows swapped for a 16-96 token document prefix, and distillation from teacher logits if `--teacher-logits` is given.
 
 `export` writes `model.f16.safetensors`, `model_config.json`, `encoder_config.json` and `calibration.json` (see `calibrate.py` for what each number is and how it is fitted, always on the validation split). It also checks that storing f16 does not move the validation AUC. Bump `MODEL_VERSION` in `crates/is-it-slop-model/build.rs` when the weights change, and keep the f32 `model.safetensors` (`--reference-dir`) for the GitHub release.
 

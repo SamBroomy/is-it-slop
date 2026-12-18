@@ -11,14 +11,18 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use is_it_slop_cli::{AGENT_ENV_VARS, BATCH_SIZE};
+use is_it_slop_cli::{AGENT_ENV, AGENT_ENV_VARS, BATCH_SIZE};
 
 /// Inference settings the runs below must not inherit from the test's environment.
 const INFERENCE_ENV_VARS: [&str; 2] = ["IS_IT_SLOP_BACKEND", "IS_IT_SLOP_CPU_FALLBACK"];
 
 fn run_with_env(args: &[&str], stdin: &str, extra_env: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_is-it-slop"));
-    for var in AGENT_ENV_VARS.iter().chain(&INFERENCE_ENV_VARS) {
+    for var in AGENT_ENV_VARS
+        .iter()
+        .chain(&[AGENT_ENV])
+        .chain(&INFERENCE_ENV_VARS)
+    {
         cmd.env_remove(var);
     }
     for &(k, v) in extra_env {
@@ -282,6 +286,28 @@ fn exit_status_reports_whether_any_document_is_ai() {
         output.status.code(),
         Some(2),
         "a run rejected before it starts is an error, not Human"
+    );
+}
+
+#[test]
+fn a_text_too_short_to_judge_is_uncertain_unless_a_threshold_forces_it() {
+    let text = "See you at 3pm.";
+    let rows = stdout_lines(&run(&["-o", "tsv", text], ""));
+    assert!(
+        rows[1].starts_with("argument\tuncertain\ttoo_short\tclose\t"),
+        "{rows:?}"
+    );
+    let output = run(&["-e", "-o", "label", text], "");
+    assert_eq!(
+        output.status.code(),
+        Some(4),
+        "Uncertain under --exit-status"
+    );
+
+    let rows = stdout_lines(&run(&["-o", "tsv", "-t", "0.01", text], ""));
+    assert!(
+        rows[1].starts_with("argument\tai\tthreshold\tclose\t"),
+        "{rows:?}"
     );
 }
 
@@ -644,4 +670,20 @@ fn closed_stdout_exits_cleanly_while_workers_are_busy() {
     // The reader thread dropped stdout after one line; the next write sees EPIPE.
     let status = child.wait().expect("binary exits");
     assert!(status.success(), "broken pipe must exit 0, got {status:?}");
+}
+
+#[test]
+fn stats_go_to_stderr_and_leave_stdout_alone() {
+    let input = "A first line of text to score.\nA second line of text to score.\n";
+    let plain = run(&["-i", "lines", "-o", "jsonl"], input);
+    let with_stats = run(&["-i", "lines", "-o", "jsonl", "--stats"], input);
+    assert!(with_stats.status.success());
+    assert_eq!(with_stats.stdout, plain.stdout);
+    assert!(!stderr(&plain).contains("stats:"));
+    let line = stderr(&with_stats);
+    assert!(
+        line.starts_with("stats: documents=2 scored=2 failed=0 tokens="),
+        "{line}"
+    );
+    assert!(line.contains(" backend="), "{line}");
 }

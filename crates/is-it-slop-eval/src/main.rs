@@ -27,11 +27,16 @@ use is_it_slop_eval::{
     data::{SplitData, read_split},
     evaluation::{fit_temperature, roc_auc, score, threshold_at_best_f1},
 };
-use is_it_slop_model::{ConvLex, ConvLexConfig, pretrained};
-use is_it_slop_preprocessing::encoder::{DocumentEncoder, TextCleaning};
+use is_it_slop_model::{
+    ConvLex, ConvLexConfig,
+    pretrained::{self, LengthTemperature},
+};
+use is_it_slop_preprocessing::encoder::{DocumentEncoder, MAX_CHUNKS_PER_DOCUMENT, TextCleaning};
 
 /// Documents per forward pass.
 const BATCH: usize = 256;
+/// Padded token positions per forward pass, which bounds memory when long documents share one.
+const MAX_TOKEN_POSITIONS_PER_PASS: usize = 262_144;
 
 #[derive(Parser, Debug)]
 struct Cli {
@@ -56,7 +61,7 @@ struct EvaluateArgs {
     /// A bundle written by `training export`; the model embedded in the crate if absent.
     #[arg(long)]
     bundle_dir: Option<PathBuf>,
-    /// Rows per split, for smoke runs (a stride sample, since the parquets are grouped by label).
+    /// Rows per split, for smoke runs (an even stride through the file).
     #[arg(long)]
     limit: Option<usize>,
     /// Also write `<split>.scores.txt`: one calibrated AI probability per row, in row order.
@@ -73,16 +78,32 @@ struct Bundle {
 
 /// The document-level part of `calibration.json`.
 #[derive(serde::Deserialize)]
+#[serde(from = "CalibrationJson")]
 struct Calibration {
+    temperature: LengthTemperature,
+    doc_ai_threshold: f32,
+    doc_human_threshold: f32,
+}
+
+/// [`Calibration`] as `calibration.json` spells it.
+#[derive(serde::Deserialize)]
+struct CalibrationJson {
     temperature: f32,
     length_temperature_coeff: f32,
     doc_ai_threshold: f32,
     doc_human_threshold: f32,
 }
 
-impl Calibration {
-    fn temperature_for(&self, tokens: usize) -> f32 {
-        pretrained::length_temperature(self.temperature, self.length_temperature_coeff, tokens)
+impl From<CalibrationJson> for Calibration {
+    fn from(json: CalibrationJson) -> Self {
+        Self {
+            temperature: LengthTemperature {
+                base: json.temperature,
+                coeff: json.length_temperature_coeff,
+            },
+            doc_ai_threshold: json.doc_ai_threshold,
+            doc_human_threshold: json.doc_human_threshold,
+        }
     }
 }
 
@@ -93,8 +114,7 @@ impl Bundle {
             model: pretrained::load(device),
             encoder: curated_encoder(pretrained::ENCODER_CONFIG)?,
             calibration: Calibration {
-                temperature: pretrained::CALIBRATION_TEMPERATURE,
-                length_temperature_coeff: pretrained::LENGTH_TEMPERATURE_COEFF,
+                temperature: pretrained::LENGTH_TEMPERATURE,
                 doc_ai_threshold: pretrained::DOC_AI_THRESHOLD,
                 doc_human_threshold: pretrained::DOC_HUMAN_THRESHOLD,
             },
@@ -110,10 +130,13 @@ impl Bundle {
         };
         let config: ConvLexConfig =
             serde_json::from_str(&read("model_config.json")?).context("model_config.json")?;
-        let weights = ["model.f16.safetensors", "model.safetensors"]
-            .iter()
-            .find_map(|name| std::fs::read(dir.join(name)).ok())
-            .with_context(|| format!("no model weights in {}", dir.display()))?;
+        let weights = match std::fs::read(dir.join("model.f16.safetensors")) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::read(dir.join("model.safetensors"))
+            }
+            other => other,
+        }
+        .with_context(|| format!("reading model weights from {}", dir.display()))?;
         let calibration: Calibration =
             serde_json::from_str(&read("calibration.json")?).context("calibration.json")?;
         Ok(Self {
@@ -147,35 +170,61 @@ fn load(data_dir: &Path, limit: Option<usize>, name: &str) -> Result<SplitData> 
 }
 
 /// The raw document logits of `split` and the token count of each document, one per row.
+///
+/// Every chunk of a document is scored, up to the same cap inference applies, so long documents
+/// get the result the crate would give them.
 fn logits(bundle: &Bundle, split: &SplitData, device: &Device) -> (Vec<f32>, Vec<usize>) {
     use burn::tensor::{Int, Tensor};
 
-    let (chunks, size) = (bundle.encoder.max_chunks(), bundle.encoder.chunk_size());
-    let encoded = bundle.encoder.encode_batch(&split.texts, &split.labels);
+    let size = bundle.encoder.chunk_size();
     let pad = bundle.encoder.pad_id();
-    let mut out = Vec::with_capacity(encoded.len());
-    let mut tokens = Vec::with_capacity(encoded.len());
-    for docs in encoded.chunks(BATCH) {
-        tokens.extend(
-            docs.iter()
-                .map(|doc| doc.ids.iter().filter(|&&id| id != pad).count()),
-        );
-        let ids: Vec<i64> = docs
-            .iter()
-            .flat_map(|doc| doc.ids.iter().map(|&id| i64::from(id)))
-            .collect();
-        let ids =
-            Tensor::<1, Int>::from_ints(ids.as_slice(), device).reshape([docs.len(), chunks, size]);
-        out.extend(
-            bundle
-                .model
-                .forward(ids)
-                .doc_logits
-                .into_data()
-                .convert::<f32>()
-                .try_to_vec::<f32>()
-                .expect("logits are readable as f32"),
-        );
+    let mut encoded = bundle.encoder.encode_batch_chunks(&split.texts);
+    for ids in &mut encoded {
+        ids.truncate(MAX_CHUNKS_PER_DOCUMENT * size);
+    }
+    let tokens = encoded
+        .iter()
+        .map(|ids| ids.iter().filter(|&&id| id != pad).count())
+        .collect();
+
+    // Shortest first, so the documents of one pass pad to similar lengths.
+    let mut order: Vec<usize> = (0..encoded.len()).collect();
+    order.sort_by_key(|&row| encoded[row].len());
+    let mut out = vec![0.0; encoded.len()];
+    let mut start = 0;
+    while start < order.len() {
+        let mut end = start + 1;
+        while end < order.len()
+            && end - start < BATCH
+            && (end + 1 - start) * encoded[order[end]].len() <= MAX_TOKEN_POSITIONS_PER_PASS
+        {
+            end += 1;
+        }
+        let group = &order[start..end];
+        let width = encoded[group[group.len() - 1]].len();
+        let mut ids = vec![i64::from(pad); group.len() * width];
+        for (slot, &row) in group.iter().enumerate() {
+            for (to, &id) in ids[slot * width..].iter_mut().zip(&encoded[row]) {
+                *to = i64::from(id);
+            }
+        }
+        let ids = Tensor::<1, Int>::from_ints(ids.as_slice(), device).reshape([
+            group.len(),
+            width / size,
+            size,
+        ]);
+        let doc_logits = bundle
+            .model
+            .forward(ids)
+            .doc_logits
+            .into_data()
+            .convert::<f32>()
+            .try_to_vec::<f32>()
+            .expect("logits are readable as f32");
+        for (&row, logit) in group.iter().zip(doc_logits) {
+            out[row] = logit;
+        }
+        start = end;
     }
     (out, tokens)
 }
@@ -198,8 +247,8 @@ fn evaluate(args: &EvaluateArgs) -> Result<()> {
     let calibration = &bundle.calibration;
     println!(
         "temperature {:.4} + {:.4}/sqrt(tokens), human <= {:.4}, ai >= {:.4}",
-        calibration.temperature,
-        calibration.length_temperature_coeff,
+        calibration.temperature.base,
+        calibration.temperature.coeff,
         calibration.doc_human_threshold,
         calibration.doc_ai_threshold,
     );
@@ -209,7 +258,7 @@ fn evaluate(args: &EvaluateArgs) -> Result<()> {
     for name in &args.splits {
         let split = load(&args.data_dir, args.limit, name)?;
         let (logits, tokens) = logits(&bundle, &split, &device);
-        let probs = calibrated(&logits, |row| calibration.temperature_for(tokens[row]));
+        let probs = calibrated(&logits, |row| calibration.temperature.at(tokens[row]));
 
         let metrics = score(&split.labels, &probs, calibration.doc_ai_threshold);
         #[expect(

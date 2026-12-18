@@ -7,7 +7,7 @@
 
 use std::{borrow::Cow, ops::Range};
 
-use regex::Regex;
+use regex::{Captures, Regex};
 
 /// An edit step a cleaner can apply to its working text.
 pub(super) trait Rewrite: Sized {
@@ -18,6 +18,9 @@ pub(super) trait Rewrite: Sized {
 
     /// Replace every match of `regex`; `$n` in `replacement` expands to capture groups.
     fn replace_regex(self, regex: &Regex, replacement: &str) -> Self;
+
+    /// Replace every match of `regex` with what `replace` builds from its captures.
+    fn replace_regex_with(self, regex: &Regex, replace: impl Fn(&Captures<'_>) -> String) -> Self;
 
     /// Replace every character for which `map` returns `Some(replacement)` in one pass.
     fn map_chars(self, map: impl Fn(char) -> Option<&'static str>) -> Self;
@@ -49,6 +52,13 @@ impl Rewrite for Cow<'_, str> {
         }
     }
 
+    fn replace_regex_with(self, regex: &Regex, replace: impl Fn(&Captures<'_>) -> String) -> Self {
+        match regex.replace_all(&self, |captures: &Captures<'_>| replace(captures)) {
+            Cow::Owned(new) => Cow::Owned(new),
+            Cow::Borrowed(_) => self,
+        }
+    }
+
     fn map_chars(self, map: impl Fn(char) -> Option<&'static str>) -> Self {
         if !self.chars().any(|c| map(c).is_some()) {
             return self;
@@ -66,7 +76,7 @@ impl Rewrite for Cow<'_, str> {
 
     fn collapse_runs(self, run_char: char, max_run: usize) -> Self {
         let mut out = String::with_capacity(self.len());
-        let mut run = 0usize;
+        let mut run = 0_usize;
         for ch in self.chars() {
             if ch == run_char {
                 run += 1;
@@ -190,6 +200,17 @@ impl Rewrite for Tracked {
         self.splice(&edits)
     }
 
+    fn replace_regex_with(self, regex: &Regex, replace: impl Fn(&Captures<'_>) -> String) -> Self {
+        let edits: Vec<_> = regex
+            .captures_iter(&self.text)
+            .map(|captures| {
+                let whole = captures.get(0).expect("group 0 is the whole match");
+                (whole.range(), replace(&captures))
+            })
+            .collect();
+        self.splice(&edits)
+    }
+
     fn map_chars(self, map: impl Fn(char) -> Option<&'static str>) -> Self {
         let edits: Vec<_> = self
             .text
@@ -203,7 +224,7 @@ impl Rewrite for Tracked {
 
     fn collapse_runs(self, run_char: char, max_run: usize) -> Self {
         let mut edits = Vec::new();
-        let mut run = 0usize;
+        let mut run = 0_usize;
         for (at, ch) in self.text.char_indices() {
             if ch == run_char {
                 run += 1;

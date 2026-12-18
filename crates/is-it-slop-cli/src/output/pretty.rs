@@ -262,10 +262,11 @@ impl Pretty {
         match analysis.basis() {
             Basis::Spans => notes.push((self.share_list(shares), share_list_width(shares))),
             Basis::Contradiction => notes.push(self.plain_note("sentences read human", STYLE_DIM)),
+            Basis::TooShort => notes.push(self.plain_note("too short to judge", STYLE_WARN)),
             _ => {}
         }
         let flags = analysis.warnings();
-        if flags.short_text {
+        if flags.short_text && analysis.basis() != Basis::TooShort {
             notes.push(self.plain_note("short text", STYLE_WARN));
         }
         if flags.truncated {
@@ -291,7 +292,7 @@ impl Pretty {
             self.verdict(analysis.classification()),
             self.overall_track(analysis, COMPACT_TRACK),
             pct(analysis.ai_probability()),
-            truncate_left(&id.to_string(), room.max(COMPACT_MIN_ID)),
+            truncate_left(&id.single_line(), room.max(COMPACT_MIN_ID)),
         )
     }
 
@@ -710,7 +711,7 @@ impl Sink for Pretty {
             return self.write_compact(out, id, analysis);
         }
         if self.labelled {
-            writeln!(out, "--- {id} ---")?;
+            writeln!(out, "--- {} ---", id.single_line())?;
         }
         self.write_block(out, analysis)?;
         if self.labelled {
@@ -747,12 +748,15 @@ impl Sink for Pretty {
         if self.compact() {
             writeln!(out)?;
         }
-        writeln!(
-            out,
-            "{} documents: {}",
-            summary.documents(),
-            parts.join(", ")
-        )
+        let documents = match summary.documents() {
+            1 => "1 document".to_owned(),
+            count => format!("{count} documents"),
+        };
+        if parts.is_empty() {
+            writeln!(out, "{documents}")
+        } else {
+            writeln!(out, "{documents}: {}", parts.join(", "))
+        }
     }
 }
 
@@ -821,6 +825,16 @@ mod tests {
 
         let without = render(&mut Pretty::new(options(false)), &one(analysis));
         assert!(!without.lines().any(|l| l == "Chunks"), "{without}");
+    }
+
+    #[test]
+    fn text_with_no_tokens_has_no_sentences_row() {
+        // A zero-width space is not blank to the input check but yields no tokens.
+        let analysis = analyzed("\u{200b}");
+        assert_eq!(analysis.token_count(), 0);
+        let out = render(&mut Pretty::new(options(false)), &one(analysis));
+        assert!(!out.contains("Sentences"), "{out}");
+        assert!(!out.contains("100%"), "{out}");
     }
 
     #[test]
@@ -929,6 +943,14 @@ mod tests {
         assert!(out.contains("Overall"), "{out}");
         assert!(!out.contains("documents:"), "{out}");
         assert!(!out.contains("---"), "{out}");
+    }
+
+    #[test]
+    fn summary_counts_read_well_for_none_and_one() {
+        let none = render(&mut Pretty::new(options(true)), &[]);
+        assert!(none.ends_with("\n0 documents\n"), "{none:?}");
+        let one = render(&mut Pretty::new(options(true)), &[(file_id(1), Ok(ai()))]);
+        assert!(one.ends_with("\n1 document: 1 AI\n"), "{one:?}");
     }
 
     #[test]

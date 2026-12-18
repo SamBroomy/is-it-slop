@@ -5,8 +5,11 @@
 //! converts a sequence of byte offsets into all three units in one pass when the offsets mostly
 //! move forward, as chunk and hotspot ranges do.
 
+use std::ops::Range;
+
 /// One position in a text in every unit hosts index by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub struct Offset {
     /// UTF-8 bytes from the start.
     pub byte: usize,
@@ -82,8 +85,8 @@ impl<'t> Cursor<'t> {
     /// # Panics
     ///
     /// As [`Self::at`].
-    pub fn range(&mut self, range: &core::ops::Range<usize>) -> (Offset, Offset) {
-        (self.at(range.start), self.at(range.end))
+    pub fn range(&mut self, range: &Range<usize>) -> Range<Offset> {
+        self.at(range.start)..self.at(range.end)
     }
 }
 

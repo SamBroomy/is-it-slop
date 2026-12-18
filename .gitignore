@@ -19,6 +19,8 @@
 !justfile
 !flake.nix
 !flake.lock
+!/nix/*.nix
+!/scripts/*.sh
 !.envrc
 !dist-workspace.toml
 !deny.toml
@@ -42,12 +44,12 @@
 !/python/**/rust/Cargo.toml
 !/.cargo/config.toml
 !/python/**/README.md
-!.pre-commit-config.yaml
 !prek.toml
 !/.github/workflows/**/*.yaml
 # dist generates release.yml and calls its custom jobs by `<name>.yml`.
 !/.github/workflows/**/*.yml
 !/.github/workflows/**/*.md
+!/.github/zizmor.yml
 !release-plz.toml
 !/.config/tombi.toml
 !/.config/nextest.toml
@@ -56,8 +58,8 @@
 !/.config/yamlfmt.yaml
 !.editorconfig
 !.clang-format
+!/typos.toml
 !.zed/settings.json
-!.vscode/settings.json
 !assets/*.svg
 !assets/*.png
 !data/.gitkeep
@@ -67,9 +69,6 @@
 !/crates/is-it-slop-model/tests/fixtures/*.safetensors
 !/crates/is-it-slop-model/model/*.safetensors
 !/crates/is-it-slop-model/model/*.json
-# Golden-vector fixtures: small trained weights + expected outputs the parity tests assert against.
-!/crates/is-it-slop-eval/tests/fixtures/*.safetensors
-!/crates/is-it-slop-eval/tests/fixtures/*.json
 !/crates/is-it-slop/benches/corpus.jsonl
 !/crates/is-it-slop/tests/fixtures/*.json
 # Benchmark methodology, records and plots
@@ -82,6 +81,7 @@
 # Kotlin/JVM & Android library (everything lives under /kotlin; see kotlin/README.md)
 !/kotlin/README.md
 !/kotlin/justfile
+!/kotlin/devshell.nix
 !/kotlin/gradlew
 !/kotlin/gradlew.bat
 !/kotlin/gradle/wrapper/gradle-wrapper.jar
@@ -101,6 +101,7 @@
 !/c/README.md
 !/c/justfile
 !/c/compile_flags.txt
+!/c/.clang-tidy
 !/c/include/*.h
 !/c/tests/*.c
 !/c/scripts/*.sh
@@ -109,6 +110,7 @@
 
 # JS / TypeScript bindings (WASM + native Node.js addon)
 !/js/justfile
+!/js/devshell.nix
 !/js/.oxlintrc.json
 !/js/.oxfmtrc.json
 !/js/**/README.md
@@ -130,4 +132,3 @@
 
 # Dataset curation: the packaged sources file
 !/python/curation/src/curation/*.toml
-!/scripts/*.py

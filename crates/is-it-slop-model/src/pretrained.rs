@@ -22,25 +22,34 @@ pub const MODEL_VERSION: &str = env!("MODEL_VERSION");
 /// length fit saw.
 const MIN_CALIBRATION_TOKENS: usize = 8;
 
-/// Temperature the document logit is divided by for a document of `token_count` tokens.
+/// A document temperature that falls with length: `base + coeff / sqrt(tokens)`.
 ///
-/// Short documents have noisier logits, so they get a higher temperature:
-/// `CALIBRATION_TEMPERATURE + LENGTH_TEMPERATURE_COEFF / sqrt(tokens)`.
-#[must_use]
-pub fn document_temperature(token_count: usize) -> f32 {
-    length_temperature(
-        CALIBRATION_TEMPERATURE,
-        LENGTH_TEMPERATURE_COEFF,
-        token_count,
-    )
+/// Short documents have noisier logits, so they get a higher temperature. The embedded model's
+/// curve is [`LENGTH_TEMPERATURE`]; build one for the numbers of another `calibration.json`, such
+/// as a candidate bundle being evaluated.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LengthTemperature {
+    /// The temperature of a long document (`temperature` in `calibration.json`).
+    pub base: f32,
+    /// How much a short document's temperature exceeds `base`, scaled by `1 / sqrt(tokens)`
+    /// (`length_temperature_coeff` in `calibration.json`).
+    pub coeff: f32,
 }
 
-/// [`document_temperature`] for the numbers of another `calibration.json`, such as a candidate
-/// bundle being evaluated.
+impl LengthTemperature {
+    /// The temperature for a document of `token_count` tokens.
+    #[must_use]
+    pub fn at(self, token_count: usize) -> f32 {
+        let tokens = u16::try_from(token_count.max(MIN_CALIBRATION_TOKENS)).unwrap_or(u16::MAX);
+        self.base + self.coeff / f32::from(tokens).sqrt()
+    }
+}
+
+/// Temperature the embedded model's document logit is divided by for a document of
+/// `token_count` tokens: [`LENGTH_TEMPERATURE`] at that length.
 #[must_use]
-pub fn length_temperature(temperature: f32, coeff: f32, token_count: usize) -> f32 {
-    let tokens = u16::try_from(token_count.max(MIN_CALIBRATION_TOKENS)).unwrap_or(u16::MAX);
-    temperature + coeff / f32::from(tokens).sqrt()
+pub fn document_temperature(token_count: usize) -> f32 {
+    LENGTH_TEMPERATURE.at(token_count)
 }
 
 /// The embedded weights (half-precision safetensors).
@@ -89,7 +98,7 @@ mod tests {
         const {
             assert!(DOC_HUMAN_THRESHOLD > 0.0 && DOC_HUMAN_THRESHOLD < DOC_AI_THRESHOLD);
             assert!(DOC_AI_THRESHOLD < 1.0);
-            assert!(CALIBRATION_TEMPERATURE > 0.0 && LENGTH_TEMPERATURE_COEFF >= 0.0);
+            assert!(LENGTH_TEMPERATURE.base > 0.0 && LENGTH_TEMPERATURE.coeff >= 0.0);
             assert!(CRF_LAMBDA >= 0.0 && CRF_GAMMA >= 0.0 && CRF_MIN_RUN > 0);
         }
     }
@@ -97,7 +106,7 @@ mod tests {
     #[test]
     fn short_documents_get_a_higher_temperature() {
         assert!(document_temperature(16) > document_temperature(512));
-        assert!(document_temperature(512) > CALIBRATION_TEMPERATURE);
+        assert!(document_temperature(512) > LENGTH_TEMPERATURE.base);
         assert!((document_temperature(0) - document_temperature(8)).abs() < f32::EPSILON);
     }
 }

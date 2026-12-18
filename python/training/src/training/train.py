@@ -25,9 +25,10 @@ from torch.nn import functional
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 
-from .data import PackedSpanCollate, SpanCutMixTrainDataset, boundary_lut, build_synthetic_hybrid_eval
-from .evaluate import eval_docs_span, eval_hybrid_suite, fit_temperature, holdout_breakdown, sigmoid
-from .model import ConvLex, ModelConfig, soft_bucket_targets
+from training.config import ModelConfig
+from training.data import PackedSpanCollate, SpanCutMixTrainDataset, boundary_lut, build_synthetic_hybrid_eval
+from training.evaluate import eval_docs_span, eval_hybrid_suite, fit_temperature, holdout_breakdown, sigmoid
+from training.model import ConvLex, soft_bucket_targets
 
 if TYPE_CHECKING:
     import argparse
@@ -138,7 +139,7 @@ def train(args: argparse.Namespace) -> None:
     lut = boundary_lut(config.n_embeddings)
 
     print(
-        f"\n=== SPAN RUN: {args.name} | p_cross={args.p_cross} p_short={args.p_short_cross} p_same={args.p_same} "
+        f"\n=== SPAN RUN: {args.name} | p_cross={args.p_cross} p_short={args.p_short_cross} p_same={args.p_same} p_crop={args.p_short_crop} "
         f"pos_w={args.pos_loss_weight} frac_w={args.frac_loss_weight} ==="
     )
 
@@ -175,6 +176,7 @@ def train(args: argparse.Namespace) -> None:
         p_cross=args.p_cross,
         p_short_cross=args.p_short_cross,
         p_same=args.p_same,
+        p_short_crop=args.p_short_crop,
         seed=args.seed,
         teacher_doc_logits=teacher_logits,
     )
@@ -374,7 +376,8 @@ def train(args: argparse.Namespace) -> None:
 
     summary = {
         "name": args.name,
-        "config": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
+        # `run` is the command's function, which JSON cannot hold.
+        "config": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items() if k != "run"},
         "params": n_params,
         "f16_mb": round(n_params * 2 / 1e6, 2),
         "best_epoch": best_epoch,

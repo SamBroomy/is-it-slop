@@ -13,25 +13,27 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
-from ._is_it_slop_rust_bindings import BRANCH_SPLIT_GAP as _BRANCH_SPLIT_GAP
-from ._is_it_slop_rust_bindings import DOC_AI_THRESHOLD as _DOC_AI_THRESHOLD
-from ._is_it_slop_rust_bindings import DOC_HUMAN_THRESHOLD as _DOC_HUMAN_THRESHOLD
-from ._is_it_slop_rust_bindings import MIXED_MIN_SHARE as _MIXED_MIN_SHARE
-from ._is_it_slop_rust_bindings import MODEL_VERSION as _MODEL_VERSION
-from ._is_it_slop_rust_bindings import SHORT_TEXT_WARNING_TOKENS as _SHORT_TEXT_WARNING_TOKENS
-from ._is_it_slop_rust_bindings import AnalysisResult as _AnalysisResult
-from ._is_it_slop_rust_bindings import Chunk as _Chunk
-from ._is_it_slop_rust_bindings import Hotspot as _Hotspot
-from ._is_it_slop_rust_bindings import SentenceScore as _SentenceScore
-from ._is_it_slop_rust_bindings import __version__
-from ._is_it_slop_rust_bindings import analyze as _analyze
-from ._is_it_slop_rust_bindings import analyze_batch as _analyze_batch
-from ._is_it_slop_rust_bindings import analyze_each as _analyze_each
-from ._is_it_slop_rust_bindings import available_backends as _available_backends
-from ._is_it_slop_rust_bindings import backend_info as _backend_info
-from ._is_it_slop_rust_bindings import classify as _classify
-from ._is_it_slop_rust_bindings import fallback_report as _fallback_report
-from ._is_it_slop_rust_bindings import warm_up as _warm_up
+from is_it_slop._is_it_slop_rust_bindings import BRANCH_SPLIT_GAP as _BRANCH_SPLIT_GAP
+from is_it_slop._is_it_slop_rust_bindings import DOC_AI_THRESHOLD as _DOC_AI_THRESHOLD
+from is_it_slop._is_it_slop_rust_bindings import DOC_HUMAN_THRESHOLD as _DOC_HUMAN_THRESHOLD
+from is_it_slop._is_it_slop_rust_bindings import MIN_JUDGED_TOKENS as _MIN_JUDGED_TOKENS
+from is_it_slop._is_it_slop_rust_bindings import MIXED_MIN_SHARE as _MIXED_MIN_SHARE
+from is_it_slop._is_it_slop_rust_bindings import MODEL_VERSION as _MODEL_VERSION
+from is_it_slop._is_it_slop_rust_bindings import SHORT_TEXT_WARNING_TOKENS as _SHORT_TEXT_WARNING_TOKENS
+from is_it_slop._is_it_slop_rust_bindings import AnalysisResult as _AnalysisResult
+from is_it_slop._is_it_slop_rust_bindings import Chunk as _Chunk
+from is_it_slop._is_it_slop_rust_bindings import Hotspot as _Hotspot
+from is_it_slop._is_it_slop_rust_bindings import SentenceScore as _SentenceScore
+from is_it_slop._is_it_slop_rust_bindings import Truncation as _Truncation
+from is_it_slop._is_it_slop_rust_bindings import __version__
+from is_it_slop._is_it_slop_rust_bindings import analyze as _analyze
+from is_it_slop._is_it_slop_rust_bindings import analyze_batch as _analyze_batch
+from is_it_slop._is_it_slop_rust_bindings import analyze_each as _analyze_each
+from is_it_slop._is_it_slop_rust_bindings import available_backends as _available_backends
+from is_it_slop._is_it_slop_rust_bindings import backend_info as _backend_info
+from is_it_slop._is_it_slop_rust_bindings import classify as _classify
+from is_it_slop._is_it_slop_rust_bindings import fallback_report as _fallback_report
+from is_it_slop._is_it_slop_rust_bindings import warm_up as _warm_up
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -48,6 +50,9 @@ MODEL_VERSION: Final[str] = _MODEL_VERSION
 SHORT_TEXT_WARNING_TOKENS: Final[int] = _SHORT_TEXT_WARNING_TOKENS
 """Token count below which `is_short_text` is raised."""
 
+MIN_JUDGED_TOKENS: Final[int] = _MIN_JUDGED_TOKENS
+"""Token count below which the default verdict is `Uncertain` with `Basis.TOO_SHORT`."""
+
 MIXED_MIN_SHARE: Final[float] = _MIXED_MIN_SHARE
 """Minimum opposing token share required to classify a document as Mixed."""
 
@@ -58,6 +63,7 @@ __all__ = [
     "BRANCH_SPLIT_GAP",
     "DOC_AI_THRESHOLD",
     "DOC_HUMAN_THRESHOLD",
+    "MIN_JUDGED_TOKENS",
     "MIXED_MIN_SHARE",
     "MODEL_VERSION",
     "SHORT_TEXT_WARNING_TOKENS",
@@ -71,6 +77,7 @@ __all__ = [
     "Hotspot",
     "SentenceScore",
     "Strength",
+    "Truncation",
     "Verdict",
     "__version__",
     "analyze",
@@ -110,6 +117,7 @@ class Basis(StrEnum):
     SPANS = "spans"
     CONTRADICTION = "contradiction"
     THRESHOLD = "threshold"
+    TOO_SHORT = "too_short"
 
 
 class Strength(StrEnum):
@@ -198,7 +206,7 @@ class Chunk:
 
 @dataclass(frozen=True, slots=True)
 class Hotspot:
-    """A sentence-aligned stretch of the text with a single provenance verdict."""
+    """A sentence-aligned stretch of the text with a single provenance verdict (character offsets into the input text)."""
 
     start: int
     end: int
@@ -218,6 +226,18 @@ class SentenceScore:
 
 
 @dataclass(frozen=True, slots=True)
+class Truncation:
+    """How much of a too-long text the model read, always from its start.
+
+    Characters are Unicode code points, as Python string indices count them.
+    """
+
+    tokens_read: int
+    chars_read: int
+    chars_total: int
+
+
+@dataclass(frozen=True, slots=True)
 class Analysis:
     """Immutable result of analysing one text."""
 
@@ -232,6 +252,8 @@ class Analysis:
     is_short_text: bool
     is_mixed_content: bool
     is_truncated: bool
+    truncation: Truncation | None
+    """The part of the text the model read, or `None` unless `is_truncated`."""
     ai_share: float
     ai_assisted_share: float
     human_share: float
@@ -299,6 +321,10 @@ def _to_hotspot(inner: _Hotspot) -> Hotspot:
     )
 
 
+def _to_truncation(inner: _Truncation) -> Truncation:
+    return Truncation(tokens_read=inner.tokens_read, chars_read=inner.chars_read, chars_total=inner.chars_total)
+
+
 def _to_sentence(inner: _SentenceScore) -> SentenceScore:
     return SentenceScore(start=inner.start, end=inner.end, tokens=inner.tokens, ai_probability=inner.ai_probability)
 
@@ -316,6 +342,7 @@ def _to_analysis(inner: _AnalysisResult) -> Analysis:
         is_short_text=inner.is_short_text,
         is_mixed_content=inner.is_mixed_content,
         is_truncated=inner.is_truncated,
+        truncation=None if inner.truncation is None else _to_truncation(inner.truncation),
         ai_share=inner.ai_share,
         ai_assisted_share=inner.ai_assisted_share,
         human_share=inner.human_share,
@@ -460,7 +487,9 @@ def classify(
         Classification: Verdict for the text.
 
     Raises:
-        ValueError: If text is blank, threshold is not in [0, 1], or docs_per_forward is below 1.
+        ValueError: If text is blank, threshold is not in [0, 1], docs_per_forward is below 1, or the backend is
+            unknown or unavailable.
+        RuntimeError: If the accelerator fails and the failure cannot fall back to Flex.
 
     """  # ruff: ignore[extraneous-docstring-exception]
     _validate_options(threshold=threshold, docs_per_forward=docs_per_forward)
@@ -494,7 +523,8 @@ def analyze_batch(
 
     Raises:
         ValueError: If texts is empty, any text is blank, threshold is not in [0, 1], docs_per_forward is below 1,
-            or top_sentences is negative.
+            top_sentences is negative, or the backend is unknown or unavailable.
+        RuntimeError: If the accelerator fails and the failure cannot fall back to Flex.
 
     """  # ruff: ignore[extraneous-docstring-exception]
     _validate_options(threshold=threshold, docs_per_forward=docs_per_forward, top_sentences=top_sentences)
@@ -528,7 +558,9 @@ def analyze_each(
         list[Analysis | None]: One entry per input text, in input order.
 
     Raises:
-        ValueError: If threshold is not in [0, 1], docs_per_forward is below 1, or top_sentences is negative.
+        ValueError: If threshold is not in [0, 1], docs_per_forward is below 1, top_sentences is negative, or the
+            backend is unknown or unavailable.
+        RuntimeError: If the accelerator fails and the failure cannot fall back to Flex.
 
     """  # ruff: ignore[extraneous-docstring-exception]
     _validate_options(threshold=threshold, docs_per_forward=docs_per_forward, top_sentences=top_sentences)

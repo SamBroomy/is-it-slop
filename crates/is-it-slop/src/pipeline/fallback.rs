@@ -53,7 +53,6 @@ struct State {
     consecutive_failures: u32,
     failures: u64,
     cpu_groups: u64,
-    last_failure: Option<Duration>,
     last_error: Option<String>,
     next_retry: Option<Duration>,
     probe_in_flight: bool,
@@ -72,7 +71,6 @@ impl FallbackState {
                 consecutive_failures: 0,
                 failures: 0,
                 cpu_groups: 0,
-                last_failure: None,
                 last_error: None,
                 next_retry: None,
                 probe_in_flight: false,
@@ -107,7 +105,6 @@ impl FallbackState {
         let mut state = self.lock();
         let failures = state.consecutive_failures;
         state.consecutive_failures = 0;
-        state.last_failure = None;
         state.next_retry = None;
         state.probe_in_flight = false;
         drop(state);
@@ -120,7 +117,6 @@ impl FallbackState {
         let first_failure = state.consecutive_failures == 0;
         state.consecutive_failures = state.consecutive_failures.saturating_add(1);
         state.failures = state.failures.saturating_add(1);
-        state.last_failure = Some(now);
         state.last_error = Some(error.to_owned());
         let retry_after = cooldown(state.consecutive_failures);
         state.next_retry = Some(now + retry_after);
@@ -159,11 +155,10 @@ impl FallbackState {
     }
 
     #[cfg(test)]
-    fn snapshot(&self) -> (u32, Option<Duration>, Option<Duration>, bool) {
+    fn snapshot(&self) -> (u32, Option<Duration>, bool) {
         let state = self.lock();
         (
             state.consecutive_failures,
-            state.last_failure,
             state.next_retry,
             state.probe_in_flight,
         )
@@ -185,7 +180,9 @@ pub(crate) fn state(backend: Backend) -> &'static FallbackState {
         Backend::Metal => &METAL,
         Backend::Wgpu => &WGPU,
         Backend::Vulkan => &VULKAN,
-        _ => unreachable!("only accelerated backends have fallback state"),
+        Backend::Auto | Backend::Flex => {
+            unreachable!("only accelerated backends have fallback state")
+        }
     }
 }
 
@@ -224,7 +221,7 @@ pub(crate) fn run(
             let record = state.record_failure(now(), first_line);
             if record.first_failure {
                 tracing::warn!(
-                    "the {} device failed ({first_line}); scoring on the CPU for now (retrying in {}s)",
+                    "the {} device failed ({first_line}); scoring on flex for now (retrying in {}s)",
                     backend.as_str(),
                     record.retry_after.as_secs(),
                 );
@@ -262,7 +259,7 @@ fn cooldown(consecutive_failures: u32) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, time::Duration};
+    use std::cell::Cell;
 
     use burn::tensor::TensorReadError;
 
@@ -295,7 +292,7 @@ mod tests {
         let state = FallbackState::new();
         assert_eq!(state.attempt(Duration::ZERO), Attempt::Device);
         assert_eq!(state.record_success(), None);
-        assert_eq!(state.snapshot(), (0, None, None, false));
+        assert_eq!(state.snapshot(), (0, None, false));
         assert!(state.report(Backend::Cuda, Duration::ZERO).is_none());
     }
 
@@ -326,7 +323,7 @@ mod tests {
         assert_eq!(report.retry_in, Some(Duration::ZERO));
 
         assert_eq!(state.record_success(), Some(1));
-        assert_eq!(state.snapshot(), (0, None, None, false));
+        assert_eq!(state.snapshot(), (0, None, false));
         assert_eq!(state.attempt(probe_at), Attempt::Device);
 
         let report = state.report(Backend::Cuda, probe_at).unwrap();
@@ -368,9 +365,8 @@ mod tests {
             now += Duration::from_secs(seconds);
         }
 
-        let (failures, last, next_retry, probing) = state.snapshot();
+        let (failures, next_retry, probing) = state.snapshot();
         assert_eq!(failures, 10);
-        assert_eq!(last, last_failure);
         assert_eq!(
             next_retry,
             last_failure.map(|at| at + Duration::from_secs(300))
@@ -490,7 +486,7 @@ mod tests {
         );
         assert_eq!(got.as_ref().unwrap()[0].doc_logit, 11.0);
         assert_eq!((device_calls.get(), cpu_calls.get()), (3, 4));
-        assert_eq!(state.snapshot(), (0, None, None, false));
+        assert_eq!(state.snapshot(), (0, None, false));
 
         // Once recovered, the device is used without a cooldown.
         let got = run(
@@ -541,7 +537,7 @@ mod tests {
                 .is_err()
         });
         assert!(panicked);
-        assert!(!state.snapshot().3, "the probe slot is free again");
+        assert!(!state.snapshot().2, "the probe slot is free again");
         assert_eq!(state.attempt(probe_at), Attempt::Probe);
     }
 }

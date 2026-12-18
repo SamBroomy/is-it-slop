@@ -130,7 +130,7 @@ impl FromStr for CpuFallback {
             _ => Err(ParseError::new(
                 "CPU fallback",
                 value,
-                "enabled or disabled (or 1/0, true/false)",
+                "enabled, 1, true, yes, on, disabled, 0, false, no or off",
             )),
         }
     }

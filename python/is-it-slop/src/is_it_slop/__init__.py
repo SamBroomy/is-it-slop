@@ -4,10 +4,11 @@ Fast Rust-backed inference for detecting AI-generated text, with both a Python A
 and a command-line interface.
 """
 
-from ._internal import (
+from is_it_slop._internal import (
     BRANCH_SPLIT_GAP,
     DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD,
+    MIN_JUDGED_TOKENS,
     MIXED_MIN_SHARE,
     MODEL_VERSION,
     SHORT_TEXT_WARNING_TOKENS,
@@ -21,6 +22,7 @@ from ._internal import (
     Hotspot,
     SentenceScore,
     Strength,
+    Truncation,
     Verdict,
     __version__,
     analyze,
@@ -37,6 +39,7 @@ __all__ = [
     "BRANCH_SPLIT_GAP",
     "DOC_AI_THRESHOLD",
     "DOC_HUMAN_THRESHOLD",
+    "MIN_JUDGED_TOKENS",
     "MIXED_MIN_SHARE",
     "MODEL_VERSION",
     "SHORT_TEXT_WARNING_TOKENS",
@@ -50,6 +53,7 @@ __all__ = [
     "Hotspot",
     "SentenceScore",
     "Strength",
+    "Truncation",
     "Verdict",
     "__version__",
     "analyze",

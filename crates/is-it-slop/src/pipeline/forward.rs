@@ -57,9 +57,11 @@ pub(crate) fn prewarm(
     device: &Device,
     model: &ConvLex,
 ) -> Result<(), ForwardError> {
-    let batch = super::strategy_for(backend).docs_per_forward().get();
-    let chunk = vec![0u16; ENCODER.chunk_size()];
-    let docs: Vec<&[u16]> = (0..batch).map(|_| chunk.as_slice()).collect();
+    let batch = super::Strategy::for_backend(backend)
+        .docs_per_forward()
+        .get();
+    let chunk = vec![0_u16; ENCODER.chunk_size()];
+    let docs: Vec<&[u16]> = std::iter::repeat_n(chunk.as_slice(), batch).collect();
     run_with(model, device, &docs).map(|_| ())
 }
 
@@ -93,8 +95,7 @@ fn run_group_on_cpu(docs: &[&[u16]]) -> Result<Vec<RawScores>, Error> {
 
 #[cfg(accelerated)]
 fn run_on_cpu(docs: &[&[u16]]) -> Result<Vec<RawScores>, Error> {
-    let device = crate::model::device_for(Backend::Flex);
-    run_with(flex_model(), &device, docs).map_err(|failure| failure.on(Backend::Flex))
+    run_with(flex_model(), &Device::flex(), docs).map_err(|failure| failure.on(Backend::Flex))
 }
 
 /// Errors returned while reading the model's output tensors back to the host.
@@ -182,7 +183,7 @@ fn run_with(
     let lex_logits = read(output.lex_logits, "lexical logits")?;
     let [_, _, n_buckets] = output.chunk_bucket_logits.dims();
     debug_assert_eq!(
-        n_buckets, 15,
+        n_buckets, BUCKETS,
         "ConvLexV2 emits 15 ordered AI-fraction buckets"
     );
     let chunk_bucket_logits = read(output.chunk_bucket_logits, "chunk bucket logits")?;
@@ -222,7 +223,7 @@ fn run_with(
             let real_chunks = (doc.len() / chunk_size).max(1);
             let chunk_start = row * max_chunks;
             let bucket_slice =
-                &chunk_bucket_logits[chunk_start * 15..(chunk_start + real_chunks) * 15];
+                &chunk_bucket_logits[chunk_start * BUCKETS..(chunk_start + real_chunks) * BUCKETS];
             let buckets: Vec<[f32; BUCKETS]> = bucket_slice.as_chunks::<BUCKETS>().0.to_vec();
             let mixed = chunk_mixed_logits[chunk_start..chunk_start + real_chunks].to_vec();
 

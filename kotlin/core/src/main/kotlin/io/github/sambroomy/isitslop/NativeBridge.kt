@@ -1,74 +1,53 @@
 package io.github.sambroomy.isitslop
 
 import java.nio.file.Files
-import java.util.concurrent.atomic.AtomicBoolean
 
 internal object NativeBridge {
-    private val loaded = AtomicBoolean(false)
+    private const val LIBRARY = "is_it_slop_kotlin"
 
-    fun ensureLoaded() {
-        if (loaded.get()) {
-            return
-        }
-        synchronized(this) {
-            if (loaded.get()) {
-                return
-            }
+    // `lazy` retries after a failure, so a later call reports the load error again.
+    private val loaded: Unit by lazy { load() }
+
+    fun ensureLoaded() = loaded
+
+    private fun load() {
+        val bundledError =
             try {
-                if (!loadBundled()) {
-                    System.loadLibrary("is_it_slop_kotlin")
-                }
-                loaded.set(true)
+                if (loadBundled()) return
+                null
+            } catch (err: Exception) {
+                err
             } catch (err: UnsatisfiedLinkError) {
-                throw IsItSlopException(
-                    "Could not load native library 'is_it_slop_kotlin' from bundled resources or " +
-                        "java.library.path. On Android, depend on io.github.sambroomy:is-it-slop-android.",
-                    err,
-                )
+                err
             }
+        try {
+            System.loadLibrary(LIBRARY)
+        } catch (err: UnsatisfiedLinkError) {
+            throw IsItSlopException(
+                "Could not load native library '$LIBRARY' from bundled resources or " +
+                    "java.library.path. On Android, depend on io.github.sambroomy:is-it-slop-android.",
+                err,
+            ).apply { bundledError?.let(::addSuppressed) }
         }
     }
 
+    /** Extract and load this platform's library from the JAR; `false` if the JAR has none. */
     private fun loadBundled(): Boolean {
         val resource = bundledResource() ?: return false
-        val bytes =
-            try {
-                NativeBridge::class.java.classLoader
-                    .getResourceAsStream(resource)
-                    ?.use { it.readBytes() }
-            } catch (_: Exception) {
-                null
-            } ?: return false
-        val file =
-            try {
-                val dir = Files.createTempDirectory("is-it-slop-native")
-                val path = dir.resolve(resource.substringAfterLast('/'))
-                Files.write(path, bytes)
-                Runtime.getRuntime().addShutdownHook(
-                    Thread {
-                        try {
-                            Files.deleteIfExists(path)
-                            Files.deleteIfExists(dir)
-                        } catch (_: Exception) {
-                            // Best-effort temporary file cleanup.
-                        }
-                    },
-                )
-                path
-            } catch (_: Exception) {
-                return false
-            }
-        return try {
-            System.load(file.toAbsolutePath().toString())
-            true
-        } catch (_: UnsatisfiedLinkError) {
-            false
-        }
+        val stream = NativeBridge::class.java.classLoader?.getResourceAsStream(resource) ?: return false
+        val dir = Files.createTempDirectory("is-it-slop-native")
+        val path = dir.resolve(resource.substringAfterLast('/'))
+        // Deleted in reverse order of registration: the file, then its directory.
+        dir.toFile().deleteOnExit()
+        path.toFile().deleteOnExit()
+        stream.use { Files.copy(it, path) }
+        System.load(path.toAbsolutePath().toString())
+        return true
     }
 
     private fun bundledResource(): String? {
-        val os = System.getProperty("os.name").lowercase()
-        val arch = System.getProperty("os.arch").lowercase()
+        val os = System.getProperty("os.name")?.lowercase() ?: return null
+        val arch = System.getProperty("os.arch")?.lowercase() ?: return null
         val platformOs =
             when {
                 os.contains("linux") -> "linux"
@@ -132,6 +111,9 @@ internal object NativeBridge {
 
     @JvmStatic
     external fun shortTextWarningTokens(): Int
+
+    @JvmStatic
+    external fun minJudgedTokens(): Int
 
     @JvmStatic
     external fun mixedMinShare(): Float

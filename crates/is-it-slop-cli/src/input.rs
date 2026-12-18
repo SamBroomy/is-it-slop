@@ -21,7 +21,7 @@ use super::Cli;
 
 /// How an input's bytes split into documents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
-pub enum Framing {
+pub(crate) enum Framing {
     /// The whole input is one document.
     #[default]
     Text,
@@ -36,7 +36,7 @@ pub enum Framing {
 
 /// Where a document's bytes came from, as the user named it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Source {
+pub(crate) enum Source {
     /// The positional `TEXT` argument.
     Argument,
     /// Standard input.
@@ -57,7 +57,7 @@ impl fmt::Display for Source {
 
 /// Identifies one document within a run's inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DocumentId {
+pub(crate) enum DocumentId {
     /// A source read whole as one document.
     Whole(Source),
     /// The `index`-th (1-based) line or record of a framed source, with the record's own `id`
@@ -98,11 +98,21 @@ impl DocumentId {
     /// The id for JSON output: a record's own id exactly as it was given, otherwise the
     /// display label as a string.
     #[must_use]
-    pub fn to_json(&self) -> serde_json::Value {
+    pub(crate) fn to_json(&self) -> serde_json::Value {
         match self {
             Self::Record { id: Some(id), .. } => id.clone(),
             _ => serde_json::Value::String(self.to_string()),
         }
+    }
+
+    /// The display label with newlines, carriage returns and tabs escaped, so a line of
+    /// human-readable output stays one line. Backslashes are kept so Windows paths stay intact.
+    #[must_use]
+    pub(crate) fn single_line(&self) -> String {
+        self.to_string()
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+            .replace('\t', "\\t")
     }
 }
 
@@ -266,7 +276,7 @@ fn frame<'a>(
                 .map_err(|error| SourceError { id, error });
             Box::new(iter::once(item))
         }
-        Framing::Lines => Box::new(reader.lines().enumerate().filter_map(move |(i, line)| {
+        Framing::Lines => Box::new(numbered_lines(reader).filter_map(move |(i, line)| {
             let index = i + 1;
             let id = DocumentId::Record {
                 source: source.clone(),
@@ -308,8 +318,8 @@ fn frame<'a>(
             }
         }
         Framing::Jsonl => {
-            let mut record_index = 0usize;
-            Box::new(reader.lines().enumerate().filter_map(move |(i, line)| {
+            let mut record_index = 0_usize;
+            Box::new(numbered_lines(reader).filter_map(move |(i, line)| {
                 let line_number = i + 1;
                 let line = match line {
                     Ok(line) => line,
@@ -351,6 +361,24 @@ fn frame<'a>(
     }
 }
 
+/// The reader's lines with their 0-based index. A line that is not UTF-8 is an error item and
+/// reading goes on; any other read error ends the lines after it, since it would repeat forever
+/// (reading a directory fails the same way on every call).
+fn numbered_lines<'a>(
+    reader: Box<dyn BufRead + 'a>,
+) -> impl Iterator<Item = (usize, io::Result<String>)> + 'a {
+    let mut failed = false;
+    reader.lines().enumerate().map_while(move |(i, line)| {
+        if failed {
+            return None;
+        }
+        failed = line
+            .as_ref()
+            .is_err_and(|error| error.kind() != io::ErrorKind::InvalidData);
+        Some((i, line))
+    })
+}
+
 fn read_all(mut reader: impl Read, source: &Source) -> Result<String> {
     let mut text = String::new();
     reader
@@ -361,7 +389,10 @@ fn read_all(mut reader: impl Read, source: &Source) -> Result<String> {
 
 /// One element of a JSON array or one JSONL line: a bare string or an object with a `text`.
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(
+    untagged,
+    expecting = "expected a string, or an object with a string \"text\""
+)]
 enum JsonRecord {
     Text(String),
     Object {
@@ -503,13 +534,20 @@ mod tests {
             Framing::Jsonl,
         ));
         assert_eq!(docs.len(), 3);
-        assert!(docs[0].is_ok());
+        docs[0].as_ref().unwrap();
         let err = docs[1].as_ref().unwrap_err();
         assert_eq!(err.id, record(2, None));
         assert!(err.error.to_string().contains("record 2"), "{}", err.error);
         let third = docs[2].as_ref().unwrap();
         assert_eq!(third.id, record(3, None));
         assert_eq!(third.text, "still reached");
+    }
+
+    #[test]
+    fn a_record_of_the_wrong_shape_says_what_was_expected() {
+        let docs = collect(&argument("{\"text\": 5}\n", Framing::Jsonl));
+        let cause = format!("{:#}", docs[0].as_ref().unwrap_err().error);
+        assert!(cause.contains("expected a string, or an object"), "{cause}");
     }
 
     #[test]
@@ -542,6 +580,26 @@ mod tests {
             err.error
         );
         assert_eq!(docs[2].as_ref().unwrap().text, "second");
+    }
+
+    #[test]
+    fn a_line_that_is_not_utf8_is_skipped_but_a_failing_reader_ends_the_lines() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::IsADirectory.into())
+            }
+        }
+
+        let bytes: &[u8] = b"caf\xe9\nnext line\n";
+        let lines: Vec<_> = numbered_lines(Box::new(bytes)).collect();
+        assert_eq!(lines.len(), 2);
+        lines[0].1.as_ref().unwrap_err();
+        assert_eq!(lines[1].1.as_deref().unwrap(), "next line");
+
+        let lines: Vec<_> = numbered_lines(Box::new(BufReader::new(Broken))).collect();
+        assert_eq!(lines.len(), 1, "one error, then no more lines");
+        lines[0].1.as_ref().unwrap_err();
     }
 
     #[test]
@@ -603,6 +661,6 @@ mod tests {
 
     #[test]
     fn text_and_file_conflict() {
-        assert!(Cli::try_parse_from(["is-it-slop", "-f", "a.txt", "hello"]).is_err());
+        Cli::try_parse_from(["is-it-slop", "-f", "a.txt", "hello"]).unwrap_err();
     }
 }

@@ -1,6 +1,7 @@
 import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
 import com.vanniktech.maven.publish.JavadocJar
 import com.vanniktech.maven.publish.SourcesJar
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.library)
@@ -9,10 +10,12 @@ plugins {
 }
 
 val repoRoot = rootDir.parentFile
-val libraryVersion: String = Regex("""\[workspace\.package][^\[]*?\nversion\s*=\s*"([^"]+)"""")
-    .find(repoRoot.resolve("Cargo.toml").readText())
-    ?.groupValues?.get(1)
-    ?: error("could not find [workspace.package] version in Cargo.toml")
+val libraryVersion: String =
+    Regex("""\[workspace\.package][^\[]*?\nversion\s*=\s*"([^"]+)"""")
+        .find(repoRoot.resolve("Cargo.toml").readText())
+        ?.groupValues
+        ?.get(1)
+        ?: error("could not find [workspace.package] version in Cargo.toml")
 
 // 32-bit ABIs are Flex-only: cubecl's `buildid` dependency hard-codes the 64-bit ELF header type and
 // does not compile for 32-bit targets.
@@ -34,31 +37,38 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     sourceSets["main"].java.srcDir("../core/src/main/kotlin")
     sourceSets["main"].jniLibs.srcDir(rustJniLibs)
 }
 
-fun registerCargoNdk(name: String, abis: List<String>, features: List<String>) =
-    tasks.register<Exec>(name) {
-        workingDir = repoRoot
-        commandLine(
-            listOf("cargo", "ndk") + abis.flatMap { listOf("-t", it) } +
-                listOf("-o", rustJniLibs.get().asFile.path, "build", "--release", "-p", "is-it-slop-kotlin") +
-                features.flatMap { listOf("--features", it) },
-        )
-        inputs.files(fileTree(repoRoot.resolve("crates")) { include("**/*.rs", "**/Cargo.toml") })
-        inputs.files(fileTree(rootDir.resolve("rust")) { include("**/*.rs", "Cargo.toml") })
-        abis.forEach { abi -> outputs.dir(rustJniLibs.map { it.dir(abi) }) }
+kotlin {
+    explicitApi()
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
+}
+
+fun registerCargoNdk(
+    name: String,
+    abis: List<String>,
+    features: List<String>,
+) = tasks.register<Exec>(name) {
+    workingDir = repoRoot
+    commandLine(
+        listOf("cargo", "ndk") + abis.flatMap { listOf("-t", it) } +
+            listOf("-o", rustJniLibs.get().asFile.path, "build", "--release", "-p", "is-it-slop-kotlin") +
+            features.flatMap { listOf("--features", it) },
+    )
+    inputs.files(fileTree(repoRoot.resolve("crates")) { include("**/*.rs", "**/Cargo.toml") })
+    inputs.files(fileTree(rootDir.resolve("rust")) { include("**/*.rs", "Cargo.toml") })
+    abis.forEach { abi -> outputs.dir(rustJniLibs.map { it.dir(abi) }) }
+}
 
 val cargoNdkGpu = registerCargoNdk("cargoNdkGpu", gpuAbis, listOf("wgpu"))
 val cargoNdkFlex = registerCargoNdk("cargoNdkFlex", flexAbis, emptyList())
 
-tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
+tasks
+    .matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
     .configureEach { dependsOn(cargoNdkGpu, cargoNdkFlex) }
 
 dependencies {
@@ -70,9 +80,9 @@ mavenPublishing {
     configure(
         AndroidSingleVariantLibrary(
             variant = "release",
-            javadocJar = JavadocJar.None(),
+            javadocJar = JavadocJar.Empty(),
             sourcesJar = SourcesJar.Sources(),
-        )
+        ),
     )
     coordinates("io.github.sambroomy", "is-it-slop-android", libraryVersion)
     if (providers.gradleProperty("signingInMemoryKey").isPresent) {

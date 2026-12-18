@@ -1,4 +1,4 @@
-//! Loading a `PyTorch` state dict into [`ConvLex`](super::ConvLex).
+//! Loading a `PyTorch` state dict into [`ConvLex`].
 
 use burn::{
     store::{
@@ -12,6 +12,7 @@ use super::{ConvLex, ConvLexConfig};
 
 /// A `PyTorch` state dict that does not fit the configured network.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ConvLexLoadError {
     /// The bytes could not be read as a safetensors file.
     #[error("the weights could not be read as safetensors")]

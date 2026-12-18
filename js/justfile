@@ -1,5 +1,6 @@
 # JavaScript / TypeScript bindings (WASM + native Node.js addon).
-# Run from the repo root as `just js::<recipe>` (`nix develop .#js` or `.#bindings` provides all tools).
+# Run from the repo root as `just js::<recipe>`. Node and the WASM tools come from the default Nix shell
+# (js/devshell.nix), or from the setup actions on CI.
 
 set working-directory := '.'
 set script-interpreter := ['bash', '-euo', 'pipefail']
@@ -10,18 +11,10 @@ default:
 
 # Build the WebAssembly package (`js/wasm/pkg/` + compiled `js/wasm/dist/`) with WASM SIMD128
 [group('wasm')]
-[script]
 build-wasm:
-    RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" \
-        cargo build --release --target wasm32-unknown-unknown -p is-it-slop-wasm
-    if command -v wasm-bindgen >/dev/null 2>&1; then
-        wasm-bindgen --target web --out-dir wasm/pkg ../target/wasm32-unknown-unknown/release/is_it_slop_wasm.wasm
-    else
-        nix shell nixpkgs#wasm-bindgen-cli -c wasm-bindgen --target web --out-dir wasm/pkg ../target/wasm32-unknown-unknown/release/is_it_slop_wasm.wasm
-    fi
-    if command -v wasm-tools >/dev/null 2>&1; then
-        wasm-tools validate --features all wasm/pkg/is_it_slop_wasm_bg.wasm
-    fi
+    RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" cargo build --release --target wasm32-unknown-unknown -p is-it-slop-wasm
+    wasm-bindgen --target web --out-dir wasm/pkg ../target/wasm32-unknown-unknown/release/is_it_slop_wasm.wasm
+    sh -c 'if command -v wasm-tools >/dev/null 2>&1; then wasm-tools validate --features all wasm/pkg/is_it_slop_wasm_bg.wasm; fi'
     tsc -p wasm/tsconfig.json
 
 # Run Rust unit tests and Node.js integration tests for the WASM bindings

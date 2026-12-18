@@ -9,9 +9,7 @@ use std::{borrow::Cow, ops::Range};
 
 use crate::{
     as_strs,
-    pre_processor::{
-        PAD_ID, TokenId, VOCAB_SIZE, text_cleaner_for_inference, token_len, tokenize, tokenize_one,
-    },
+    pre_processor::{PAD_ID, TextCleaner, TokenId, VOCAB_SIZE, token_len, tokenize, tokenize_one},
 };
 
 /// The tokenizer name a bundle's `encoder_config.json` records.
@@ -23,12 +21,13 @@ pub const CHUNK_SIZE: usize = 256;
 /// Chunks per training window.
 pub const TRAINING_MAX_CHUNKS: usize = 8;
 
-/// Chunks per document when evaluating on a fixed-size grid ([`DocumentEncoder::encode_batch`]).
-/// Inference ([`DocumentEncoder::encode_chunks`]) is not capped.
-pub const EVAL_MAX_CHUNKS: usize = 32;
+/// Chunks of one document that inference and evaluation score (~65k tokens); text past them is
+/// cut, since memory grows with document length.
+pub const MAX_CHUNKS_PER_DOCUMENT: usize = 256;
 
 /// Failures loading or validating encoder artifacts.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum EncoderError {
     /// `encoder_config.json` (de)serialization failure.
     #[error(transparent)]
@@ -74,7 +73,8 @@ pub enum EncoderError {
 }
 
 /// The bundle's `encoder_config.json`: everything inference needs to reproduce this encoding.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
 pub struct EncoderBundleConfig {
     /// Which build of this crate produced the bundle; inference must tokenize identically.
     pub preprocessing_version: String,
@@ -133,7 +133,8 @@ pub struct EncodedText {
 ///
 /// The training parquets were cleaned during dataset curation, so the training path tokenizes
 /// them as-is; raw user input at inference gets the universal cleanup first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TextCleaning {
     /// Tokenize the input as-is (training on curated data).
     Off,
@@ -142,7 +143,7 @@ pub enum TextCleaning {
 }
 
 /// Encodes documents into `[max_chunks, chunk_size]` grids of token ids.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DocumentEncoder {
     chunk_size: usize,
     max_chunks: usize,
@@ -266,8 +267,8 @@ impl DocumentEncoder {
     #[must_use]
     pub fn bundle_config(&self) -> EncoderBundleConfig {
         EncoderBundleConfig {
-            preprocessing_version: env!("CARGO_PKG_VERSION").to_string(),
-            tokenizer: TOKENIZER_NAME.to_string(),
+            preprocessing_version: env!("CARGO_PKG_VERSION").to_owned(),
+            tokenizer: TOKENIZER_NAME.to_owned(),
             chunk_size: self.chunk_size,
             max_chunks_seen_in_training: self.max_chunks,
             min_fill: self.min_fill,
@@ -286,7 +287,7 @@ impl DocumentEncoder {
                 tokenize(&trimmed)
             }
             TextCleaning::Inference => {
-                let cleaner = text_cleaner_for_inference();
+                let cleaner = TextCleaner::inference();
                 let cleaned: Vec<String> = cleaner.clean_batch(texts);
                 let trimmed: Vec<&str> = cleaned.iter().map(|t| t.trim()).collect();
                 tokenize(&trimmed)
@@ -298,7 +299,7 @@ impl DocumentEncoder {
     fn cleaned<'a>(&self, text: &'a str) -> Cow<'a, str> {
         match self.cleaning {
             TextCleaning::Off => Cow::Borrowed(text.trim()),
-            TextCleaning::Inference => match text_cleaner_for_inference().clean(text) {
+            TextCleaning::Inference => match TextCleaner::inference().clean(text) {
                 Cow::Borrowed(cleaned) => Cow::Borrowed(cleaned.trim()),
                 Cow::Owned(cleaned) => {
                     let trimmed = cleaned.trim();
@@ -398,35 +399,31 @@ impl DocumentEncoder {
                     .collect();
                 (raw.to_owned(), origin)
             }
-            TextCleaning::Inference => text_cleaner_for_inference().clean_with_offsets(raw),
+            TextCleaning::Inference => TextCleaner::inference().clean_with_offsets(raw),
         };
         let start = text.len() - text.trim_start().len();
         let end = (start + text.trim().len()).max(start);
         (text[start..end].to_owned(), origin[start..end].to_vec())
     }
 
-    /// Encode a batch of raw texts with their labels, one grid per document.
+    /// Encode a batch of `(raw text, label)` documents, one grid per document.
     ///
     /// A document longer than the grid is truncated — this is the evaluation-side encoding,
     /// where one document must yield exactly one prediction.
-    pub fn encode_batch<T: AsRef<str>>(&self, texts: &[T], labels: &[f32]) -> Vec<EncodedDocument> {
-        self.encode_strs(&as_strs(texts), labels)
-    }
-
-    fn encode_strs(&self, texts: &[&str], labels: &[f32]) -> Vec<EncodedDocument> {
-        assert_eq!(
-            texts.len(),
-            labels.len(),
-            "every text needs exactly one label"
-        );
-        self.token_lists(texts)
+    pub fn encode_batch<T: AsRef<str>>(&self, documents: &[(T, f32)]) -> Vec<EncodedDocument> {
+        self.token_lists_of(documents)
             .iter()
-            .zip(labels)
-            .map(|(tokens, &label)| EncodedDocument {
+            .zip(documents)
+            .map(|(tokens, &(_, label))| EncodedDocument {
                 ids: self.grid(tokens),
                 label,
             })
             .collect()
+    }
+
+    fn token_lists_of<T: AsRef<str>>(&self, documents: &[(T, f32)]) -> Vec<Vec<TokenId>> {
+        let texts: Vec<&str> = documents.iter().map(|(text, _)| text.as_ref()).collect();
+        self.token_lists(&texts)
     }
 
     /// Encode a batch for training, splitting long documents instead of truncating them.
@@ -441,22 +438,12 @@ impl DocumentEncoder {
     /// metrics.
     pub fn encode_batch_split<T: AsRef<str>>(
         &self,
-        texts: &[T],
-        labels: &[f32],
+        documents: &[(T, f32)],
     ) -> Vec<EncodedDocument> {
-        self.encode_split_strs(&as_strs(texts), labels)
-    }
-
-    fn encode_split_strs(&self, texts: &[&str], labels: &[f32]) -> Vec<EncodedDocument> {
-        assert_eq!(
-            texts.len(),
-            labels.len(),
-            "every text needs exactly one label"
-        );
-        self.token_lists(texts)
+        self.token_lists_of(documents)
             .iter()
-            .zip(labels)
-            .flat_map(|(tokens, &label)| {
+            .zip(documents)
+            .flat_map(|(tokens, &(_, label))| {
                 self.split_grids(tokens)
                     .into_iter()
                     .map(move |ids| EncodedDocument { ids, label })
@@ -586,7 +573,7 @@ fn token_spans(tokens: &[TokenId], origin: &[Range<usize>]) -> Vec<TokenSpan> {
 }
 
 /// Cargo's compatibility rule: the same major, and also the same minor while the major is 0.
-/// Pre-release and build tags are ignored; anything unparseable is incompatible.
+/// Pre-release and build tags are ignored; anything unparsable is incompatible.
 fn compatible_versions(a: &str, b: &str) -> bool {
     fn major_minor(version: &str) -> Option<(u64, u64)> {
         let mut parts = version.split(['.', '-', '+']);
@@ -630,7 +617,6 @@ mod tests {
         assert_eq!(enc.chunk_size(), 256);
         assert_eq!(enc.max_chunks(), 8);
         assert_eq!(enc.pad_id(), 32_768);
-        assert_eq!(EVAL_MAX_CHUNKS, 32);
         let config = enc.bundle_config();
         assert_eq!(config.tokenizer, "joint-32k");
         assert_eq!((config.vocab_size, config.pad_id), (32_768, 32_768));
@@ -741,7 +727,7 @@ mod tests {
         // rows. Both must agree on which tokens land in which chunk, including the tail rules.
         let enc = encoder(4, 3);
         let pad = enc.pad_id();
-        for n in [0u16, 1, 3, 4, 5, 12, 13, 24, 25, 30, 100] {
+        for n in [0_u16, 1, 3, 4, 5, 12, 13, 24, 25, 30, 100] {
             let tokens = ids(n);
             let from_windows: Vec<u16> = enc
                 .split_grids(&tokens)
@@ -845,7 +831,7 @@ mod tests {
     #[test]
     fn inference_keeps_every_chunk_past_the_training_budget() {
         let enc = DocumentEncoder::new().with_cleaning(TextCleaning::Inference);
-        for chunks in [9usize, 32, 33, 50] {
+        for chunks in [9_usize, 32, 33, 50] {
             let text = words(chunks * 256);
             assert_eq!(
                 real_chunks(&enc, &text),
@@ -854,9 +840,9 @@ mod tests {
             );
         }
         // The fixed evaluation grid is the one that truncates, at the configured budget.
-        let eval = DocumentEncoder::new().with_grid(CHUNK_SIZE, EVAL_MAX_CHUNKS, 0.10);
+        let eval = DocumentEncoder::new().with_grid(CHUNK_SIZE, 32, 0.10);
         let long = words(40 * 256);
-        let [doc] = eval.encode_batch(&[long], &[0.0]).try_into().unwrap();
+        let [doc] = eval.encode_batch(&[(long, 0.0)]).try_into().unwrap();
         assert_eq!(doc.ids.len(), 32 * 256);
         assert!(doc.ids.iter().all(|&id| id != PAD_ID));
     }

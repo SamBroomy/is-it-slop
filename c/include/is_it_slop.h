@@ -15,7 +15,9 @@ typedef enum IsItSlopStatus {
   IS_IT_SLOP_ERR_INVALID_UTF8 = 2,
   IS_IT_SLOP_ERR_EMPTY_INPUT = 3,
   IS_IT_SLOP_ERR_INVALID_THRESHOLD = 4,
+  /* A bug inside the library; the call stopped without unwinding into C */
   IS_IT_SLOP_ERR_PANIC = 5,
+  /* An error newer than this header */
   IS_IT_SLOP_ERR_UNKNOWN = 6,
   IS_IT_SLOP_ERR_INVALID_DOCS_PER_FORWARD = 7,
   IS_IT_SLOP_ERR_INVALID_BACKEND = 8,
@@ -59,7 +61,9 @@ typedef enum IsItSlopBasis {
   IS_IT_SLOP_BASIS_SCORE = 0,
   IS_IT_SLOP_BASIS_SPANS = 1,
   IS_IT_SLOP_BASIS_CONTRADICTION = 2,
-  IS_IT_SLOP_BASIS_THRESHOLD = 3
+  IS_IT_SLOP_BASIS_THRESHOLD = 3,
+  /* Under is_it_slop_min_judged_tokens() tokens; always UNCERTAIN. */
+  IS_IT_SLOP_BASIS_TOO_SHORT = 4
 } IsItSlopBasis;
 
 typedef enum IsItSlopStrength {
@@ -131,6 +135,14 @@ typedef struct IsItSlopSentenceScore {
   float ai_probability;
 } IsItSlopSentenceScore;
 
+/* How much of a too-long text the model read, always from its start. Counts
+   are tokens and Unicode scalar values (not bytes). */
+typedef struct IsItSlopTruncation {
+  size_t tokens_read;
+  size_t chars_read;
+  size_t chars_total;
+} IsItSlopTruncation;
+
 typedef struct IsItSlopAnalysis {
   float ai_probability;
   float human_probability;
@@ -151,6 +163,9 @@ typedef struct IsItSlopAnalysis {
   bool is_short_text;
   bool is_mixed_content;
   bool is_truncated;
+  /* has_truncation equals is_truncated; truncation is all zero without it. */
+  bool has_truncation;
+  IsItSlopTruncation truncation;
   const IsItSlopChunk *chunks;
   size_t chunks_len;
   bool has_hotspots;
@@ -169,6 +184,9 @@ typedef struct IsItSlopAnalysisBatch {
   size_t len;
 } IsItSlopAnalysisBatch;
 
+/* Every function is safe to call from several threads at once. Returned
+ * strings are static: do not free them. */
+
 /* Constants and defaults */
 IsItSlopOptions is_it_slop_options_default(void);
 const char *is_it_slop_model_version(void);
@@ -179,6 +197,7 @@ size_t is_it_slop_available_backends(IsItSlopBackend *out, size_t capacity);
 float is_it_slop_doc_ai_threshold(void);
 float is_it_slop_doc_human_threshold(void);
 size_t is_it_slop_short_text_warning_tokens(void);
+size_t is_it_slop_min_judged_tokens(void);
 float is_it_slop_mixed_min_share(void);
 float is_it_slop_branch_split_gap(void);
 const char *is_it_slop_status_message(int status);
@@ -223,7 +242,8 @@ IsItSlopStatus is_it_slop_classification_at(const IsItSlopAnalysis *analysis,
 IsItSlopStatus is_it_slop_is_ai_at(const IsItSlopAnalysis *analysis,
                                    float threshold, bool *out);
 
-/* Memory management (safe to pass NULL) */
+/* Memory management (safe to pass NULL). Free a batch only as a whole, never
+ * its items one by one. On error, `*out` is left NULL. */
 void is_it_slop_analysis_free(IsItSlopAnalysis *analysis);
 void is_it_slop_analysis_batch_free(IsItSlopAnalysisBatch *batch);
 

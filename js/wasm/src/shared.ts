@@ -1,19 +1,24 @@
 export type Classification = "human" | "ai" | "mixed" | "uncertain";
-export type Basis = "score" | "spans" | "contradiction" | "threshold";
+export type Basis =
+  | "score"
+  | "spans"
+  | "contradiction"
+  | "threshold"
+  | "too_short";
 export type Strength = "clear" | "close";
 export type Verdict = "human" | "ai_assisted" | "ai";
 
 export interface AnalyzeOptions {
   /** Override the four-way calibration with a binary AI threshold in `[0.0, 1.0]`. */
-  threshold?: number;
+  threshold?: number | undefined;
   /** Texts per forward pass, at least `1`. Scheduling changes speed, never results. */
-  docsPerForward?: number;
+  docsPerForward?: number | undefined;
   /** Run forward passes concurrently; this build is single-threaded, so it has no effect. */
-  concurrent?: boolean;
+  concurrent?: boolean | undefined;
   /** Include sentence-aligned CRF hotspots (`Analysis.hotspots`). Defaults to `false`. */
-  spans?: boolean;
+  spans?: boolean | undefined;
   /** Number of highest-scoring AI-leaning sentences to return. Defaults to `0`. */
-  topSentences?: number;
+  topSentences?: number | undefined;
 }
 
 export type ClassifyOptions = Pick<
@@ -46,6 +51,16 @@ export interface SentenceScore {
   aiProbability: number;
 }
 
+/**
+ * How much of a too-long text the model read, always from its start. The character counts are
+ * Unicode code points, not UTF-16 code units: use `[...text].length` to compare, not `text.length`.
+ */
+export interface Truncation {
+  tokensRead: number;
+  charsRead: number;
+  charsTotal: number;
+}
+
 export interface Analysis {
   aiProbability: number;
   humanProbability: number;
@@ -65,6 +80,8 @@ export interface Analysis {
   isShortText: boolean;
   isMixedContent: boolean;
   isTruncated: boolean;
+  /** The part of the text the model read, or `null` unless `isTruncated`. */
+  truncation: Truncation | null;
   chunks: Chunk[];
   hotspots: Hotspot[] | null;
   topAiSentences: SentenceScore[];

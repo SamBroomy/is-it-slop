@@ -17,7 +17,6 @@ wheels:
 [no-cd]
 fmt:
     uv run --no-sync ruff check --fix --unsafe-fixes .
-    uv run --no-sync ruff check --select I --fix .
     uv run --no-sync ruff format .
 
 # Check Python formatting
@@ -26,10 +25,11 @@ fmt-check:
     uv run --no-sync ruff check --select I .
     uv run --no-sync ruff format --check .
 
-# Type-check the whole Python workspace with ty via uv check
+# Type-check the whole Python workspace with ty, in the synced environment. Not `uv check`: it
+# enables every extra, and training's `cpu` and `cu135` torch extras are exclusive.
 [no-cd]
 typecheck:
-    uv check --quiet --preview-features=check-command --locked --isolated
+    uv run --no-sync ty check --python .venv
 
 # Check uv.lock is up to date
 [no-cd]

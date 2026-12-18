@@ -9,6 +9,7 @@ from is_it_slop import (
     BRANCH_SPLIT_GAP,
     DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD,
+    MIN_JUDGED_TOKENS,
     MIXED_MIN_SHARE,
     MODEL_VERSION,
     SHORT_TEXT_WARNING_TOKENS,
@@ -21,6 +22,7 @@ from is_it_slop import (
     Hotspot,
     SentenceScore,
     Strength,
+    Truncation,
     Verdict,
     analyze,
     analyze_batch,
@@ -39,6 +41,7 @@ class TestConstants:
     def test_doc_thresholds_valid_and_ordered(self) -> None:
         assert 0.0 < DOC_HUMAN_THRESHOLD < DOC_AI_THRESHOLD < 1.0
         assert SHORT_TEXT_WARNING_TOKENS == 64
+        assert MIN_JUDGED_TOKENS == 16
         assert 0.0 < MIXED_MIN_SHARE < 0.5
         assert 0.0 < BRANCH_SPLIT_GAP < 0.5
 
@@ -119,6 +122,19 @@ class TestSingleInference:
         assert isinstance(result, Analysis)
         assert result.num_chunks >= 2
 
+    def test_truncation_reports_what_the_model_read(self) -> None:
+        short = analyze("A short text.")
+        assert not short.is_truncated
+        assert short.truncation is None
+
+        text = "The quick brown fox jumps over the lazy dog. " * 10_000
+        result = analyze(text)
+        assert result.is_truncated
+        cut = result.truncation
+        assert isinstance(cut, Truncation)
+        assert cut.tokens_read == result.token_count
+        assert 0 < cut.chars_read < cut.chars_total == len(text)
+
     def test_deterministic_inference(self) -> None:
         text = "Deterministic test text."
         assert analyze(text) == analyze(text)
@@ -136,7 +152,7 @@ class TestSingleInference:
         text = "Reclassify this analysis at other thresholds."
         result = analyze(text)
         assert result.threshold is None
-        assert analyze(text, threshold=0.3).threshold == 0.3
+        assert analyze(text, threshold=0.3).threshold == pytest.approx(0.3)
         for t in (0.0, 0.25, 0.3, result.ai_probability, 1.0):
             at = analyze(text, threshold=t)
             assert result.classification_at(t) is at.classification
@@ -318,6 +334,9 @@ class TestApiShapeAndTokens:
         assert isinstance(result.strength, Strength)
         assert result.is_short_text
         assert result.strength is Strength.CLOSE
+        assert result.classification is Classification.UNCERTAIN
+        assert result.basis is Basis.TOO_SHORT
+        assert 0.0 < result.ai_probability < 1.0
         assert analyze("Basis check text.", threshold=0.5).basis is Basis.THRESHOLD
         assert result == analyze("A short note.")
         assert hash(result) == hash(analyze("A short note."))
