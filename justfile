@@ -222,7 +222,7 @@ test-rust:
     step 'nextest' just test-rust-nextest
     step 'doctests' just test-rust-doc
 
-# Run every binding's tests (JS and Kotlin need `nix develop .#bindings`)
+# Run every binding's tests (JS and Kotlin enter their Nix shell on their own)
 [group('test')]
 [script]
 test-bindings:
