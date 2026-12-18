@@ -8,10 +8,6 @@ dev = [
     "ty>=1.4.0",
 ]
 
-# Standalone scripts that declare their own dependencies (PEP 723), outside the workspace environment.
-[tool.ty.src]
-exclude = ["crates/**/tests/parity"]
-
 # torch is an optional extra of python/training (see its README), so it is not in the environment
 # CI checks with; everything that depends on it is checked where it is installed.
 [[tool.ty.overrides]]
