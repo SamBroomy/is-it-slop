@@ -20,11 +20,11 @@ use crate::{
 
 /// Exact triangular basis projecting 15 ordered AI-fraction buckets onto `[human, ai_assisted,
 /// ai]`.
-const PHI_15X3: [[f64; 3]; 15] = {
-    let mut out = [[0.0; 3]; 15];
+const PHI_15X3: [[f64; 3]; BUCKETS] = {
+    let mut out = [[0.0; 3]; BUCKETS];
     let mut b = 0;
-    while b < 15 {
-        let x = (b as f64) / 14.0;
+    while b < BUCKETS {
+        let x = buckets::center(b);
         let p0 = 1.0 - 2.0 * x;
         let p1 = 1.0 - 2.0 * (x - 0.5).abs();
         let p2 = 2.0 * x - 1.0;

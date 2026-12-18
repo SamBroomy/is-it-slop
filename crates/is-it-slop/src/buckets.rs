@@ -4,6 +4,15 @@
 /// Number of AI-fraction buckets the chunk head predicts.
 pub(crate) const BUCKETS: usize = 15;
 
+/// AI fraction bucket `b` stands for, `b / (BUCKETS - 1)`.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "bucket index 0..BUCKETS fits f64 exactly"
+)]
+pub(crate) const fn center(b: usize) -> f64 {
+    (b as f64) / ((BUCKETS - 1) as f64)
+}
+
 /// Softmax over one chunk's bucket logits.
 pub(crate) fn softmax(logits: &[f32; BUCKETS]) -> [f64; BUCKETS] {
     let max_l = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
@@ -25,12 +34,7 @@ pub(crate) fn softmax(logits: &[f32; BUCKETS]) -> [f64; BUCKETS] {
 pub(crate) fn expected_ai_fraction(logits: &[f32; BUCKETS]) -> f32 {
     let mut acc = 0.0_f64;
     for (b, &p) in softmax(logits).iter().enumerate() {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "bucket index 0..15 fits f64 exactly"
-        )]
-        let center = (b as f64) / 14.0;
-        acc += p * center;
+        acc += p * center(b);
     }
     #[expect(
         clippy::cast_possible_truncation,
