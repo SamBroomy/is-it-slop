@@ -15,14 +15,14 @@ torch is not in the default set, so `uv sync --all-packages` installs no torch. 
 ## Commands
 
 ```sh
-just pytraining::prepare data/6.0.0 /path/to/cache
+just pytraining::prepare data/7.0.0 /path/to/cache
 just pytraining::train --name run --cache-dir /path/to/cache --runs-dir /path/to/runs
 just pytraining::export /path/to/runs/run/best_val.pt /path/to/cache
 ```
 
 `train` defaults follow the shipped `ConvLex` shape: a 288-wide trunk (`hidden=384`), 16 epochs, an EMA of the weights from epoch 4, 3-class per-token supervision with short-span CutMix, 5% of windows swapped for a 16-96 token document prefix, and distillation from teacher logits if `--teacher-logits` is given.
 
-`export` writes `model.f16.safetensors`, `model_config.json`, `encoder_config.json` and `calibration.json` (see `calibrate.py` for what each number is and how it is fitted, always on the validation split). It also checks that storing f16 does not move the validation AUC. Bump `MODEL_VERSION` in `crates/is-it-slop-model/build.rs` when the weights change, and keep the f32 `model.safetensors` (`--reference-dir`) for the GitHub release.
+`export` writes `model.f16.safetensors`, `model_config.json`, `encoder_config.json` and `calibration.json` (see `calibrate.py` for what each number is and how it is fitted, always on the validation split). It also checks that storing f16 does not move the validation AUC. Bump `MODEL_VERSION` in `crates/is-it-slop-model/build.rs` when the weights change, and keep the f32 `model.safetensors` (`--reference-dir`) for the Hugging Face model repository.
 
 ## Checks against Rust
 
@@ -31,4 +31,4 @@ just pytraining::export /path/to/runs/run/best_val.pt /path/to/cache
 
 ## The tokenizer
 
-`joint-32k` was trained once and is committed in `crates/is-it-slop-preprocessing/assets/`. `training tokenizer` retrains it: pass the curated splits plus the three original hard-negative/mirror parquet files (`hard_negatives_r1_pairs.parquet`, `r2_api_mirror_pairs.parquet`, `r2_basalt_mirror_pairs.parquet`) with repeated `--hn-parquet`. `tests/test_tokenizer.py` pins the SHA-256 of the shipped file; with those inputs and `tokenizers==0.23.3`, retraining reproduces the same hash.
+`joint-32k` was trained once and is committed in `crates/is-it-slop-preprocessing/assets/`. `training tokenizer` retrains it from `data/7.0.0/train.parquet` plus the synthetic mirror pairs on Hugging Face (`--hn-repo BobBurgers/is-it-slop-synthetic`, or local `--hn-parquet`). `tests/test_tokenizer.py` pins the SHA-256 of the shipped file; with those inputs and `tokenizers==0.23.3`, retraining reproduces the same hash.

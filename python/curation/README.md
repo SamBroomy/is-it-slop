@@ -3,7 +3,7 @@
 Builds the human/AI text dataset the model is trained and evaluated on, from the public sources listed in [`src/curation/sources.toml`](src/curation/sources.toml).
 
 ```sh
-just curation::build 6.0.0       # data/6.0.0/{train,test,validation,holdout}.parquet + dataset_metadata.json
+just curation::build 7.0.0       # data/7.0.0/{train,test,validation,holdout}.parquet + dataset_metadata.json
 just curation::sources           # every source and whether it can be read (credentials)
 just curation::test              # offline tests
 ```
@@ -41,7 +41,7 @@ The overlap guards treat the holdout as the last split, so a holdout row that re
 
 ### Markdown
 
-The Rust cleaner removes markdown markers (headings, `**bold**`, list bullets, code fences, table bars, block quotes) and keeps the words. Markdown is a habit of chat interfaces and prompts, not a property of the words, so a model that learned it would flag any formatted human text and miss any plain AI text. The universal and markdown cleaner runs at inference; dataset-artifact cleaning is applied during curation only. `--keep-markdown` builds the comparison dataset without stripping (an experiment only: a model trained on it must be run without the stripping).
+The Rust cleaner removes markdown markers (headings, `**bold**`, list bullets, code fences, table bars, block quotes) and keeps the words. Markdown is a habit of chat interfaces and prompts, not a property of the words, so a model that learned it would flag any formatted human text and miss any plain AI text. Curation and inference run the exact same universal cleaner, while collection-specific repairs (`strip_datelines`, `strip_citations`, `remove_pattern`, `trim_fragments`, etc.) are scoped per source in `sources.toml`. `--keep-markdown` builds the comparison dataset without stripping (an experiment only: a model trained on it must be run without the stripping).
 
 ### Style features
 
@@ -63,6 +63,8 @@ Sources are repaired for _how they were collected_, never for what their authors
 | `ascii_punctuation` | curly quotes, en/em dashes and ellipses kept by only one side of a source |
 | `ascii_quotes` | curly quotes kept by only one side of a source |
 | `remove_pattern` | boilerplate characters (applied before `detokenise`: removing one can leave a gap) |
+| `strip_datelines` | wire-service datelines (`CITY, Month DD. `) on historical news corpora |
+| `strip_citations` | numeric inline citations (`[1]`, `[2, 3]`) on scraped reference corpora |
 | `trim_fragments` | text that begins or ends mid-sentence (also re-applied after the Rust cleaner) |
 | `flatten_paragraphs` | a source whose human text has no paragraph breaks while its AI text does, only because of collection |
 | `strip_think` | a leading `<think>...</think>` reasoning trace |

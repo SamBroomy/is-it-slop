@@ -56,7 +56,7 @@ def write_jsonl(path: Path, texts: list[str]) -> None:
 def main() -> None:
     """Parse arguments and write the mixed, short and long benchmark corpora."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, default=Path("data/6.0.0/train.parquet"))
+    parser.add_argument("--input", type=Path, default=Path("data/7.0.0/train.parquet"))
     parser.add_argument("--out-dir", type=Path, default=Path("target/bench-corpus"))
     parser.add_argument("--rows", type=int, default=16384)
     parser.add_argument("--short-max", type=int, default=500)

@@ -304,7 +304,7 @@ Scored on the 23,892-document holdout of `data/6.0.0`: whole sources and generat
 
 The model is trained in PyTorch ([`python/training`](python/training/README.md)) on the splits built by [`python/curation`](python/curation/README.md). Training mixes in same-domain CutMix: a span of a document is replaced by a span from the other class, and the per-token head learns which tokens came from where. `training export` writes the weights, the configs and the calibration to `crates/is-it-slop-model/model/`, and the Rust tests check that Burn reproduces PyTorch's outputs.
 
-The f32 weights and the training data are attached to the GitHub releases (`model-v<version>`), and the generated synthetic hard-negative mirrors and AI-edited passages are hosted on Hugging Face at [`BobBurgers/is-it-slop-synthetic`](https://huggingface.co/datasets/BobBurgers/is-it-slop-synthetic).
+The f32 reference weights and model card are published on Hugging Face alongside the generated synthetic hard-negative mirrors and AI-edited passages at [`BobBurgers/is-it-slop-synthetic`](https://huggingface.co/datasets/BobBurgers/is-it-slop-synthetic); the curated splits are reproducible directly from [`python/curation/src/curation/sources.toml`](python/curation/src/curation/sources.toml).
 
 ## Architecture
 
@@ -346,7 +346,7 @@ just test
 just check
 
 # Evaluate the embedded model on a dataset
-just eval::evaluate --data-dir data/6.0.0
+just eval::evaluate --data-dir data/7.0.0
 ```
 
 Run these from `nix develop` (or direnv). The default shell has every tool except the Android SDK, whose recipes enter `nix develop .#android` when its tools are not on PATH. Each module's tools are declared in its `devshell.nix` (`kotlin/`, `js/`) and composed in `flake.nix`.

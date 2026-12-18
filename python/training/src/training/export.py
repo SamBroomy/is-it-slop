@@ -6,7 +6,7 @@
     calibration.json        the decision contract, see `calibrate`
 
 The f32 weights are written to `model.safetensors` next to them if `reference_dir` is given; they
-are the canonical copy and are published as a release asset rather than committed.
+are the canonical copy and are published on Hugging Face rather than committed.
 """
 
 from __future__ import annotations
