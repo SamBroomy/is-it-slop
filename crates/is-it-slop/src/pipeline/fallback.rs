@@ -12,7 +12,7 @@ use std::{
 };
 
 use super::forward::ForwardError;
-use crate::{Backend, FallbackReport, calibration::RawScores};
+use crate::{Backend, Error, FallbackReport, calibration::RawScores};
 
 /// Delay before the first probe after a device failure; doubles per consecutive failure.
 pub(crate) const BASE_COOLDOWN: Duration = Duration::from_secs(2);
@@ -198,21 +198,25 @@ pub(crate) fn run(
     state: &FallbackState,
     now: impl Fn() -> Duration,
     try_device: impl FnOnce() -> Result<Vec<RawScores>, ForwardError>,
-    run_cpu: impl FnOnce() -> Vec<RawScores>,
-) -> Vec<RawScores> {
-    if state.attempt(now()) == Attempt::Cpu {
+    run_cpu: impl FnOnce() -> Result<Vec<RawScores>, Error>,
+) -> Result<Vec<RawScores>, Error> {
+    let attempt = state.attempt(now());
+    if attempt == Attempt::Cpu {
         state.record_cpu_group();
         return run_cpu();
     }
+    // A probe that unwinds (a panic in the GPU runtime, caught by a host) must not keep the probe
+    // slot, or every later call would stay on the CPU.
+    let _probe = (attempt == Attempt::Probe).then_some(ProbeSlot(state));
     match try_device() {
         Ok(scores) => {
             if let Some(failures) = state.record_success() {
                 tracing::info!(
                     "the {} device recovered after {failures} failed attempt(s); using it again",
-                    backend.name(),
+                    backend.as_str(),
                 );
             }
-            scores
+            Ok(scores)
         }
         Err(failure) => {
             let message = failure.to_string();
@@ -221,13 +225,13 @@ pub(crate) fn run(
             if record.first_failure {
                 tracing::warn!(
                     "the {} device failed ({first_line}); scoring on the CPU for now (retrying in {}s)",
-                    backend.name(),
+                    backend.as_str(),
                     record.retry_after.as_secs(),
                 );
             } else {
                 tracing::debug!(
                     "the {} device probe failed ({first_line}); next retry in {}s",
-                    backend.name(),
+                    backend.as_str(),
                     record.retry_after.as_secs(),
                 );
             }
@@ -235,6 +239,15 @@ pub(crate) fn run(
             state.record_cpu_group();
             run_cpu()
         }
+    }
+}
+
+/// Frees the probe slot when a probing call ends, however it ends.
+struct ProbeSlot<'a>(&'a FallbackState);
+
+impl Drop for ProbeSlot<'_> {
+    fn drop(&mut self) {
+        self.0.lock().probe_in_flight = false;
     }
 }
 
@@ -400,10 +413,10 @@ mod tests {
             },
             || {
                 cpu_calls.set(cpu_calls.get() + 1);
-                mock_scores(7.0)
+                Ok(mock_scores(7.0))
             },
         );
-        assert_eq!(got[0].doc_logit, 7.0);
+        assert_eq!(got.as_ref().unwrap()[0].doc_logit, 7.0);
         assert_eq!((device_calls.get(), cpu_calls.get()), (1, 1));
 
         // Inside the cooldown the device is not tried.
@@ -418,10 +431,10 @@ mod tests {
             },
             || {
                 cpu_calls.set(cpu_calls.get() + 1);
-                mock_scores(8.0)
+                Ok(mock_scores(8.0))
             },
         );
-        assert_eq!(got[0].doc_logit, 8.0);
+        assert_eq!(got.as_ref().unwrap()[0].doc_logit, 8.0);
         assert_eq!((device_calls.get(), cpu_calls.get()), (1, 2));
 
         // At the cooldown boundary the probe fails too, doubling the next cooldown.
@@ -436,10 +449,10 @@ mod tests {
             },
             || {
                 cpu_calls.set(cpu_calls.get() + 1);
-                mock_scores(9.0)
+                Ok(mock_scores(9.0))
             },
         );
-        assert_eq!(got[0].doc_logit, 9.0);
+        assert_eq!(got.as_ref().unwrap()[0].doc_logit, 9.0);
         assert_eq!((device_calls.get(), cpu_calls.get()), (2, 3));
         assert_eq!(state.snapshot().0, 2);
 
@@ -455,10 +468,10 @@ mod tests {
             },
             || {
                 cpu_calls.set(cpu_calls.get() + 1);
-                mock_scores(10.0)
+                Ok(mock_scores(10.0))
             },
         );
-        assert_eq!(got[0].doc_logit, 10.0);
+        assert_eq!(got.as_ref().unwrap()[0].doc_logit, 10.0);
         assert_eq!((device_calls.get(), cpu_calls.get()), (2, 4));
 
         now.set(now.get() + Duration::from_secs(1));
@@ -472,10 +485,10 @@ mod tests {
             },
             || {
                 cpu_calls.set(cpu_calls.get() + 1);
-                mock_scores(0.0)
+                Ok(mock_scores(0.0))
             },
         );
-        assert_eq!(got[0].doc_logit, 11.0);
+        assert_eq!(got.as_ref().unwrap()[0].doc_logit, 11.0);
         assert_eq!((device_calls.get(), cpu_calls.get()), (3, 4));
         assert_eq!(state.snapshot(), (0, None, None, false));
 
@@ -490,10 +503,10 @@ mod tests {
             },
             || {
                 cpu_calls.set(cpu_calls.get() + 1);
-                mock_scores(0.0)
+                Ok(mock_scores(0.0))
             },
         );
-        assert_eq!(got[0].doc_logit, 12.0);
+        assert_eq!(got.as_ref().unwrap()[0].doc_logit, 12.0);
         assert_eq!((device_calls.get(), cpu_calls.get()), (4, 4));
 
         let report = state.report(Backend::Cuda, now.get()).unwrap();
@@ -504,5 +517,31 @@ mod tests {
             report.last_error.as_deref(),
             Some("reading test logits [1]: Expected 1 tensor element(s), but got 0")
         );
+    }
+
+    #[test]
+    fn a_probe_that_panics_frees_the_probe_slot() {
+        let state = FallbackState::new();
+        state.record_failure(Duration::ZERO, "boom");
+        let probe_at = Duration::from_secs(2);
+        let panicked = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    run(
+                        Backend::Cuda,
+                        &state,
+                        || probe_at,
+                        || -> Result<Vec<RawScores>, ForwardError> {
+                            panic!("the GPU runtime panicked")
+                        },
+                        || Ok(mock_scores(0.0)),
+                    )
+                })
+                .join()
+                .is_err()
+        });
+        assert!(panicked);
+        assert!(!state.snapshot().3, "the probe slot is free again");
+        assert_eq!(state.attempt(probe_at), Attempt::Probe);
     }
 }

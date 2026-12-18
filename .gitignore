@@ -49,7 +49,6 @@
 !/.github/workflows/**/*.yml
 !/.github/workflows/**/*.md
 !release-plz.toml
-!/crates/**/CHANGELOG.md
 !/.config/tombi.toml
 !/.config/nextest.toml
 !/.config/rumdl.toml

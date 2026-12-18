@@ -5,10 +5,6 @@
 //! JavaScript's `String.prototype.slice`.
 
 #![expect(
-    clippy::missing_const_for_fn,
-    reason = "N-API exports are called from Node.js across FFI"
-)]
-#![expect(
     clippy::needless_pass_by_value,
     reason = "napi-derive requires owned parameters for JS-to-Rust conversions"
 )]
@@ -16,12 +12,16 @@
 use std::num::NonZeroUsize;
 
 use is_it_slop::{
-    Analysis, BRANCH_SPLIT_GAP, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD,
-    DOC_HUMAN_THRESHOLD, Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION,
-    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, Verdict, WarmupPolicy,
-    available_backends as slop_available, tuning::Concurrency,
+    Analysis, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
+    MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, available_backends as slop_available,
+    decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
+    offsets::Cursor,
+    tuning::Concurrency,
 };
-use napi::bindgen_prelude::Result as NapiResult;
+use napi::{
+    Env, Task,
+    bindgen_prelude::{AsyncTask, Result as NapiResult},
+};
 use napi_derive::napi;
 
 /// Options passed from JS into [`analyze_each_native`].
@@ -34,12 +34,12 @@ pub struct NativeAnalyzeOptions {
     pub docs_per_forward: Option<u32>,
     /// Whether forward passes run on a thread pool; unset keeps the library default.
     pub concurrent: Option<bool>,
-    /// Inference backend name (`"auto"`, `"flex"`, `"cuda"`, ...); unset keeps the default.
+    /// Inference backend name (`"auto"`, `"flex"`, `"cuda"`, ...); unset reads
+    /// `IS_IT_SLOP_BACKEND`.
     pub backend: Option<String>,
-    /// Whether a runtime accelerator failure falls back to Flex; unset keeps the default (`true`).
+    /// Whether a runtime accelerator failure falls back to Flex; unset reads
+    /// `IS_IT_SLOP_CPU_FALLBACK` (default `true`).
     pub cpu_fallback: Option<bool>,
-    /// Whether to wait for the accelerator before scoring; unset keeps the default (`false`).
-    pub wait_for_device: Option<bool>,
     /// Whether to include CRF sentence-aligned hotspots.
     pub spans: Option<bool>,
     /// Maximum number of top AI-leaning sentences to include (`0` omits them).
@@ -68,7 +68,7 @@ pub struct NativeHotspot {
     pub start: u32,
     /// End offset in UTF-16 code units.
     pub end: u32,
-    /// Span verdict (`"Human"`, `"AI-assisted"`, or `"AI"`).
+    /// Span verdict (`"human"`, `"ai_assisted"` or `"ai"`).
     pub verdict: String,
     /// Number of tokens in this span.
     pub tokens: u32,
@@ -104,7 +104,7 @@ pub struct NativeAnalysis {
     pub lexical_ai_probability: f64,
     /// Absolute gap between syntactic and lexical branch scores.
     pub branch_disagreement: f64,
-    /// Top-level classification (`"Human"`, `"AI"`, `"Mixed"`, `"Uncertain"`).
+    /// Top-level classification (`"human"`, `"ai"`, `"mixed"` or `"uncertain"`).
     pub classification: String,
     /// Decision basis (`"score"`, `"spans"`, `"contradiction"`, `"threshold"`).
     pub basis: String,
@@ -126,7 +126,8 @@ pub struct NativeAnalysis {
     pub raw_token_ai_mean: f64,
     /// True when `token_count < SHORT_TEXT_WARNING_TOKENS`.
     pub is_short_text: bool,
-    /// True when both human and AI spans exceed `MIXED_MIN_SHARE`.
+    /// True when the token shares meet a `mixed` rule: human and AI (or AI-assisted) shares both
+    /// at least `MIXED_MIN_SHARE`, or a large AI-assisted share with little outright AI.
     pub is_mixed_content: bool,
     /// True when the document exceeded the maximum window cap.
     pub is_truncated: bool,
@@ -146,39 +147,6 @@ fn to_u32(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-fn classification_label(c: Classification) -> &'static str {
-    match c {
-        Classification::Human => "Human",
-        Classification::AI => "AI",
-        Classification::Mixed => "Mixed",
-        _ => "Uncertain",
-    }
-}
-
-fn basis_label(b: Basis) -> &'static str {
-    match b {
-        Basis::Score => "score",
-        Basis::Spans => "spans",
-        Basis::Contradiction => "contradiction",
-        _ => "threshold",
-    }
-}
-
-fn strength_label(s: Strength) -> &'static str {
-    match s {
-        Strength::Clear => "clear",
-        _ => "close",
-    }
-}
-
-fn verdict_label(v: Verdict) -> &'static str {
-    match v {
-        Verdict::Human => "Human",
-        Verdict::AiAssisted => "AI-assisted",
-        _ => "AI",
-    }
-}
-
 fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> NativeAnalysis {
     let spans = opts.spans.unwrap_or(false);
     let top_sentences = usize::try_from(opts.top_sentences.unwrap_or(0)).unwrap_or(0);
@@ -187,22 +155,16 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
     let shares = analysis.shares();
     let warnings = analysis.warnings();
 
-    let (mut byte, mut utf16) = (0usize, 0usize);
-    let mut to_u16 = |to: usize| {
-        utf16 += text[byte..to].chars().map(char::len_utf16).sum::<usize>();
-        byte = to;
-        utf16
-    };
+    let mut cursor = Cursor::new(text);
     let chunks = analysis
         .chunks()
-        .into_iter()
+        .iter()
         .map(|chunk| {
-            let start = to_u32(to_u16(chunk.range().start));
-            let end = to_u32(to_u16(chunk.range().end));
+            let (start, end) = cursor.range(chunk.range());
             let ai_probability = f64::from(chunk.ai_probability());
             NativeChunk {
-                start,
-                end,
+                start: to_u32(start.utf16),
+                end: to_u32(end.utf16),
                 ai_probability,
                 human_probability: 1.0 - ai_probability,
             }
@@ -210,22 +172,15 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
         .collect();
 
     let hotspots = spans.then(|| {
-        let (mut b, mut u) = (0usize, 0usize);
-        let mut advance = |to: usize| {
-            u += text[b..to].chars().map(char::len_utf16).sum::<usize>();
-            b = to;
-            u
-        };
         analysis
             .hotspots()
-            .into_iter()
+            .iter()
             .map(|spot| {
-                let start = to_u32(advance(spot.range().start));
-                let end = to_u32(advance(spot.range().end));
+                let (start, end) = cursor.range(spot.range());
                 NativeHotspot {
-                    start,
-                    end,
-                    verdict: verdict_label(spot.verdict()).to_owned(),
+                    start: to_u32(start.utf16),
+                    end: to_u32(end.utf16),
+                    verdict: spot.verdict().as_str().to_owned(),
                     tokens: to_u32(spot.tokens()),
                     ai_probability: f64::from(spot.probability()),
                 }
@@ -233,29 +188,19 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
             .collect()
     });
 
-    let top_ai_sentences = if top_sentences > 0 {
-        analysis
-            .top_ai_sentences(top_sentences)
-            .into_iter()
-            .map(|sent| {
-                let r = sent.range();
-                let start: usize = text[..r.start].chars().map(char::len_utf16).sum();
-                let end = start
-                    + text[r.start..r.end]
-                        .chars()
-                        .map(char::len_utf16)
-                        .sum::<usize>();
-                NativeSentenceScore {
-                    start: to_u32(start),
-                    end: to_u32(end),
-                    tokens: to_u32(sent.tokens()),
-                    ai_probability: f64::from(sent.ai_probability()),
-                }
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let top_ai_sentences = analysis
+        .top_ai_sentences(top_sentences)
+        .iter()
+        .map(|sentence| {
+            let (start, end) = cursor.range(sentence.range());
+            NativeSentenceScore {
+                start: to_u32(start.utf16),
+                end: to_u32(end.utf16),
+                tokens: to_u32(sentence.tokens()),
+                ai_probability: f64::from(sentence.ai_probability()),
+            }
+        })
+        .collect();
 
     let ai_probability = f64::from(analysis.ai_probability());
     NativeAnalysis {
@@ -264,9 +209,9 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
         syntactic_ai_probability: f64::from(branches.syntactic_ai_probability()),
         lexical_ai_probability: f64::from(branches.lexical_ai_probability()),
         branch_disagreement: f64::from(branches.disagreement()),
-        classification: classification_label(analysis.classification()).to_owned(),
-        basis: basis_label(analysis.basis()).to_owned(),
-        strength: strength_label(analysis.strength()).to_owned(),
+        classification: analysis.classification().as_str().to_owned(),
+        basis: analysis.basis().as_str().to_owned(),
+        strength: analysis.strength().as_str().to_owned(),
         num_chunks: to_u32(analysis.num_chunks()),
         chunk_dispersion: analysis.chunk_dispersion().map(f64::from),
         token_count: to_u32(analysis.token_count()),
@@ -297,62 +242,42 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
     }
 }
 
-fn parse_backend(name: Option<&str>) -> NapiResult<Backend> {
-    let Some(name) = name else {
-        return Ok(Backend::Auto);
-    };
-    let backend: Backend = name
-        .parse()
-        .map_err(|error: is_it_slop::BackendParseError| {
-            napi::Error::from_reason(error.to_string())
-        })?;
-    if backend != Backend::Auto && !slop_available().contains(&backend) {
-        let names = slop_available()
-            .iter()
-            .map(|backend| backend.name())
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(napi::Error::from_reason(format!(
-            "backend `{}` is unavailable; available backends: {names}",
-            backend.name()
-        )));
-    }
-    Ok(backend)
+fn reason(error: impl std::fmt::Display) -> napi::Error {
+    napi::Error::from_reason(error.to_string())
 }
 
+/// The backend and fallback options, each from `opts` or else its `IS_IT_SLOP_*`
+/// environment variable.
 fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
-    let cpu_fallback = if opts.cpu_fallback == Some(false) {
-        CpuFallback::Disabled
-    } else {
-        CpuFallback::Enabled
+    let backend = match opts.backend.as_deref() {
+        Some(name) => name.parse::<Backend>().map_err(reason)?,
+        None => Backend::from_env().map_err(reason)?.unwrap_or_default(),
     };
-    let warmup = if opts.wait_for_device == Some(true) {
-        WarmupPolicy::WaitForDevice
-    } else {
-        WarmupPolicy::AllowCpu
+    let cpu_fallback = match opts.cpu_fallback {
+        Some(true) => CpuFallback::Enabled,
+        Some(false) => CpuFallback::Disabled,
+        None => CpuFallback::from_env().map_err(reason)?.unwrap_or_default(),
     };
     let mut detector = Detector::new()
-        .with_backend(parse_backend(opts.backend.as_deref())?)
-        .with_cpu_fallback(cpu_fallback)
-        .with_warmup_policy(warmup);
-    if let Some(t) = opts.threshold {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "JS numbers are f64; validated threshold in [0.0, 1.0] narrows cleanly to f32"
-        )]
-        let thr = Threshold::try_new(t as f32)
+        .with_backend(backend)
+        .map_err(reason)?
+        .with_cpu_fallback(cpu_fallback);
+    if let Some(threshold) = opts.threshold {
+        let threshold = Threshold::try_from(threshold)
             .map_err(|e| napi::Error::from_reason(format!("invalid threshold: {e}")))?;
-        detector = detector.with_threshold(thr);
+        detector = detector.with_threshold(threshold);
     }
-    let docs_per_forward = opts
-        .docs_per_forward
-        .map(|n| {
-            NonZeroUsize::new(usize::try_from(n).unwrap_or(usize::MAX)).ok_or_else(|| {
+    if let Some(docs) = opts.docs_per_forward {
+        let docs = NonZeroUsize::new(usize::try_from(docs).expect("a u32 fits in usize"))
+            .ok_or_else(|| {
                 napi::Error::from_reason("invalid docsPerForward: must be at least 1, got 0")
-            })
-        })
-        .transpose()?;
-    Ok(detector.with_strategy_overrides(docs_per_forward, opts.concurrent.map(Concurrency::from)))
+            })?;
+        detector = detector.with_docs_per_forward(docs);
+    }
+    if let Some(concurrent) = opts.concurrent {
+        detector = detector.with_concurrency(Concurrency::from(concurrent));
+    }
+    Ok(detector)
 }
 
 /// Return the inference backends this build can run on this host.
@@ -361,8 +286,69 @@ fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
 pub fn available_backends() -> Vec<String> {
     slop_available()
         .into_iter()
-        .map(|backend| backend.name().to_owned())
+        .map(|backend| backend.as_str().to_owned())
         .collect()
+}
+
+/// The backend and device a detector with these options runs on.
+#[derive(Debug)]
+#[napi(object)]
+pub struct NativeBackendInfo {
+    /// Backend name, e.g. `"flex"` or `"cuda"`.
+    pub backend: String,
+    /// Device label, e.g. `"flex"` or `"cuda:0"`.
+    pub device: String,
+}
+
+/// What the accelerator fallback did after a runtime device failure.
+#[derive(Debug)]
+#[napi(object)]
+pub struct NativeFallbackReport {
+    /// The accelerator that failed.
+    pub backend: String,
+    /// Failed accelerator forward passes since the process started.
+    pub failures: f64,
+    /// Groups scored on Flex because of a failure or cooldown.
+    pub cpu_groups: f64,
+    /// Consecutive failures still blocking the accelerator; `0` means it recovered.
+    pub consecutive_failures: u32,
+    /// First line of the most recent device error.
+    pub last_error: Option<String>,
+    /// Milliseconds until the next accelerator probe while cooling down.
+    pub retry_in_ms: Option<f64>,
+}
+
+/// Return the backend and device a detector with `options` runs on.
+#[napi]
+pub fn backend_info(options: Option<NativeAnalyzeOptions>) -> NapiResult<NativeBackendInfo> {
+    let info = detector(&options.unwrap_or_default())?.backend_info();
+    Ok(NativeBackendInfo {
+        backend: info.backend.as_str().to_owned(),
+        device: info.device,
+    })
+}
+
+/// Return what the accelerator fallback has done in this process, or `null` if the device has not
+/// failed.
+#[napi]
+pub fn fallback_report(
+    options: Option<NativeAnalyzeOptions>,
+) -> NapiResult<Option<NativeFallbackReport>> {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "event counts stay far below 2^53"
+    )]
+    let report = detector(&options.unwrap_or_default())?
+        .fallback_report()
+        .map(|report| NativeFallbackReport {
+            backend: report.backend.as_str().to_owned(),
+            failures: report.failures as f64,
+            cpu_groups: report.cpu_groups as f64,
+            consecutive_failures: report.consecutive_failures,
+            last_error: report.last_error,
+            retry_in_ms: report.retry_in.map(|retry| retry.as_secs_f64() * 1000.0),
+        });
+    Ok(report)
 }
 
 /// Return the embedded model version string.
@@ -400,17 +386,35 @@ pub fn mixed_min_share() -> f64 {
     f64::from(MIXED_MIN_SHARE)
 }
 
-/// Return the branch-disagreement threshold that flags `Uncertain` via contradiction.
+/// Return the gap between the branch scores at which they count as split.
 #[must_use]
 #[napi]
 pub fn branch_split_gap() -> f64 {
     f64::from(BRANCH_SPLIT_GAP)
 }
 
-/// Eagerly load the embedded model and tokenizer.
+/// Prepare the model for the backend `options` select, blocking until an accelerator is ready.
 #[napi]
-pub fn warm_up() {
-    Detector::new().warm_up();
+pub fn warm_up(options: Option<NativeAnalyzeOptions>) -> NapiResult<()> {
+    detector(&options.unwrap_or_default())?
+        .warm_up()
+        .map_err(reason)
+}
+
+fn analyze_each_with(
+    texts: &[String],
+    opts: &NativeAnalyzeOptions,
+) -> NapiResult<Vec<Option<NativeAnalysis>>> {
+    let detector = detector(opts)?;
+    detector
+        .analyze_each(texts)
+        .into_iter()
+        .map(|result| match result {
+            Ok(analysis) => Ok(Some(to_native_analysis(&analysis, opts))),
+            Err(Error::EmptyInput) => Ok(None),
+            Err(other) => Err(reason(other)),
+        })
+        .collect()
 }
 
 /// Analyze each text in parallel using rayon, returning `None` for blank entries.
@@ -419,17 +423,40 @@ pub fn analyze_each_native(
     texts: Vec<String>,
     options: Option<NativeAnalyzeOptions>,
 ) -> NapiResult<Vec<Option<NativeAnalysis>>> {
-    let opts = options.unwrap_or_default();
-    let detector = detector(&opts)?;
-    let mut out = Vec::with_capacity(texts.len());
-    for result in detector.analyze_each(&texts) {
-        match result {
-            Ok(analysis) => out.push(Some(to_native_analysis(&analysis, &opts))),
-            Err(Error::EmptyInput) => out.push(None),
-            Err(other) => return Err(napi::Error::from_reason(other.to_string())),
-        }
+    analyze_each_with(&texts, &options.unwrap_or_default())
+}
+
+/// [`analyze_each_native`] on libuv's thread pool, so the event loop keeps running.
+#[derive(Debug)]
+pub struct AnalyzeEachTask {
+    texts: Vec<String>,
+    options: NativeAnalyzeOptions,
+}
+
+impl Task for AnalyzeEachTask {
+    type JsValue = Vec<Option<NativeAnalysis>>;
+    type Output = Vec<Option<NativeAnalysis>>;
+
+    fn compute(&mut self) -> NapiResult<Self::Output> {
+        analyze_each_with(&self.texts, &self.options)
     }
-    Ok(out)
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> NapiResult<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// Analyze each text off the main thread; resolves like [`analyze_each_native`].
+#[napi(ts_return_type = "Promise<(NativeAnalysis | null)[]>")]
+#[must_use]
+pub fn analyze_each_native_async(
+    texts: Vec<String>,
+    options: Option<NativeAnalyzeOptions>,
+) -> AsyncTask<AnalyzeEachTask> {
+    AsyncTask::new(AnalyzeEachTask {
+        texts,
+        options: options.unwrap_or_default(),
+    })
 }
 
 /// Run the command-line tool on `argv` (the program name first) and return its exit code. The
@@ -438,10 +465,7 @@ pub fn analyze_each_native(
 #[must_use]
 pub fn cli_main(argv: Vec<String>) -> u32 {
     use clap::Parser;
-    use is_it_slop_cli::{
-        Cli, dispatch,
-        install_source::{InstallSource, Manager},
-    };
+    use is_it_slop_cli::{Cli, InstallSource, Manager, dispatch};
 
     match Cli::try_parse_from(argv) {
         Ok(cli) => u32::from(dispatch(&cli, || InstallSource::Managed(Manager::Npm))),

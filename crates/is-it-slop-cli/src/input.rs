@@ -65,8 +65,9 @@ pub enum DocumentId {
     Record {
         /// The framed source.
         source: Source,
-        /// 1-based position within the source: the line number for line framing, the record
-        /// ordinal for JSON.
+        /// 1-based position within the source: the line number for line framing (blank lines
+        /// count), the record ordinal for JSON and JSONL (blank lines do not). Line and JSONL
+        /// texts are trimmed, so offsets in a result count from the trimmed text.
         index: usize,
         /// The `id` field of a JSON record, if present, kept as JSON so it passes through
         /// unchanged.
@@ -107,7 +108,7 @@ impl DocumentId {
 
 /// One document to classify.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Document {
+pub(crate) struct Document {
     /// Where the document came from.
     pub id: DocumentId,
     /// The raw text, exactly as read.
@@ -116,7 +117,7 @@ pub struct Document {
 
 /// A document that could not be read, identified so it can be reported in its place.
 #[derive(Debug)]
-pub struct SourceError {
+pub(crate) struct SourceError {
     /// What failed: the whole location, or the line or record within it.
     pub id: DocumentId,
     /// Why.
@@ -155,7 +156,7 @@ impl Location {
 
 /// The run's documents: every location, framed the same way, in command-line order.
 #[derive(Debug, Clone)]
-pub struct Input {
+pub(crate) struct Input {
     locations: Vec<Location>,
     framing: Framing,
 }
@@ -164,7 +165,7 @@ impl Input {
     /// Build from the inputs the command line names; `None` when it names none, so stdin is the
     /// only place left to read.
     #[must_use]
-    pub fn from_cli(cli: &Cli) -> Option<Self> {
+    pub(crate) fn from_cli(cli: &Cli) -> Option<Self> {
         let locations = if let Some(text) = &cli.text {
             if text == "-" {
                 vec![Location::Stdin]
@@ -193,7 +194,7 @@ impl Input {
 
     /// Read stdin alone, framed as `framing`.
     #[must_use]
-    pub fn stdin(framing: Framing) -> Self {
+    pub(crate) fn stdin(framing: Framing) -> Self {
         Self {
             locations: vec![Location::Stdin],
             framing,
@@ -202,7 +203,7 @@ impl Input {
 
     /// How many locations read stdin; more than one would find it already drained.
     #[must_use]
-    pub fn stdin_reads(&self) -> usize {
+    pub(crate) fn stdin_reads(&self) -> usize {
         self.locations
             .iter()
             .filter(|location| matches!(location, Location::Stdin))
@@ -211,19 +212,19 @@ impl Input {
 
     /// Whether this input can yield more than one document.
     #[must_use]
-    pub fn is_multi(&self) -> bool {
+    pub(crate) fn is_multi(&self) -> bool {
         self.framing != Framing::Text || self.locations.len() > 1
     }
 
     /// How many separate locations (argument, files or stdin) this input reads.
     #[must_use]
-    pub const fn location_count(&self) -> usize {
+    pub(crate) const fn location_count(&self) -> usize {
         self.locations.len()
     }
 
     /// Split the input into one single-location input per location, in input order.
     #[must_use]
-    pub fn split_locations(&self) -> Vec<Self> {
+    pub(crate) fn split_locations(&self) -> Vec<Self> {
         self.locations
             .iter()
             .map(|location| Self {
@@ -235,7 +236,7 @@ impl Input {
 
     /// The documents, in order. A location that cannot be opened, read or parsed yields an
     /// error item in its place.
-    pub fn documents(&self) -> impl Iterator<Item = Result<Document, SourceError>> + '_ {
+    pub(crate) fn documents(&self) -> impl Iterator<Item = Result<Document, SourceError>> + '_ {
         self.locations
             .iter()
             .flat_map(move |location| match location.open() {

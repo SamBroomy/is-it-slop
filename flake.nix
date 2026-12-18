@@ -142,6 +142,10 @@
             deslopPlease
           ];
 
+          # The binding shells build native extensions and test binaries, so they carry their own C
+          # compiler and linker; the default shell uses the host's (see `default` below).
+          ccPackages = [ pkgs.stdenv.cc ];
+
           kotlinPackages = with pkgs; [
             jdk17
           ];
@@ -163,8 +167,8 @@
               esac
             done
             if [ -n "$missing_targets" ]; then
-              echo "Missing Rust targets; install with:"
-              echo "  rustup target add$missing_targets"
+              echo "Installing missing Rust targets:$missing_targets"
+              rustup target add $missing_targets
             fi
           '';
 
@@ -216,19 +220,19 @@
           };
 
           kotlin = pkgs.mkShellNoCC {
-            packages = basePackages ++ kotlinPackages;
+            packages = basePackages ++ ccPackages ++ kotlinPackages;
             JAVA_HOME = "${pkgs.jdk17.home}";
           };
 
           js = pkgs.mkShellNoCC {
-            packages = basePackages ++ jsPackages;
+            packages = basePackages ++ ccPackages ++ jsPackages;
             shellHook = checkRustTargetsHook "wasm32-unknown-unknown";
           };
 
           # Everything needed to build and test Rust, Python, C, Kotlin/JVM, JS/WASM, and JS/Node locally
           # without pulling the ~2 GB unfree Android SDK (`nix develop .#android` adds Android on top of `kotlin`).
           bindings = pkgs.mkShellNoCC {
-            packages = basePackages ++ kotlinPackages ++ jsPackages;
+            packages = basePackages ++ ccPackages ++ kotlinPackages ++ jsPackages;
             JAVA_HOME = "${pkgs.jdk17.home}";
             shellHook = checkRustTargetsHook "wasm32-unknown-unknown";
           };
@@ -236,6 +240,7 @@
           android = androidPkgs.mkShellNoCC {
             packages =
               basePackages
+              ++ ccPackages
               ++ kotlinPackages
               ++ (with androidPkgs; [
                 cargo-ndk

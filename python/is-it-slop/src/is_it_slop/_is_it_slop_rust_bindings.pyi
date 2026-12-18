@@ -88,7 +88,29 @@ class AnalysisResult:
     @property
     def token_probabilities(self) -> list[float]: ...
 
-def warm_up() -> None: ...
+class BackendInfo:
+    @property
+    def backend(self) -> str: ...
+    @property
+    def device(self) -> str: ...
+
+class FallbackReport:
+    @property
+    def backend(self) -> str: ...
+    @property
+    def failures(self) -> int: ...
+    @property
+    def cpu_groups(self) -> int: ...
+    @property
+    def consecutive_failures(self) -> int: ...
+    @property
+    def last_error(self) -> str | None: ...
+    @property
+    def retry_in_seconds(self) -> float | None: ...
+
+def warm_up(*, backend: str | None = None, cpu_fallback: bool | None = None) -> None: ...
+def backend_info(*, backend: str | None = None) -> BackendInfo: ...
+def fallback_report(*, backend: str | None = None) -> FallbackReport | None: ...
 def available_backends() -> list[str]: ...
 def analyze(
     text: str,
@@ -97,8 +119,7 @@ def analyze(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
-    cpu_fallback: bool = True,
-    wait_for_device: bool = False,
+    cpu_fallback: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> AnalysisResult: ...
@@ -109,8 +130,7 @@ def classify(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
-    cpu_fallback: bool = True,
-    wait_for_device: bool = False,
+    cpu_fallback: bool | None = None,
 ) -> str: ...
 def analyze_batch(
     texts: Iterable[str],
@@ -119,8 +139,7 @@ def analyze_batch(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
-    cpu_fallback: bool = True,
-    wait_for_device: bool = False,
+    cpu_fallback: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[AnalysisResult]: ...
@@ -131,8 +150,7 @@ def analyze_each(
     docs_per_forward: int | None = None,
     concurrent: bool | None = None,
     backend: str | None = None,
-    cpu_fallback: bool = True,
-    wait_for_device: bool = False,
+    cpu_fallback: bool | None = None,
     spans: bool = False,
     top_sentences: int = 0,
 ) -> list[AnalysisResult | None]: ...

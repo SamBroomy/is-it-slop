@@ -5,7 +5,7 @@ dependencies_update = true
 semver_check        = true
 # All packages share the same version
 allow_dirty         = false
-changelog_update    = true
+changelog_update    = false
 
 [[package]]
 name               = "is-it-slop-preprocessing"
@@ -61,6 +61,3 @@ release = false
 [[package]]
 name    = "is-it-slop-preprocessing-python"
 release = false
-
-[changelog]
-protect_breaking_commits = true

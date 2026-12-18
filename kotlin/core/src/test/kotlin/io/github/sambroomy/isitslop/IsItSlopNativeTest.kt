@@ -3,6 +3,7 @@ package io.github.sambroomy.isitslop
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -103,6 +104,20 @@ class IsItSlopNativeTest {
             IsItSlop.analyzeBlocking(humanText, backend = Backend.Flex, cpuFallback = false).aiProbability,
             1e-6f,
         )
+        assertEquals(BackendInfo(Backend.Flex, "flex"), IsItSlop.backendInfo(Backend.Flex))
+        assertNull(IsItSlop.fallbackReport(Backend.Flex))
+        IsItSlop.warmUpBlocking(Backend.Flex)
+        if (!available.contains(Backend.Cuda)) {
+            assertFailsWith<IllegalArgumentException> { IsItSlop.backendInfo(Backend.Cuda) }
+            assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeBlocking(humanText, backend = Backend.Cuda) }
+        }
+    }
+
+    @Test
+    fun enumWireNamesMatchTheCli() {
+        assertEquals("ai", Classification.Ai.wire)
+        assertEquals("AI", Classification.Ai.label)
+        assertEquals("ai_assisted", Verdict.AiAssisted.wire)
     }
 
     @Test

@@ -12,6 +12,6 @@ code the Rust training crate and the model expect. Not part of the supported pub
 3
 """
 
-from ._internal import __version__, clean_for_inference, clean_for_training, count_tokens, tokenize
+from ._internal import __version__, clean_for_inference, clean_for_training, count_tokens, tokenize, trim_edges
 
-__all__ = ["__version__", "clean_for_inference", "clean_for_training", "count_tokens", "tokenize"]
+__all__ = ["__version__", "clean_for_inference", "clean_for_training", "count_tokens", "tokenize", "trim_edges"]

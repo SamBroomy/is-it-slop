@@ -13,6 +13,7 @@
 use std::{
     fs::{File, OpenOptions},
     io::{BufWriter, Write},
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     str::FromStr,
@@ -38,7 +39,7 @@ struct Args {
     corpus: PathBuf,
     #[arg(long)]
     corpus_name: Option<String>,
-    /// Optional backend label in CSV rows (for build variants such as `flex-rayon`).
+    /// Optional backend label in CSV rows, to tell build variants of one backend apart.
     #[arg(long)]
     label: Option<String>,
     #[arg(long, value_delimiter = ',', default_value = "1")]
@@ -77,7 +78,7 @@ enum Mode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BatchArg {
     Auto,
-    Fixed(usize),
+    Fixed(NonZeroUsize),
 }
 
 impl FromStr for BatchArg {
@@ -88,13 +89,10 @@ impl FromStr for BatchArg {
         if value.eq_ignore_ascii_case("auto") {
             return Ok(Self::Auto);
         }
-        let docs: usize = value
+        value
             .parse()
-            .map_err(|error| format!("invalid batch size {value:?}: {error}"))?;
-        if docs == 0 {
-            return Err("a batch size must be at least 1".to_owned());
-        }
-        Ok(Self::Fixed(docs))
+            .map(Self::Fixed)
+            .map_err(|error| format!("invalid batch size {value:?} (at least 1): {error}"))
     }
 }
 
@@ -239,7 +237,7 @@ fn load_corpus(path: &Path) -> Result<Vec<String>> {
 fn backend_label(args: &Args, info: &is_it_slop::BackendInfo) -> String {
     args.label
         .clone()
-        .unwrap_or_else(|| info.backend.name().to_owned())
+        .unwrap_or_else(|| info.backend.as_str().to_owned())
 }
 
 fn corpus_name(args: &Args) -> String {
@@ -263,7 +261,7 @@ fn build_detector(
 ) -> Result<(Detector, is_it_slop::BackendInfo)> {
     let backend = parse_backend(backend)?;
     let mut detector = Detector::new()
-        .with_backend(backend)
+        .with_backend(backend)?
         .with_cpu_fallback(CpuFallback::Disabled);
     if let Some(strategy) = spec.strategy() {
         detector = detector.with_strategy(strategy);
@@ -445,7 +443,7 @@ fn run_child(args: &Args) -> Result<()> {
     if args.shape_probe {
         let warm_count = 8.min(docs.len());
         let warm_spec = StrategySpec {
-            batch: BatchArg::Fixed(8),
+            batch: BatchArg::Fixed(NonZeroUsize::new(8).expect("non-zero")),
             concurrency: Some(ConcurrencyArg::Sequential),
         };
         let (warm_detector, _) = build_detector(&args.backend, warm_spec)?;
@@ -470,7 +468,7 @@ fn run_cold_like(args: &Args, writer: &mut CsvWriter, mode: Mode) -> Result<()> 
     ensure!(args.samples > 0, "--samples must be at least 1");
     ensure!(!args.counts.is_empty(), "--counts must not be empty");
     let backend = parse_backend(&args.backend)?;
-    let info = Detector::new().with_backend(backend).backend_info();
+    let info = Detector::new().with_backend(backend)?.backend_info();
     let name = corpus_name(args);
     let exe = std::env::current_exe().context("resolving benchmark binary")?;
     let corpus = args
@@ -490,7 +488,7 @@ fn run_cold_like(args: &Args, writer: &mut CsvWriter, mode: Mode) -> Result<()> 
                 command.args([
                     "--child",
                     "--backend",
-                    info.backend.name(),
+                    info.backend.as_str(),
                     "--corpus",
                     corpus,
                     "--counts",

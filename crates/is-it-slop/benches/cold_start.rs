@@ -6,8 +6,8 @@
 //!
 //! - `default`: one document under the backend's default policy (an accelerated build runs this on
 //!   the CPU, so it is the latency a caller sees without waiting for the device).
-//! - `device`: one document forced onto the device.
-//! - `device_batch`: 64 documents forced onto the device.
+//! - `device`: one document on the device (the backend named).
+//! - `device_batch`: 64 documents on the device.
 //!
 //! The child makes the same call twice. The first call pays for start-up (model load, and on an
 //! accelerated build device open, weight upload and kernel compile); the second is the warm cost,
@@ -15,7 +15,10 @@
 //! GPU build gives how much longer the GPU takes to get going. Prints medians in ms. Run on a quiet
 //! machine, once per backend feature: `just inference::threshold`.
 
-use std::{process::Command, time::Instant};
+#[path = "../tests/common/mod.rs"]
+mod common;
+
+use std::{num::NonZeroUsize, process::Command, time::Instant};
 
 use is_it_slop::{
     Detector,
@@ -38,13 +41,23 @@ fn documents(n: usize) -> Vec<String> {
         .collect()
 }
 
+/// A detector on the device itself, never Flex.
+fn on_device() -> Detector {
+    Detector::new()
+        .with_backend(common::concrete_backend())
+        .expect("the backend under test")
+}
+
 /// The first and second call of a fresh process, in ms.
 fn child(mode: &str) -> (f64, f64) {
     let (detector, n) = match mode {
-        "default" => (Detector::new(), 1),
-        "device" => (Detector::new().with_strategy(default_strategy()), 1),
+        "default" => (common::detector(), 1),
+        "device" => (on_device().with_strategy(default_strategy()), 1),
         "device_batch" => (
-            Detector::new().with_strategy(Strategy::new(64, Concurrency::Sequential)),
+            on_device().with_strategy(Strategy::new(
+                NonZeroUsize::new(64).expect("non-zero"),
+                Concurrency::Sequential,
+            )),
             64,
         ),
         other => panic!("unknown mode {other}"),
@@ -68,10 +81,10 @@ fn median(mut values: Vec<f64>) -> f64 {
 
 fn parent(samples: usize) {
     let exe = std::env::current_exe().expect("current exe");
-    let backend = Detector::new().backend_info().backend;
+    let backend = common::detector().backend_info().backend;
     println!(
         "{}, fresh process, ms (median of {samples})",
-        backend.name()
+        backend.as_str()
     );
     println!(
         "  {:<13} {:>9} {:>9} {:>9}",

@@ -102,13 +102,21 @@ internal object NativeBridge {
         concurrent: Boolean,
         spans: Boolean,
         topSentences: Int,
-        backend: String,
-        cpuFallback: Boolean,
-        waitForDevice: Boolean,
+        backend: String?,
+        cpuFallback: Int,
     ): ByteArray
 
     @JvmStatic
-    external fun warmUp()
+    external fun warmUp(
+        backend: String?,
+        cpuFallback: Int,
+    )
+
+    @JvmStatic
+    external fun backendInfo(backend: String?): String
+
+    @JvmStatic
+    external fun fallbackReport(backend: String?): ByteArray
 
     @JvmStatic
     external fun availableBackends(): String

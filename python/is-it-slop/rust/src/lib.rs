@@ -1,16 +1,22 @@
 //! Python bindings for AI text detection inference.
 //!
 //! Exposes the `is-it-slop` inference pipeline to Python via `PyO3`, mirroring the Rust crate's
-//! `analyze`, `analyze_batch`, `analyze_each`, and `classify` API.
+//! `analyze`, `analyze_batch`, `analyze_each`, and `classify` API. Offsets are character
+//! (code point) indices, matching Python string slicing.
 
 use std::num::NonZeroUsize;
 
 use is_it_slop::{
-    Analysis, BRANCH_SPLIT_GAP, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
-    Detector, Error, MIXED_MIN_SHARE, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, Verdict,
-    WarmupPolicy, available_backends, tuning::Concurrency,
+    Analysis, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
+    MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, available_backends,
+    decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
+    offsets::Cursor,
+    tuning::Concurrency,
 };
-use pyo3::{exceptions::PyValueError, prelude::*};
+use pyo3::{
+    exceptions::{PyRuntimeError, PyValueError},
+    prelude::*,
+};
 
 /// Raw Rust-backed analysis result wrapped by the Python `Analysis` dataclass.
 #[pyclass(from_py_object)]
@@ -27,11 +33,11 @@ struct AnalysisResult {
     #[pyo3(get)]
     branch_disagreement: f32,
     #[pyo3(get)]
-    classification: String,
+    classification: &'static str,
     #[pyo3(get)]
-    basis: String,
+    basis: &'static str,
     #[pyo3(get)]
-    strength: String,
+    strength: &'static str,
     #[pyo3(get)]
     num_chunks: usize,
     #[pyo3(get)]
@@ -86,27 +92,6 @@ impl Chunk {
     }
 }
 
-impl Chunk {
-    fn all(analysis: &Analysis<'_>) -> Vec<Self> {
-        let text = analysis.text();
-        let (mut byte, mut chars) = (0, 0);
-        let mut chars_at = |to: usize| {
-            chars += text[byte..to].chars().count();
-            byte = to;
-            chars
-        };
-        analysis
-            .chunks()
-            .iter()
-            .map(|chunk| Self {
-                start: chars_at(chunk.range().start),
-                end: chars_at(chunk.range().end),
-                ai_probability: chunk.ai_probability(),
-            })
-            .collect()
-    }
-}
-
 /// A sentence-aligned stretch of the text decoded as AI-written, AI-assisted, or human-written.
 #[pyclass(from_py_object)]
 #[derive(Debug, Clone)]
@@ -116,7 +101,7 @@ struct Hotspot {
     #[pyo3(get)]
     end: usize,
     #[pyo3(get)]
-    verdict: String,
+    verdict: &'static str,
     #[pyo3(get)]
     tokens: usize,
     #[pyo3(get)]
@@ -130,34 +115,6 @@ impl Hotspot {
             "Hotspot({}..{}, {}, ai={:.3})",
             self.start, self.end, self.verdict, self.ai_probability
         )
-    }
-}
-
-impl Hotspot {
-    fn all(analysis: &Analysis<'_>) -> Vec<Self> {
-        let text = analysis.text();
-        let (mut byte, mut chars) = (0, 0);
-        let mut chars_at = |to: usize| {
-            chars += text[byte..to].chars().count();
-            byte = to;
-            chars
-        };
-        analysis
-            .hotspots()
-            .iter()
-            .map(|spot| Self {
-                start: chars_at(spot.range().start),
-                end: chars_at(spot.range().end),
-                verdict: match spot.verdict() {
-                    Verdict::Ai => "AI",
-                    Verdict::AiAssisted => "AI-assisted",
-                    _ => "Human",
-                }
-                .to_owned(),
-                tokens: spot.tokens(),
-                ai_probability: spot.probability(),
-            })
-            .collect()
     }
 }
 
@@ -182,32 +139,6 @@ impl SentenceScore {
             "SentenceScore({}..{}, tokens={}, ai={:.3})",
             self.start, self.end, self.tokens, self.ai_probability
         )
-    }
-}
-
-impl SentenceScore {
-    fn top(analysis: &Analysis<'_>, limit: usize) -> Vec<Self> {
-        if limit == 0 {
-            return Vec::new();
-        }
-        let text = analysis.text();
-        // Top sentences are sorted by score, not by position, so compute each character offset
-        // from the start of the text.
-        analysis
-            .top_ai_sentences(limit)
-            .into_iter()
-            .map(|sent| {
-                let range = sent.range();
-                let start = text[..range.start].chars().count();
-                let end = start + text[range.start..range.end].chars().count();
-                Self {
-                    start,
-                    end,
-                    tokens: sent.tokens(),
-                    ai_probability: sent.ai_probability(),
-                }
-            })
-            .collect()
     }
 }
 
@@ -238,15 +169,57 @@ impl AnalysisResult {
         let shares = analysis.shares();
         let branches = analysis.branch_scores();
         let warnings = analysis.warnings();
+        let mut cursor = Cursor::new(analysis.text());
+        let chunks = analysis
+            .chunks()
+            .iter()
+            .map(|chunk| {
+                let (start, end) = cursor.range(chunk.range());
+                Chunk {
+                    start: start.char,
+                    end: end.char,
+                    ai_probability: chunk.ai_probability(),
+                }
+            })
+            .collect();
+        let hotspots = spans.then(|| {
+            analysis
+                .hotspots()
+                .iter()
+                .map(|spot| {
+                    let (start, end) = cursor.range(spot.range());
+                    Hotspot {
+                        start: start.char,
+                        end: end.char,
+                        verdict: spot.verdict().as_str(),
+                        tokens: spot.tokens(),
+                        ai_probability: spot.probability(),
+                    }
+                })
+                .collect()
+        });
+        let top_ai_sentences = analysis
+            .top_ai_sentences(top_sentences)
+            .iter()
+            .map(|sentence| {
+                let (start, end) = cursor.range(sentence.range());
+                SentenceScore {
+                    start: start.char,
+                    end: end.char,
+                    tokens: sentence.tokens(),
+                    ai_probability: sentence.ai_probability(),
+                }
+            })
+            .collect();
         Self {
             human_probability: analysis.human_probability(),
             ai_probability: analysis.ai_probability(),
             syntactic_ai_probability: branches.syntactic_ai_probability(),
             lexical_ai_probability: branches.lexical_ai_probability(),
             branch_disagreement: branches.disagreement(),
-            classification: analysis.classification().to_string(),
-            basis: analysis.basis().to_string(),
-            strength: analysis.strength().to_string(),
+            classification: analysis.classification().as_str(),
+            basis: analysis.basis().as_str(),
+            strength: analysis.strength().as_str(),
             num_chunks: analysis.num_chunks(),
             chunk_dispersion: analysis.chunk_dispersion(),
             token_count: analysis.token_count(),
@@ -257,9 +230,9 @@ impl AnalysisResult {
             ai_assisted_share: shares.ai_assisted(),
             human_share: shares.human(),
             raw_token_ai_mean: analysis.raw_token_ai_mean(),
-            chunks: Chunk::all(analysis),
-            hotspots: spans.then(|| Hotspot::all(analysis)),
-            top_ai_sentences: SentenceScore::top(analysis, top_sentences),
+            chunks,
+            hotspots,
+            top_ai_sentences,
             // Shortest decimal form, so `threshold=0.3` reads back as 0.3 rather than the f32's
             // exact 0.30000001192092896.
             threshold: analysis.threshold().map(|t| {
@@ -273,72 +246,117 @@ impl AnalysisResult {
     }
 }
 
-fn parse_threshold(threshold: f32) -> PyResult<Threshold> {
-    Threshold::try_new(threshold)
-        .map_err(|e| PyValueError::new_err(format!("Invalid threshold: {e}")))
+/// The backend and device a detector runs on.
+#[pyclass(frozen, from_py_object)]
+#[derive(Debug, Clone)]
+struct BackendInfo {
+    #[pyo3(get)]
+    backend: &'static str,
+    #[pyo3(get)]
+    device: String,
 }
 
-fn parse_backend(backend: Option<&str>) -> PyResult<Backend> {
-    let Some(name) = backend else {
-        return Ok(Backend::Auto);
-    };
-    let backend: Backend = name
-        .parse()
-        .map_err(|error: is_it_slop::BackendParseError| PyValueError::new_err(error.to_string()))?;
-    if backend != Backend::Auto && !available_backends().contains(&backend) {
-        let names = available_backends()
-            .iter()
-            .map(|backend| backend.name())
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(PyValueError::new_err(format!(
-            "backend `{}` is unavailable; available backends: {names}",
-            backend.name()
-        )));
+#[pymethods]
+impl BackendInfo {
+    fn __repr__(&self) -> String {
+        format!("BackendInfo({}, {})", self.backend, self.device)
     }
-    Ok(backend)
 }
 
-fn detector(
-    threshold: Option<f32>,
+/// What the accelerator fallback did after a runtime device failure.
+#[pyclass(frozen, from_py_object)]
+#[derive(Debug, Clone)]
+struct FallbackReport {
+    #[pyo3(get)]
+    backend: &'static str,
+    #[pyo3(get)]
+    failures: u64,
+    #[pyo3(get)]
+    cpu_groups: u64,
+    #[pyo3(get)]
+    consecutive_failures: u32,
+    #[pyo3(get)]
+    last_error: Option<String>,
+    #[pyo3(get)]
+    retry_in_seconds: Option<f64>,
+    summary: String,
+}
+
+#[pymethods]
+impl FallbackReport {
+    fn __str__(&self) -> String {
+        self.summary.clone()
+    }
+}
+
+/// `EmptyInput` and backend choice are the caller's to fix; device failures are not.
+fn analysis_error(error: &Error) -> PyErr {
+    match error {
+        Error::EmptyInput | Error::BackendUnavailable { .. } => {
+            PyValueError::new_err(error.to_string())
+        }
+        _ => PyRuntimeError::new_err(error.to_string()),
+    }
+}
+
+fn value_error(error: impl std::fmt::Display) -> PyErr {
+    PyValueError::new_err(error.to_string())
+}
+
+/// The keyword options that build a [`Detector`]; each `None` keeps the library default or reads
+/// its `IS_IT_SLOP_*` environment variable.
+#[derive(Debug, Default)]
+struct Options {
+    threshold: Option<f64>,
     docs_per_forward: Option<usize>,
     concurrent: Option<bool>,
-    backend: Option<&str>,
-    cpu_fallback: CpuFallback,
-    warmup: WarmupPolicy,
-) -> PyResult<Detector> {
-    let mut detector = Detector::new()
-        .with_backend(parse_backend(backend)?)
-        .with_cpu_fallback(cpu_fallback)
-        .with_warmup_policy(warmup);
-    if let Some(threshold) = threshold {
-        detector = detector.with_threshold(parse_threshold(threshold)?);
+    backend: Option<String>,
+    cpu_fallback: Option<bool>,
+}
+
+impl Options {
+    fn detector(&self) -> PyResult<Detector> {
+        let backend = match self.backend.as_deref() {
+            Some(name) => name.parse::<Backend>().map_err(value_error)?,
+            None => Backend::from_env()
+                .map_err(value_error)?
+                .unwrap_or_default(),
+        };
+        let cpu_fallback = match self.cpu_fallback {
+            Some(true) => CpuFallback::Enabled,
+            Some(false) => CpuFallback::Disabled,
+            None => CpuFallback::from_env()
+                .map_err(value_error)?
+                .unwrap_or_default(),
+        };
+        let mut detector = Detector::new()
+            .with_backend(backend)
+            .map_err(|e| analysis_error(&e))?
+            .with_cpu_fallback(cpu_fallback);
+        if let Some(threshold) = self.threshold {
+            let threshold = Threshold::try_from(threshold)
+                .map_err(|e| PyValueError::new_err(format!("invalid threshold: {e}")))?;
+            detector = detector.with_threshold(threshold);
+        }
+        if let Some(docs) = self.docs_per_forward {
+            let docs = NonZeroUsize::new(docs).ok_or_else(|| {
+                PyValueError::new_err("invalid docs_per_forward: must be at least 1, got 0")
+            })?;
+            detector = detector.with_docs_per_forward(docs);
+        }
+        if let Some(concurrent) = self.concurrent {
+            detector = detector.with_concurrency(Concurrency::from(concurrent));
+        }
+        Ok(detector)
     }
-    let docs_per_forward = docs_per_forward
-        .map(|n| {
-            NonZeroUsize::new(n).ok_or_else(|| {
-                PyValueError::new_err("Invalid docs_per_forward: must be at least 1, got 0")
-            })
-        })
-        .transpose()?;
-    Ok(detector.with_strategy_overrides(docs_per_forward, concurrent.map(Concurrency::from)))
 }
 
 #[pyfunction(name = "available_backends")]
-fn available_backends_py() -> Vec<String> {
+fn available_backends_py() -> Vec<&'static str> {
     available_backends()
         .into_iter()
-        .map(|backend| backend.name().to_owned())
+        .map(Backend::as_str)
         .collect()
-}
-
-fn analysis_error(error: &Error) -> PyErr {
-    match error {
-        Error::EmptyInput => {
-            PyValueError::new_err("Input text is empty. Please provide a non-empty string.")
-        }
-        other => PyValueError::new_err(other.to_string()),
-    }
 }
 
 fn collect_texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
@@ -346,53 +364,79 @@ fn collect_texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
 }
 
 #[pyfunction]
-fn warm_up(py: Python<'_>) {
-    py.detach(|| {
-        Detector::new().warm_up();
-    });
+#[pyo3(signature = (*, backend=None))]
+fn backend_info(backend: Option<String>) -> PyResult<BackendInfo> {
+    let info = Options {
+        backend,
+        ..Options::default()
+    }
+    .detector()?
+    .backend_info();
+    Ok(BackendInfo {
+        backend: info.backend.as_str(),
+        device: info.device,
+    })
 }
 
 #[pyfunction]
-#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=true, wait_for_device=false, spans=false, top_sentences=0))]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "a keyword-only Python flag; the Python wrapper names it at every call"
-)]
+#[pyo3(signature = (*, backend=None))]
+fn fallback_report(backend: Option<String>) -> PyResult<Option<FallbackReport>> {
+    let report = Options {
+        backend,
+        ..Options::default()
+    }
+    .detector()?
+    .fallback_report();
+    Ok(report.map(|report| FallbackReport {
+        summary: report.to_string(),
+        backend: report.backend.as_str(),
+        failures: report.failures,
+        cpu_groups: report.cpu_groups,
+        consecutive_failures: report.consecutive_failures,
+        last_error: report.last_error,
+        retry_in_seconds: report.retry_in.map(|retry| retry.as_secs_f64()),
+    }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (*, backend=None, cpu_fallback=None))]
+fn warm_up(py: Python<'_>, backend: Option<String>, cpu_fallback: Option<bool>) -> PyResult<()> {
+    let detector = Options {
+        backend,
+        cpu_fallback,
+        ..Options::default()
+    }
+    .detector()?;
+    py.detach(|| detector.warm_up())
+        .map_err(|e| analysis_error(&e))
+}
+
+#[pyfunction]
+#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, spans=false, top_sentences=0))]
 #[expect(
     clippy::too_many_arguments,
-    clippy::needless_pass_by_value,
-    reason = "PyO3 extracts each keyword-only argument by value for the Python signature"
+    clippy::fn_params_excessive_bools,
+    reason = "PyO3 takes each keyword-only Python argument as its own parameter"
 )]
 fn analyze(
     py: Python<'_>,
     text: &str,
-    threshold: Option<f32>,
+    threshold: Option<f64>,
     docs_per_forward: Option<usize>,
     concurrent: Option<bool>,
     backend: Option<String>,
-    cpu_fallback: bool,
-    wait_for_device: bool,
+    cpu_fallback: Option<bool>,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<AnalysisResult> {
-    let fallback = if cpu_fallback {
-        CpuFallback::Enabled
-    } else {
-        CpuFallback::Disabled
-    };
-    let warmup = if wait_for_device {
-        WarmupPolicy::WaitForDevice
-    } else {
-        WarmupPolicy::AllowCpu
-    };
-    let detector = detector(
+    let detector = Options {
         threshold,
         docs_per_forward,
         concurrent,
-        backend.as_deref(),
-        fallback,
-        warmup,
-    )?;
+        backend,
+        cpu_fallback,
+    }
+    .detector()?;
     py.detach(|| {
         let analysis = detector.analyze(text).map_err(|e| analysis_error(&e))?;
         Ok(AnalysisResult::from_analysis(
@@ -404,90 +448,58 @@ fn analyze(
 }
 
 #[pyfunction]
-#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=true, wait_for_device=false))]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    clippy::too_many_arguments,
-    clippy::needless_pass_by_value,
-    reason = "PyO3 extracts the keyword-only Python arguments by value"
-)]
+#[pyo3(signature = (text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None))]
 fn classify(
     py: Python<'_>,
     text: &str,
-    threshold: Option<f32>,
+    threshold: Option<f64>,
     docs_per_forward: Option<usize>,
     concurrent: Option<bool>,
     backend: Option<String>,
-    cpu_fallback: bool,
-    wait_for_device: bool,
-) -> PyResult<String> {
-    let fallback = if cpu_fallback {
-        CpuFallback::Enabled
-    } else {
-        CpuFallback::Disabled
-    };
-    let warmup = if wait_for_device {
-        WarmupPolicy::WaitForDevice
-    } else {
-        WarmupPolicy::AllowCpu
-    };
-    let detector = detector(
+    cpu_fallback: Option<bool>,
+) -> PyResult<&'static str> {
+    let detector = Options {
         threshold,
         docs_per_forward,
         concurrent,
-        backend.as_deref(),
-        fallback,
-        warmup,
-    )?;
+        backend,
+        cpu_fallback,
+    }
+    .detector()?;
     py.detach(|| {
         detector
             .classify(text)
-            .map(|c| c.to_string())
+            .map(is_it_slop::Classification::as_str)
             .map_err(|e| analysis_error(&e))
     })
 }
 
 #[pyfunction]
-#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=true, wait_for_device=false, spans=false, top_sentences=0))]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "a keyword-only Python flag; the Python wrapper names it at every call"
-)]
+#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, spans=false, top_sentences=0))]
 #[expect(
     clippy::too_many_arguments,
-    clippy::needless_pass_by_value,
-    reason = "PyO3 extracts each keyword-only argument by value for the Python signature"
+    clippy::fn_params_excessive_bools,
+    reason = "PyO3 takes each keyword-only Python argument as its own parameter"
 )]
 fn analyze_batch(
     py: Python<'_>,
     texts: &Bound<'_, PyAny>,
-    threshold: Option<f32>,
+    threshold: Option<f64>,
     docs_per_forward: Option<usize>,
     concurrent: Option<bool>,
     backend: Option<String>,
-    cpu_fallback: bool,
-    wait_for_device: bool,
+    cpu_fallback: Option<bool>,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<Vec<AnalysisResult>> {
-    let fallback = if cpu_fallback {
-        CpuFallback::Enabled
-    } else {
-        CpuFallback::Disabled
-    };
-    let warmup = if wait_for_device {
-        WarmupPolicy::WaitForDevice
-    } else {
-        WarmupPolicy::AllowCpu
-    };
-    let detector = detector(
+    let detector = Options {
         threshold,
         docs_per_forward,
         concurrent,
-        backend.as_deref(),
-        fallback,
-        warmup,
-    )?;
+        backend,
+        cpu_fallback,
+    }
+    .detector()?;
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
         return Err(PyValueError::new_err(
@@ -506,46 +518,31 @@ fn analyze_batch(
 }
 
 #[pyfunction]
-#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=true, wait_for_device=false, spans=false, top_sentences=0))]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "a keyword-only Python flag; the Python wrapper names it at every call"
-)]
+#[pyo3(signature = (texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, spans=false, top_sentences=0))]
 #[expect(
     clippy::too_many_arguments,
-    clippy::needless_pass_by_value,
-    reason = "PyO3 extracts each keyword-only argument by value for the Python signature"
+    clippy::fn_params_excessive_bools,
+    reason = "PyO3 takes each keyword-only Python argument as its own parameter"
 )]
 fn analyze_each(
     py: Python<'_>,
     texts: &Bound<'_, PyAny>,
-    threshold: Option<f32>,
+    threshold: Option<f64>,
     docs_per_forward: Option<usize>,
     concurrent: Option<bool>,
     backend: Option<String>,
-    cpu_fallback: bool,
-    wait_for_device: bool,
+    cpu_fallback: Option<bool>,
     spans: bool,
     top_sentences: usize,
 ) -> PyResult<Vec<Option<AnalysisResult>>> {
-    let fallback = if cpu_fallback {
-        CpuFallback::Enabled
-    } else {
-        CpuFallback::Disabled
-    };
-    let warmup = if wait_for_device {
-        WarmupPolicy::WaitForDevice
-    } else {
-        WarmupPolicy::AllowCpu
-    };
-    let detector = detector(
+    let detector = Options {
         threshold,
         docs_per_forward,
         concurrent,
-        backend.as_deref(),
-        fallback,
-        warmup,
-    )?;
+        backend,
+        cpu_fallback,
+    }
+    .detector()?;
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
         return Ok(Vec::new());
@@ -571,7 +568,7 @@ fn analyze_each(
 #[pyfunction]
 fn cli_main(py: Python<'_>) -> PyResult<()> {
     use clap::Parser;
-    use is_it_slop_cli::{Cli, dispatch, install_source::InstallSource};
+    use is_it_slop_cli::{Cli, InstallSource, dispatch};
 
     // `sys.argv` rather than `std::env::args()`, which is empty in an extension module on musl.
     // Its first element is the script, which clap takes as the binary name.
@@ -610,7 +607,11 @@ fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Chunk>()?;
     m.add_class::<Hotspot>()?;
     m.add_class::<SentenceScore>()?;
+    m.add_class::<BackendInfo>()?;
+    m.add_class::<FallbackReport>()?;
     m.add_function(wrap_pyfunction!(warm_up, m)?)?;
+    m.add_function(wrap_pyfunction!(backend_info, m)?)?;
+    m.add_function(wrap_pyfunction!(fallback_report, m)?)?;
     m.add_function(wrap_pyfunction!(available_backends_py, m)?)?;
     m.add_function(wrap_pyfunction!(analyze, m)?)?;
     m.add_function(wrap_pyfunction!(classify, m)?)?;

@@ -95,7 +95,7 @@ fn vulkan_model() -> &'static ConvLex {
 
 fn load(backend: Backend) -> ConvLex {
     let device = backend::device_for(backend)
-        .unwrap_or_else(|| panic!("the {} backend has no device", backend.name()));
+        .unwrap_or_else(|| panic!("the {} backend has no device", backend.as_str()));
     pretrained::load(&device)
 }
 
@@ -103,7 +103,7 @@ fn load(backend: Backend) -> ConvLex {
 #[cfg(accelerated)]
 pub(crate) fn device_for(backend: Backend) -> Device {
     backend::device_for(backend)
-        .unwrap_or_else(|| panic!("the {} backend has no device", backend.name()))
+        .unwrap_or_else(|| panic!("the {} backend has no device", backend.as_str()))
 }
 
 /// The document encoder, reconstructing the exact encoding the model was trained with

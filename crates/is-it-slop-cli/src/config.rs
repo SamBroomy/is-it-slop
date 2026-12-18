@@ -5,10 +5,10 @@
 //! variants carries exactly the options that format accepts. [`Config::from_cli`] is the one
 //! place a command line is checked: a [`Config`] that exists is a run that makes sense.
 
-use std::{ffi::OsStr, num::NonZeroUsize};
+use std::num::NonZeroUsize;
 
 use clap::{CommandFactory, ValueEnum, error::ErrorKind};
-use is_it_slop::{Backend, CpuFallback, Detector, Threshold, WarmupPolicy};
+use is_it_slop::{Backend, CpuFallback, Detector, Threshold};
 
 use crate::{
     Cli,
@@ -52,13 +52,13 @@ impl From<BackendChoice> for Backend {
 
 impl std::fmt::Display for BackendChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(Backend::from(*self).name())
+        f.write_str(Backend::from(*self).as_str())
     }
 }
 
 /// What the process sees around it; read once, and passed in so tests can vary it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Environment {
+pub(crate) struct Environment {
     /// Running inside a coding-agent harness, so the default format is `agent`.
     pub agent_harness: bool,
     /// Stdin is a terminal, so with no other input there is nothing to read.
@@ -70,7 +70,7 @@ pub struct Environment {
 impl Environment {
     /// Read the real environment.
     #[must_use]
-    pub fn detect() -> Self {
+    pub(crate) fn detect() -> Self {
         use std::io::IsTerminal;
         Self {
             agent_harness: crate::agent::is_agent_env(),
@@ -81,7 +81,7 @@ impl Environment {
 
     /// Whether to colour output under `choice`.
     #[must_use]
-    pub const fn colors(self, choice: ColorChoice) -> bool {
+    pub(crate) const fn colors(self, choice: ColorChoice) -> bool {
         match choice {
             ColorChoice::Auto => self.stdout_supports_color,
             ColorChoice::Always => true,
@@ -92,7 +92,7 @@ impl Environment {
 
 /// How each document's verdict is decided.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Classify {
+pub(crate) enum Classify {
     /// The calibrated four-way verdict: Human, AI, Mixed or Uncertain.
     FourWay,
     /// AI at or above the threshold, Human below.
@@ -101,7 +101,7 @@ pub enum Classify {
 
 /// What the pretty and agent formats show for each document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct View {
+pub(crate) struct View {
     /// How much to show: `--quiet`, the default, or `--verbose`.
     pub detail: Detail,
     /// List every chunk with its score and text (`--chunks`).
@@ -111,28 +111,66 @@ pub struct View {
 }
 
 impl Classify {
-    /// A detector that decides verdicts this way on `backend` with `cpu_fallback`.
-    #[must_use]
-    pub fn detector(
+    /// A detector that decides verdicts this way on `backend`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`is_it_slop::Error::BackendUnavailable`] if `backend` cannot run here.
+    pub(crate) fn detector(
         self,
         backend: Backend,
         cpu_fallback: CpuFallback,
-        warmup: WarmupPolicy,
-    ) -> Detector {
+    ) -> is_it_slop::Result<Detector> {
         let detector = Detector::new()
-            .with_backend(backend)
-            .with_cpu_fallback(cpu_fallback)
-            .with_warmup_policy(warmup);
-        match self {
+            .with_backend(backend)?
+            .with_cpu_fallback(cpu_fallback);
+        Ok(match self {
             Self::FourWay => detector,
             Self::Binary(threshold) => detector.with_threshold(threshold),
-        }
+        })
+    }
+}
+
+/// The inference settings from the flags, else the environment ([`is_it_slop::BACKEND_ENV`] and
+/// the others), else the defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Inference {
+    /// Which backend to run on.
+    pub backend: Backend,
+    /// Whether a runtime accelerator failure falls back to Flex.
+    pub cpu_fallback: CpuFallback,
+}
+
+impl Inference {
+    /// Resolve the inference flags of `cli` against the environment.
+    ///
+    /// # Errors
+    ///
+    /// Returns a usage error naming the variable if one is set to a value it does not accept.
+    pub(crate) fn from_cli(cli: &Cli) -> Result<Self, clap::Error> {
+        let env_error =
+            |error: is_it_slop::EnvError| usage(ErrorKind::InvalidValue, &error.to_string());
+        let backend = match cli.backend {
+            Some(choice) => Backend::from(choice),
+            None => Backend::from_env().map_err(env_error)?.unwrap_or_default(),
+        };
+        let cpu_fallback = if cli.no_cpu_fallback {
+            CpuFallback::Disabled
+        } else {
+            CpuFallback::from_env()
+                .map_err(env_error)?
+                .unwrap_or_default()
+        };
+        Ok(Self {
+            backend,
+            cpu_fallback,
+        })
     }
 }
 
 /// The output format, with the options that format accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Render {
+pub(crate) enum Render {
     /// Rich terminal output for people.
     Pretty {
         /// What to show.
@@ -165,7 +203,7 @@ pub enum Render {
 impl Render {
     /// The sink settings for this format over `input`.
     #[must_use]
-    pub fn sink_options(self, input: &Input) -> (OutputFormat, SinkOptions) {
+    pub(crate) fn sink_options(self, input: &Input) -> (OutputFormat, SinkOptions) {
         let plain = SinkOptions {
             labelled: input.is_multi(),
             color: false,
@@ -205,23 +243,17 @@ impl Render {
 
 /// A validated run.
 #[derive(Debug)]
-pub struct Config {
+pub(crate) struct Config {
     /// The documents to score; `None` when nothing was given and stdin is a terminal.
     pub input: Option<Input>,
-    /// How each verdict is decided.
-    pub classify: Classify,
     /// How results are written.
     pub render: Render,
     /// What the exit code reports.
     pub exit: ExitPolicy,
     /// Documents buffered before each inference pass.
     pub batch_size: NonZeroUsize,
-    /// Inference backend to use.
-    pub backend: Backend,
-    /// Whether a runtime accelerator failure falls back to Flex.
-    pub cpu_fallback: CpuFallback,
-    /// How the accelerator behaves while it is being prepared.
-    pub warmup: WarmupPolicy,
+    /// The detector every document is scored with, on a backend this host can run.
+    pub detector: Detector,
     /// Inference worker threads; `None` sizes them for the backend.
     pub threads: Option<NonZeroUsize>,
     /// Input reader threads; `None` sizes them for the input.
@@ -233,13 +265,21 @@ pub struct Config {
 const BINARY_DEFAULT_THRESHOLD: f32 = 0.5;
 
 impl Config {
+    /// How each verdict is decided, as the detector holds it.
+    #[cfg(test)]
+    pub(crate) fn classify(&self) -> Classify {
+        self.detector
+            .threshold()
+            .map_or(Classify::FourWay, Classify::Binary)
+    }
+
     /// Check the command line and resolve it against the environment.
     ///
     /// # Errors
     ///
     /// Returns a usage error, formatted like clap's own, when options contradict each other or
     /// do not apply to the chosen format.
-    pub fn from_cli(cli: &Cli, env: Environment) -> Result<Self, clap::Error> {
+    pub(crate) fn from_cli(cli: &Cli, env: Environment) -> Result<Self, clap::Error> {
         let input = Input::from_cli(cli)
             .or_else(|| (!env.stdin_is_terminal).then(|| Input::stdin(cli.input)));
         if input.as_ref().is_some_and(|i| i.stdin_reads() > 1) {
@@ -263,18 +303,10 @@ impl Config {
             (None, _) => Classify::FourWay,
         };
 
-        let backend = Backend::from(cli.backend);
-        if let Some(message) = crate::backend_unavailable(backend) {
-            return Err(usage(ErrorKind::InvalidValue, &message));
-        }
-        let cpu_fallback = resolve_cpu_fallback(
-            cli.no_cpu_fallback.then_some(CpuFallback::Disabled),
-            std::env::var_os("IS_IT_SLOP_CPU_FALLBACK").as_deref(),
-        )?;
-        let warmup = resolve_warmup(
-            cli.wait_for_device,
-            std::env::var_os("IS_IT_SLOP_WARMUP").as_deref(),
-        )?;
+        let inference = Inference::from_cli(cli)?;
+        let detector = classify
+            .detector(inference.backend, inference.cpu_fallback)
+            .map_err(|error| usage(ErrorKind::InvalidValue, &error.to_string()))?;
         if let Some(threads) = cli.threads
             && threads.get() > 256
         {
@@ -294,17 +326,10 @@ impl Config {
 
         Ok(Self {
             input,
-            classify,
             render,
-            exit: if cli.exit_status {
-                ExitPolicy::Classification
-            } else {
-                ExitPolicy::Standard
-            },
+            exit: cli.exit_policy(),
             batch_size: cli.batch_size,
-            backend,
-            cpu_fallback,
-            warmup,
+            detector,
             threads: cli.threads,
             readers: cli.readers,
         })
@@ -363,65 +388,8 @@ impl Config {
     }
 }
 
-fn usage(kind: ErrorKind, message: &str) -> clap::Error {
+pub(crate) fn usage(kind: ErrorKind, message: &str) -> clap::Error {
     Cli::command().error(kind, message)
-}
-
-/// Resolve the fallback choice: `--no-cpu-fallback` wins, else `IS_IT_SLOP_CPU_FALLBACK`
-/// accepts `0`/`false`/`off`/`no` or `1`/`true`/`on`/`yes`, else fallback is enabled.
-fn resolve_cpu_fallback(
-    flag: Option<CpuFallback>,
-    env_value: Option<&OsStr>,
-) -> Result<CpuFallback, clap::Error> {
-    if let Some(choice) = flag {
-        return Ok(choice);
-    }
-    let Some(value) = env_value else {
-        return Ok(CpuFallback::Enabled);
-    };
-    let Some(value) = value.to_str() else {
-        return Err(usage(
-            ErrorKind::InvalidValue,
-            "IS_IT_SLOP_CPU_FALLBACK must be 0/false or 1/true",
-        ));
-    };
-    match value.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "on" => Ok(CpuFallback::Enabled),
-        "0" | "false" | "no" | "off" => Ok(CpuFallback::Disabled),
-        _ => Err(usage(
-            ErrorKind::InvalidValue,
-            &format!("IS_IT_SLOP_CPU_FALLBACK must be 0/false or 1/true, got `{value}`"),
-        )),
-    }
-}
-
-/// Resolve the accelerator warm-up policy: `--wait-for-device` wins, else
-/// `IS_IT_SLOP_WARMUP` accepts `allow-cpu` or `wait`, else Flex may serve calls while warming.
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "private helper; the CLI flag wins over the environment value"
-)]
-fn resolve_warmup(flag: bool, env_value: Option<&OsStr>) -> Result<WarmupPolicy, clap::Error> {
-    if flag {
-        return Ok(WarmupPolicy::WaitForDevice);
-    }
-    let Some(value) = env_value else {
-        return Ok(WarmupPolicy::AllowCpu);
-    };
-    let Some(value) = value.to_str() else {
-        return Err(usage(
-            ErrorKind::InvalidValue,
-            "IS_IT_SLOP_WARMUP must be allow-cpu or wait",
-        ));
-    };
-    match value.trim().to_ascii_lowercase().as_str() {
-        "allow-cpu" | "allow_cpu" | "cpu" => Ok(WarmupPolicy::AllowCpu),
-        "wait" | "wait-for-device" | "device" => Ok(WarmupPolicy::WaitForDevice),
-        _ => Err(usage(
-            ErrorKind::InvalidValue,
-            &format!("IS_IT_SLOP_WARMUP must be allow-cpu or wait, got `{value}`"),
-        )),
-    }
 }
 
 #[cfg(test)]
@@ -570,7 +538,7 @@ pub(crate) mod tests {
             let actual = Cli::try_parse_from(&argv)
                 .map_err(drop)
                 .and_then(|cli| Config::from_cli(&cli, env).map_err(drop))
-                .map(|config| (config.render, config.classify, config.exit));
+                .map(|config| (config.render, config.classify(), config.exit));
             assert_eq!(actual, expected(&argv, env), "{argv:?} in {env:?}");
         }
     }
@@ -607,13 +575,12 @@ pub(crate) mod tests {
             stdin_is_terminal: true,
             stdout_supports_color: false,
         };
-        let cli = Cli::try_parse_from(["is-it-slop", "hello"]).unwrap();
-        let config = Config::from_cli(&cli, env).unwrap();
-        assert_eq!(config.backend, Backend::Auto);
+        let cli = Cli::try_parse_from(["is-it-slop", "--backend", "auto", "hello"]).unwrap();
+        assert_eq!(Inference::from_cli(&cli).unwrap().backend, Backend::Auto);
 
         let cli = Cli::try_parse_from(["is-it-slop", "--backend", "flex", "hello"]).unwrap();
         let config = Config::from_cli(&cli, env).unwrap();
-        assert_eq!(config.backend, Backend::Flex);
+        assert_eq!(config.detector.backend_info().backend, Backend::Flex);
     }
 
     #[cfg(not(feature = "cuda"))]
@@ -630,27 +597,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn warmup_defaults_allow_cpu_and_flag_or_env_selects_wait() {
-        assert_eq!(resolve_warmup(false, None).unwrap(), WarmupPolicy::AllowCpu);
-        for allow in ["allow-cpu", "ALLOW_CPU", "cpu", " allow-cpu "] {
-            assert_eq!(
-                resolve_warmup(false, Some(OsStr::new(allow))).unwrap(),
-                WarmupPolicy::AllowCpu,
-                "{allow:?}"
-            );
-        }
-        for wait in ["wait", "wait-for-device", "DEVICE"] {
-            assert_eq!(
-                resolve_warmup(false, Some(OsStr::new(wait))).unwrap(),
-                WarmupPolicy::WaitForDevice,
-                "{wait:?}"
-            );
-        }
+    fn inference_flags_set_their_settings() {
+        let cli = Cli::try_parse_from([
+            "is-it-slop",
+            "--backend",
+            "flex",
+            "--no-cpu-fallback",
+            "hello",
+        ])
+        .unwrap();
         assert_eq!(
-            resolve_warmup(true, Some(OsStr::new("allow-cpu"))).unwrap(),
-            WarmupPolicy::WaitForDevice
+            Inference::from_cli(&cli).unwrap(),
+            Inference {
+                backend: Backend::Flex,
+                cpu_fallback: CpuFallback::Disabled,
+            }
         );
-        assert!(resolve_warmup(false, Some(OsStr::new("sometimes"))).is_err());
     }
 
     #[test]
@@ -677,45 +639,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn cpu_fallback_defaults_enabled_and_flag_disables_it() {
+    fn no_cpu_fallback_flag_reaches_the_detector() {
         let env = Environment {
             agent_harness: false,
             stdin_is_terminal: true,
             stdout_supports_color: false,
         };
-        let cli = Cli::try_parse_from(["is-it-slop", "hello"]).unwrap();
-        let config = Config::from_cli(&cli, env).unwrap();
-        assert_eq!(config.cpu_fallback, CpuFallback::Enabled);
-
         let cli = Cli::try_parse_from(["is-it-slop", "--no-cpu-fallback", "hello"]).unwrap();
         let config = Config::from_cli(&cli, env).unwrap();
-        assert_eq!(config.cpu_fallback, CpuFallback::Disabled);
-    }
-
-    #[test]
-    fn cpu_fallback_env_values_parse_and_flag_wins() {
-        assert_eq!(
-            resolve_cpu_fallback(None, None).unwrap(),
-            CpuFallback::Enabled
-        );
-        for enabled in ["1", "true", "TRUE", "yes", "on", " 1 "] {
-            assert_eq!(
-                resolve_cpu_fallback(None, Some(OsStr::new(enabled))).unwrap(),
-                CpuFallback::Enabled,
-                "{enabled:?}"
-            );
-        }
-        for disabled in ["0", "false", "NO", "off", " 0 "] {
-            assert_eq!(
-                resolve_cpu_fallback(None, Some(OsStr::new(disabled))).unwrap(),
-                CpuFallback::Disabled,
-                "{disabled:?}"
-            );
-        }
-        assert_eq!(
-            resolve_cpu_fallback(Some(CpuFallback::Disabled), Some(OsStr::new("1"))).unwrap(),
-            CpuFallback::Disabled
-        );
-        assert!(resolve_cpu_fallback(None, Some(OsStr::new("maybe"))).is_err());
+        assert_eq!(config.detector.cpu_fallback(), CpuFallback::Disabled);
     }
 }

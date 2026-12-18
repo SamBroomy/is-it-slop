@@ -3,12 +3,14 @@
 //! The two knobs trade against each other differently per backend, which is why the defaults live
 //! in the backend module (`cpu` or `accelerated`) and the bench sweeps both.
 
+use std::num::NonZeroUsize;
+
 use is_it_slop_preprocessing::encoder::EncodedText;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 use super::{MAX_CHUNKS_PER_DOCUMENT, Scored};
-use crate::{calibration::RawScores, model::ENCODER};
+use crate::{Error, calibration::RawScores, model::ENCODER};
 
 /// Token positions one forward pass may hold.
 ///
@@ -18,8 +20,13 @@ use crate::{calibration::RawScores, model::ENCODER};
 /// (32,768 positions each) asked for 3 GiB and failed on wgpu.
 const MAX_TOKEN_POSITIONS_PER_PASS: usize = 262_144;
 
+/// Input bytes read per document: 64 bytes for each token the chunk cap keeps (prose averages
+/// about 4). Encoding tracks every input byte, so without this a huge input costs memory in
+/// proportion to its size even though only its first part is scored.
+const MAX_INPUT_BYTES: usize = MAX_CHUNKS_PER_DOCUMENT * 256 * 64;
+
 /// Whether forward passes run one after another or concurrently on rayon's pool.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Concurrency {
     /// One pass at a time.
     Sequential,
@@ -39,42 +46,55 @@ impl From<bool> for Concurrency {
 }
 
 /// How many documents share a forward pass, and how those passes are scheduled.
-///
-/// Built with [`Strategy::new`], which enforces at least one document per pass.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Strategy {
-    /// Documents per forward pass; a pass is padded to its longest document.
-    pub docs_per_forward: usize,
-    /// How the passes are scheduled.
-    pub concurrency: Concurrency,
+    docs_per_forward: NonZeroUsize,
+    concurrency: Concurrency,
 }
 
 impl Strategy {
     /// One document per pass, passes one after another.
-    pub const SEQUENTIAL: Self = Self::new(1, Concurrency::Sequential);
+    pub const SEQUENTIAL: Self = Self::new(NonZeroUsize::MIN, Concurrency::Sequential);
 
-    /// Build a strategy; `docs_per_forward` must be at least one.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `docs_per_forward` is zero.
+    /// Build a strategy.
     #[must_use]
-    pub const fn new(docs_per_forward: usize, concurrency: Concurrency) -> Self {
-        assert!(docs_per_forward > 0, "a forward pass needs a document");
+    pub const fn new(docs_per_forward: NonZeroUsize, concurrency: Concurrency) -> Self {
         Self {
             docs_per_forward,
             concurrency,
         }
     }
+
+    /// Documents per forward pass; a pass is padded to its longest document.
+    #[must_use]
+    pub const fn docs_per_forward(self) -> NonZeroUsize {
+        self.docs_per_forward
+    }
+
+    /// How the passes are scheduled.
+    #[must_use]
+    pub const fn concurrency(self) -> Concurrency {
+        self.concurrency
+    }
 }
 
-/// Encode one text for scoring: the encoding capped at [`MAX_CHUNKS_PER_DOCUMENT`] chunks, and
-/// whether the cap cut anything.
+/// `n` documents per pass, for the built-in strategies.
+pub(crate) const fn docs(n: usize) -> NonZeroUsize {
+    NonZeroUsize::new(n).expect("a forward pass needs a document")
+}
+
+/// Encode one text for scoring: the encoding capped at [`MAX_CHUNKS_PER_DOCUMENT`] chunks (and
+/// the input at [`MAX_INPUT_BYTES`]), and whether either cap cut anything.
 fn encode(text: &str) -> (EncodedText, bool) {
-    let mut encoded = ENCODER.encode_text(text);
-    let truncated = encoded.chunks.len() > MAX_CHUNKS_PER_DOCUMENT;
-    if truncated {
+    let cut_input = text.len() > MAX_INPUT_BYTES;
+    let read = if cut_input {
+        &text[..text.floor_char_boundary(MAX_INPUT_BYTES)]
+    } else {
+        text
+    };
+    let mut encoded = ENCODER.encode_text(read);
+    let cut_chunks = encoded.chunks.len() > MAX_CHUNKS_PER_DOCUMENT;
+    if cut_chunks {
         encoded.chunks.truncate(MAX_CHUNKS_PER_DOCUMENT);
         encoded
             .ids
@@ -83,7 +103,7 @@ fn encode(text: &str) -> (EncodedText, bool) {
     // The tokens past the last scored chunk are not part of the result.
     let scored = encoded.chunks.last().map_or(0, |chunk| chunk.end);
     encoded.spans.truncate(scored);
-    (encoded, truncated)
+    (encoded, cut_input || cut_chunks)
 }
 
 /// Split `order` into pass ranges, capped by `docs_per_forward` and by the padded token budget.
@@ -113,25 +133,32 @@ fn group_ranges(
     groups
 }
 
-/// Score non-blank texts under `strategy`, one `forward` per group, results in input order.
+/// Encode `text` and score it in a forward pass of its own.
+pub(crate) fn score_one(
+    text: &str,
+    forward: impl Fn(&[&[u16]]) -> Result<Vec<RawScores>, Error>,
+) -> Result<Scored, Error> {
+    let (encoded, truncated) = encode(text);
+    let raw = forward(&[encoded.ids.as_slice()])?.remove(0);
+    Ok(Scored {
+        encoded,
+        raw,
+        truncated,
+    })
+}
+
+/// Score non-blank texts under `strategy`, one `forward` per group, results in input order. A
+/// group whose forward pass fails gives that error to each of its documents.
 pub(crate) fn run(
     texts: &[&str],
     strategy: Strategy,
-    forward: impl Fn(&[&[u16]]) -> Vec<RawScores> + Sync,
-) -> Vec<Scored> {
+    forward: impl Fn(&[&[u16]]) -> Result<Vec<RawScores>, Error> + Sync,
+) -> Vec<Result<Scored, Error>> {
     // For single-document passes (the CPU default), fuse clean -> tokenize -> chunk -> forward per
     // document so single calls never touch rayon and medium batches (like CLI 256-doc windows)
     // parallelize tokenization alongside inference with no batch-wide intermediate buffers.
-    if strategy.docs_per_forward == 1 {
-        let score_one = |text: &str| {
-            let (encoded, truncated) = encode(text);
-            let raw = forward(&[encoded.ids.as_slice()]).remove(0);
-            Scored {
-                encoded,
-                raw,
-                truncated,
-            }
-        };
+    if strategy.docs_per_forward == NonZeroUsize::MIN {
+        let score_one = |text: &str| score_one(text, &forward);
         #[cfg(feature = "parallel")]
         if matches!(strategy.concurrency, Concurrency::Concurrent) && texts.len() > 1 {
             return texts.par_iter().map(|&text| score_one(text)).collect();
@@ -151,7 +178,7 @@ pub(crate) fn run(
     let groups: Vec<&[usize]> = group_ranges(
         &order,
         &positions,
-        strategy.docs_per_forward,
+        strategy.docs_per_forward.get(),
         MAX_TOKEN_POSITIONS_PER_PASS,
     )
     .into_iter()
@@ -161,7 +188,7 @@ pub(crate) fn run(
         let batch: Vec<&[u16]> = group.iter().map(|&i| docs[i].0.ids.as_slice()).collect();
         forward(&batch)
     };
-    let raws: Vec<Vec<RawScores>> = {
+    let raws: Vec<Result<Vec<RawScores>, Error>> = {
         #[cfg(feature = "parallel")]
         if matches!(strategy.concurrency, Concurrency::Concurrent) && groups.len() > 1 {
             groups.par_iter().map(|group| score(group)).collect()
@@ -174,18 +201,30 @@ pub(crate) fn run(
         }
     };
 
-    let mut raw_by_doc: Vec<Option<RawScores>> = vec![None; docs.len()];
+    let mut raw_by_doc: Vec<Option<Result<RawScores, Error>>> = vec![None; docs.len()];
     for (group, group_raws) in groups.iter().zip(raws) {
-        for (&i, raw) in group.iter().zip(group_raws) {
-            raw_by_doc[i] = Some(raw);
+        match group_raws {
+            Ok(group_raws) => {
+                for (&i, raw) in group.iter().zip(group_raws) {
+                    raw_by_doc[i] = Some(Ok(raw));
+                }
+            }
+            Err(error) => {
+                for &i in *group {
+                    raw_by_doc[i] = Some(Err(error.clone()));
+                }
+            }
         }
     }
     docs.into_iter()
         .zip(raw_by_doc)
-        .map(|((encoded, truncated), raw)| Scored {
-            encoded,
-            raw: raw.expect("every document scored exactly once"),
-            truncated,
+        .map(|((encoded, truncated), raw)| {
+            raw.expect("every document scored exactly once")
+                .map(|raw| Scored {
+                    encoded,
+                    raw,
+                    truncated,
+                })
         })
         .collect()
 }
@@ -218,9 +257,11 @@ mod tests {
     }
 
     /// A forward pass that scores everything zero, shaped like the real one.
-    fn zeros(docs: &[&[u16]]) -> Vec<RawScores> {
+    #[expect(clippy::unnecessary_wraps, reason = "matches the forward signature")]
+    fn zeros(docs: &[&[u16]]) -> Result<Vec<RawScores>, Error> {
         let pad = ENCODER.pad_id();
-        docs.iter()
+        Ok(docs
+            .iter()
             .map(|doc| {
                 let n_chunks = (doc.len() / ENCODER.chunk_size()).max(1);
                 RawScores {
@@ -232,7 +273,7 @@ mod tests {
                     token_logits: vec![[0.0; 3]; doc.iter().filter(|&&id| id != pad).count()],
                 }
             })
-            .collect()
+            .collect())
     }
 
     #[test]
@@ -240,10 +281,10 @@ mod tests {
         let long = "word ".repeat(80_000);
         for strategy in [
             Strategy::SEQUENTIAL,
-            Strategy::new(4, Concurrency::Sequential),
+            Strategy::new(docs(4), Concurrency::Sequential),
         ] {
             let scored = run(&["short text", long.as_str()], strategy, zeros);
-            let (short, long) = (&scored[0], &scored[1]);
+            let (short, long) = (scored[0].as_ref().unwrap(), scored[1].as_ref().unwrap());
             assert!(!short.truncated);
             assert!(long.truncated, "{strategy:?}");
             assert_eq!(long.encoded.chunks.len(), MAX_CHUNKS_PER_DOCUMENT);
@@ -256,7 +297,8 @@ mod tests {
 
     static PASSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-    fn budget_forward(docs: &[&[u16]]) -> Vec<RawScores> {
+    #[expect(clippy::panic_in_result_fn, reason = "the assertion is the test")]
+    fn budget_forward(docs: &[&[u16]]) -> Result<Vec<RawScores>, Error> {
         PASSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let widest = docs.iter().map(|doc| doc.len()).max().expect("a pass");
         assert!(
@@ -276,13 +318,53 @@ mod tests {
         let texts = vec![long.as_str(); 16];
         let scored = run(
             &texts,
-            Strategy::new(16, Concurrency::Sequential),
+            Strategy::new(docs(16), Concurrency::Sequential),
             budget_forward,
         );
         assert_eq!(scored.len(), 16);
         assert!(
             PASSES.load(Ordering::Relaxed) > 1,
             "16 long documents should need more than one budgeted pass"
+        );
+    }
+
+    #[test]
+    fn a_failed_pass_fails_only_its_own_documents() {
+        let failing = |docs: &[&[u16]]| {
+            if docs.iter().any(|doc| doc.len() > ENCODER.chunk_size()) {
+                Err(Error::Device {
+                    backend: crate::Backend::Cuda,
+                    message: "out of memory".to_owned(),
+                })
+            } else {
+                zeros(docs)
+            }
+        };
+        let long = "word ".repeat(2_000);
+        let texts = ["short", long.as_str(), "also short", long.as_str()];
+        for strategy in [
+            Strategy::SEQUENTIAL,
+            Strategy::new(docs(2), Concurrency::Sequential),
+        ] {
+            let scored = run(&texts, strategy, failing);
+            let failed: Vec<bool> = scored.iter().map(Result::is_err).collect();
+            assert_eq!(failed, [false, true, false, true], "{strategy:?}");
+        }
+    }
+
+    #[test]
+    fn an_input_past_the_byte_cap_is_read_only_up_to_it() {
+        // Whitespace collapses in cleaning, so this is far past the byte cap but few tokens.
+        let text = format!("start {} end", " ".repeat(MAX_INPUT_BYTES));
+        let scored = run(&[text.as_str()], Strategy::SEQUENTIAL, zeros);
+        let scored = scored[0].as_ref().unwrap();
+        assert!(scored.truncated);
+        assert!(
+            scored
+                .encoded
+                .spans
+                .iter()
+                .all(|t| t.span.end <= MAX_INPUT_BYTES)
         );
     }
 }

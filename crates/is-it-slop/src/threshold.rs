@@ -3,8 +3,6 @@
 use core::fmt;
 use std::str::FromStr;
 
-use crate::DOC_AI_THRESHOLD;
-
 /// A value that is not a classification threshold.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -20,7 +18,7 @@ pub enum ThresholdError {
 /// A validated binary classification threshold in the range `[0.0, 1.0]`.
 ///
 /// By default [`Detector`](crate::Detector) uses the model's calibrated four-way bands
-/// ([`DOC_HUMAN_THRESHOLD`](crate::DOC_HUMAN_THRESHOLD) and [`DOC_AI_THRESHOLD`]) to return
+/// ([`DOC_HUMAN_THRESHOLD`](crate::DOC_HUMAN_THRESHOLD) and [`DOC_AI_THRESHOLD`](crate::DOC_AI_THRESHOLD)) to return
 /// `Human`, `AI`, `Mixed` or `Uncertain`. Passing a `Threshold` to
 /// [`Detector::with_threshold`](crate::Detector::with_threshold) or
 /// [`Analysis::classification_at`](crate::Analysis::classification_at) collapses that decision to
@@ -98,11 +96,6 @@ impl Threshold {
     pub const fn value(self) -> f32 {
         self.0
     }
-
-    /// The shipped AI probability cutoff ([`DOC_AI_THRESHOLD`]).
-    const fn doc_ai_threshold() -> Self {
-        Self(DOC_AI_THRESHOLD)
-    }
 }
 
 impl From<Threshold> for f32 {
@@ -139,12 +132,6 @@ impl FromStr for Threshold {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::try_new(value.parse::<f32>()?)
-    }
-}
-
-impl Default for Threshold {
-    fn default() -> Self {
-        Self::doc_ai_threshold()
     }
 }
 

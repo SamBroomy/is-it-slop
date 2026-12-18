@@ -11,7 +11,7 @@ pub(crate) struct Jsonl {
     spans: bool,
 }
 
-fn write_line(out: &mut dyn Write, row: &serde_json::Value) -> io::Result<()> {
+fn write_line(out: &mut dyn Write, row: &impl serde::Serialize) -> io::Result<()> {
     serde_json::to_writer(&mut *out, row)?;
     writeln!(out)
 }

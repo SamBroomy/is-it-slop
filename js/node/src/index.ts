@@ -1,9 +1,22 @@
 import { createRequire } from "node:module";
 
-export type Classification = "Human" | "AI" | "Mixed" | "Uncertain";
+export type Classification = "human" | "ai" | "mixed" | "uncertain";
 export type Basis = "score" | "spans" | "contradiction" | "threshold";
 export type Strength = "clear" | "close";
-export type Verdict = "Human" | "AI-assisted" | "AI";
+export type Verdict = "human" | "ai_assisted" | "ai";
+/** Every backend name, `"auto"` first; `availableBackends()` lists the ones this host can run. */
+export const BACKENDS = [
+  "auto",
+  "flex",
+  "cuda",
+  "rocm",
+  "metal",
+  "wgpu",
+  "vulkan",
+] as const;
+export type Backend = (typeof BACKENDS)[number];
+/** A backend a call runs on: never `"auto"`, which resolves to one of these. */
+export type ConcreteBackend = Exclude<Backend, "auto">;
 
 export interface AnalyzeOptions {
   /** Override the four-way calibration with a binary AI threshold in `[0.0, 1.0]`. */
@@ -12,12 +25,10 @@ export interface AnalyzeOptions {
   docsPerForward?: number;
   /** Run forward passes on a thread pool. Scheduling changes speed, never results. */
   concurrent?: boolean;
-  /** Inference backend (`"auto"`, `"flex"`, `"cuda"`, ...). Defaults to `"auto"`. */
-  backend?: string;
-  /** Allow Flex fallback after a runtime accelerator failure. Defaults to `true`. */
+  /** Inference backend (`"auto"`, `"flex"`, `"cuda"`, ...). Defaults to `IS_IT_SLOP_BACKEND`, else `"auto"`. */
+  backend?: Backend;
+  /** Allow Flex fallback after a runtime accelerator failure. Defaults to `IS_IT_SLOP_CPU_FALLBACK`, else `true`. */
   cpuFallback?: boolean;
-  /** Wait for the accelerator before scoring instead of using Flex while it warms up. Defaults to `false`. */
-  waitForDevice?: boolean;
   /** Include sentence-aligned CRF hotspots (`Analysis.hotspots`). Defaults to `false`. */
   spans?: boolean;
   /** Number of highest-scoring AI-leaning sentences to return. Defaults to `0`. */
@@ -26,13 +37,38 @@ export interface AnalyzeOptions {
 
 export type ClassifyOptions = Pick<
   AnalyzeOptions,
-  | "threshold"
-  | "docsPerForward"
-  | "concurrent"
-  | "backend"
-  | "cpuFallback"
-  | "waitForDevice"
+  "threshold" | "docsPerForward" | "concurrent" | "backend" | "cpuFallback"
 >;
+
+/** The options that choose and prepare a backend. */
+export type BackendOptions = Pick<AnalyzeOptions, "backend" | "cpuFallback">;
+
+/** The option that selects a backend. */
+export type BackendSelection = Pick<AnalyzeOptions, "backend">;
+
+/** The backend and device a detector runs on. */
+export interface BackendInfo {
+  /** The concrete backend, e.g. `"flex"` or `"cuda"`; never `"auto"`. */
+  backend: ConcreteBackend;
+  /** Device label, e.g. `"flex"` or `"cuda:0"`. */
+  device: string;
+}
+
+/** What the accelerator fallback did after a runtime device failure. */
+export interface FallbackReport {
+  /** The accelerator that failed. */
+  backend: ConcreteBackend;
+  /** Failed accelerator forward passes since the process started. */
+  failures: number;
+  /** Groups scored on Flex because of a failure or cooldown. */
+  cpuGroups: number;
+  /** Consecutive failures still blocking the accelerator; `0` means it recovered. */
+  consecutiveFailures: number;
+  /** First line of the most recent device error. */
+  lastError: string | null;
+  /** Milliseconds until the next accelerator probe while cooling down. */
+  retryInMs: number | null;
+}
 
 /** Sliding window score covering `text.slice(start, end)` (UTF-16 code units). */
 export interface Chunk {
@@ -108,7 +144,6 @@ interface NativeOptions {
   concurrent: boolean | undefined;
   backend: string | undefined;
   cpuFallback: boolean | undefined;
-  waitForDevice: boolean | undefined;
   spans: boolean;
   topSentences: number;
 }
@@ -120,13 +155,29 @@ interface NativeAddon {
   shortTextWarningTokens(): number;
   mixedMinShare(): number;
   branchSplitGap(): number;
-  availableBackends(): string[];
-  warmUp(): void;
+  availableBackends(): ConcreteBackend[];
+  backendInfo(options: NativeOptions): BackendInfo | Error;
+  fallbackReport(
+    options: NativeOptions,
+  ): RawFallbackReport | null | undefined | Error;
+  warmUp(options: NativeOptions): undefined | Error;
   cliMain(argv: string[]): number;
   analyzeEachNative(
     texts: string[],
     options: NativeOptions,
   ): (RawNativeAnalysis | null | undefined)[] | Error;
+  analyzeEachNativeAsync(
+    texts: string[],
+    options: NativeOptions,
+  ): Promise<(RawNativeAnalysis | null | undefined)[]>;
+}
+
+interface RawFallbackReport extends Omit<
+  FallbackReport,
+  "lastError" | "retryInMs"
+> {
+  lastError?: string | null;
+  retryInMs?: number | null;
 }
 
 const require = createRequire(import.meta.url);
@@ -197,7 +248,6 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
     concurrent,
     backend,
     cpuFallback,
-    waitForDevice,
     spans = false,
     topSentences = 0,
   } = options ?? {};
@@ -234,13 +284,6 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
       `cpuFallback must be a boolean, got ${typeof cpuFallback}`,
     );
   }
-  const hasWaitForDevice =
-    waitForDevice !== undefined && waitForDevice !== null;
-  if (hasWaitForDevice && typeof waitForDevice !== "boolean") {
-    throw new TypeError(
-      `waitForDevice must be a boolean, got ${typeof waitForDevice}`,
-    );
-  }
   if (typeof spans !== "boolean") {
     throw new TypeError(`spans must be a boolean, got ${typeof spans}`);
   }
@@ -260,7 +303,6 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
     concurrent: hasConcurrent ? concurrent : undefined,
     backend: hasBackend ? backend : undefined,
     cpuFallback: hasCpuFallback ? cpuFallback : undefined,
-    waitForDevice: hasWaitForDevice ? waitForDevice : undefined,
     spans,
     topSentences,
   };
@@ -269,7 +311,7 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
 // Shared prototype, so the methods stay off each result's own (enumerable, JSON) fields.
 const analysisMethods: Pick<Analysis, "classificationAt" | "isAiAt"> = {
   classificationAt(this: Analysis, threshold: number): Classification {
-    return this.isAiAt(threshold) ? "AI" : "Human";
+    return this.isAiAt(threshold) ? "ai" : "human";
   },
   isAiAt(this: Analysis, threshold: number): boolean {
     validateThreshold(threshold);
@@ -302,58 +344,58 @@ export function cliMain(argv: readonly string[]): number {
 }
 
 /** Return the inference backends this build can run on this host. */
-export function availableBackends(): string[] {
+export function availableBackends(): ConcreteBackend[] {
   return native.availableBackends();
 }
 
-/** Eagerly load the embedded model and tokenizer. */
-export function warmUp(): void {
-  native.warmUp();
+/** The addon returns a failure as an `Error` value; throw it. */
+function unwrap<T>(value: T | Error): T {
+  if (value instanceof Error) {
+    throw value;
+  }
+  return value;
 }
 
-/** Analyze each document in parallel, returning `null` for blank entries and `[]` for empty input. */
-export function analyzeEach(
-  texts: readonly string[],
-  options?: AnalyzeOptions,
-): (Analysis | null)[] {
-  const opts = validateOptions(options);
+/** Return the backend and device a detector with these options runs on. */
+export function backendInfo(options?: BackendSelection): BackendInfo {
+  return unwrap(native.backendInfo(validateOptions(options)));
+}
+
+/**
+ * Return what the accelerator fallback has done in this process for the backend these options
+ * select, or `null` if its device has not failed.
+ */
+export function fallbackReport(
+  options?: BackendSelection,
+): FallbackReport | null {
+  const report = unwrap(native.fallbackReport(validateOptions(options)));
+  if (report === null || report === undefined) {
+    return null;
+  }
+  return {
+    ...report,
+    lastError: report.lastError ?? null,
+    retryInMs: report.retryInMs ?? null,
+  };
+}
+
+/** Prepare the model for the backend these options select, blocking until an accelerator is ready. */
+export function warmUp(options?: BackendOptions): void {
+  unwrap(native.warmUp(validateOptions(options)));
+}
+
+function validateTexts(texts: readonly string[]): void {
   if (!Array.isArray(texts)) {
     throw new TypeError("texts must be an array of strings");
-  }
-  if (texts.length === 0) {
-    return [];
   }
   for (let i = 0; i < texts.length; i += 1) {
     if (typeof texts[i] !== "string") {
       throw new TypeError(`texts[${i}] must be a string`);
     }
   }
-  const result = native.analyzeEachNative([...texts], opts);
-  if (result instanceof Error) {
-    throw result;
-  }
-  return result.map(normalizeAnalysis);
 }
 
-/** Analyze a single non-blank document. */
-export function analyze(text: string, options?: AnalyzeOptions): Analysis {
-  validateOptions(options);
-  if (typeof text !== "string" || text.trim().length === 0) {
-    throw new RangeError("text must be a non-empty, non-blank string");
-  }
-  const [result] = analyzeEach([text], options);
-  if (result === null || result === undefined) {
-    throw new RangeError("text must be a non-empty, non-blank string");
-  }
-  return result;
-}
-
-/** Analyze a non-empty list of non-blank documents in parallel. */
-export function analyzeBatch(
-  texts: readonly string[],
-  options?: AnalyzeOptions,
-): Analysis[] {
-  validateOptions(options);
+function validateBatch(texts: readonly string[]): void {
   if (!Array.isArray(texts) || texts.length === 0) {
     throw new RangeError("texts must be a non-empty array of strings");
   }
@@ -362,7 +404,83 @@ export function analyzeBatch(
       throw new RangeError(`texts[${i}] must be a non-empty, non-blank string`);
     }
   }
+}
+
+function validateText(text: string): void {
+  if (typeof text !== "string" || text.trim().length === 0) {
+    throw new RangeError("text must be a non-empty, non-blank string");
+  }
+}
+
+/**
+ * Analyze each document in parallel, returning `null` for blank entries and `[]` for empty input.
+ * A device error (with `cpuFallback: false`) fails the whole call.
+ */
+export function analyzeEach(
+  texts: readonly string[],
+  options?: AnalyzeOptions,
+): (Analysis | null)[] {
+  const opts = validateOptions(options);
+  validateTexts(texts);
+  if (texts.length === 0) {
+    return [];
+  }
+  const result = native.analyzeEachNative([...texts], opts);
+  if (result instanceof Error) {
+    throw result;
+  }
+  return result.map(normalizeAnalysis);
+}
+
+/** {@link analyzeEach} on a worker thread, so the event loop keeps running. */
+export async function analyzeEachAsync(
+  texts: readonly string[],
+  options?: AnalyzeOptions,
+): Promise<(Analysis | null)[]> {
+  const opts = validateOptions(options);
+  validateTexts(texts);
+  if (texts.length === 0) {
+    return [];
+  }
+  const result = await native.analyzeEachNativeAsync([...texts], opts);
+  return result.map(normalizeAnalysis);
+}
+
+/** Analyze a single non-blank document. */
+export function analyze(text: string, options?: AnalyzeOptions): Analysis {
+  validateOptions(options);
+  validateText(text);
+  return analyzeEach([text], options)[0] as Analysis;
+}
+
+/** {@link analyze} on a worker thread, so the event loop keeps running. */
+export async function analyzeAsync(
+  text: string,
+  options?: AnalyzeOptions,
+): Promise<Analysis> {
+  validateOptions(options);
+  validateText(text);
+  return (await analyzeEachAsync([text], options))[0] as Analysis;
+}
+
+/** Analyze a non-empty list of non-blank documents in parallel. */
+export function analyzeBatch(
+  texts: readonly string[],
+  options?: AnalyzeOptions,
+): Analysis[] {
+  validateOptions(options);
+  validateBatch(texts);
   return analyzeEach(texts, options) as Analysis[];
+}
+
+/** {@link analyzeBatch} on a worker thread, so the event loop keeps running. */
+export async function analyzeBatchAsync(
+  texts: readonly string[],
+  options?: AnalyzeOptions,
+): Promise<Analysis[]> {
+  validateOptions(options);
+  validateBatch(texts);
+  return (await analyzeEachAsync(texts, options)) as Analysis[];
 }
 
 /** Return only the top-level classification for a single non-blank document. */
@@ -376,6 +494,5 @@ export function classify(
     concurrent: options?.concurrent,
     backend: options?.backend,
     cpuFallback: options?.cpuFallback,
-    waitForDevice: options?.waitForDevice,
   }).classification;
 }

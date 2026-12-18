@@ -4,7 +4,7 @@ use burn::tensor::{DataError, Device, Int, Tensor, TensorReadError};
 use is_it_slop_model::ConvLex;
 
 use crate::{
-    CpuFallback,
+    CpuFallback, Error,
     backend::Backend,
     buckets::BUCKETS,
     calibration::RawScores,
@@ -22,7 +22,7 @@ use crate::{model::flex_model, pipeline::fallback};
 /// With [`CpuFallback::Enabled`], an accelerated backend whose device fails (no memory left, a
 /// lost device) scores the group on Flex, then retries the device after an exponential cooldown
 /// (2 s doubling up to 5 min), one caller probing at a time. With [`CpuFallback::Disabled`], a
-/// device failure panics instead.
+/// device failure is returned as [`Error::Device`].
 #[cfg_attr(
     not(accelerated),
     expect(
@@ -35,7 +35,7 @@ pub(crate) fn run_for(
     device: &Device,
     docs: &[&[u16]],
     cpu_fallback: CpuFallback,
-) -> Vec<RawScores> {
+) -> Result<Vec<RawScores>, Error> {
     #[cfg(accelerated)]
     if backend.is_accelerated() && cpu_fallback == CpuFallback::Enabled {
         return fallback::run(
@@ -47,8 +47,7 @@ pub(crate) fn run_for(
         );
     }
 
-    run_with(model_for(backend), device, docs)
-        .unwrap_or_else(|failure| panic!("the {} backend failed: {failure}", backend.name()))
+    run_with(model_for(backend), device, docs).map_err(|failure| failure.on(backend))
 }
 
 /// Load the model's kernels for the default pass shape on `backend` without reading any real input.
@@ -58,7 +57,7 @@ pub(crate) fn prewarm(
     device: &Device,
     model: &ConvLex,
 ) -> Result<(), ForwardError> {
-    let batch = super::strategy_for(backend).docs_per_forward;
+    let batch = super::strategy_for(backend).docs_per_forward().get();
     let chunk = vec![0u16; ENCODER.chunk_size()];
     let docs: Vec<&[u16]> = (0..batch).map(|_| chunk.as_slice()).collect();
     run_with(model, device, &docs).map(|_| ())
@@ -76,23 +75,26 @@ pub(crate) fn fallback_report(backend: Backend) -> Option<crate::FallbackReport>
 /// A group meant for the device, scored on Flex the way the CPU policy would: one document per
 /// pass, passes on rayon's pool. Batched CPU passes pad and run several times slower.
 #[cfg(accelerated)]
-fn run_group_on_cpu(docs: &[&[u16]]) -> Vec<RawScores> {
+fn run_group_on_cpu(docs: &[&[u16]]) -> Result<Vec<RawScores>, Error> {
     #[cfg(feature = "parallel")]
-    {
+    let groups: Vec<Result<Vec<RawScores>, Error>> = {
         use rayon::prelude::*;
-        docs.par_iter()
-            .flat_map_iter(|doc| run_on_cpu(&[doc]))
-            .collect()
-    }
+        docs.par_iter().map(|doc| run_on_cpu(&[doc])).collect()
+    };
     #[cfg(not(feature = "parallel"))]
-    docs.iter().flat_map(|doc| run_on_cpu(&[doc])).collect()
+    let groups: Vec<Result<Vec<RawScores>, Error>> =
+        docs.iter().map(|doc| run_on_cpu(&[doc])).collect();
+    let mut scores = Vec::with_capacity(docs.len());
+    for group in groups {
+        scores.extend(group?);
+    }
+    Ok(scores)
 }
 
 #[cfg(accelerated)]
-fn run_on_cpu(docs: &[&[u16]]) -> Vec<RawScores> {
+fn run_on_cpu(docs: &[&[u16]]) -> Result<Vec<RawScores>, Error> {
     let device = crate::model::device_for(Backend::Flex);
-    run_with(flex_model(), &device, docs)
-        .unwrap_or_else(|failure| panic!("the flex backend failed: {failure}"))
+    run_with(flex_model(), &device, docs).map_err(|failure| failure.on(Backend::Flex))
 }
 
 /// Errors returned while reading the model's output tensors back to the host.
@@ -114,6 +116,16 @@ pub(crate) enum ForwardError {
         #[source]
         source: Box<DataError>,
     },
+}
+
+impl ForwardError {
+    /// The public error for this failure on `backend`.
+    pub(crate) fn on(&self, backend: Backend) -> Error {
+        Error::Device {
+            backend,
+            message: self.to_string(),
+        }
+    }
 }
 
 /// Read a tensor back to the host, reporting a device failure instead of panicking.

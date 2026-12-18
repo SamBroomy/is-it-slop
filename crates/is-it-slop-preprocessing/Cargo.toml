@@ -17,7 +17,6 @@ include                = [
     "tests/**",
     "README.md",
     "assets/**",
-    "CHANGELOG.md",
 ]
 
 [features]

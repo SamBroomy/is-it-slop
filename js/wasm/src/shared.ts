@@ -1,7 +1,7 @@
-export type Classification = "Human" | "AI" | "Mixed" | "Uncertain";
+export type Classification = "human" | "ai" | "mixed" | "uncertain";
 export type Basis = "score" | "spans" | "contradiction" | "threshold";
 export type Strength = "clear" | "close";
-export type Verdict = "Human" | "AI-assisted" | "AI";
+export type Verdict = "human" | "ai_assisted" | "ai";
 
 export interface AnalyzeOptions {
   /** Override the four-way calibration with a binary AI threshold in `[0.0, 1.0]`. */
@@ -171,7 +171,7 @@ export function validateOptions(options?: AnalyzeOptions): NormalizedOptions {
 // Shared prototype, so the methods stay off each result's own (enumerable, JSON) fields.
 const analysisMethods: Pick<Analysis, "classificationAt" | "isAiAt"> = {
   classificationAt(this: Analysis, threshold: number): Classification {
-    return this.isAiAt(threshold) ? "AI" : "Human";
+    return this.isAiAt(threshold) ? "ai" : "human";
   },
   isAiAt(this: Analysis, threshold: number): boolean {
     validateThreshold(threshold);

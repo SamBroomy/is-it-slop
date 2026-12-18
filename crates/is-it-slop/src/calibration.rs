@@ -39,6 +39,7 @@ pub const BRANCH_SPLIT_GAP: f32 = 0.25;
 
 /// Calibrated AI probabilities of the two document branches (`syntactic` vs `lexical`).
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct BranchScores {
     syntactic_ai_probability: f32,
     lexical_ai_probability: f32,

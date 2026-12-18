@@ -1,32 +1,28 @@
-//! Background accelerator preparation and warm-up routing.
+//! Accelerator preparation and per-call routing.
 //!
 //! A device takes hundreds of milliseconds to load the model and compile its first kernels, while
-//! Flex is ready in tens of milliseconds. Rather than stall a short run, the first large call (or
-//! an explicit accelerator request) prepares the CPU model synchronously, starts accelerator
-//! preparation on its own thread, and (with
-//! [`WarmupPolicy::AllowCpu`](crate::WarmupPolicy::AllowCpu)) scores on Flex until the device is
-//! ready. [`WarmupPolicy::WaitForDevice`] blocks on readiness instead.
-//!
-//! Preparing threads are joined when a detector drops so the driver is never torn down underneath
-//! an active thread.
+//! Flex is ready in tens of milliseconds, and a warm device scores several times faster than Flex.
+//! So [`Backend::Auto`] starts a call on Flex and moves the documents Flex has not started to the
+//! device once the Flex time it predicts reaches what preparing costs (see [`route`] and
+//! [`Switch`]). Preparation runs inside the call that needs it, never on a thread that outlives
+//! the call, so a process never exits while one is inside the driver. The prepared device is
+//! process-wide: later calls use it at once.
 
 use std::{
     sync::{
-        Arc, Condvar, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        Arc, Condvar, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
-    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 use burn::tensor::Device;
 
 use crate::{
-    Backend, CpuFallback, WarmupPolicy,
+    Backend, CpuFallback, Error,
     pipeline::{ForwardError, cpu_route_limit},
+    resolved::Resolved,
 };
-
-/// A first automatic call smaller than this stays on Flex without starting the device.
-const GPU_START_BATCH: usize = 8;
 
 /// Why accelerator preparation failed.
 #[derive(Debug, thiserror::Error)]
@@ -34,17 +30,8 @@ pub(crate) enum InitError {
     /// Preparing the default pass shape failed while reading model outputs.
     #[error("preparing the accelerator failed: {0}")]
     Forward(#[from] ForwardError),
-    /// The preparing thread could not be spawned.
-    #[error("spawning the {backend} preparing thread failed: {source}")]
-    Spawn {
-        /// The accelerator being prepared.
-        backend: Backend,
-        /// Why the OS refused the thread.
-        #[source]
-        source: std::io::Error,
-    },
-    /// The preparing thread panicked before reporting a result.
-    #[error("the preparing thread panicked")]
+    /// Preparation panicked before reporting a result.
+    #[error("preparing the accelerator panicked")]
     Panicked,
 }
 
@@ -56,32 +43,43 @@ enum State {
     Failed(Arc<InitError>),
 }
 
-#[derive(Debug)]
-struct Init {
-    state: State,
-    handle: Option<JoinHandle<()>>,
-}
-
 struct BackendState {
-    init: Mutex<Init>,
+    state: Mutex<State>,
     ready: Condvar,
-    calls: AtomicUsize,
 }
 
 impl BackendState {
     const fn new() -> Self {
         Self {
-            init: Mutex::new(Init {
-                state: State::Idle,
-                handle: None,
-            }),
+            state: Mutex::new(State::Idle),
             ready: Condvar::new(),
-            calls: AtomicUsize::new(0),
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Init> {
-        self.init.lock().expect("accelerator warmup lock poisoned")
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().expect("accelerator warmup lock poisoned")
+    }
+
+    /// Record the outcome of a preparation and wake its waiters.
+    fn finish(&self, result: Result<(), InitError>) {
+        *self.lock() = match result {
+            Ok(()) => State::Ready,
+            Err(error) => State::Failed(Arc::new(error)),
+        };
+        self.ready.notify_all();
+    }
+
+    /// Prepare `backend` on this thread; the caller has moved the state to `Running`.
+    fn prepare(&self, backend: Backend, device: &Device) {
+        let guard = InitGuard {
+            backend: self,
+            completed: false,
+        };
+        let model = crate::model::model_for(backend);
+        let result = crate::pipeline::prewarm(backend, device, model).map_err(InitError::from);
+        let mut guard = guard;
+        guard.completed = true;
+        self.finish(result);
     }
 }
 
@@ -90,161 +88,311 @@ static ROCM: BackendState = BackendState::new();
 static METAL: BackendState = BackendState::new();
 static WGPU: BackendState = BackendState::new();
 static VULKAN: BackendState = BackendState::new();
-static STATES: [&BackendState; 5] = [&CUDA, &ROCM, &METAL, &WGPU, &VULKAN];
 
-const fn state_for(backend: Backend) -> Option<&'static BackendState> {
+const fn state_for(backend: Backend) -> &'static BackendState {
     match backend {
-        Backend::Cuda => Some(&CUDA),
-        Backend::Rocm => Some(&ROCM),
-        Backend::Metal => Some(&METAL),
-        Backend::Wgpu => Some(&WGPU),
-        Backend::Vulkan => Some(&VULKAN),
-        Backend::Auto | Backend::Flex => None,
+        Backend::Cuda => &CUDA,
+        Backend::Rocm => &ROCM,
+        Backend::Metal => &METAL,
+        Backend::Wgpu => &WGPU,
+        Backend::Vulkan => &VULKAN,
+        Backend::Auto | Backend::Flex => panic!("only accelerators have warm-up state"),
     }
 }
 
-/// Marks an initialization run as failed if the preparing thread panics; no panic catching.
-struct InitGuard {
-    backend: &'static BackendState,
+/// Marks a preparation as failed if it panics, without catching the panic.
+struct InitGuard<'a> {
+    backend: &'a BackendState,
     completed: bool,
 }
 
-impl Drop for InitGuard {
+impl Drop for InitGuard<'_> {
     fn drop(&mut self) {
         if !self.completed {
-            let mut init = self.backend.lock();
-            init.state = State::Failed(Arc::new(InitError::Panicked));
-            drop(init);
-            self.backend.ready.notify_all();
+            self.backend.finish(Err(InitError::Panicked));
         }
     }
 }
 
-fn finish(backend: &'static BackendState, result: Result<(), InitError>) {
-    let mut init = backend.lock();
-    init.state = match result {
-        Ok(()) => State::Ready,
-        Err(error) => State::Failed(Arc::new(error)),
-    };
-    drop(init);
-    backend.ready.notify_all();
-}
-
-fn initialize(backend: Backend, device: &Device) -> Result<(), InitError> {
-    let model = crate::model::model_for(backend);
-    crate::pipeline::prewarm(backend, device, model).map_err(InitError::from)
-}
-
-/// Start preparing `backend` once, and return immediately.
-fn start(backend: Backend, device: &Device) -> &'static BackendState {
-    let state = state_for(backend).expect("accelerators have engine state");
-    let mut init = state.lock();
-    if matches!(init.state, State::Idle) {
-        init.state = State::Running;
-        let device = device.clone();
-        let spawned = thread::Builder::new()
-            .name(format!("{}-warmup", backend.name()))
-            .spawn(move || {
-                let state = state_for(backend).expect("accelerator has engine state");
-                let guard = InitGuard {
-                    backend: state,
-                    completed: false,
-                };
-                let result = initialize(backend, &device);
-                let mut guard = guard;
-                guard.completed = true;
-                finish(state, result);
-            });
-        match spawned {
-            Ok(handle) => init.handle = Some(handle),
-            Err(error) => {
-                init.state = State::Failed(Arc::new(InitError::Spawn {
-                    backend,
-                    source: error,
-                }));
-                drop(init);
-                state.ready.notify_all();
-            }
-        }
+/// The public error for an accelerator that failed to prepare.
+fn init_error(backend: Backend, error: &InitError) -> Error {
+    Error::DeviceInit {
+        backend,
+        message: error.to_string(),
     }
-    state
 }
 
-/// Block until `backend` is ready, or return the initialization error.
-pub(crate) fn wait_ready(backend: Backend, device: &Device) -> Result<(), Arc<InitError>> {
-    let state = start(backend, device);
-    let mut init = state.lock();
+/// Block until the accelerator `resolved` names is ready, preparing it on this thread unless
+/// another thread already is.
+pub(crate) fn wait_for_device(resolved: &Resolved) -> Result<(), Error> {
+    let backend = resolved.backend;
+    let state = state_for(backend);
+    let mut current = state.lock();
     loop {
-        match &init.state {
+        match &*current {
             State::Ready => return Ok(()),
-            State::Failed(error) => return Err(Arc::clone(error)),
-            State::Idle | State::Running => {
-                init = state
+            State::Failed(error) => return Err(init_error(backend, error)),
+            State::Running => {
+                current = state
                     .ready
-                    .wait(init)
+                    .wait(current)
                     .expect("accelerator warmup lock poisoned");
             }
-        }
-    }
-}
-
-/// Whether this call should run on the device for `backend`.
-///
-/// With [`WarmupPolicy::AllowCpu`], a call scores on Flex while the device is still preparing, and
-/// an automatic selection keeps using Flex if preparation fails. An explicitly requested device
-/// fails loudly, as does [`WarmupPolicy::WaitForDevice`].
-pub(crate) fn route(
-    backend: Backend,
-    device: &Device,
-    requested: Backend,
-    cpu_fallback: CpuFallback,
-    policy: WarmupPolicy,
-    documents: usize,
-) -> Result<bool, Arc<InitError>> {
-    if policy == WarmupPolicy::WaitForDevice {
-        wait_ready(backend, device)?;
-        return Ok(true);
-    }
-    let state = state_for(backend).expect("accelerators have engine state");
-    let call = state.calls.fetch_add(1, Ordering::Relaxed);
-    let start_now = requested != Backend::Auto || documents >= GPU_START_BATCH || call > 0;
-    if !start_now {
-        return Ok(false);
-    }
-    let state = start(backend, device);
-    let init = state.lock();
-    match &init.state {
-        State::Ready => Ok(documents >= cpu_route_limit(backend)),
-        State::Failed(error) => {
-            if requested == Backend::Auto && cpu_fallback == CpuFallback::Enabled {
-                Ok(false)
-            } else {
-                Err(Arc::clone(error))
+            State::Idle => {
+                *current = State::Running;
+                drop(current);
+                state.prepare(backend, &resolved.device);
+                current = state.lock();
             }
         }
-        State::Idle | State::Running => Ok(false),
     }
 }
 
-/// Join any preparing threads so they are not torn down with the process or driver.
-fn join_all() {
-    for state in STATES {
-        let handle = {
-            let mut init = state.lock();
-            init.handle.take()
-        };
-        if let Some(handle) = handle {
-            let _ = handle.join();
+/// Where a call's documents go on an accelerated build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// Score them on the device.
+    Device,
+    /// Score them on Flex.
+    Flex,
+    /// Score them on Flex through a [`Switch`], which moves the documents not yet started to the
+    /// device once preparing it pays off.
+    FlexFirst,
+}
+
+/// Where `texts`, a call's documents, go; preparing the device on this thread when it is chosen.
+///
+/// A named device is always prepared and scores every call. [`Backend::Auto`] uses a device that
+/// is ready (calls under [`cpu_route_limit`] stay on Flex), prepares it first when the Flex time
+/// it predicts for the call already reaches [`start_budget`], and otherwise starts on Flex. An
+/// automatic selection whose device failed to prepare scores on Flex (with
+/// [`CpuFallback::Enabled`]); a named device, or [`CpuFallback::Disabled`], reports
+/// [`Error::DeviceInit`].
+pub(crate) fn route(
+    resolved: &Resolved,
+    cpu_fallback: CpuFallback,
+    texts: &[&str],
+) -> Result<Route, Error> {
+    let backend = resolved.backend;
+    let on_device = || {
+        if texts.len() >= cpu_route_limit(backend) {
+            Route::Device
+        } else {
+            Route::Flex
+        }
+    };
+    let fall_back = |error: Error| {
+        if !resolved.explicit && cpu_fallback == CpuFallback::Enabled {
+            Ok(Route::Flex)
+        } else {
+            Err(error)
+        }
+    };
+    if resolved.explicit {
+        return wait_for_device(resolved).map(|()| Route::Device);
+    }
+    let ready = match &*state_for(backend).lock() {
+        State::Ready => true,
+        State::Failed(error) => return fall_back(init_error(backend, error)),
+        State::Idle | State::Running => false,
+    };
+    if ready {
+        return Ok(on_device());
+    }
+    if flex_record().worth_starting(backend, Duration::ZERO, bytes(texts)) {
+        return wait_for_device(resolved).map_or_else(fall_back, |()| Ok(on_device()));
+    }
+    Ok(Route::FlexFirst)
+}
+
+/// Flex scoring time past which preparing `backend` pays off: about its warm-up time plus the
+/// kernels its first real passes compile. From the whole-process crossover between Flex and
+/// waiting for the device in `docs/benchmarks.md` ("Choosing Flex or the device").
+const fn start_budget(backend: Backend) -> Duration {
+    match backend {
+        Backend::Cuda | Backend::Rocm => Duration::from_millis(2500),
+        Backend::Vulkan => Duration::from_millis(1200),
+        Backend::Wgpu | Backend::Metal => Duration::from_millis(600),
+        Backend::Auto | Backend::Flex => Duration::ZERO,
+    }
+}
+
+/// Documents Flex must have scored in this process before its rate predicts anything.
+const TIMED_DOCS: u64 = 32;
+
+/// Flex scoring this process has done on accelerated builds while its device was not ready:
+/// wall time spent, per-document time summed over threads, and the documents and bytes behind it.
+static FLEX_SPENT: AtomicU64 = AtomicU64::new(0);
+static FLEX_WORK: AtomicU64 = AtomicU64::new(0);
+static FLEX_DOCS: AtomicU64 = AtomicU64::new(0);
+static FLEX_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// A snapshot of the Flex record.
+#[derive(Debug, Clone, Copy)]
+struct FlexRecord {
+    spent: Duration,
+    work: Duration,
+    docs: u64,
+    bytes: u64,
+}
+
+fn flex_record() -> FlexRecord {
+    FlexRecord {
+        spent: Duration::from_nanos(FLEX_SPENT.load(Ordering::Relaxed)),
+        work: Duration::from_nanos(FLEX_WORK.load(Ordering::Relaxed)),
+        docs: FLEX_DOCS.load(Ordering::Relaxed),
+        bytes: FLEX_BYTES.load(Ordering::Relaxed),
+    }
+}
+
+impl FlexRecord {
+    /// Whether preparing `backend` pays off: the Flex time spent, plus `elapsed` of the current
+    /// call, plus what Flex would take for `remaining` bytes, reaches [`start_budget`]. One large
+    /// call prepares the device at once; small calls do once their Flex time adds up. The rate is
+    /// per-document time spread over Flex's threads: a few documents wait on the longest one, so
+    /// their wall time overstates what more text costs. False until [`TIMED_DOCS`] are timed:
+    /// documents are capped at `MAX_CHUNKS_PER_DOCUMENT` chunks, so a call of fewer documents
+    /// takes about one long document's time on Flex.
+    fn worth_starting(self, backend: Backend, elapsed: Duration, remaining: u64) -> bool {
+        if self.docs < TIMED_DOCS || self.bytes == 0 {
+            return false;
+        }
+        let predicted =
+            self.work.as_nanos() * u128::from(remaining) / u128::from(self.bytes) / flex_threads();
+        (self.spent + elapsed).as_nanos() + predicted >= start_budget(backend).as_nanos()
+    }
+}
+
+/// The threads Flex scores documents on.
+fn flex_threads() -> u128 {
+    #[cfg(feature = "parallel")]
+    let threads = rayon::current_num_threads();
+    #[cfg(not(feature = "parallel"))]
+    let threads = 1;
+    threads as u128
+}
+
+/// The bytes of text in `texts`, the unit Flex time is predicted in.
+fn bytes(texts: &[&str]) -> u64 {
+    texts.iter().map(|text| text.len() as u64).sum()
+}
+
+fn nanos(time: Duration) -> u64 {
+    u64::try_from(time.as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// One call's move from Flex to the device: Flex workers [`claim`](Self::claim) each document
+/// before scoring it and report it [`scored`](Self::scored); once preparing the device pays off,
+/// the worker that notices closes the call to Flex and prepares the device, while documents
+/// already started finish on Flex. The caller scores the unclaimed documents on the device.
+pub(crate) struct Switch<'call> {
+    resolved: &'call Resolved,
+    started: Instant,
+    /// The documents not yet claimed, and their bytes.
+    unclaimed_docs: AtomicUsize,
+    unclaimed_bytes: AtomicU64,
+    closed: AtomicBool,
+    prepared: OnceLock<Result<(), Error>>,
+}
+
+impl<'call> Switch<'call> {
+    pub(crate) fn new(resolved: &'call Resolved, texts: &[&str]) -> Self {
+        Self {
+            resolved,
+            started: Instant::now(),
+            unclaimed_docs: AtomicUsize::new(texts.len()),
+            unclaimed_bytes: AtomicU64::new(bytes(texts)),
+            closed: AtomicBool::new(false),
+            prepared: OnceLock::new(),
         }
     }
+
+    /// Whether Flex should score `text`: false once the call has moved to the device.
+    pub(crate) fn claim(&self, text: &str) -> bool {
+        if self.closed.load(Ordering::Acquire) {
+            return false;
+        }
+        self.unclaimed_docs.fetch_sub(1, Ordering::AcqRel);
+        self.unclaimed_bytes
+            .fetch_sub(text.len() as u64, Ordering::Relaxed);
+        true
+    }
+
+    /// Record that Flex scored `text` in `took`, and move the rest of the call to the device if
+    /// that now pays off.
+    pub(crate) fn scored(&self, text: &str, took: Duration) {
+        FLEX_WORK.fetch_add(nanos(took), Ordering::Relaxed);
+        FLEX_DOCS.fetch_add(1, Ordering::Relaxed);
+        FLEX_BYTES.fetch_add(text.len() as u64, Ordering::Relaxed);
+        if self.closed.load(Ordering::Acquire) || self.unclaimed_docs.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let worth_it = flex_record().worth_starting(
+            self.resolved.backend,
+            self.started.elapsed(),
+            self.unclaimed_bytes.load(Ordering::Relaxed),
+        );
+        if !worth_it
+            || self
+                .closed
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+        {
+            return;
+        }
+        // Workers may have claimed the last documents between the check above and the close.
+        if self.unclaimed_docs.load(Ordering::Acquire) > 0 {
+            self.prepared.get_or_init(|| wait_for_device(self.resolved));
+        }
+    }
+
+    /// End the Flex part of the call: `None` if Flex scored every document, else whether the
+    /// device was prepared for the documents Flex left.
+    pub(crate) fn finish(self) -> Option<Result<(), Error>> {
+        let prepared = self.prepared.into_inner();
+        if prepared.is_none() {
+            FLEX_SPENT.fetch_add(nanos(self.started.elapsed()), Ordering::Relaxed);
+        }
+        prepared
+    }
 }
 
-/// Dropping a detector lets in-progress accelerator preparation finish first.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Guard;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Drop for Guard {
-    fn drop(&mut self) {
-        join_all();
+    /// A record of `docs` documents and 1,000 bytes that took `work_ms` of thread time in all, and
+    /// `spent_ms` of wall time.
+    fn record(docs: u64, work_ms: u64, spent_ms: u64) -> FlexRecord {
+        let threads = u64::try_from(flex_threads()).expect("thread count fits");
+        FlexRecord {
+            spent: Duration::from_millis(spent_ms),
+            work: Duration::from_millis(work_ms * threads),
+            docs,
+            bytes: 1_000,
+        }
+    }
+
+    #[test]
+    fn no_prediction_until_enough_documents_are_timed() {
+        let record = record(TIMED_DOCS - 1, 1_000, 10_000);
+        assert!(!record.worth_starting(Backend::Wgpu, Duration::ZERO, 1_000_000));
+    }
+
+    #[test]
+    fn starts_once_spent_plus_predicted_reaches_the_budget() {
+        // 1 ms of Flex time per byte on all threads, wgpu budget 600 ms.
+        let record = record(TIMED_DOCS, 1_000, 0);
+        assert!(!record.worth_starting(Backend::Wgpu, Duration::ZERO, 500));
+        assert!(record.worth_starting(Backend::Wgpu, Duration::ZERO, 600));
+        assert!(record.worth_starting(Backend::Wgpu, Duration::from_millis(100), 500));
+        assert!(!record.worth_starting(Backend::Cuda, Duration::ZERO, 600));
+        assert!(record.worth_starting(Backend::Cuda, Duration::ZERO, 2_500));
+    }
+
+    #[test]
+    fn time_spent_on_earlier_calls_counts() {
+        let record = record(TIMED_DOCS, 1_000, 550);
+        assert!(record.worth_starting(Backend::Wgpu, Duration::ZERO, 50));
     }
 }

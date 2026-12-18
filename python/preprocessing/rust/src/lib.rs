@@ -54,6 +54,18 @@ fn clean_for_inference(py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<
     }))
 }
 
+/// Strip whitespace and straight quotes from both ends of each text, as every cleaner does last.
+#[pyfunction]
+fn trim_edges(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+    iterable
+        .try_iter()?
+        .map(|item| {
+            let text: String = item?.extract()?;
+            Ok(is_it_slop_preprocessing::pre_processor::trim_edges(&text).to_owned())
+        })
+        .collect()
+}
+
 /// Number of `joint-32k` tokens in each text.
 #[pyfunction]
 fn count_tokens(py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
@@ -84,6 +96,7 @@ fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add_function(wrap_pyfunction!(clean_for_training, m)?)?;
     m.add_function(wrap_pyfunction!(clean_for_inference, m)?)?;
+    m.add_function(wrap_pyfunction!(trim_edges, m)?)?;
     m.add_function(wrap_pyfunction!(count_tokens, m)?)?;
     m.add_function(wrap_pyfunction!(tokenize, m)?)?;
     Ok(())

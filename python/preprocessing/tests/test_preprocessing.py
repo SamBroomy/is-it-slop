@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from is_it_slop_preprocessing import __version__, clean_for_inference, clean_for_training, count_tokens
+from is_it_slop_preprocessing import __version__, clean_for_inference, clean_for_training, count_tokens, trim_edges
 
 
 def test_clean_keeps_order_and_length() -> None:
@@ -29,6 +29,7 @@ def test_clean_for_inference_normalizes_quotes_and_newlines() -> None:
 def test_trimming_quoted_padding() -> None:
     assert clean_for_training(["'\"  hello  \"'"]) == ["hello"]
     assert clean_for_inference(["'\"  hello  \"'"]) == ["hello"]
+    assert trim_edges(["'\"  hello  \"'", " it's "]) == ["hello", "it's"]
 
 
 def test_training_matches_inference_and_handles_markdown_and_hex_entities() -> None:

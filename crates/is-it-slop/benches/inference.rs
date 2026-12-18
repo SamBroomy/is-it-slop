@@ -7,7 +7,7 @@
 //!   per forward pass against concurrent passes. This is where a backend's default comes from.
 //! - `input_size`: wall time of one `analyze_each` call over the first N documents (the latency a
 //!   caller with N documents sees, and where CPU and GPU builds cross over).
-//! - `input_size_device` (accelerated builds only): the same, forced onto the device, so the GPU's
+//! - `input_size_device` (accelerated builds only): the same, waiting for the device, so the GPU's
 //!   small-call cost shows instead of the CPU routing hiding it.
 //! - `document_length`: one forward's cost against the document's chunk count.
 //!
@@ -18,7 +18,10 @@
 //! Under `cargo test` (no `--bench` flag) the corpus shrinks so every group runs once as a smoke
 //! test.
 
-use std::{hint::black_box, time::Duration};
+#[path = "../tests/common/mod.rs"]
+mod common;
+
+use std::{hint::black_box, num::NonZeroUsize, time::Duration};
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use is_it_slop::{
@@ -78,20 +81,20 @@ fn full_run() -> bool {
 }
 
 fn backend_name(predictor: &Detector) -> &'static str {
-    predictor.backend_info().backend.name()
+    predictor.backend_info().backend.as_str()
 }
 
 /// The model loaded and every corpus shape already seen once: GPU backends autotune per tensor
 /// shape, so a single warm-up prediction would leave the first sample of each shape paying for it.
 fn warmed(corpus: &[String]) -> Detector {
-    let predictor = Detector::new();
+    let predictor = common::detector();
     // Small and large calls, so an accelerated build loads both its models.
     black_box(predictor.analyze_each(&corpus[..1]));
     black_box(predictor.analyze_each(corpus));
     black_box(
         predictor
             .clone()
-            .with_strategy(Strategy::new(usize::MAX, Concurrency::Sequential))
+            .with_strategy(Strategy::new(NonZeroUsize::MAX, Concurrency::Sequential))
             .analyze_each(corpus),
     );
     predictor
@@ -136,12 +139,14 @@ fn input_size(c: &mut Criterion) {
     group.finish();
 }
 
-/// [`input_size`] with the backend's device policy forced on, bypassing the CPU routing of an
-/// accelerated build.
+/// [`input_size`] with every call on the device (the backend named), bypassing the per-call
+/// choice of [`Backend::Auto`](is_it_slop::Backend::Auto).
 #[cfg(accelerated)]
 fn input_size_device(c: &mut Criterion) {
     let corpus = corpus(full_run());
-    let predictor = warmed(&corpus).with_strategy(is_it_slop::tuning::default_strategy());
+    let predictor = warmed(&corpus)
+        .with_backend(common::concrete_backend())
+        .expect("the backend under test");
 
     let mut group = c.benchmark_group(format!("{}/input_size_device", backend_name(&predictor)));
     group.sample_size(10).warm_up_time(Duration::from_secs(1));
@@ -156,7 +161,10 @@ fn input_size_device(c: &mut Criterion) {
 
 fn strategy(c: &mut Criterion) {
     let corpus = corpus(full_run());
-    let predictor = warmed(&corpus);
+    // Every strategy runs on the device; Flex would serve small calls with its own strategy.
+    let predictor = warmed(&corpus)
+        .with_backend(common::concrete_backend())
+        .expect("the backend under test");
 
     let mut group = c.benchmark_group(format!("{}/strategy", backend_name(&predictor)));
     group
@@ -168,7 +176,7 @@ fn strategy(c: &mut Criterion) {
         .filter(|&&docs| docs <= corpus.len())
     {
         for concurrency in [Concurrency::Sequential, Concurrency::Concurrent] {
-            let strategy = Strategy::new(docs, concurrency);
+            let strategy = Strategy::new(NonZeroUsize::new(docs).expect("non-zero"), concurrency);
             let id = format!(
                 "{docs}x{}",
                 if concurrency == Concurrency::Concurrent {

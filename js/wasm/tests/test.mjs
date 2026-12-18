@@ -46,7 +46,7 @@ test("analyzes human and AI text and matches classify", () => {
   const ai = analyze(AI_TEXT, { spans: true, topSentences: 2 });
 
   assert.ok(human.aiProbability < ai.aiProbability);
-  assert.equal(ai.classification, "AI");
+  assert.equal(ai.classification, "ai");
   assert.equal(classify(AI_TEXT), ai.classification);
   assert.ok(Math.abs(human.aiProbability + human.humanProbability - 1) < 1e-5);
   assert.ok(
@@ -65,11 +65,11 @@ test("analyzes human and AI text and matches classify", () => {
 
 test("threshold override produces binary threshold basis", () => {
   const low = analyze(HUMAN_TEXT, { threshold: 0.0 });
-  assert.equal(low.classification, "AI");
+  assert.equal(low.classification, "ai");
   assert.equal(low.basis, "threshold");
 
   const high = analyze(AI_TEXT, { threshold: 1.0 });
-  assert.equal(high.classification, "Human");
+  assert.equal(high.classification, "human");
   assert.equal(high.basis, "threshold");
 });
 
@@ -132,7 +132,7 @@ test("web entrypoint initializes live constant bindings and scores identically",
   webApi.initSync({ module: bytes });
   assert.equal(webApi.MODEL_VERSION, MODEL_VERSION);
   assert.equal(webApi.DOC_AI_THRESHOLD, DOC_AI_THRESHOLD);
-  assert.equal(webApi.classify(AI_TEXT), "AI");
+  assert.equal(webApi.classify(AI_TEXT), "ai");
 });
 
 test("threshold round-trips and reclassifies without rerunning", () => {
@@ -142,7 +142,7 @@ test("threshold round-trips and reclassifies without rerunning", () => {
   for (const t of [0, 0.25, 0.3, base.aiProbability, 1]) {
     const at = analyze(HUMAN_TEXT, { threshold: t });
     assert.equal(base.classificationAt(t), at.classification);
-    assert.equal(base.isAiAt(t), at.classification === "AI");
+    assert.equal(base.isAiAt(t), at.classification === "ai");
   }
   assert.throws(() => base.classificationAt(1.5), RangeError);
   assert.throws(() => base.isAiAt(Number.NaN), RangeError);
