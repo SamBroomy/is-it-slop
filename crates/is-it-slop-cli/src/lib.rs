@@ -363,6 +363,25 @@ const HEADING_OUTPUT: &str = "Output";
 const HEADING_CLASSIFICATION: &str = "Classification";
 const HEADING_INFERENCE: &str = "Inference";
 
+/// Send warnings from is-it-slop itself (a GPU that fails and falls back to flex) to stderr; the
+/// GPU runtime's own retry chatter stays off. Does nothing when a subscriber is already installed.
+pub fn init_logging() {
+    use tracing_subscriber::{
+        filter::{LevelFilter, Targets},
+        prelude::*,
+    };
+
+    let _ = tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(io::stderr)
+                .without_time()
+                .with_target(false),
+        )
+        .with(Targets::new().with_target("is_it_slop", LevelFilter::WARN))
+        .try_init();
+}
+
 /// Run a parsed command line and return the process exit code. `install_source` is asked only for
 /// `self update`, so a host whose executable is not the CLI (the Python and Node.js launchers)
 /// can say how it was installed.

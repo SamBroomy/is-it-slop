@@ -574,7 +574,9 @@ fn analyze_each(
 #[pyfunction]
 fn cli_main(py: Python<'_>) -> PyResult<()> {
     use clap::Parser;
-    use is_it_slop_cli::{Cli, InstallSource, dispatch};
+    use is_it_slop_cli::{Cli, InstallSource, dispatch, init_logging};
+
+    init_logging();
 
     // `sys.argv` rather than `std::env::args()`, which is empty in an extension module on musl.
     // Its first element is the script, which clap takes as the binary name.

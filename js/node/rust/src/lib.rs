@@ -465,8 +465,9 @@ pub fn analyze_each_native_async(
 #[must_use]
 pub fn cli_main(argv: Vec<String>) -> u32 {
     use clap::Parser;
-    use is_it_slop_cli::{Cli, InstallSource, Manager, dispatch};
+    use is_it_slop_cli::{Cli, InstallSource, Manager, dispatch, init_logging};
 
+    init_logging();
     match Cli::try_parse_from(argv) {
         Ok(cli) => u32::from(dispatch(&cli, || InstallSource::Managed(Manager::Npm))),
         Err(error) => {
