@@ -13,7 +13,7 @@ from scipy.special import logsumexp
 from sklearn.metrics import roc_auc_score
 from torch.nn import functional
 
-from .model import N_BUCKETS
+from .config import N_BUCKETS
 
 if TYPE_CHECKING:
     import polars as pl

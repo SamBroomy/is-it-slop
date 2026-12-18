@@ -15,6 +15,7 @@ from training.calibrate import (  # ruff: ignore[module-import-not-at-top-of-fil
     threshold_at_fnr,
     threshold_at_fpr,
 )
+from training.config import ModelConfig  # ruff: ignore[module-import-not-at-top-of-file]
 from training.data import PackedSpanCollate, SpanCutMixTrainDataset  # ruff: ignore[module-import-not-at-top-of-file]
 from training.evaluate import (  # ruff: ignore[module-import-not-at-top-of-file]
     PHI_15X3,
@@ -25,7 +26,7 @@ from training.evaluate import (  # ruff: ignore[module-import-not-at-top-of-file
     sentence_ranges_from_offsets,
     snap_path_to_sentences,
 )
-from training.model import ConvLex, ModelConfig  # ruff: ignore[module-import-not-at-top-of-file]
+from training.model import ConvLex  # ruff: ignore[module-import-not-at-top-of-file]
 from training.train import compute_convlex_losses  # ruff: ignore[module-import-not-at-top-of-file]
 
 
