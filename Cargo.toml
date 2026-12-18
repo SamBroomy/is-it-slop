@@ -212,9 +212,11 @@ opt-level = 3
 
 # Release artifacts: dist's CLI builds and the binding release workflows (`--profile dist`).
 # Unwinding stays on: the C and JNI glue catch panics at the FFI boundary, and abort saves little.
+# "s" over "z": the Flex CLI scores as fast as at opt-level 3 and ~13% faster than at "z", for
+# +0.4 MB (+2%); opt-level 3 adds 2.5 MB.
 [profile.dist]
 inherits      = "release"
-opt-level     = "z"
+opt-level     = "s"
 strip         = true
 lto           = "fat"
 codegen-units = 1
