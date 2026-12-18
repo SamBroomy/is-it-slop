@@ -25,9 +25,10 @@ from torch.nn import functional
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 
+from .config import ModelConfig
 from .data import PackedSpanCollate, SpanCutMixTrainDataset, boundary_lut, build_synthetic_hybrid_eval
 from .evaluate import eval_docs_span, eval_hybrid_suite, fit_temperature, holdout_breakdown, sigmoid
-from .model import ConvLex, ModelConfig, soft_bucket_targets
+from .model import ConvLex, soft_bucket_targets
 
 if TYPE_CHECKING:
     import argparse
@@ -374,7 +375,8 @@ def train(args: argparse.Namespace) -> None:
 
     summary = {
         "name": args.name,
-        "config": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
+        # `run` is the command's function, which JSON cannot hold.
+        "config": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items() if k != "run"},
         "params": n_params,
         "f16_mb": round(n_params * 2 / 1e6, 2),
         "best_epoch": best_epoch,

@@ -15,6 +15,7 @@ from training.calibrate import (  # ruff: ignore[module-import-not-at-top-of-fil
     threshold_at_fnr,
     threshold_at_fpr,
 )
+from training.config import ModelConfig  # ruff: ignore[module-import-not-at-top-of-file]
 from training.data import PackedSpanCollate, SpanCutMixTrainDataset  # ruff: ignore[module-import-not-at-top-of-file]
 from training.evaluate import (  # ruff: ignore[module-import-not-at-top-of-file]
     PHI_15X3,
@@ -25,7 +26,8 @@ from training.evaluate import (  # ruff: ignore[module-import-not-at-top-of-file
     sentence_ranges_from_offsets,
     snap_path_to_sentences,
 )
-from training.model import ConvLex, ModelConfig  # ruff: ignore[module-import-not-at-top-of-file]
+from training.model import ConvLex  # ruff: ignore[module-import-not-at-top-of-file]
+from training.paths import REPO  # ruff: ignore[module-import-not-at-top-of-file]
 from training.train import compute_convlex_losses  # ruff: ignore[module-import-not-at-top-of-file]
 
 
@@ -63,7 +65,7 @@ def test_crf_and_short_run_merge_match_rust_invariants() -> None:
 
     # 2-token span gives unary gain 2 * 3.0 = 6.0:
     # - mixed = 0 => tau = -10.0 => 2 transitions cost 20.0 > 6.0 => stays state 0.
-    # - mixed = 20 => tau = min(0, -10 + 20) = 0.0 => switches to state 2 (unlike old lam/(1+sig) = 5.0 -> cost 10 > 6).
+    # - mixed = 20 => tau = min(0, -10 + 20) = 0.0 => switches to state 2.
     unary = np.tile(np.array([[2.0, -1.0, -1.0]]), (40, 1))
     unary[18:20] = [-1.0, -1.0, 2.0]
     path, marg = crf_viterbi_and_marginals(unary, np.zeros(40), lam=10.0, gamma=1.0)
@@ -258,5 +260,5 @@ def test_the_default_network_has_the_published_size_and_schema(tmp_path: Path) -
     )
     out = tmp_path / "calibration.json"
     cal.write(out)
-    shipped = json.loads(Path("crates/is-it-slop-model/model/calibration.json").read_text(encoding="utf-8"))
+    shipped = json.loads((REPO / "crates/is-it-slop-model/model/calibration.json").read_text(encoding="utf-8"))
     assert set(json.loads(out.read_text(encoding="utf-8")).keys()) == set(shipped.keys())

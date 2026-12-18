@@ -79,6 +79,11 @@ def test_quota_rejects_nonsense(bad: object) -> None:
         Quota.parse(bad)
 
 
+def test_a_misspelt_credential_is_rejected() -> None:
+    with pytest.raises(ValueError, match="requires"):
+        source(requires="hf-token").validate()
+
+
 # ---------------------------------------------------------------------------------------------
 # Selection
 # ---------------------------------------------------------------------------------------------
@@ -366,7 +371,7 @@ def test_sources_needing_credentials_are_skipped_not_fatal(synthetic: Config, tm
 
     gated = dataclasses.replace(synthetic.sources[0], name="gated", requires="hf_token")
     config = dataclasses.replace(synthetic, sources=(*synthetic.sources, gated))
-    monkeypatch.setattr("huggingface_hub.get_token", lambda: None)
+    monkeypatch.setattr(loaders, "get_token", lambda: None)
     meta = build(config, tmp_path, version="0.0.1")
     assert "gated" in meta["skipped_sources"]
     with pytest.raises(RuntimeError, match="gated"):

@@ -13,7 +13,7 @@ from scipy.special import logsumexp
 from sklearn.metrics import roc_auc_score
 from torch.nn import functional
 
-from .model import N_BUCKETS
+from .config import N_BUCKETS
 
 if TYPE_CHECKING:
     import polars as pl
@@ -473,11 +473,10 @@ def eval_hybrid_suite(
     ev = eval_docs_span(model, syn_ids, syn_off, chunk_size, pad_id, device, return_details=True)
     all_y, all_raw = [], []
     true_fracs, pred_fracs = [], []
+    scored = np.array([len(p) > 0 for p in ev.pos_logits], dtype=np.bool_)
 
-    for i in range(len(kinds)):
+    for i in np.flatnonzero(scored):
         p_logits = ev.pos_logits[i]
-        if len(p_logits) == 0:
-            continue
         y_seq = lbl_seqs[i][: len(p_logits)]
         p_cls = softmax_last(p_logits)
         p_ai = 0.5 * p_cls[:, 1] + p_cls[:, 2]
@@ -499,7 +498,7 @@ def eval_hybrid_suite(
 
     tf = np.array(true_fracs)
     pf = np.array(pred_fracs)
-    cross_mask = kinds == "cross"
+    cross_mask = kinds[scored] == "cross"
     return {
         "hybrid_tok_auc_raw": round(tok_auc, 4),
         "hybrid_span_f1": round(span_f1, 4),
@@ -507,6 +506,6 @@ def eval_hybrid_suite(
         "hybrid_frac_mae_all": round(float(np.mean(np.abs(pf - tf))), 4),
         "hybrid_frac_mae_cross": round(float(np.mean(np.abs(pf[cross_mask] - tf[cross_mask]))), 4),
         "hybrid_frac_corr": round(float(np.corrcoef(tf, pf)[0, 1]), 4),
-        "cross_chunk_std_mean": round(float(ev.chunk_std[cross_mask].mean()), 4),
+        "cross_chunk_std_mean": round(float(ev.chunk_std[kinds == "cross"].mean()), 4),
         "pure_chunk_std_mean": round(float(ev.chunk_std[np.isin(kinds, ["pure_hu", "pure_ai"])].mean()), 4),
     }

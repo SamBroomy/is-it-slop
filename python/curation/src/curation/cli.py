@@ -1,6 +1,6 @@
 """Command line for the dataset pipeline.
 
-curation build --version 6.0.0        build data/6.0.0/{train,test,validation}.parquet
+curation build --version 6.0.0        build data/6.0.0/{train,test,validation,holdout}.parquet
 curation sources                      list the configured sources and whether they can be read
 """
 
@@ -28,7 +28,7 @@ def parser() -> argparse.ArgumentParser:
     root.add_argument("--config", type=Path, help="sources file (default: the one packaged with curation)")
     commands = root.add_subparsers(dest="command", required=True)
 
-    run = commands.add_parser("build", help="build the train/test/validation parquet files")
+    run = commands.add_parser("build", help="build the train/test/validation (and holdout) parquet files")
     run.add_argument("--version", required=True, help="dataset version, used as the output folder name")
     run.add_argument("--data-dir", type=Path, default=Path("data"), help="where versions are written (default: ./data)")
     run.add_argument("--only", help="comma-separated source names to build")
@@ -82,8 +82,7 @@ def main(argv: list[str] | None = None) -> int:
         limit=args.limit_per_source,
         strict=args.strict,
     )
-    counts = metadata["sample_counts"]
-    print(f"train={counts['train']:,} test={counts['test']:,} validation={counts['validation']:,}")
+    print(" ".join(f"{split}={n:,}" for split, n in metadata["sample_counts"].items() if split != "total"))
     return 0
 
 

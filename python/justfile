@@ -17,7 +17,6 @@ wheels:
 [no-cd]
 fmt:
     uv run --no-sync ruff check --fix --unsafe-fixes .
-    uv run --no-sync ruff check --select I --fix .
     uv run --no-sync ruff format .
 
 # Check Python formatting

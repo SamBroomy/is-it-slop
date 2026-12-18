@@ -1,35 +1,52 @@
-"""Command line: `training prepare`, `train`, `export`, `parity` and `tokenizer`."""
+"""Command line: `training prepare`, `train`, `export`, `parity` and `tokenizer`.
+
+torch is an optional extra, so only the commands that run the model import it, when they run.
+"""
+
+# ruff: file-ignore[import-outside-top-level]
 
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import numpy as np
-import polars as pl
-import torch
+from .config import ModelConfig
+from .paths import FIXTURES, REPO
 
-from .calibrate import fit_calibration
-from .data import boundary_lut, build_synthetic_hybrid_eval
-from .export import REPO, export, half_precision_cost
-from .model import ConvLex, ModelConfig
-from .parity import FIXTURES, real, tiny
-from .prepare import prepare
-from .tokenizer import rebuild
-from .train import train
+if TYPE_CHECKING:
+    import numpy as np
 
 CALIBRATION_SUITE_SEED = 999
 """Seed of the validation splice suite the token thresholds are fitted on. Each threshold is a 5% tail of
 a few hundred pure documents, so another seed moves them noticeably; keep it to reproduce a shipped file."""
 
 
+def default_device() -> str:
+    """CUDA when torch can see a GPU, else the CPU."""
+    import torch
+
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
 def _load_split(cache: Path, split: str) -> tuple[np.ndarray, np.ndarray]:
+    import numpy as np
+
     return np.load(cache / f"{split}.joint32k.ids.npy", mmap_mode="r"), np.load(cache / f"{split}.joint32k.offsets.npy")
 
 
 def run_export(args: argparse.Namespace) -> None:
     """Calibrate a checkpoint and write the files the Rust crate embeds."""
-    device = torch.device(args.device)
+    import numpy as np
+    import polars as pl
+    import torch
+
+    from .calibrate import fit_calibration
+    from .data import boundary_lut, build_synthetic_hybrid_eval
+    from .export import export, half_precision_cost
+    from .model import ConvLex
+
+    device = torch.device(args.device or default_device())
     fallback = ModelConfig(trunk_dim=args.trunk_dim, hidden=args.hidden, max_chunks=args.max_chunks)
     model, config = ConvLex.from_checkpoint(args.checkpoint, device=device, fallback=fallback)
 
@@ -62,12 +79,38 @@ def run_export(args: argparse.Namespace) -> None:
 
 def run_prepare(args: argparse.Namespace) -> None:
     """Tokenize the curated splits into the caches training reads."""
+    from .prepare import prepare
+
     prepare(args.data_dir, args.cache_dir)
 
 
 def run_tokenizer(args: argparse.Namespace) -> None:
     """Retrain the joint-32k tokenizer, to reproduce or audit the shipped one."""
+    from .tokenizer import rebuild
+
     print(rebuild(args.data_dir, args.out, args.hn_parquets))
+
+
+def run_train(args: argparse.Namespace) -> None:
+    """Train one model; see `training.train`."""
+    from .train import train
+
+    args.device = args.device or default_device()
+    train(args)
+
+
+def run_parity_tiny(args: argparse.Namespace) -> None:
+    """Write a small random-weight model and padded documents that exercise every masking path."""
+    from .parity import tiny
+
+    tiny(args)
+
+
+def run_parity_real(args: argparse.Namespace) -> None:
+    """Write a trained checkpoint and 32 holdout documents, spread over the length distribution."""
+    from .parity import real
+
+    real(args)
 
 
 def main() -> None:
@@ -93,15 +136,15 @@ def main() -> None:
     tok.add_argument("--out", type=Path, required=True)
     tok.set_defaults(run=run_tokenizer)
 
-    fit = sub.add_parser("train", help=train.__doc__)
+    fit = sub.add_parser("train", help=run_train.__doc__)
     fit.add_argument("--name", required=True)
     fit.add_argument("--cache-dir", type=Path, required=True, help="the output of `training prepare`")
     fit.add_argument("--runs-dir", type=Path, required=True, help="checkpoints, metrics and TensorBoard logs go here")
     fit.add_argument("--teacher-logits", type=Path, help="a .npy of teacher logits over the train split, to distil")
-    fit.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
-    fit.add_argument("--chunk-size", type=int, default=256)
-    fit.add_argument("--max-chunks", type=int, default=8)
-    fit.add_argument("--embed-dim", type=int, default=64)
+    fit.add_argument("--device", help="a torch device (default: cuda if available, else cpu)")
+    fit.add_argument("--chunk-size", type=int, default=ModelConfig.chunk_size)
+    fit.add_argument("--max-chunks", type=int, default=ModelConfig.max_chunks)
+    fit.add_argument("--embed-dim", type=int, default=ModelConfig.embed_dim)
     fit.add_argument("--trunk-dim", type=int, default=ModelConfig.trunk_dim)
     fit.add_argument("--hidden", type=int, default=ModelConfig.hidden)
     fit.add_argument("--p-cross", type=float, default=0.22)
@@ -117,15 +160,15 @@ def main() -> None:
     fit.add_argument("--lr", type=float, default=1.4e-3)
     fit.add_argument("--wd", type=float, default=0.01)
     fit.add_argument("--embed-wd", type=float, default=0.0)
-    fit.add_argument("--dropout", type=float, default=0.15)
-    fit.add_argument("--spatial-dropout", type=float, default=0.15)
+    fit.add_argument("--dropout", type=float, default=ModelConfig.dropout)
+    fit.add_argument("--spatial-dropout", type=float, default=ModelConfig.spatial_dropout)
     fit.add_argument("--seed", type=int, default=42)
     fit.add_argument("--val-every-limit", type=int, default=50_000)
     fit.add_argument("--distill-alpha", type=float, default=0.40)
     fit.add_argument("--distill-temp", type=float, default=2.5)
     fit.add_argument("--ema-decay", type=float, default=0.999, help="weight EMA, averaged from epoch 4; 0 disables")
     fit.add_argument("--compile", action="store_true")
-    fit.set_defaults(run=train)
+    fit.set_defaults(run=run_train)
 
     exp = sub.add_parser("export", help=run_export.__doc__)
     exp.add_argument("--checkpoint", type=Path, required=True)
@@ -136,21 +179,21 @@ def main() -> None:
     exp.add_argument("--hidden", type=int, default=ModelConfig.hidden)
     exp.add_argument("--max-chunks", type=int, default=ModelConfig.max_chunks, help="the training window")
     exp.add_argument("--check-docs", type=int, default=20_000)
-    exp.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    exp.add_argument("--device", help="a torch device (default: cuda if available, else cpu)")
     exp.set_defaults(run=run_export)
 
     parity = sub.add_parser("parity", help="write reference outputs for the Rust parity tests")
     parity_sub = parity.add_subparsers(dest="mode", required=True)
-    parity_tiny = parity_sub.add_parser("tiny", help=tiny.__doc__)
+    parity_tiny = parity_sub.add_parser("tiny", help=run_parity_tiny.__doc__)
     parity_tiny.add_argument("--out-dir", type=Path, default=FIXTURES)
-    parity_tiny.set_defaults(run=tiny)
-    parity_real = parity_sub.add_parser("real", help=real.__doc__)
+    parity_tiny.set_defaults(run=run_parity_tiny)
+    parity_real = parity_sub.add_parser("real", help=run_parity_real.__doc__)
     parity_real.add_argument("--checkpoint", type=Path, required=True)
     parity_real.add_argument("--cache-dir", type=Path, required=True)
     parity_real.add_argument("--out-dir", type=Path, required=True)
     parity_real.add_argument("--trunk-dim", type=int, default=ModelConfig.trunk_dim)
     parity_real.add_argument("--hidden", type=int, default=ModelConfig.hidden)
-    parity_real.set_defaults(run=real)
+    parity_real.set_defaults(run=run_parity_real)
 
     args = parser.parse_args()
     args.run(args)

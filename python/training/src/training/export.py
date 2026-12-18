@@ -27,7 +27,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from .calibrate import Calibration
-    from .model import ConvLex, ModelConfig
+    from .config import ModelConfig
+    from .model import ConvLex
 
 TOKENIZER = "joint-32k"
 VOCAB_SIZE = 32_768
