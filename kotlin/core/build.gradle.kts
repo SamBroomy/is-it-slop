@@ -15,6 +15,7 @@ val libraryVersion: String = Regex("""\[workspace\.package][^\[]*?\nversion\s*=\
 
 kotlin {
     jvmToolchain(17)
+    explicitApi()
 }
 
 // Release packaging stages per-platform native libraries under native/<os>-<arch>/.

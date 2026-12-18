@@ -8,10 +8,10 @@ import java.nio.ByteOrder
 // Each enum's `wire` is its machine name, as in the CLI's JSON output and the other bindings.
 
 /** Top-level four-way document classification. */
-enum class Classification(
-    val wire: String,
+public enum class Classification(
+    public val wire: String,
     /** Display label, such as `AI`. */
-    val label: String,
+    public val label: String,
 ) {
     Human("human", "Human"),
     Ai("ai", "AI"),
@@ -20,8 +20,8 @@ enum class Classification(
 }
 
 /** Which decision rule produced [Analysis.classification]. */
-enum class Basis(
-    val wire: String,
+public enum class Basis(
+    public val wire: String,
 ) {
     Score("score"),
     Spans("spans"),
@@ -30,18 +30,18 @@ enum class Basis(
 }
 
 /** Whether the classification cleared its decision boundary comfortably. */
-enum class Strength(
-    val wire: String,
+public enum class Strength(
+    public val wire: String,
 ) {
     Clear("clear"),
     Close("close"),
 }
 
 /** Span-level classification for a sentence-aligned [Hotspot]. */
-enum class Verdict(
-    val wire: String,
+public enum class Verdict(
+    public val wire: String,
     /** Display label, such as `AI-assisted`. */
-    val label: String,
+    public val label: String,
 ) {
     Human("human", "Human"),
     AiAssisted("ai_assisted", "AI-assisted"),
@@ -49,7 +49,7 @@ enum class Verdict(
 }
 
 /** The backend and device a detector runs on. */
-data class BackendInfo(
+public data class BackendInfo(
     /** The concrete backend; never [Backend.Auto]. */
     val backend: Backend,
     /** Device label, such as `flex` or `cuda:0`. */
@@ -57,7 +57,7 @@ data class BackendInfo(
 )
 
 /** What the accelerator fallback did after a runtime device failure. */
-data class FallbackReport(
+public data class FallbackReport(
     /** The accelerator that failed. */
     val backend: Backend,
     /** Failed accelerator forward passes since the process started. */
@@ -73,7 +73,7 @@ data class FallbackReport(
 )
 
 /** Score for a single sliding window covering `text.substring(start, end)` (UTF-16 offsets). */
-data class Chunk(
+public data class Chunk(
     val start: Int,
     val end: Int,
     val aiProbability: Float,
@@ -83,7 +83,7 @@ data class Chunk(
 }
 
 /** Contiguous sentence-aligned span carrying a [Verdict] (`text.substring(start, end)`). */
-data class Hotspot(
+public data class Hotspot(
     val start: Int,
     val end: Int,
     val verdict: Verdict,
@@ -92,7 +92,7 @@ data class Hotspot(
 )
 
 /** Sentence ranked by its AI probability (`text.substring(start, end)`). */
-data class SentenceScore(
+public data class SentenceScore(
     val start: Int,
     val end: Int,
     val tokens: Int,
@@ -100,8 +100,8 @@ data class SentenceScore(
 )
 
 /** Inference backend selection. */
-enum class Backend(
-    val wire: String,
+public enum class Backend(
+    public val wire: String,
 ) {
     /** First available accelerator, else Flex. */
     Auto("auto"),
@@ -126,7 +126,7 @@ enum class Backend(
 }
 
 /** Full result of analyzing a document with [IsItSlop]. */
-data class Analysis(
+public data class Analysis(
     val aiProbability: Float,
     val syntacticAiProbability: Float,
     val lexicalAiProbability: Float,
@@ -160,14 +160,14 @@ data class Analysis(
      *
      * @throws IllegalArgumentException if [threshold] is outside `[0.0, 1.0]`.
      */
-    fun classificationAt(threshold: Float): Classification = if (isAiAt(threshold)) Classification.Ai else Classification.Human
+    public fun classificationAt(threshold: Float): Classification = if (isAiAt(threshold)) Classification.Ai else Classification.Human
 
     /**
      * Whether [aiProbability] reaches [threshold].
      *
      * @throws IllegalArgumentException if [threshold] is outside `[0.0, 1.0]`.
      */
-    fun isAiAt(threshold: Float): Boolean {
+    public fun isAiAt(threshold: Float): Boolean {
         requireValidThreshold(threshold)
         return aiProbability >= threshold
     }
@@ -180,7 +180,7 @@ internal fun requireValidThreshold(threshold: Float) {
 }
 
 /** Raised when the native inference layer fails unexpectedly. */
-class IsItSlopException(
+public class IsItSlopException(
     message: String,
     cause: Throwable? = null,
 ) : RuntimeException(message, cause)
@@ -192,22 +192,22 @@ class IsItSlopException(
  * to call from multiple threads concurrently. All string offsets in [Chunk], [Hotspot], and
  * [SentenceScore] are UTF-16 code units, matching [String.substring].
  */
-object IsItSlop {
-    @JvmStatic val MODEL_VERSION: String by lazy { runNative { NativeBridge.modelVersion() } }
+public object IsItSlop {
+    @JvmStatic public val MODEL_VERSION: String by lazy { runNative { NativeBridge.modelVersion() } }
 
-    @JvmStatic val DOC_AI_THRESHOLD: Float by lazy { runNative { NativeBridge.docAiThreshold() } }
+    @JvmStatic public val DOC_AI_THRESHOLD: Float by lazy { runNative { NativeBridge.docAiThreshold() } }
 
-    @JvmStatic val DOC_HUMAN_THRESHOLD: Float by lazy { runNative { NativeBridge.docHumanThreshold() } }
+    @JvmStatic public val DOC_HUMAN_THRESHOLD: Float by lazy { runNative { NativeBridge.docHumanThreshold() } }
 
-    @JvmStatic val SHORT_TEXT_WARNING_TOKENS: Int by lazy { runNative { NativeBridge.shortTextWarningTokens() } }
+    @JvmStatic public val SHORT_TEXT_WARNING_TOKENS: Int by lazy { runNative { NativeBridge.shortTextWarningTokens() } }
 
-    @JvmStatic val MIXED_MIN_SHARE: Float by lazy { runNative { NativeBridge.mixedMinShare() } }
+    @JvmStatic public val MIXED_MIN_SHARE: Float by lazy { runNative { NativeBridge.mixedMinShare() } }
 
-    @JvmStatic val BRANCH_SPLIT_GAP: Float by lazy { runNative { NativeBridge.branchSplitGap() } }
+    @JvmStatic public val BRANCH_SPLIT_GAP: Float by lazy { runNative { NativeBridge.branchSplitGap() } }
 
     /** The inference backends this build can run on this host. */
     @JvmStatic
-    fun availableBackends(): List<Backend> =
+    public fun availableBackends(): List<Backend> =
         runNative {
             NativeBridge
                 .availableBackends()
@@ -222,7 +222,7 @@ object IsItSlop {
      */
     @JvmStatic
     @JvmOverloads
-    fun backendInfo(backend: Backend? = null): BackendInfo =
+    public fun backendInfo(backend: Backend? = null): BackendInfo =
         runNative {
             val (name, device) = NativeBridge.backendInfo(backend?.wire).split('\n', limit = 2)
             BackendInfo(backendOf(name), device)
@@ -235,7 +235,7 @@ object IsItSlop {
      */
     @JvmStatic
     @JvmOverloads
-    fun fallbackReport(backend: Backend? = null): FallbackReport? =
+    public fun fallbackReport(backend: Backend? = null): FallbackReport? =
         decodeFallbackReport(runNative { NativeBridge.fallbackReport(backend?.wire) })
 
     /**
@@ -244,7 +244,7 @@ object IsItSlop {
      * @throws IllegalArgumentException if [backend] is unavailable in this build.
      * @throws IsItSlopException if the accelerator fails to initialise.
      */
-    suspend fun warmUp(
+    public suspend fun warmUp(
         backend: Backend? = null,
         cpuFallback: Boolean? = null,
     ): Unit = withContext(Dispatchers.Default) { warmUpBlocking(backend, cpuFallback) }
@@ -254,7 +254,7 @@ object IsItSlop {
      */
     @JvmStatic
     @JvmOverloads
-    fun warmUpBlocking(
+    public fun warmUpBlocking(
         backend: Backend? = null,
         cpuFallback: Boolean? = null,
     ) {
@@ -270,7 +270,7 @@ object IsItSlop {
      *   [docsPerForward] is below 1, [topSentences] is negative, or [backend] is unavailable.
      * @throws IsItSlopException if the accelerator fails and cannot fall back to Flex.
      */
-    suspend fun analyze(
+    public suspend fun analyze(
         text: String,
         threshold: Float? = null,
         docsPerForward: Int? = null,
@@ -287,7 +287,7 @@ object IsItSlop {
     /** Blocking variant of [analyze] for non-coroutine and Java callers. */
     @JvmStatic
     @JvmOverloads
-    fun analyzeBlocking(
+    public fun analyzeBlocking(
         text: String,
         threshold: Float? = null,
         docsPerForward: Int? = null,
@@ -318,7 +318,7 @@ object IsItSlop {
      * Analyze a non-empty batch of texts on [Dispatchers.Default]. Fails if [texts] is empty or
      * contains any blank entry.
      */
-    suspend fun analyzeBatch(
+    public suspend fun analyzeBatch(
         texts: List<String>,
         threshold: Float? = null,
         docsPerForward: Int? = null,
@@ -335,7 +335,7 @@ object IsItSlop {
     /** Blocking variant of [analyzeBatch] for non-coroutine and Java callers. */
     @JvmStatic
     @JvmOverloads
-    fun analyzeBatchBlocking(
+    public fun analyzeBatchBlocking(
         texts: List<String>,
         threshold: Float? = null,
         docsPerForward: Int? = null,
@@ -371,7 +371,7 @@ object IsItSlop {
      * entries and an empty list when [texts] is empty. A device error (with `cpuFallback = false`)
      * fails the whole call.
      */
-    suspend fun analyzeEach(
+    public suspend fun analyzeEach(
         texts: List<String>,
         threshold: Float? = null,
         docsPerForward: Int? = null,
@@ -388,7 +388,7 @@ object IsItSlop {
     /** Blocking variant of [analyzeEach] for non-coroutine and Java callers. */
     @JvmStatic
     @JvmOverloads
-    fun analyzeEachBlocking(
+    public fun analyzeEachBlocking(
         texts: List<String>,
         threshold: Float? = null,
         docsPerForward: Int? = null,
@@ -415,7 +415,7 @@ object IsItSlop {
     }
 
     /** Convenience shorthand returning only [Analysis.classification]. */
-    suspend fun classify(
+    public suspend fun classify(
         text: String,
         threshold: Float? = null,
         docsPerForward: Int? = null,
@@ -430,7 +430,7 @@ object IsItSlop {
     /** Blocking variant of [classify] for non-coroutine and Java callers. */
     @JvmStatic
     @JvmOverloads
-    fun classifyBlocking(
+    public fun classifyBlocking(
         text: String,
         threshold: Float? = null,
         docsPerForward: Int? = null,
