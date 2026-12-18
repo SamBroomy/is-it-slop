@@ -375,7 +375,8 @@ def train(args: argparse.Namespace) -> None:
 
     summary = {
         "name": args.name,
-        "config": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
+        # `run` is the command's function, which JSON cannot hold.
+        "config": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items() if k != "run"},
         "params": n_params,
         "f16_mb": round(n_params * 2 / 1e6, 2),
         "best_epoch": best_epoch,
