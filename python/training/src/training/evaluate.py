@@ -33,6 +33,12 @@ PHI_15X3 = np.stack(
 ).astype(np.float64)
 """Triangular projection mapping 15 chunk buckets onto `[human, ai_assisted, ai]`."""
 
+MAX_EVAL_CHUNKS = 256
+"""Chunks of one document that are scored: `MAX_CHUNKS_PER_DOCUMENT` in `crates/is-it-slop/src/pipeline/mod.rs`."""
+
+MAX_CHUNKS_PER_PASS = 1280
+"""Chunks scored in one forward pass, which bounds memory now that one document can be 256 chunks."""
+
 
 @dataclass(frozen=True)
 class EvalOutputs:
@@ -362,7 +368,7 @@ def eval_docs_span(
     chunk_size: int,
     pad_id: int,
     device: torch.device,
-    max_eval_chunks: int = 32,
+    max_eval_chunks: int = MAX_EVAL_CHUNKS,
     min_fill: float = 0.10,
     batch_size: int = 256,
     *,
@@ -390,11 +396,11 @@ def eval_docs_span(
         b_start = 0
         while b_start < n_docs:
             first_c = int(n_chunks[order[b_start]])
-            step = max(8, min(batch_size, 1024 // max(1, first_c)))
+            step = max(1, min(batch_size, MAX_CHUNKS_PER_PASS // first_c))
             batch_idx = order[b_start : b_start + step]
             max_c = int(n_chunks[batch_idx[-1]])
-            while len(batch_idx) > 8 and len(batch_idx) * max_c > 1280:
-                step = max(8, len(batch_idx) // 2)
+            while len(batch_idx) > 1 and len(batch_idx) * max_c > MAX_CHUNKS_PER_PASS:
+                step = max(1, len(batch_idx) // 2)
                 batch_idx = order[b_start : b_start + step]
                 max_c = int(n_chunks[batch_idx[-1]])
             b_start += len(batch_idx)

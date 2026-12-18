@@ -20,7 +20,7 @@ just pytraining::train --name run --cache-dir /path/to/cache --runs-dir /path/to
 just pytraining::export /path/to/runs/run/best_val.pt /path/to/cache
 ```
 
-`train` defaults follow the shipped `ConvLex` shape: a 288-wide trunk (`hidden=384`), 16 epochs, an EMA of the weights from epoch 4, 3-class per-token supervision with short-span CutMix, and distillation from teacher logits if `--teacher-logits` is given.
+`train` defaults follow the shipped `ConvLex` shape: a 288-wide trunk (`hidden=384`), 16 epochs, an EMA of the weights from epoch 4, 3-class per-token supervision with short-span CutMix, 5% of windows swapped for a 16-96 token document prefix, and distillation from teacher logits if `--teacher-logits` is given.
 
 `export` writes `model.f16.safetensors`, `model_config.json`, `encoder_config.json` and `calibration.json` (see `calibrate.py` for what each number is and how it is fitted, always on the validation split). It also checks that storing f16 does not move the validation AUC. Bump `MODEL_VERSION` in `crates/is-it-slop-model/build.rs` when the weights change, and keep the f32 `model.safetensors` (`--reference-dir`) for the GitHub release.
 

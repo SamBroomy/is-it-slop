@@ -10,17 +10,19 @@ torch = pytest.importorskip("torch")  # the cpu or cu135 extra, see the package 
 
 from training.calibrate import (  # ruff: ignore[module-import-not-at-top-of-file]
     Calibration,
+    fit_calibration,
     fit_crf_from_outputs,
     fit_length_temperature,
     threshold_at_fnr,
     threshold_at_fpr,
 )
 from training.config import ModelConfig  # ruff: ignore[module-import-not-at-top-of-file]
-from training.data import PackedSpanCollate, SpanCutMixTrainDataset  # ruff: ignore[module-import-not-at-top-of-file]
+from training.data import SHORT_CROP_TOKENS, PackedSpanCollate, SpanCutMixTrainDataset, build_short_crops  # ruff: ignore[module-import-not-at-top-of-file]
 from training.evaluate import (  # ruff: ignore[module-import-not-at-top-of-file]
     PHI_15X3,
     build_token_features,
     crf_viterbi_and_marginals,
+    eval_docs_span,
     fit_temperature,
     merge_short_runs,
     sentence_ranges_from_offsets,
@@ -163,7 +165,15 @@ def test_dataset_collate_and_crf_fit_end_to_end() -> None:
     lut = np.zeros(cfg.n_embeddings, dtype=np.bool_)
 
     ds = SpanCutMixTrainDataset(
-        tok_ids, offs, lbls, doms, lut, chunk_size=cfg.chunk_size, max_chunks=cfg.max_chunks, pad_id=cfg.pad_id
+        tok_ids,
+        offs,
+        lbls,
+        doms,
+        lut,
+        chunk_size=cfg.chunk_size,
+        max_chunks=cfg.max_chunks,
+        pad_id=cfg.pad_id,
+        p_short_crop=0.0,  # every document is shorter than a crop
     )
     batch = PackedSpanCollate(cfg.max_chunks, cfg.pad_id)([ds[i] for i in range(4)])
     flat_ids, flat_cls, flat_tw, idx, cm, ch_fai, ch_mix, doc_y, true_fai, is_pure, t_logit = batch
@@ -262,3 +272,106 @@ def test_the_default_network_has_the_published_size_and_schema(tmp_path: Path) -
     cal.write(out)
     shipped = json.loads((REPO / "crates/is-it-slop-model/model/calibration.json").read_text(encoding="utf-8"))
     assert set(json.loads(out.read_text(encoding="utf-8")).keys()) == set(shipped.keys())
+
+
+def test_dataset_draws_repeat_for_a_seed_and_change_with_the_epoch() -> None:
+    tok_ids = np.arange(1, 4001, dtype=np.uint16) % 64
+    offs = np.arange(0, 4001, 100, dtype=np.int64)
+    lbls = np.arange(40, dtype=np.int64) % 2
+    doms = np.array(["news"] * 40)
+    lut = np.zeros(65, dtype=np.bool_)
+
+    def draws(seed: int, epoch: int) -> np.ndarray:
+        ds = SpanCutMixTrainDataset(
+            tok_ids, offs, lbls, doms, lut, chunk_size=16, max_chunks=4, pad_id=64, p_cross=0.5, seed=seed
+        )
+        ds.set_epoch(epoch)
+        return np.concatenate([ds[i][0].ravel() for i in range(len(ds))])
+
+    np.testing.assert_array_equal(draws(1, 1), draws(1, 1))
+    assert not np.array_equal(draws(1, 1), draws(1, 2))
+    assert not np.array_equal(draws(1, 1), draws(2, 1))
+
+
+def _crop_corpus() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """30 long human documents, 6 long AI ones and 10 short ones of each class; each starts with its own id."""
+    lengths = np.array([200] * 36 + [30] * 20)
+    labels = np.array([0] * 30 + [1] * 6 + [0, 1] * 10)
+    offsets = np.concatenate([[0], np.cumsum(lengths)])
+    ids = np.full(int(offsets[-1]), 7, dtype=np.uint16)
+    ids[offsets[:-1]] = np.arange(len(lengths)) + 100
+    return ids, offsets, labels
+
+
+def test_short_crops_are_class_balanced_prefixes_of_long_documents() -> None:
+    ids, offsets, labels = _crop_corpus()
+    lo, hi = SHORT_CROP_TOKENS
+    ds = SpanCutMixTrainDataset(
+        ids,
+        offsets,
+        labels,
+        np.array(["news"] * len(labels)),
+        np.zeros(400, dtype=np.bool_),
+        chunk_size=256,
+        max_chunks=2,
+        pad_id=399,
+        p_short_crop=1.0,
+        teacher_doc_logits=np.zeros(len(labels), dtype=np.float32),
+    )
+    targets = []
+    for i in range(400):
+        grid, c_grid, w_grid, doc_y, true_fai, is_pure, t_logit = ds[i % len(ds)]
+        assert grid.shape == (1, 256)
+        real = grid[0] != 399
+        n = int(real.sum())
+        assert lo <= n <= hi
+        doc = int(grid[0, 0]) - 100
+        assert doc < 36  # a long document, so the crop truncates it
+        np.testing.assert_array_equal(grid[0, :n], ids[offsets[doc] : offsets[doc] + n])
+        assert doc_y == true_fai == labels[doc]
+        assert (c_grid[0, :n] == 2 * labels[doc]).all()
+        assert (c_grid[0, n:] == -100).all()
+        np.testing.assert_array_equal(w_grid[0], real.astype(np.float32))
+        assert is_pure
+        assert np.isnan(t_logit)  # the teacher scored the whole document, not the crop
+        targets.append(float(doc_y))
+    assert np.mean(targets) == pytest.approx(0.5, abs=0.1)
+
+
+def test_calibration_short_crops_are_balanced_and_repeatable() -> None:
+    ids, offsets, labels = _crop_corpus()
+    crop_ids, crop_offsets, crop_labels = build_short_crops(ids, offsets, labels, n_per_class=100, seed=3)
+    assert crop_labels.tolist() == [0] * 6 + [1] * 6
+    lengths = np.diff(crop_offsets)
+    assert ((lengths >= SHORT_CROP_TOKENS[0]) & (lengths <= SHORT_CROP_TOKENS[1])).all()
+    for start, n, label in zip(crop_offsets[:-1], lengths, crop_labels, strict=True):
+        doc = int(crop_ids[start]) - 100
+        assert doc < 36
+        assert labels[doc] == label
+        np.testing.assert_array_equal(crop_ids[start : start + n], ids[offsets[doc] : offsets[doc] + n])
+    again = build_short_crops(ids, offsets, labels, n_per_class=100, seed=3)
+    np.testing.assert_array_equal(again[0], crop_ids)
+
+
+def test_fit_calibration_runs_on_a_tiny_model_and_scores_long_documents_whole() -> None:
+    cfg = ModelConfig(n_embeddings=65, embed_dim=8, trunk_dim=16, hidden=32, chunk_size=16, max_chunks=4)
+    torch.manual_seed(0)
+    model = ConvLex(cfg)
+    rng = np.random.default_rng(0)
+    lengths = np.array([40, 640] * 20)  # 640 tokens are 40 chunks
+    offsets = np.concatenate([[0], np.cumsum(lengths)])
+    ids = rng.integers(0, cfg.pad_id, int(offsets[-1])).astype(np.uint16)
+    labels = (np.arange(len(lengths)) // 2) % 2
+    device = torch.device("cpu")
+
+    ev = eval_docs_span(model, ids, offsets, cfg.chunk_size, cfg.pad_id, device, return_details=True)
+    assert [len(p) for p in ev.pos_logits] == lengths.tolist()
+
+    suite_lengths = np.array([64, 64, 64, 64])
+    suite_offsets = np.concatenate([[0], np.cumsum(suite_lengths)])
+    suite_labels = [np.zeros(64), np.ones(64), np.r_[np.zeros(32), np.ones(32)], np.r_[np.ones(32), np.zeros(32)]]
+    suite = (ids[:256], suite_offsets, suite_labels, np.array(["pure_hu", "pure_ai", "cross", "cross"]))
+    calibration = fit_calibration(model, (ids, offsets, labels), suite, device)
+    assert calibration.temperature > 0.0
+    assert 0.0 <= calibration.doc_human_threshold <= 1.0
+    assert 0.0 <= calibration.doc_ai_threshold <= 1.0
