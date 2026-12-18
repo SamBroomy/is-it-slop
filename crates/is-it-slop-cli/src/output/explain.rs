@@ -63,7 +63,7 @@ pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
             _ => "Leans AI-generated, but it is a close call.".to_owned(),
         },
         (Classification::Uncertain, Basis::Score) if analysis.warnings().short_text => format!(
-            "Too short to judge reliably ({} tokens).",
+            "Short text, inconclusive ({} tokens).",
             analysis.token_count()
         ),
         (Classification::Uncertain, Basis::Score) if branches.is_split() => {
@@ -344,6 +344,22 @@ mod tests {
         let line = summary(&analysis);
         assert!(line.contains("reads as AI-assisted"), "{line}");
         assert!(!line.contains("human."), "{line}");
+    }
+
+    #[test]
+    fn short_uncertain_text_is_inconclusive_not_too_short_to_judge() {
+        let analysis = Detector::new()
+            .analyze(
+                "The meeting moved to Thursday because the room was booked, so please bring \
+                 your notes and a laptop to the second floor.",
+            )
+            .unwrap();
+        assert_eq!(
+            (analysis.classification(), analysis.basis()),
+            (Classification::Uncertain, Basis::Score)
+        );
+        assert!(analysis.warnings().short_text);
+        assert_eq!(summary(&analysis), "Short text, inconclusive (24 tokens).");
     }
 
     #[test]
