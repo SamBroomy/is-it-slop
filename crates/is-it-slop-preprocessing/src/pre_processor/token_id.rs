@@ -17,7 +17,15 @@ pub struct TokenId(u16);
 /// A raw id that is not a `joint-32k` token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("id {0} is outside the joint-32k vocabulary (0..{VOCAB_SIZE})")]
-pub struct OutOfVocabulary(pub u32);
+pub struct OutOfVocabulary(u32);
+
+impl OutOfVocabulary {
+    /// The rejected id.
+    #[must_use]
+    pub const fn id(self) -> u32 {
+        self.0
+    }
+}
 
 impl TokenId {
     /// The token with this id, or `None` if it is outside the vocabulary.
@@ -77,7 +85,10 @@ mod tests {
         assert_eq!(TokenId::new(0).map(TokenId::get), Some(0));
         assert_eq!(TokenId::new(32_767).map(TokenId::get), Some(32_767));
         assert_eq!(TokenId::new(32_768), None, "the padding row is not a token");
-        assert_eq!(TokenId::try_from(70_000_u32), Err(OutOfVocabulary(70_000)));
+        assert_eq!(
+            TokenId::try_from(70_000_u32).map_err(OutOfVocabulary::id),
+            Err(70_000)
+        );
         assert_eq!(u32::from(TokenId::try_from(5_u32).unwrap()), 5);
     }
 }
