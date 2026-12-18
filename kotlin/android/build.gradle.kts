@@ -14,7 +14,10 @@ val libraryVersion: String = Regex("""\[workspace\.package][^\[]*?\nversion\s*=\
     ?.groupValues?.get(1)
     ?: error("could not find [workspace.package] version in Cargo.toml")
 
-val abis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+// 32-bit ABIs are Flex-only: cubecl's `buildid` dependency hard-codes the 64-bit ELF header type and
+// does not compile for 32-bit targets.
+val gpuAbis = listOf("arm64-v8a", "x86_64")
+val flexAbis = listOf("armeabi-v7a", "x86")
 val rustJniLibs = layout.buildDirectory.dir("rustJniLibs")
 
 android {
@@ -39,27 +42,24 @@ android {
     sourceSets["main"].jniLibs.srcDir(rustJniLibs)
 }
 
-val cargoNdk by tasks.registering(Exec::class) {
-    workingDir = repoRoot
-    val args = abis.flatMap { listOf("-t", it) } +
-        listOf(
-            "-o",
-            rustJniLibs.get().asFile.path,
-            "build",
-            "--release",
-            "-p",
-            "is-it-slop-kotlin",
-            "--features",
-            "wgpu",
+fun registerCargoNdk(name: String, abis: List<String>, features: List<String>) =
+    tasks.register<Exec>(name) {
+        workingDir = repoRoot
+        commandLine(
+            listOf("cargo", "ndk") + abis.flatMap { listOf("-t", it) } +
+                listOf("-o", rustJniLibs.get().asFile.path, "build", "--release", "-p", "is-it-slop-kotlin") +
+                features.flatMap { listOf("--features", it) },
         )
-    commandLine(listOf("cargo", "ndk") + args)
-    inputs.files(fileTree(repoRoot.resolve("crates")) { include("**/*.rs", "**/Cargo.toml") })
-    inputs.files(fileTree(rootDir.resolve("rust")) { include("**/*.rs", "Cargo.toml") })
-    outputs.dir(rustJniLibs)
-}
+        inputs.files(fileTree(repoRoot.resolve("crates")) { include("**/*.rs", "**/Cargo.toml") })
+        inputs.files(fileTree(rootDir.resolve("rust")) { include("**/*.rs", "Cargo.toml") })
+        abis.forEach { abi -> outputs.dir(rustJniLibs.map { it.dir(abi) }) }
+    }
+
+val cargoNdkGpu = registerCargoNdk("cargoNdkGpu", gpuAbis, listOf("wgpu"))
+val cargoNdkFlex = registerCargoNdk("cargoNdkFlex", flexAbis, emptyList())
 
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
-    .configureEach { dependsOn(cargoNdk) }
+    .configureEach { dependsOn(cargoNdkGpu, cargoNdkFlex) }
 
 dependencies {
     implementation(libs.kotlinx.coroutines.core)

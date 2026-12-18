@@ -24,7 +24,7 @@ The binding crates expose `cuda`, `metal`, `rocm`, `wgpu` and `vulkan` passthrou
 | C archive | Windows x86_64 | `cuda,wgpu` |
 | C archive | Windows arm64 | `wgpu` |
 | C archive | macOS x86_64/arm64 | `metal` |
-| Kotlin Android AAR | Android arm64/armv7/x86/x86_64 | `flex,wgpu` |
+| Kotlin Android AAR | Android arm64/x86_64; armv7/x86 | `flex,wgpu`; `flex` (cubecl's `buildid` does not compile for 32-bit) |
 | Kotlin/JVM `:core` JAR | Linux x86_64/aarch64, macOS x86_64/arm64, Windows x86_64/arm64 | Same platform features as Node/C; bundles native libraries in the JAR |
 | WASM | wasm32-unknown-unknown | `flex` + SIMD128 |
 
@@ -32,7 +32,7 @@ CUDA and ROCm are Linux/Windows builds only; ROCm is not enabled on Windows, and
 
 ## Android and WASM research
 
-- Android: Burn's wgpu documentation lists Vulkan and OpenGL as supported on Android, and CubeCL's wgpu runtime reports the same platform support. The Android AAR build passes `--features wgpu` to cargo-ndk, and `cargo ndk -t arm64-v8a check -p is-it-slop-kotlin --features wgpu` compiles. Device initialization, shader compilation, GPU limits and fallback behavior still need a smoke test on an Android Vulkan device or emulator; keep Flex as the fallback until that is verified.
+- Android: Burn's wgpu documentation lists Vulkan and OpenGL as supported on Android, and CubeCL's wgpu runtime reports the same platform support. The Android AAR build passes `--features wgpu` to cargo-ndk for arm64-v8a and x86_64; armeabi-v7a and x86 are Flex-only because cubecl's `buildid` dependency does not compile for 32-bit targets, and `cargo ndk -t arm64-v8a check -p is-it-slop-kotlin --features wgpu` compiles. Device initialization, shader compilation, GPU limits and fallback behavior still need a smoke test on an Android Vulkan device or emulator; keep Flex as the fallback until that is verified.
 - WASM: Burn's wgpu backend supports WebGPU only on WASM (Linux/Windows/macOS/Android rows are No for WebGpu), and requires the async `init_async` path plus a browser/runtime with WebGPU enabled. The current WASM API is synchronous and runs in browsers, Node, Bun, Deno and edge runtimes without a GPU; switching would make initialization async and exclude runtimes without WebGPU. Stay Flex + SIMD for WASM.
 
 ## Kotlin/JVM packaging
