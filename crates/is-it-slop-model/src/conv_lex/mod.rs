@@ -50,10 +50,10 @@ pub struct ConvLexConfig {
     #[config(default = 64)]
     pub embed_dim: usize,
     /// Channel width of both branches.
-    #[config(default = 128)]
+    #[config(default = 288)]
     pub trunk_dim: usize,
     /// Width of a chunk vector.
-    #[config(default = 256)]
+    #[config(default = 384)]
     pub hidden: usize,
     /// Ordered AI-fraction buckets emitted per chunk.
     #[config(default = 15)]
