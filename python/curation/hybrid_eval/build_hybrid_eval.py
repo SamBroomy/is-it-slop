@@ -850,7 +850,10 @@ def coauthor_archive(cache: Path) -> Path:
     target = cache / "coauthor.zip"
     if not target.exists():
         cache.mkdir(parents=True, exist_ok=True)
-        urllib.request.urlretrieve(COAUTHOR_URL, target)
+        # Download beside the target and rename, so an interrupted download is not taken for the archive next run.
+        partial = target.with_suffix(".zip.part")
+        urllib.request.urlretrieve(COAUTHOR_URL, partial)
+        partial.replace(target)
     return target
 
 
