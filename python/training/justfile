@@ -1,8 +1,8 @@
 # Model training. From the repo root: `just pytraining::train ...`.
-# train and export need torch: the `cu132` build by default, `TRAINING_TORCH=cpu` without a GPU.
+# train and export need torch: the `cu135` build by default, `TRAINING_TORCH=cpu` without a GPU.
 
 package := "training"
-torch := env("TRAINING_TORCH", "cu132")
+torch := env("TRAINING_TORCH", "cu135")
 
 default:
     @just --list

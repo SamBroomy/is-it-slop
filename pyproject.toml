@@ -8,7 +8,7 @@ dev = [
     "ty>=1.4.0",
 ]
 
-# torch comes from training's `cpu` or `cu132` extra (see its README), which a plain sync leaves out.
+# torch comes from training's `cpu` or `cu135` extra (see its README), which a plain sync leaves out.
 [[tool.ty.overrides]]
 include = ["python/training/**"]
 

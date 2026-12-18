@@ -26,7 +26,7 @@ fmt-check:
     uv run --no-sync ruff format --check .
 
 # Type-check the whole Python workspace with ty, in the synced environment. Not `uv check`: it
-# enables every extra, and training's `cpu` and `cu132` torch extras are exclusive.
+# enables every extra, and training's `cpu` and `cu135` torch extras are exclusive.
 [no-cd]
 typecheck:
     uv run --no-sync ty check --python .venv

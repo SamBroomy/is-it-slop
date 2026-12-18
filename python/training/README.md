@@ -10,7 +10,7 @@ curation (data/<v>/*.parquet)
   -> just eval::evaluate       check the exported model in Burn on the splits
 ```
 
-torch is not in the default set, so `uv sync --all-packages` installs no torch. Pick the build with an extra: `uv sync --package training --extra cu132` on a CUDA machine (Linux, Windows), `--extra cpu` elsewhere and in CI. The two extras are exclusive and come from the PyTorch indexes configured in `pyproject.toml`.
+torch is not in the default set, so `uv sync --all-packages` installs no torch. Pick the build with an extra: `uv sync --package training --extra cu135` on a CUDA machine (Linux, Windows), `--extra cpu` elsewhere and in CI. The two extras are exclusive and come from the PyTorch indexes configured in `pyproject.toml`.
 
 ## Commands
 
