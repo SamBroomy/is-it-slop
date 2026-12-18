@@ -562,7 +562,8 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
             0 -> Classification.Human
             1 -> Classification.Ai
             2 -> Classification.Mixed
-            else -> Classification.Uncertain
+            3 -> Classification.Uncertain
+            else -> error("unknown classification code")
         }
     val basis =
         when (buf.get().toInt()) {
@@ -570,12 +571,14 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
             1 -> Basis.Spans
             2 -> Basis.Contradiction
             3 -> Basis.Threshold
-            else -> Basis.TooShort
+            4 -> Basis.TooShort
+            else -> error("unknown basis code")
         }
     val strength =
         when (buf.get().toInt()) {
             0 -> Strength.Clear
-            else -> Strength.Close
+            1 -> Strength.Close
+            else -> error("unknown strength code")
         }
     val flags = buf.get().toInt()
     val isShortText = (flags and 1) != 0
@@ -614,7 +617,8 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
                     when (buf.get().toInt()) {
                         0 -> Verdict.Human
                         1 -> Verdict.AiAssisted
-                        else -> Verdict.Ai
+                        2 -> Verdict.Ai
+                        else -> error("unknown verdict code")
                     }
                 val tokens = buf.int
                 val prob = buf.float

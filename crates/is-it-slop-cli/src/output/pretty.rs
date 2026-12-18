@@ -828,6 +828,16 @@ mod tests {
     }
 
     #[test]
+    fn text_with_no_tokens_has_no_sentences_row() {
+        // A zero-width space is not blank to the input check but yields no tokens.
+        let analysis = analyzed("\u{200b}");
+        assert_eq!(analysis.token_count(), 0);
+        let out = render(&mut Pretty::new(options(false)), &one(analysis));
+        assert!(!out.contains("Sentences"), "{out}");
+        assert!(!out.contains("100%"), "{out}");
+    }
+
+    #[test]
     fn block_rows_share_one_axis_column() {
         let analysis = analyzed("Some text with a few tokens in it.");
         let out = render(&mut Pretty::new(options(false)), &one(analysis));

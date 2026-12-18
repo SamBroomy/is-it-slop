@@ -89,6 +89,46 @@ fn push_f32(buf: &mut Vec<u8>, v: f32) {
     buf.extend_from_slice(&v.to_le_bytes());
 }
 
+// Wire codes read by `decodeAnalysis` in IsItSlop.kt. A core variant without an arm here
+// must fail loudly rather than decode as a neighbouring variant.
+const fn classification_code(c: Classification) -> u8 {
+    match c {
+        Classification::Human => 0,
+        Classification::Ai => 1,
+        Classification::Mixed => 2,
+        Classification::Uncertain => 3,
+        _ => panic!("unmapped core Classification variant: add it to the Kotlin binding"),
+    }
+}
+
+const fn basis_code(b: Basis) -> u8 {
+    match b {
+        Basis::Score => 0,
+        Basis::Spans => 1,
+        Basis::Contradiction => 2,
+        Basis::Threshold => 3,
+        Basis::TooShort => 4,
+        _ => panic!("unmapped core Basis variant: add it to the Kotlin binding"),
+    }
+}
+
+const fn strength_code(s: Strength) -> u8 {
+    match s {
+        Strength::Clear => 0,
+        Strength::Close => 1,
+        _ => panic!("unmapped core Strength variant: add it to the Kotlin binding"),
+    }
+}
+
+const fn verdict_code(v: Verdict) -> u8 {
+    match v {
+        Verdict::Human => 0,
+        Verdict::AiAssisted => 1,
+        Verdict::Ai => 2,
+        _ => panic!("unmapped core Verdict variant: add it to the Kotlin binding"),
+    }
+}
+
 fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeOptions) {
     let text = analysis.text();
     let branches = analysis.branch_scores();
@@ -100,23 +140,9 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
     push_f32(buf, branches.syntactic_ai_probability());
     push_f32(buf, branches.lexical_ai_probability());
     push_f32(buf, branches.disagreement());
-    buf.push(match analysis.classification() {
-        Classification::Human => 0,
-        Classification::Ai => 1,
-        Classification::Mixed => 2,
-        _ => 3,
-    });
-    buf.push(match analysis.basis() {
-        Basis::Score => 0,
-        Basis::Spans => 1,
-        Basis::Contradiction => 2,
-        Basis::Threshold => 3,
-        _ => 4,
-    });
-    buf.push(match analysis.strength() {
-        Strength::Clear => 0,
-        _ => 1,
-    });
+    buf.push(classification_code(analysis.classification()));
+    buf.push(basis_code(analysis.basis()));
+    buf.push(strength_code(analysis.strength()));
     let flags = u8::from(warnings.short_text)
         | (u8::from(warnings.mixed_content) << 1)
         | (u8::from(warnings.truncated) << 2);
@@ -149,11 +175,7 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
             let (start, end) = cursor.range(spot.range());
             push_u32(buf, start.utf16);
             push_u32(buf, end.utf16);
-            buf.push(match spot.verdict() {
-                Verdict::Human => 0,
-                Verdict::AiAssisted => 1,
-                _ => 2,
-            });
+            buf.push(verdict_code(spot.verdict()));
             push_u32(buf, spot.tokens());
             push_f32(buf, spot.probability());
         }
@@ -534,6 +556,38 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_branchSpli
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Core has no variant list, so a new variant must be added here too.
+    #[test]
+    fn enum_codes_are_distinct_and_dense() {
+        fn assert_dense(codes: &[u8]) {
+            for (i, &code) in codes.iter().enumerate() {
+                assert_eq!(usize::from(code), i, "codes must be 0..n in order");
+            }
+        }
+        assert_dense(&[
+            classification_code(Classification::Human),
+            classification_code(Classification::Ai),
+            classification_code(Classification::Mixed),
+            classification_code(Classification::Uncertain),
+        ]);
+        assert_dense(&[
+            basis_code(Basis::Score),
+            basis_code(Basis::Spans),
+            basis_code(Basis::Contradiction),
+            basis_code(Basis::Threshold),
+            basis_code(Basis::TooShort),
+        ]);
+        assert_dense(&[
+            strength_code(Strength::Clear),
+            strength_code(Strength::Close),
+        ]);
+        assert_dense(&[
+            verdict_code(Verdict::Human),
+            verdict_code(Verdict::AiAssisted),
+            verdict_code(Verdict::Ai),
+        ]);
+    }
 
     #[test]
     fn encodes_utf16_offsets_and_blanks() {

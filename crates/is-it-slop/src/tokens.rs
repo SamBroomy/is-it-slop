@@ -38,7 +38,8 @@ const PHI_15X3: [[f64; 3]; BUCKETS] = {
 
 /// The fraction of a document's tokens decoded as AI-generated, AI-assisted, or human-written.
 ///
-/// The three shares add up to 1.0 (up to rounding); a document with no tokens is all human (0 AI).
+/// The three shares add up to 1.0 (up to rounding). A document with no tokens has no decoded
+/// sentences to share out, so all three are 0.0.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct TokenShares {
@@ -354,7 +355,7 @@ impl TokenScores {
             return TokenShares {
                 ai: 0.0,
                 ai_assisted: 0.0,
-                human: 1.0,
+                human: 0.0,
             };
         }
         let mut c0 = 0_usize;
@@ -1034,12 +1035,12 @@ mod tests {
     }
 
     #[test]
-    fn no_tokens_is_all_human() {
+    fn no_tokens_has_no_shares() {
         let scores = TokenScores::decode_crf(&[], &[], &[], 256, "", &[]);
         let shares = scores.shares();
         assert_eq!(
             (shares.ai(), shares.ai_assisted(), shares.human()),
-            (0.0, 0.0, 1.0)
+            (0.0, 0.0, 0.0)
         );
     }
 }

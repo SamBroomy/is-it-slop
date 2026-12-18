@@ -103,6 +103,8 @@ const AFTER_LONG_HELP_REST: &str = "  --threshold replaces this with a binary AI
                  signals disagree and the verdict is less settled.
   The summary says whether the verdict is clear or a close call (strength=clear|close in agent,
   JSON and TSV output): a close call is near its cutoff, has split signals, or is a short text.
+  Under 16 tokens the summary says 'Too short to judge'; from 16 to 63 tokens an undecided score
+  says 'Short text, inconclusive'.
   Below the reasons come the most AI-like sentences. --verbose adds explanations under each row,
   the word-level score and chunk spread. With several documents, pretty and agent output give
   one line each; --verbose gives each a full block.
