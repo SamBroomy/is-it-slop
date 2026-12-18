@@ -36,7 +36,7 @@ DOCS_PER_CLASS = 100_000
 SAMPLE_SEED = 42
 MIN_FREQUENCY = 2
 
-ASSET_SHA256 = "7628ae9ab218a41671f6a67f45893ba6ee9e839b7efc893d2edbff3101ff4193"
+ASSET_SHA256 = "90f71a470e83c557286c5bfbe5ef38f92c4467ee8f5eeb45ddd00b6f03a837c8"
 """SHA-256 of the decompressed `joint-32k.tiktoken` the crate ships."""
 
 PRETOKENIZER = (
