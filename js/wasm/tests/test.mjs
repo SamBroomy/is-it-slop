@@ -126,6 +126,7 @@ test("validates invalid inputs", () => {
 });
 
 test("web entrypoint initializes live constant bindings and scores identically", () => {
+  assert.throws(() => webApi.classify(AI_TEXT), /not initialized/);
   const bytes = readFileSync(
     new URL("../pkg/is_it_slop_wasm_bg.wasm", import.meta.url),
   );

@@ -47,6 +47,8 @@ export let SHORT_TEXT_WARNING_TOKENS = 0;
 export let MIXED_MIN_SHARE = 0;
 export let BRANCH_SPLIT_GAP = 0;
 
+let initialized = false;
+
 function syncConstants(): void {
   MODEL_VERSION = model_version();
   DOC_AI_THRESHOLD = doc_ai_threshold();
@@ -54,6 +56,7 @@ function syncConstants(): void {
   SHORT_TEXT_WARNING_TOKENS = short_text_warning_tokens();
   MIXED_MIN_SHARE = mixed_min_share();
   BRANCH_SPLIT_GAP = branch_split_gap();
+  initialized = true;
 }
 
 /** Initialize the WebAssembly module in browser / edge runtimes. */
@@ -70,7 +73,25 @@ export function initSync(module: WasmSyncInitInput): unknown {
   return exports;
 }
 
-const api = createApi({ analyze_each_raw, warm_up });
+// Without this, a call before `init()` fails inside the wasm-bindgen glue with an unrelated TypeError.
+function requireInit(): void {
+  if (!initialized) {
+    throw new Error(
+      "is-it-slop-wasm is not initialized: call `await init()` (or `initSync`) first",
+    );
+  }
+}
+
+const api = createApi({
+  analyze_each_raw(...args) {
+    requireInit();
+    return analyze_each_raw(...args);
+  },
+  warm_up() {
+    requireInit();
+    warm_up();
+  },
+});
 
 export const warmUp = api.warmUp;
 export const analyze = api.analyze;
