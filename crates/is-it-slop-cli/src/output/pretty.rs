@@ -747,12 +747,15 @@ impl Sink for Pretty {
         if self.compact() {
             writeln!(out)?;
         }
-        writeln!(
-            out,
-            "{} documents: {}",
-            summary.documents(),
-            parts.join(", ")
-        )
+        let documents = match summary.documents() {
+            1 => "1 document".to_owned(),
+            count => format!("{count} documents"),
+        };
+        if parts.is_empty() {
+            writeln!(out, "{documents}")
+        } else {
+            writeln!(out, "{documents}: {}", parts.join(", "))
+        }
     }
 }
 
@@ -929,6 +932,14 @@ mod tests {
         assert!(out.contains("Overall"), "{out}");
         assert!(!out.contains("documents:"), "{out}");
         assert!(!out.contains("---"), "{out}");
+    }
+
+    #[test]
+    fn summary_counts_read_well_for_none_and_one() {
+        let none = render(&mut Pretty::new(options(true)), &[]);
+        assert!(none.ends_with("\n0 documents\n"), "{none:?}");
+        let one = render(&mut Pretty::new(options(true)), &[(file_id(1), Ok(ai()))]);
+        assert!(one.ends_with("\n1 document: 1 AI\n"), "{one:?}");
     }
 
     #[test]
