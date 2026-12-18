@@ -256,7 +256,6 @@ def train(args: argparse.Namespace) -> None:
 
     for epoch in range(1, args.epochs + 1):
         t_ep = time.perf_counter()
-        train_ds.set_epoch(epoch)
         model.train()
         running_loss = 0.0
         for batch in train_loader:

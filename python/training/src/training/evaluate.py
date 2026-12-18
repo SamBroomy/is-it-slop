@@ -34,7 +34,7 @@ PHI_15X3 = np.stack(
 """Triangular projection mapping 15 chunk buckets onto `[human, ai_assisted, ai]`."""
 
 MAX_EVAL_CHUNKS = 256
-"""Chunks of one document that are scored: `MAX_CHUNKS_PER_DOCUMENT` in `crates/is-it-slop/src/pipeline/mod.rs`."""
+"""Chunks of one document that are scored: `MAX_CHUNKS_PER_DOCUMENT` in `crates/is-it-slop-preprocessing/src/encoder/mod.rs`."""
 
 MAX_CHUNKS_PER_PASS = 1280
 """Chunks scored in one forward pass, which bounds memory now that one document can be 256 chunks."""

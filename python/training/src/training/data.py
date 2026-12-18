@@ -281,27 +281,19 @@ class SpanCutMixTrainDataset(Dataset[SpanSample]):
         self.win_doc = np.repeat(np.arange(len(labels), dtype=np.int32), n_win)
         starts = np.cumsum(n_win) - n_win
         self.win_idx = (np.arange(total_win, dtype=np.int64) - np.repeat(starts, n_win)).astype(np.int16)
-        self.epoch = 0
         self._rng: np.random.Generator | None = None
 
     def __len__(self) -> int:
         """Return the number of training windows."""
         return len(self.win_doc)
 
-    def set_epoch(self, epoch: int) -> None:
-        """Reseed the augmentation draws from `(seed, worker id, epoch)` on the next sample.
-
-        A persistent DataLoader worker keeps the copy it was started with, so it carries on the stream
-        of its first epoch: still repeatable, and still fresh draws every epoch.
-        """
-        self.epoch = epoch
-        self._rng = None
-
     def _get_rng(self) -> np.random.Generator:
+        # One stream per (seed, worker): repeatable, and it carries on across epochs because the
+        # workers are persistent (and the main process keeps its copy when there are none).
         if self._rng is None:
             info = torch.utils.data.get_worker_info()
             wid = info.id if info is not None else 0
-            self._rng = np.random.default_rng([self.seed, wid, self.epoch])
+            self._rng = np.random.default_rng([self.seed, wid])
         return self._rng
 
     def _get_tok_cls(self, doc: int, rel_start: int, length: int, bin_label: int) -> np.ndarray:
