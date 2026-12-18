@@ -95,7 +95,7 @@ const fn map_non_ascii_char(c: char) -> Option<&'static str> {
 }
 
 /// The character a `&#N;` or `&#xH;` entity names; nothing for an invalid code point or a control
-/// character.
+/// character other than a line break or tab.
 fn decode_numeric_entity(captures: &regex::Captures<'_>) -> String {
     let code = match (captures.get(1), captures.get(2)) {
         (Some(decimal), _) => decimal.as_str().parse().ok(),
@@ -103,7 +103,7 @@ fn decode_numeric_entity(captures: &regex::Captures<'_>) -> String {
         (None, None) => unreachable!("the entity regex captures a decimal or a hex code"),
     };
     code.and_then(char::from_u32)
-        .filter(|c| !c.is_control())
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
         .map_or_else(String::new, String::from)
 }
 
@@ -182,18 +182,20 @@ impl UniversalCleaner {
         }
 
         let mut text = text;
+        // Scraped text often double-encodes entities (`&amp;#8217;`, `&amp;quot;`), so `&amp;`
+        // decodes first.
+        if text.as_str().contains("&amp;") {
+            text = text.replace_literal("&amp;", "&");
+        }
         // Numeric entities decode before the Unicode mapping, so `&#8217;` ends as `'` like a
         // literal `’` would.
-        if text.as_str().contains("&#") || text.as_str().contains("&amp;#") {
-            // Scraped text often double-encodes them (`&amp;#8217;`).
-            text = text.replace_literal("&amp;#", "&#");
+        if text.as_str().contains("&#") {
             text = text.replace_regex_with(&self.html_numeric, decode_numeric_entity);
         }
         let mut text = clean_non_ascii(text);
 
         if has!(text, b'&') {
             text = text.replace_literal("&quot;", "\"");
-            text = text.replace_literal("&amp;", "&");
             text = text.replace_literal("&lt;", "<");
             text = text.replace_literal("&gt;", ">");
             text = text.replace_literal("&nbsp;", " ");
@@ -703,6 +705,8 @@ mod tests {
             assert_eq!(cleaner.clean(Cow::from("A&amp;B")), "A&B");
             assert_eq!(cleaner.clean(Cow::from("&lt;tag&gt;")), "<tag>");
             assert_eq!(cleaner.clean(Cow::from("&nbsp;space")), " space");
+            assert_eq!(cleaner.clean(Cow::from("&amp;quot;hi&amp;quot;")), "\"hi\"");
+            assert_eq!(cleaner.clean(Cow::from("a&amp;nbsp;b")), "a b");
         }
 
         #[test]
@@ -717,6 +721,11 @@ mod tests {
             assert_eq!(cleaner.clean(Cow::from("zero&#8203;width")), "zerowidth");
             // Invalid code points and control characters are dropped.
             assert_eq!(cleaner.clean(Cow::from("a&#xD800;b&#0;c")), "abc");
+            // Line breaks and tabs are kept, like their literal characters.
+            assert_eq!(
+                cleaner.clean(Cow::from("foo&#10;bar&#9;baz&#13;qux")),
+                "foo\nbar\tbaz\nqux"
+            );
         }
 
         #[test]
