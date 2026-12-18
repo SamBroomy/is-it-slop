@@ -365,7 +365,8 @@ const fn map_classification(c: Classification) -> IsItSlopClassification {
         Classification::Human => IsItSlopClassification::Human,
         Classification::Ai => IsItSlopClassification::Ai,
         Classification::Mixed => IsItSlopClassification::Mixed,
-        _ => IsItSlopClassification::Uncertain,
+        Classification::Uncertain => IsItSlopClassification::Uncertain,
+        _ => panic!("unmapped core Classification variant: add it to the C binding"),
     }
 }
 
@@ -375,14 +376,16 @@ const fn map_basis(b: Basis) -> IsItSlopBasis {
         Basis::Spans => IsItSlopBasis::Spans,
         Basis::Contradiction => IsItSlopBasis::Contradiction,
         Basis::Threshold => IsItSlopBasis::Threshold,
-        _ => IsItSlopBasis::TooShort,
+        Basis::TooShort => IsItSlopBasis::TooShort,
+        _ => panic!("unmapped core Basis variant: add it to the C binding"),
     }
 }
 
 const fn map_strength(s: Strength) -> IsItSlopStrength {
     match s {
         Strength::Clear => IsItSlopStrength::Clear,
-        _ => IsItSlopStrength::Close,
+        Strength::Close => IsItSlopStrength::Close,
+        _ => panic!("unmapped core Strength variant: add it to the C binding"),
     }
 }
 
@@ -390,7 +393,8 @@ const fn map_verdict(v: Verdict) -> IsItSlopVerdict {
     match v {
         Verdict::Ai => IsItSlopVerdict::Ai,
         Verdict::AiAssisted => IsItSlopVerdict::AiAssisted,
-        _ => IsItSlopVerdict::Human,
+        Verdict::Human => IsItSlopVerdict::Human,
+        _ => panic!("unmapped core Verdict variant: add it to the C binding"),
     }
 }
 
@@ -1169,6 +1173,54 @@ pub extern "C" fn is_it_slop_status_message(status: c_int) -> *const c_char {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Core has no variant list, so a new variant must be added here too. The C names must
+    /// match the core machine names.
+    #[test]
+    fn enum_maps_are_distinct_and_named_like_core() {
+        let classifications = [
+            (Classification::Human, IsItSlopClassification::Human, 0),
+            (Classification::Ai, IsItSlopClassification::Ai, 1),
+            (Classification::Mixed, IsItSlopClassification::Mixed, 2),
+            (
+                Classification::Uncertain,
+                IsItSlopClassification::Uncertain,
+                3,
+            ),
+        ];
+        for (core, mapped, value) in classifications {
+            assert_eq!(map_classification(core), mapped);
+            assert_eq!(mapped as i32, value, "{}", core.as_str());
+        }
+        let bases = [
+            (Basis::Score, IsItSlopBasis::Score, 0),
+            (Basis::Spans, IsItSlopBasis::Spans, 1),
+            (Basis::Contradiction, IsItSlopBasis::Contradiction, 2),
+            (Basis::Threshold, IsItSlopBasis::Threshold, 3),
+            (Basis::TooShort, IsItSlopBasis::TooShort, 4),
+        ];
+        for (core, mapped, value) in bases {
+            assert_eq!(map_basis(core), mapped);
+            assert_eq!(mapped as i32, value, "{}", core.as_str());
+        }
+        let strengths = [
+            (Strength::Clear, IsItSlopStrength::Clear, 0),
+            (Strength::Close, IsItSlopStrength::Close, 1),
+        ];
+        for (core, mapped, value) in strengths {
+            assert_eq!(map_strength(core), mapped);
+            assert_eq!(mapped as i32, value, "{}", core.as_str());
+        }
+        let verdicts = [
+            (Verdict::Human, IsItSlopVerdict::Human, 0),
+            (Verdict::AiAssisted, IsItSlopVerdict::AiAssisted, 1),
+            (Verdict::Ai, IsItSlopVerdict::Ai, 2),
+        ];
+        for (core, mapped, value) in verdicts {
+            assert_eq!(map_verdict(core), mapped);
+            assert_eq!(mapped as i32, value, "{}", core.as_str());
+        }
+    }
 
     #[test]
     fn single_and_batch_round_trip() {
