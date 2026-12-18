@@ -24,6 +24,7 @@ from is_it_slop._is_it_slop_rust_bindings import AnalysisResult as _AnalysisResu
 from is_it_slop._is_it_slop_rust_bindings import Chunk as _Chunk
 from is_it_slop._is_it_slop_rust_bindings import Hotspot as _Hotspot
 from is_it_slop._is_it_slop_rust_bindings import SentenceScore as _SentenceScore
+from is_it_slop._is_it_slop_rust_bindings import Truncation as _Truncation
 from is_it_slop._is_it_slop_rust_bindings import __version__
 from is_it_slop._is_it_slop_rust_bindings import analyze as _analyze
 from is_it_slop._is_it_slop_rust_bindings import analyze_batch as _analyze_batch
@@ -76,6 +77,7 @@ __all__ = [
     "Hotspot",
     "SentenceScore",
     "Strength",
+    "Truncation",
     "Verdict",
     "__version__",
     "analyze",
@@ -224,6 +226,18 @@ class SentenceScore:
 
 
 @dataclass(frozen=True, slots=True)
+class Truncation:
+    """How much of a too-long text the model read, always from its start.
+
+    Characters are Unicode code points, as Python string indices count them.
+    """
+
+    tokens_read: int
+    chars_read: int
+    chars_total: int
+
+
+@dataclass(frozen=True, slots=True)
 class Analysis:
     """Immutable result of analysing one text."""
 
@@ -238,6 +252,8 @@ class Analysis:
     is_short_text: bool
     is_mixed_content: bool
     is_truncated: bool
+    truncation: Truncation | None
+    """The part of the text the model read, or `None` unless `is_truncated`."""
     ai_share: float
     ai_assisted_share: float
     human_share: float
@@ -305,6 +321,10 @@ def _to_hotspot(inner: _Hotspot) -> Hotspot:
     )
 
 
+def _to_truncation(inner: _Truncation) -> Truncation:
+    return Truncation(tokens_read=inner.tokens_read, chars_read=inner.chars_read, chars_total=inner.chars_total)
+
+
 def _to_sentence(inner: _SentenceScore) -> SentenceScore:
     return SentenceScore(start=inner.start, end=inner.end, tokens=inner.tokens, ai_probability=inner.ai_probability)
 
@@ -322,6 +342,7 @@ def _to_analysis(inner: _AnalysisResult) -> Analysis:
         is_short_text=inner.is_short_text,
         is_mixed_content=inner.is_mixed_content,
         is_truncated=inner.is_truncated,
+        truncation=None if inner.truncation is None else _to_truncation(inner.truncation),
         ai_share=inner.ai_share,
         ai_assisted_share=inner.ai_assisted_share,
         human_share=inner.human_share,

@@ -51,6 +51,8 @@ struct AnalysisResult {
     #[pyo3(get)]
     is_truncated: bool,
     #[pyo3(get)]
+    truncation: Option<Truncation>,
+    #[pyo3(get)]
     ai_share: f32,
     #[pyo3(get)]
     ai_assisted_share: f32,
@@ -68,6 +70,28 @@ struct AnalysisResult {
     threshold: Option<f64>,
     #[pyo3(get)]
     token_probabilities: Vec<f32>,
+}
+
+/// How much of a too-long text the model read.
+#[pyclass(from_py_object)]
+#[derive(Debug, Clone)]
+struct Truncation {
+    #[pyo3(get)]
+    tokens_read: usize,
+    #[pyo3(get)]
+    chars_read: usize,
+    #[pyo3(get)]
+    chars_total: usize,
+}
+
+#[pymethods]
+impl Truncation {
+    fn __repr__(&self) -> String {
+        format!(
+            "Truncation(tokens_read={}, chars_read={}, chars_total={})",
+            self.tokens_read, self.chars_read, self.chars_total
+        )
+    }
 }
 
 /// One 256-token chunk the model scored.
@@ -226,6 +250,11 @@ impl AnalysisResult {
             is_short_text: warnings.short_text,
             is_mixed_content: warnings.mixed_content,
             is_truncated: warnings.truncated,
+            truncation: analysis.truncation().map(|cut| Truncation {
+                tokens_read: cut.tokens_read,
+                chars_read: cut.chars_read,
+                chars_total: cut.chars_total,
+            }),
             ai_share: shares.ai(),
             ai_assisted_share: shares.ai_assisted(),
             human_share: shares.human(),
@@ -616,6 +645,7 @@ fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Chunk>()?;
     m.add_class::<Hotspot>()?;
     m.add_class::<SentenceScore>()?;
+    m.add_class::<Truncation>()?;
     m.add_class::<BackendInfo>()?;
     m.add_class::<FallbackReport>()?;
     m.add_function(wrap_pyfunction!(warm_up, m)?)?;
