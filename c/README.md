@@ -45,6 +45,7 @@ int main(void) {
 
 ## Beyond the example
 
+- Every function is safe to call from several threads at once. Each call builds its own detector over process-wide model caches, so there is nothing to create or shut down.
 - `IsItSlopAnalysis` also carries `has_threshold`/`threshold` (the override it was made with) and `token_probabilities` (`token_probabilities_len == token_count` per-token CRF AI probabilities, freed with the analysis).
 - `is_it_slop_classification_at` and `is_it_slop_is_ai_at` reclassify an existing analysis at another threshold without running the model again; an invalid threshold returns `IS_IT_SLOP_ERR_INVALID_THRESHOLD`.
 - `IsItSlopOptions` takes `has_docs_per_forward`/`docs_per_forward` (texts per forward pass, at least `1`, else `IS_IT_SLOP_ERR_INVALID_DOCS_PER_FORWARD`) and `has_concurrent`/`concurrent` (run passes on a thread pool). Unset ones keep the library default; they change speed, never results.
