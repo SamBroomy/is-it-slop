@@ -12,7 +12,7 @@ Python bindings for the is-it-slop AI text detection library, written and served
 - **Pre-trained model**: Embedded at compile time, no downloads required
 - **Simple API**: Single function call for predictions
 - **Batch processing**: Efficient multi-text inference
-- **Long documents**: The chunked model takes arbitrarily long inputs without truncation
+- **Long documents**: The chunked model reads up to 256 chunks of 256 tokens (65,536 tokens) and reports how much of a longer text it read
 - **Command-line interface**: CLI included, no separate installation needed
 - **Cross-platform**: Linux, macOS (Apple Silicon and Intel), Windows
 
@@ -170,7 +170,7 @@ Return what the accelerator fallback has done in this process (failures, groups 
 - `token_count` (int): Number of tokens the model read
 - `is_short_text`, `is_mixed_content`, `is_truncated` (bool): Reliability warnings
 - `truncation` (`Truncation` | None): For a text past the model's 256-chunk cap (`is_truncated`), the `tokens_read`, `chars_read` (Unicode code points, as Python slices count them) and `chars_total`; `None` otherwise
-- `ai_share`, `ai_assisted_share`, `human_share` (float): CRF-decoded token shares summing to `1.0`
+- `ai_share`, `ai_assisted_share`, `human_share` (float): CRF-decoded token shares summing to `1.0`, or all `0.0` for a text with no tokens
 - `raw_token_ai_mean` (float): Mean pre-CRF per-token AI probability
 - `threshold` (float | None): The `threshold` the analysis was made with
 - `chunks` (tuple[`Chunk`, ...]): Per-chunk character ranges and calibrated AI and human probabilities (`text[c.start:c.end]` is the chunk)
@@ -207,7 +207,7 @@ print(f"Model version: {MODEL_VERSION}")
 
 1. **Text Cleaning**: Normalizes HTML entities, encoding artifacts, and whitespace
 2. **Tokenization**: A 32k-token byte-level BPE (`joint-32k`)
-3. **Encoding**: Tiles the token ids into 256-token chunks — no truncation, however long the document
+3. **Encoding**: Tiles the token ids into 256-token chunks, up to 256 chunks; a longer text is truncated and reported in `truncation`
 4. **Inference**: One forward pass of the ConvLexV2 network (Burn; Flex CPU by default, optional accelerator builds); its document head aggregates the chunks itself, and a 3-class per-token head decoded through a Potts CRF with sentence-boundary snapping gives the AI, AI-assisted, and human shares
 5. **Calibration**: The document logit is temperature-scaled, with a higher temperature for short texts, so the reported probability is meaningful
 
