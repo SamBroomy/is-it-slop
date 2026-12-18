@@ -184,7 +184,9 @@ impl UniversalCleaner {
         let mut text = text;
         // Numeric entities decode before the Unicode mapping, so `&#8217;` ends as `'` like a
         // literal `’` would.
-        if text.as_str().contains("&#") {
+        if text.as_str().contains("&#") || text.as_str().contains("&amp;#") {
+            // Scraped text often double-encodes them (`&amp;#8217;`).
+            text = text.replace_literal("&amp;#", "&#");
             text = text.replace_regex_with(&self.html_numeric, decode_numeric_entity);
         }
         let mut text = clean_non_ascii(text);
@@ -711,6 +713,7 @@ mod tests {
             // Decoded before the Unicode mapping, so they end like the literal character would.
             assert_eq!(cleaner.clean(Cow::from("It&#8217;s")), "It's");
             assert_eq!(cleaner.clean(Cow::from("It&#x2019;s")), "It's");
+            assert_eq!(cleaner.clean(Cow::from("It&amp;#8217;s")), "It's");
             assert_eq!(cleaner.clean(Cow::from("zero&#8203;width")), "zerowidth");
             // Invalid code points and control characters are dropped.
             assert_eq!(cleaner.clean(Cow::from("a&#xD800;b&#0;c")), "abc");
