@@ -92,6 +92,9 @@ tempfile  = "3.23.0"
 # dist copies the CLI's `homepage` into the Homebrew formula, which wants one even when it equals `repository`.
 redundant_homepage = "allow"
 
+# Every stable Clippy group is on and noisy pedantic lints are named off; the nursery group is off
+# and its useful lints are named individually. Shared options live in `clippy.toml`. CI denies
+# warnings with `cargo clippy -- -D warnings`.
 [workspace.lints.clippy]
 # --- Groups: everything stable except `nursery` and `restriction`. ---
 all         = { level = "warn", priority = -2 }
@@ -118,7 +121,7 @@ allow_attributes                = "warn"  # prefer [`expect`] over `allow`
 allow_attributes_without_reason = "warn"  # every suppression must say why
 clone_on_ref_ptr                = "warn"  # `Rc::clone(&x)` makes cheap clones visible
 dbg_macro                       = "deny"
-disallowed_methods              = "deny"  # catch_unwind only at FFI boundaries; see clippy.toml
+disallowed_methods              = "deny"  # catch_unwind only at the C and JNI boundaries; see clippy.toml
 expect_used                     = "allow"  # `expect("reason")` is the sanctioned panic
 fn_params_excessive_bools       = "warn"  # use an enum or two methods instead
 map_err_ignore                  = "warn"  # don't drop the upstream error in `map_err`
@@ -207,24 +210,13 @@ unused_qualifications         = "warn"
 [profile.dev.package."*"]
 opt-level = 3
 
-# The profile that 'cargo dist' will build with
+# Release artifacts: dist's CLI builds and the binding release workflows (`--profile dist`).
+# Unwinding stays on: the C and JNI glue catch panics at the FFI boundary, and abort saves little.
 [profile.dist]
-inherits = "minimal-size"
-
-# Curated lint set. Every stable Clippy group is on; noisy pedantic lints are turned
-# off by name. The `nursery` group is deliberately NOT enabled: instead, the nursery
-# lints that have proven useful here are listed individually at the bottom. Shared
-# options (bool parameters, unwrap-in-tests) live in `clippy.toml`. CI turns warnings
-# into errors with `cargo clippy -- -D warnings`; do not add `#![deny(warnings)]`.
-
-[profile.minimal-size]
 inherits      = "release"
 opt-level     = "z"
-# Unwinding stays on: panics must stay catchable (e.g. the Android JNI glue) and abort saves little.
 strip         = true
-# Enable Full LTO for the best optimizations
 lto           = "fat"
-# Reduce codegen units to 1 for better optimizations
 codegen-units = 1
 
 [profile.profiling]
