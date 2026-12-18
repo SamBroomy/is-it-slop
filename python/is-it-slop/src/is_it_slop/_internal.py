@@ -62,6 +62,7 @@ __all__ = [
     "MODEL_VERSION",
     "SHORT_TEXT_WARNING_TOKENS",
     "Analysis",
+    "Backend",
     "BackendInfo",
     "Basis",
     "Chunk",

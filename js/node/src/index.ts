@@ -12,6 +12,8 @@ export type Backend =
   | "metal"
   | "wgpu"
   | "vulkan";
+/** A backend a call runs on: never `"auto"`, which resolves to one of these. */
+export type ConcreteBackend = Exclude<Backend, "auto">;
 
 export interface AnalyzeOptions {
   /** Override the four-way calibration with a binary AI threshold in `[0.0, 1.0]`. */
@@ -44,7 +46,7 @@ export type BackendSelection = Pick<AnalyzeOptions, "backend">;
 /** The backend and device a detector runs on. */
 export interface BackendInfo {
   /** The concrete backend, e.g. `"flex"` or `"cuda"`; never `"auto"`. */
-  backend: Backend;
+  backend: ConcreteBackend;
   /** Device label, e.g. `"flex"` or `"cuda:0"`. */
   device: string;
 }
@@ -52,7 +54,7 @@ export interface BackendInfo {
 /** What the accelerator fallback did after a runtime device failure. */
 export interface FallbackReport {
   /** The accelerator that failed. */
-  backend: Backend;
+  backend: ConcreteBackend;
   /** Failed accelerator forward passes since the process started. */
   failures: number;
   /** Groups scored on Flex because of a failure or cooldown. */
@@ -150,7 +152,7 @@ interface NativeAddon {
   shortTextWarningTokens(): number;
   mixedMinShare(): number;
   branchSplitGap(): number;
-  availableBackends(): Backend[];
+  availableBackends(): ConcreteBackend[];
   backendInfo(options: NativeOptions): BackendInfo | Error;
   fallbackReport(
     options: NativeOptions,
@@ -339,7 +341,7 @@ export function cliMain(argv: readonly string[]): number {
 }
 
 /** Return the inference backends this build can run on this host. */
-export function availableBackends(): Backend[] {
+export function availableBackends(): ConcreteBackend[] {
   return native.availableBackends();
 }
 
