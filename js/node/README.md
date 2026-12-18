@@ -1,6 +1,6 @@
 # Native Node.js bindings (`is-it-slop`)
 
-Native Node-API (`napi-rs`) addon exposing the exact same TypeScript/JavaScript API as `is-it-slop-wasm`, backed by `is-it-slop` with native SIMD (`flex-simd`) and multi-threaded `rayon` batch inference (`parallel`).
+Native Node-API (`napi-rs`) addon with the same analysis API as `is-it-slop-wasm`, plus backend selection, async variants and the `is-it-slop` command line tool, backed by `is-it-slop` with native SIMD (`flex-simd`) and multi-threaded `rayon` batch inference (`parallel`).
 
 ## Install
 
