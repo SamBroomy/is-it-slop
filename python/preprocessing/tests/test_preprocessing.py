@@ -2,7 +2,28 @@
 
 from __future__ import annotations
 
-from is_it_slop_preprocessing import __version__, clean_for_inference, clean_for_training, count_tokens, trim_edges
+import doctest
+
+import is_it_slop_preprocessing
+from is_it_slop_preprocessing import (
+    __version__,
+    clean_for_inference,
+    clean_for_training,
+    count_tokens,
+    tokenize,
+    trim_edges,
+)
+
+
+def test_module_docstring_examples() -> None:
+    assert doctest.testmod(is_it_slop_preprocessing).failed == 0
+
+
+def test_tokenize_matches_count_tokens() -> None:
+    texts = ["The quick brown fox", ""]
+    ids = tokenize(texts)
+    assert [len(row) for row in ids] == count_tokens(texts)
+    assert all(isinstance(i, int) for i in ids[0])
 
 
 def test_clean_keeps_order_and_length() -> None:

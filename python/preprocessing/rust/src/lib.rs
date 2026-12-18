@@ -8,8 +8,8 @@
 //! tokenize(["Some raw text"])  # their ids
 //! ```
 //!
-//! Both take any iterable of strings (a list, a polars `Series`, a generator) and return a list.
-//! Internal: not part of the supported public API.
+//! Each function takes any iterable of strings (a list, a polars `Series`, a generator) and returns
+//! a list. Internal: not part of the supported public API.
 
 #![expect(
     clippy::fn_params_excessive_bools,
