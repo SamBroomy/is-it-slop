@@ -9,7 +9,7 @@ pub const PAD_ID: u16 = 32_768;
 /// The id of a `joint-32k` token: a rank in `0..VOCAB_SIZE`, which is also its embedding row.
 ///
 /// Only vocabulary tokens are `TokenId`s. The padding row is not a token, so grids hold plain
-/// `u16` rows ([`PAD_ID`](super::PAD_ID) included).
+/// `u16` rows ([`PAD_ID`] included).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 pub struct TokenId(u16);
