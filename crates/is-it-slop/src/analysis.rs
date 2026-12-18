@@ -34,6 +34,12 @@ use crate::{
     tokens::{Hotspot, SentenceScore, TokenScores, TokenShares},
 };
 
+/// Texts shorter than this many tokens are [`Classification::Uncertain`] with
+/// [`Basis::TooShort`] unless a [`Threshold`] forces a binary verdict. On holdout documents cut to
+/// fewer tokens the document score barely ranks AI above human (AUC 0.49 at one token, 0.66 at
+/// 8-15, 0.72 at 16-23), so a verdict below this would be little better than a guess.
+pub const MIN_JUDGED_TOKENS: usize = 16;
+
 /// Documents at least this long, with at least [`MIXED_MIN_SHARE`] of tokens in both the AI and
 /// the human share, read as mixed. Shorter ones have too few tokens for the shares to be stable.
 const MIXED_MIN_TOKENS: usize = SHORT_TEXT_WARNING_TOKENS;
@@ -220,6 +226,8 @@ impl<'t> Analysis<'t> {
     /// Verdict for this text.
     ///
     /// With the default detector this returns one of four states:
+    /// - [`Classification::Uncertain`] with [`Basis::TooShort`] when the text has fewer than
+    ///   [`MIN_JUDGED_TOKENS`] tokens, whatever its score.
     /// - [`Classification::Mixed`] when both AI and human token shares are substantial, or the
     ///   AI-assisted share is substantial on its own.
     /// - [`Classification::Ai`] when `ai_probability >= DOC_AI_THRESHOLD` and the token head does
@@ -228,7 +236,9 @@ impl<'t> Analysis<'t> {
     /// - [`Classification::Uncertain`] otherwise.
     ///
     /// If the detector was configured with an explicit [`Threshold`], this collapses to binary
-    /// [`Classification::Ai`] or [`Classification::Human`] at that threshold.
+    /// [`Classification::Ai`] or [`Classification::Human`] at that threshold, even for texts under
+    /// [`MIN_JUDGED_TOKENS`]: the caller asked for a forced decision. [`Warnings::short_text`]
+    /// still flags them.
     #[must_use]
     pub fn classification(&self) -> Classification {
         self.decide().0
@@ -243,6 +253,9 @@ impl<'t> Analysis<'t> {
     fn decide(&self) -> (Classification, Basis) {
         if let Some(threshold) = self.threshold {
             return (self.classification_at(threshold), Basis::Threshold);
+        }
+        if self.token_count() < MIN_JUDGED_TOKENS {
+            return (Classification::Uncertain, Basis::TooShort);
         }
         if self.is_mixed_content() {
             return (Classification::Mixed, Basis::Spans);
@@ -570,7 +583,7 @@ mod tests {
         assert_eq!(uncertain.classification(), Classification::Uncertain);
         assert_eq!(uncertain.strength(), Strength::Close);
 
-        let short = fake("", -12.0, &[0], &[tok_hu(); 10]);
+        let short = fake("", -12.0, &[0], &[tok_hu(); 20]);
         assert_eq!(
             (short.classification(), short.strength()),
             (Classification::Human, Strength::Close)
@@ -582,6 +595,43 @@ mod tests {
             (mixed.classification(), mixed.strength()),
             (Classification::Mixed, Strength::Clear)
         );
+    }
+
+    #[test]
+    fn texts_under_the_floor_are_too_short_unless_a_threshold_forces_a_verdict() {
+        let decided = |a: Analysis<'_>| (a.classification(), a.basis(), a.strength());
+        for n in [0, MIN_JUDGED_TOKENS - 1] {
+            let analysis = fake("", 8.0, &[14], &vec![tok_ai(); n]);
+            assert!(
+                analysis.ai_probability() > DOC_AI_THRESHOLD,
+                "the score is kept"
+            );
+            assert_eq!(
+                decided(analysis),
+                (Classification::Uncertain, Basis::TooShort, Strength::Close),
+                "{n} tokens"
+            );
+        }
+        assert_eq!(
+            decided(fake("", 8.0, &[14], &vec![tok_ai(); MIN_JUDGED_TOKENS])),
+            (Classification::Ai, Basis::Score, Strength::Close),
+            "judged, but close under the short-text warning"
+        );
+        for n in [0, MIN_JUDGED_TOKENS - 1, MIN_JUDGED_TOKENS] {
+            let forced = fake_with(
+                "",
+                Some(Threshold::new(0.5)),
+                8.0,
+                &[14],
+                &vec![tok_ai(); n],
+            );
+            assert!(forced.warnings().short_text, "{n} tokens");
+            assert_eq!(
+                decided(forced),
+                (Classification::Ai, Basis::Threshold, Strength::Close),
+                "{n} tokens"
+            );
+        }
     }
 
     #[test]

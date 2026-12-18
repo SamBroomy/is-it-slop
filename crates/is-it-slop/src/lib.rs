@@ -80,7 +80,7 @@ mod tokens;
 
 use std::num::NonZeroUsize;
 
-pub use analysis::{Analysis, Chunk, Warnings};
+pub use analysis::{Analysis, Chunk, MIN_JUDGED_TOKENS, Warnings};
 pub use backend::{Backend, BackendInfo, available_backends};
 pub use calibration::BranchScores;
 pub use classification::{Basis, Classification, Strength};

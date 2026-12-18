@@ -77,6 +77,9 @@ pub enum Basis {
     Contradiction,
     /// A custom binary threshold. Always `Human` or `AI`.
     Threshold,
+    /// The text has fewer than [`MIN_JUDGED_TOKENS`](crate::MIN_JUDGED_TOKENS) tokens, too few
+    /// for its score to mean much. Always `Uncertain`; the score is still reported.
+    TooShort,
 }
 
 /// How firmly the evidence supports a [`Classification`].
@@ -116,6 +119,7 @@ impl Basis {
             Self::Spans => "spans",
             Self::Contradiction => "contradiction",
             Self::Threshold => "threshold",
+            Self::TooShort => "too_short",
         }
     }
 }
@@ -178,6 +182,7 @@ mod tests {
             Basis::Spans,
             Basis::Contradiction,
             Basis::Threshold,
+            Basis::TooShort,
         ] {
             assert_eq!(
                 serde_json::to_string(&basis).unwrap(),
