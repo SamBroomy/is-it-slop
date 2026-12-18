@@ -20,19 +20,19 @@ export type ConcreteBackend = Exclude<Backend, "auto">;
 
 export interface AnalyzeOptions {
   /** Override the four-way calibration with a binary AI threshold in `[0.0, 1.0]`. */
-  threshold?: number;
+  threshold?: number | undefined;
   /** Texts per forward pass, at least `1`. Scheduling changes speed, never results. */
-  docsPerForward?: number;
+  docsPerForward?: number | undefined;
   /** Run forward passes on a thread pool. Scheduling changes speed, never results. */
-  concurrent?: boolean;
+  concurrent?: boolean | undefined;
   /** Inference backend (`"auto"`, `"flex"`, `"cuda"`, ...). Defaults to `IS_IT_SLOP_BACKEND`, else `"auto"`. */
-  backend?: Backend;
+  backend?: Backend | undefined;
   /** Allow Flex fallback after a runtime accelerator failure. Defaults to `IS_IT_SLOP_CPU_FALLBACK`, else `true`. */
-  cpuFallback?: boolean;
+  cpuFallback?: boolean | undefined;
   /** Include sentence-aligned CRF hotspots (`Analysis.hotspots`). Defaults to `false`. */
-  spans?: boolean;
+  spans?: boolean | undefined;
   /** Number of highest-scoring AI-leaning sentences to return. Defaults to `0`. */
-  topSentences?: number;
+  topSentences?: number | undefined;
 }
 
 export type ClassifyOptions = Pick<
@@ -212,6 +212,7 @@ function loadNative(): NativeAddon {
     throw new Error(
       `is-it-slop has no prebuilt binary for ${process.platform}-${process.arch}: ` +
         `the optional dependency ${name} is not installed (was it installed with --no-optional?)`,
+      { cause: error },
     );
   }
 }
