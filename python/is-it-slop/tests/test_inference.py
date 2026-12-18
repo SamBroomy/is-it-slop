@@ -225,6 +225,13 @@ class TestBatchInference:
         assert analyze_batch([text], backend="flex")[0] == analyze(text)
         with pytest.raises(ValueError, match="unknown backend"):
             analyze(text, backend="tpu")
+        for backend in Backend:
+            # Every member is a name Rust knows: it runs, or this build or host lacks it.
+            if backend in {Backend.AUTO, *available_backends()}:
+                backend_info(backend=backend)
+            else:
+                with pytest.raises(ValueError, match="unavailable"):
+                    backend_info(backend=backend)
         if "cuda" not in available_backends():
             with pytest.raises(ValueError, match="unavailable"):
                 analyze(text, backend="cuda")

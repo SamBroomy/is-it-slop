@@ -4,14 +4,17 @@ export type Classification = "human" | "ai" | "mixed" | "uncertain";
 export type Basis = "score" | "spans" | "contradiction" | "threshold";
 export type Strength = "clear" | "close";
 export type Verdict = "human" | "ai_assisted" | "ai";
-export type Backend =
-  | "auto"
-  | "flex"
-  | "cuda"
-  | "rocm"
-  | "metal"
-  | "wgpu"
-  | "vulkan";
+/** Every backend name, `"auto"` first; `availableBackends()` lists the ones this host can run. */
+export const BACKENDS = [
+  "auto",
+  "flex",
+  "cuda",
+  "rocm",
+  "metal",
+  "wgpu",
+  "vulkan",
+] as const;
+export type Backend = (typeof BACKENDS)[number];
 /** A backend a call runs on: never `"auto"`, which resolves to one of these. */
 export type ConcreteBackend = Exclude<Backend, "auto">;
 

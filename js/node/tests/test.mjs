@@ -9,6 +9,7 @@ import {
   analyzeBatchAsync,
   analyzeEach,
   availableBackends,
+  BACKENDS,
   backendInfo,
   fallbackReport,
   BRANCH_SPLIT_GAP,
@@ -184,6 +185,15 @@ test("backend selection keeps results and exposes available backends", () => {
   const each = analyzeEach([HUMAN_TEXT, AI_TEXT], { backend: "flex" });
   assert.ok(each[0] !== null && each[1] !== null);
   assert.throws(() => analyze("hello", { backend: "tpu" }), /unknown backend/);
+  // Every name is one Rust knows: it runs, or this build or host lacks it.
+  for (const backend of BACKENDS) {
+    if (backend === "auto" || available.includes(backend)) {
+      backendInfo({ backend });
+    } else {
+      assert.throws(() => backendInfo({ backend }), /unavailable/);
+    }
+  }
+  assert.ok(available.every((backend) => BACKENDS.includes(backend)));
   if (!available.includes("cuda")) {
     assert.throws(() => analyze("hello", { backend: "cuda" }), /unavailable/);
     assert.throws(() => backendInfo({ backend: "cuda" }), /unavailable/);
