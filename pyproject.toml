@@ -8,6 +8,20 @@ dev = [
     "ty>=1.4.0",
 ]
 
+[tool.ty.terminal]
+error-on-warning = true
+
+# Rules that are off by default and catch real mistakes here; the unsound-* and
+# truthiness-test-of-none-union rules stay off because untyped libraries return `Any` and
+# `if value:` on an optional string is intended.
+[tool.ty.rules]
+blanket-ignore-comment        = "error"
+division-by-zero              = "error"
+missing-type-argument         = "error"
+possibly-missing-attribute    = "error"
+possibly-missing-import       = "error"
+possibly-unresolved-reference = "error"
+
 # torch is an optional extra of python/training (see its README), so it is not in the environment
 # CI checks with; everything that depends on it is checked where it is installed.
 [[tool.ty.overrides]]

@@ -34,5 +34,7 @@ dev = ["pytest>=9.2.0"]
 requires      = ["uv_build>=0.13.12,<0.14"]
 build-backend = "uv_build"
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
+[tool.pytest]
+filterwarnings = ["error"]
+strict         = true
+testpaths      = ["tests"]
