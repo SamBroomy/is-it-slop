@@ -8,7 +8,7 @@
 //!   tables, bold, list markers, italics)
 //! - Whitespace and outer-quote trimming
 //!
-//! Source-specific collection artifacts (newswire datelines, PubMed headers, scraping footers,
+//! Source-specific collection artifacts (newswire datelines, `PubMed` headers, scraping footers,
 //! etc.) are repaired per source during curation in `python/curation/src/curation/sources.toml`
 //! rather than stripped globally here.
 //!
