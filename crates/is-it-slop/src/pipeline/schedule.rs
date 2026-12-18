@@ -27,6 +27,7 @@ const MAX_INPUT_BYTES: usize = MAX_CHUNKS_PER_DOCUMENT * 256 * 64;
 
 /// Whether forward passes run one after another or concurrently on rayon's pool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Concurrency {
     /// One pass at a time.
     Sequential,

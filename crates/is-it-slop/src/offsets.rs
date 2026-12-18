@@ -7,6 +7,7 @@
 
 /// One position in a text in every unit hosts index by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub struct Offset {
     /// UTF-8 bytes from the start.
     pub byte: usize,
