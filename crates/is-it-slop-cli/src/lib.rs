@@ -53,7 +53,8 @@ use failure::Failure;
 use input::{Document, DocumentId, Framing, Input, SourceError};
 pub use install_source::{InstallSource, Manager};
 use is_it_slop::{
-    Backend, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Threshold,
+    Backend, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, MIN_JUDGED_TOKENS,
+    Threshold,
 };
 use output::{ColorChoice, Detail, ExitPolicy, OutputFormat, RunSummary, Sink, SinkOptions};
 
@@ -66,17 +67,19 @@ fn after_long_help() -> String {
 \u{1b}[1;33mVerdicts:\u{1b}[0m
     \u{1b}[1mHuman\u{1b}[0m      The overall score is at or below {human:.1}% AI.
     \u{1b}[1mAI\u{1b}[0m         The overall score is at or above {ai:.1}% AI (fitted at 1% false positives).
+{AFTER_LONG_HELP_MIXED}    \u{1b}[1mUncertain\u{1b}[0m  The score is between the cutoffs, it reads AI while the sentences read
+               human, or the text has under {MIN_JUDGED_TOKENS} tokens, too few to judge.
 {AFTER_LONG_HELP_REST}"
     )
 }
 
 // Starts on the opening line: a `\` line continuation would also strip the Mixed row's indent.
-const AFTER_LONG_HELP_REST: &str = "    \u{1b}[1mMixed\u{1b}[0m      Substantial parts read human and others AI, or much of the text is
+const AFTER_LONG_HELP_MIXED: &str = "    \u{1b}[1mMixed\u{1b}[0m      Substantial parts read human and others AI, or much of the text is
                AI-assisted (human writing rewritten by AI). Decided sentence by sentence,
                whatever the overall score.
-    \u{1b}[1mUncertain\u{1b}[0m  The score is between the cutoffs, or it reads AI while the sentences read
-               human.
-  --threshold replaces this with a binary AI/Human decision at that cutoff.
+";
+
+const AFTER_LONG_HELP_REST: &str = "  --threshold replaces this with a binary AI/Human decision at that cutoff, even for short texts.
 
 \u{1b}[1;33mReading the output:\u{1b}[0m
   Every row is drawn on the same axis: Human on the left, AI on the right.
