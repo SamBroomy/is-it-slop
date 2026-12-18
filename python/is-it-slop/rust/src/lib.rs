@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 
 use is_it_slop::{
     Analysis, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
-    MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, available_backends,
+    MIN_JUDGED_TOKENS, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, available_backends,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
     offsets::Cursor,
     tuning::Concurrency,
@@ -608,6 +608,7 @@ fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("DOC_HUMAN_THRESHOLD", DOC_HUMAN_THRESHOLD)?;
     m.add("MODEL_VERSION", MODEL_VERSION)?;
     m.add("SHORT_TEXT_WARNING_TOKENS", SHORT_TEXT_WARNING_TOKENS)?;
+    m.add("MIN_JUDGED_TOKENS", MIN_JUDGED_TOKENS)?;
     m.add("MIXED_MIN_SHARE", MIXED_MIN_SHARE)?;
     m.add("BRANCH_SPLIT_GAP", BRANCH_SPLIT_GAP)?;
 

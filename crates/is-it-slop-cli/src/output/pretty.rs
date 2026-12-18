@@ -262,10 +262,11 @@ impl Pretty {
         match analysis.basis() {
             Basis::Spans => notes.push((self.share_list(shares), share_list_width(shares))),
             Basis::Contradiction => notes.push(self.plain_note("sentences read human", STYLE_DIM)),
+            Basis::TooShort => notes.push(self.plain_note("too short to judge", STYLE_WARN)),
             _ => {}
         }
         let flags = analysis.warnings();
-        if flags.short_text {
+        if flags.short_text && analysis.basis() != Basis::TooShort {
             notes.push(self.plain_note("short text", STYLE_WARN));
         }
         if flags.truncated {

@@ -2,7 +2,7 @@
 //! same thing: a one-line summary of the verdict, the reasons behind it, and reliability warnings.
 
 use is_it_slop::{
-    Analysis, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
+    Analysis, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MIN_JUDGED_TOKENS,
     SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, decision::MIXED_MIN_SHARE,
 };
 
@@ -80,6 +80,10 @@ pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
             pct(ai)
         ),
         (_, Basis::Spans) => mixed_summary(analysis),
+        (_, Basis::TooShort) => format!(
+            "Too short to judge: {} tokens, under {MIN_JUDGED_TOKENS}.",
+            analysis.token_count()
+        ),
         (class, Basis::Threshold) => {
             let side = if class.is_ai() {
                 "at or above"
@@ -160,6 +164,10 @@ pub(crate) fn reasons(analysis: &Analysis<'_>) -> Vec<String> {
         (_, Basis::Contradiction) => out.push(format!(
             "{} of the text reads human, so the AI score is not trusted.",
             pct(shares.human())
+        )),
+        (_, Basis::TooShort) => out.push(format!(
+            "Under {MIN_JUDGED_TOKENS} tokens the score ({} AI) is too unreliable to decide on.",
+            pct(analysis.ai_probability())
         )),
         _ => {}
     }
@@ -339,18 +347,19 @@ mod tests {
     }
 
     #[test]
-    fn short_uncertain_text_says_it_is_too_short() {
+    fn text_under_the_floor_says_it_is_too_short_to_judge() {
         let analysis = Detector::new().analyze("See you at 3pm.").unwrap();
-        assert_eq!(analysis.classification(), Classification::Uncertain);
+        assert_eq!(
+            (analysis.classification(), analysis.basis()),
+            (Classification::Uncertain, Basis::TooShort)
+        );
         assert!(
-            summary(&analysis).starts_with("Too short"),
+            summary(&analysis).starts_with("Too short to judge"),
             "{}",
             summary(&analysis)
         );
         assert!(
-            reasons(&analysis)
-                .iter()
-                .any(|r| r.contains("too close to call")),
+            reasons(&analysis)[0].contains("too unreliable to decide on"),
             "{:?}",
             reasons(&analysis)
         );

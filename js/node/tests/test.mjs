@@ -16,6 +16,7 @@ import {
   classify,
   DOC_AI_THRESHOLD,
   DOC_HUMAN_THRESHOLD,
+  MIN_JUDGED_TOKENS,
   MIXED_MIN_SHARE,
   MODEL_VERSION,
   SHORT_TEXT_WARNING_TOKENS,
@@ -42,6 +43,7 @@ test("constants are exposed", () => {
   assert.ok(DOC_AI_THRESHOLD > 0 && DOC_AI_THRESHOLD < 1);
   assert.ok(DOC_HUMAN_THRESHOLD > 0 && DOC_HUMAN_THRESHOLD < DOC_AI_THRESHOLD);
   assert.ok(SHORT_TEXT_WARNING_TOKENS > 0);
+  assert.equal(MIN_JUDGED_TOKENS, 16);
   assert.ok(MIXED_MIN_SHARE > 0 && MIXED_MIN_SHARE < 1);
   assert.ok(BRANCH_SPLIT_GAP > 0 && BRANCH_SPLIT_GAP < 1);
 });
@@ -77,6 +79,18 @@ test("threshold override produces binary threshold basis", () => {
   const high = analyze(AI_TEXT, { threshold: 1.0 });
   assert.equal(high.classification, "human");
   assert.equal(high.basis, "threshold");
+});
+
+test("a very short text is uncertain as too short unless a threshold forces it", () => {
+  const short = analyze("See you at 3pm.");
+  assert.equal(short.classification, "uncertain");
+  assert.equal(short.basis, "too_short");
+  assert.equal(short.strength, "close");
+  assert.ok(short.aiProbability > 0 && short.aiProbability < 1);
+  assert.equal(
+    analyze("See you at 3pm.", { threshold: 0.0 }).basis,
+    "threshold",
+  );
 });
 
 test("batch and each handle blanks and empty lists", () => {

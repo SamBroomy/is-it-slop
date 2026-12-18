@@ -286,6 +286,28 @@ fn exit_status_reports_whether_any_document_is_ai() {
 }
 
 #[test]
+fn a_text_too_short_to_judge_is_uncertain_unless_a_threshold_forces_it() {
+    let text = "See you at 3pm.";
+    let rows = stdout_lines(&run(&["-o", "tsv", text], ""));
+    assert!(
+        rows[1].starts_with("argument\tuncertain\ttoo_short\tclose\t"),
+        "{rows:?}"
+    );
+    let output = run(&["-e", "-o", "label", text], "");
+    assert_eq!(
+        output.status.code(),
+        Some(4),
+        "Uncertain under --exit-status"
+    );
+
+    let rows = stdout_lines(&run(&["-o", "tsv", "-t", "0.01", text], ""));
+    assert!(
+        rows[1].starts_with("argument\tai\tthreshold\tclose\t"),
+        "{rows:?}"
+    );
+}
+
+#[test]
 fn dash_argument_reads_stdin() {
     let output = run(&["-o", "json", "-"], "Text that arrives on standard input.");
     let rows: Vec<serde_json::Value> =

@@ -12,6 +12,7 @@ static void test_constants(void) {
   float ai = is_it_slop_doc_ai_threshold();
   assert(hu > 0.0f && hu < ai && ai < 1.0f);
   assert(is_it_slop_short_text_warning_tokens() == 64);
+  assert(is_it_slop_min_judged_tokens() == 16);
   assert(is_it_slop_mixed_min_share() > 0.0f &&
          is_it_slop_mixed_min_share() < 0.5f);
   assert(is_it_slop_branch_split_gap() > 0.0f &&
@@ -198,6 +199,30 @@ static void test_single_and_options(void) {
   is_it_slop_analysis_free(NULL);
 }
 
+static void test_too_short_to_judge(void) {
+  const char *text = "See you at 3pm.";
+  size_t len = strlen(text);
+  IsItSlopOptions opts = is_it_slop_options_default();
+
+  IsItSlopAnalysis *a = NULL;
+  assert(is_it_slop_analyze(text, len, &opts, &a) == IS_IT_SLOP_OK);
+  assert(a->token_count < is_it_slop_min_judged_tokens());
+  assert(a->classification == IS_IT_SLOP_CLASS_UNCERTAIN);
+  assert(a->basis == IS_IT_SLOP_BASIS_TOO_SHORT);
+  assert(a->strength == IS_IT_SLOP_STRENGTH_CLOSE);
+  assert(a->ai_probability > 0.0f && a->ai_probability < 1.0f);
+  is_it_slop_analysis_free(a);
+
+  opts.has_threshold = true;
+  opts.threshold = 0.0f;
+  IsItSlopAnalysis *forced = NULL;
+  assert(is_it_slop_analyze(text, len, &opts, &forced) == IS_IT_SLOP_OK);
+  assert(forced->classification == IS_IT_SLOP_CLASS_AI);
+  assert(forced->basis == IS_IT_SLOP_BASIS_THRESHOLD);
+  assert(forced->is_short_text);
+  is_it_slop_analysis_free(forced);
+}
+
 static void test_batch_and_errors(void) {
   const char *texts[3] = {"Hello world.", "   ",
                           "Another sample sentence with UTF-8 café 🚀."};
@@ -249,6 +274,7 @@ int main(void) {
   test_constants();
   test_backends();
   test_single_and_options();
+  test_too_short_to_judge();
   test_batch_and_errors();
   printf("All C API tests passed!\n");
   return 0;

@@ -7,6 +7,7 @@ import initWasm, {
   mixed_min_share,
   model_version,
   short_text_warning_tokens,
+  min_judged_tokens,
   warm_up,
 } from "../pkg/is_it_slop_wasm.js";
 import { createApi } from "./shared.js";
@@ -44,6 +45,7 @@ export let MODEL_VERSION = "";
 export let DOC_AI_THRESHOLD = 0;
 export let DOC_HUMAN_THRESHOLD = 0;
 export let SHORT_TEXT_WARNING_TOKENS = 0;
+export let MIN_JUDGED_TOKENS = 0;
 export let MIXED_MIN_SHARE = 0;
 export let BRANCH_SPLIT_GAP = 0;
 
@@ -54,6 +56,7 @@ function syncConstants(): void {
   DOC_AI_THRESHOLD = doc_ai_threshold();
   DOC_HUMAN_THRESHOLD = doc_human_threshold();
   SHORT_TEXT_WARNING_TOKENS = short_text_warning_tokens();
+  MIN_JUDGED_TOKENS = min_judged_tokens();
   MIXED_MIN_SHARE = mixed_min_share();
   BRANCH_SPLIT_GAP = branch_split_gap();
   initialized = true;

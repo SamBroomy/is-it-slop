@@ -113,6 +113,9 @@ internal object NativeBridge {
     external fun shortTextWarningTokens(): Int
 
     @JvmStatic
+    external fun minJudgedTokens(): Int
+
+    @JvmStatic
     external fun mixedMinShare(): Float
 
     @JvmStatic

@@ -13,7 +13,8 @@ use std::num::NonZeroUsize;
 
 use is_it_slop::{
     Analysis, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
-    MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, available_backends as slop_available,
+    MIN_JUDGED_TOKENS, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold,
+    available_backends as slop_available,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
     offsets::Cursor,
     tuning::Concurrency,
@@ -106,7 +107,7 @@ pub struct NativeAnalysis {
     pub branch_disagreement: f64,
     /// Top-level classification (`"human"`, `"ai"`, `"mixed"` or `"uncertain"`).
     pub classification: String,
-    /// Decision basis (`"score"`, `"spans"`, `"contradiction"`, `"threshold"`).
+    /// Decision basis (`"score"`, `"spans"`, `"contradiction"`, `"threshold"`, `"too_short"`).
     pub basis: String,
     /// Decision margin (`"clear"` or `"close"`).
     pub strength: String,
@@ -377,6 +378,14 @@ pub fn doc_human_threshold() -> f64 {
 #[napi]
 pub fn short_text_warning_tokens() -> u32 {
     u32::try_from(SHORT_TEXT_WARNING_TOKENS).expect("SHORT_TEXT_WARNING_TOKENS fits u32")
+}
+
+/// Return the token count below which the default verdict is `"uncertain"` with basis
+/// `"too_short"`.
+#[must_use]
+#[napi]
+pub fn min_judged_tokens() -> u32 {
+    u32::try_from(MIN_JUDGED_TOKENS).expect("MIN_JUDGED_TOKENS fits u32")
 }
 
 /// Return the minimum span share required for `Mixed`.

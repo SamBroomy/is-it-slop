@@ -20,6 +20,7 @@ export function model_version(): string;
 export function doc_ai_threshold(): number;
 export function doc_human_threshold(): number;
 export function short_text_warning_tokens(): number;
+export function min_judged_tokens(): number;
 export function mixed_min_share(): number;
 export function branch_split_gap(): number;
 export function warm_up(): void;

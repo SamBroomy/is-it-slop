@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Final
 from is_it_slop._is_it_slop_rust_bindings import BRANCH_SPLIT_GAP as _BRANCH_SPLIT_GAP
 from is_it_slop._is_it_slop_rust_bindings import DOC_AI_THRESHOLD as _DOC_AI_THRESHOLD
 from is_it_slop._is_it_slop_rust_bindings import DOC_HUMAN_THRESHOLD as _DOC_HUMAN_THRESHOLD
+from is_it_slop._is_it_slop_rust_bindings import MIN_JUDGED_TOKENS as _MIN_JUDGED_TOKENS
 from is_it_slop._is_it_slop_rust_bindings import MIXED_MIN_SHARE as _MIXED_MIN_SHARE
 from is_it_slop._is_it_slop_rust_bindings import MODEL_VERSION as _MODEL_VERSION
 from is_it_slop._is_it_slop_rust_bindings import SHORT_TEXT_WARNING_TOKENS as _SHORT_TEXT_WARNING_TOKENS
@@ -48,6 +49,9 @@ MODEL_VERSION: Final[str] = _MODEL_VERSION
 SHORT_TEXT_WARNING_TOKENS: Final[int] = _SHORT_TEXT_WARNING_TOKENS
 """Token count below which `is_short_text` is raised."""
 
+MIN_JUDGED_TOKENS: Final[int] = _MIN_JUDGED_TOKENS
+"""Token count below which the default verdict is `Uncertain` with `Basis.TOO_SHORT`."""
+
 MIXED_MIN_SHARE: Final[float] = _MIXED_MIN_SHARE
 """Minimum opposing token share required to classify a document as Mixed."""
 
@@ -58,6 +62,7 @@ __all__ = [
     "BRANCH_SPLIT_GAP",
     "DOC_AI_THRESHOLD",
     "DOC_HUMAN_THRESHOLD",
+    "MIN_JUDGED_TOKENS",
     "MIXED_MIN_SHARE",
     "MODEL_VERSION",
     "SHORT_TEXT_WARNING_TOKENS",
@@ -110,6 +115,7 @@ class Basis(StrEnum):
     SPANS = "spans"
     CONTRADICTION = "contradiction"
     THRESHOLD = "threshold"
+    TOO_SHORT = "too_short"
 
 
 class Strength(StrEnum):

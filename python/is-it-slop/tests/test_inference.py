@@ -9,6 +9,7 @@ from is_it_slop import (
     BRANCH_SPLIT_GAP,
     DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD,
+    MIN_JUDGED_TOKENS,
     MIXED_MIN_SHARE,
     MODEL_VERSION,
     SHORT_TEXT_WARNING_TOKENS,
@@ -39,6 +40,7 @@ class TestConstants:
     def test_doc_thresholds_valid_and_ordered(self) -> None:
         assert 0.0 < DOC_HUMAN_THRESHOLD < DOC_AI_THRESHOLD < 1.0
         assert SHORT_TEXT_WARNING_TOKENS == 64
+        assert MIN_JUDGED_TOKENS == 16
         assert 0.0 < MIXED_MIN_SHARE < 0.5
         assert 0.0 < BRANCH_SPLIT_GAP < 0.5
 
@@ -318,6 +320,9 @@ class TestApiShapeAndTokens:
         assert isinstance(result.strength, Strength)
         assert result.is_short_text
         assert result.strength is Strength.CLOSE
+        assert result.classification is Classification.UNCERTAIN
+        assert result.basis is Basis.TOO_SHORT
+        assert 0.0 < result.ai_probability < 1.0
         assert analyze("Basis check text.", threshold=0.5).basis is Basis.THRESHOLD
         assert result == analyze("A short note.")
         assert hash(result) == hash(analyze("A short note."))
