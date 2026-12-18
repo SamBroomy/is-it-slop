@@ -262,3 +262,22 @@ def test_the_default_network_has_the_published_size_and_schema(tmp_path: Path) -
     cal.write(out)
     shipped = json.loads((REPO / "crates/is-it-slop-model/model/calibration.json").read_text(encoding="utf-8"))
     assert set(json.loads(out.read_text(encoding="utf-8")).keys()) == set(shipped.keys())
+
+
+def test_dataset_draws_repeat_for_a_seed_and_change_with_the_epoch() -> None:
+    tok_ids = np.arange(1, 4001, dtype=np.uint16) % 64
+    offs = np.arange(0, 4001, 100, dtype=np.int64)
+    lbls = np.arange(40, dtype=np.int64) % 2
+    doms = np.array(["news"] * 40)
+    lut = np.zeros(65, dtype=np.bool_)
+
+    def draws(seed: int, epoch: int) -> np.ndarray:
+        ds = SpanCutMixTrainDataset(
+            tok_ids, offs, lbls, doms, lut, chunk_size=16, max_chunks=4, pad_id=64, p_cross=0.5, seed=seed
+        )
+        ds.set_epoch(epoch)
+        return np.concatenate([ds[i][0].ravel() for i in range(len(ds))])
+
+    np.testing.assert_array_equal(draws(1, 1), draws(1, 1))
+    assert not np.array_equal(draws(1, 1), draws(1, 2))
+    assert not np.array_equal(draws(1, 1), draws(2, 1))
