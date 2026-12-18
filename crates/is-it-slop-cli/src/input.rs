@@ -21,7 +21,7 @@ use super::Cli;
 
 /// How an input's bytes split into documents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
-pub enum Framing {
+pub(crate) enum Framing {
     /// The whole input is one document.
     #[default]
     Text,
@@ -36,7 +36,7 @@ pub enum Framing {
 
 /// Where a document's bytes came from, as the user named it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Source {
+pub(crate) enum Source {
     /// The positional `TEXT` argument.
     Argument,
     /// Standard input.
@@ -57,7 +57,7 @@ impl fmt::Display for Source {
 
 /// Identifies one document within a run's inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DocumentId {
+pub(crate) enum DocumentId {
     /// A source read whole as one document.
     Whole(Source),
     /// The `index`-th (1-based) line or record of a framed source, with the record's own `id`
@@ -98,7 +98,7 @@ impl DocumentId {
     /// The id for JSON output: a record's own id exactly as it was given, otherwise the
     /// display label as a string.
     #[must_use]
-    pub fn to_json(&self) -> serde_json::Value {
+    pub(crate) fn to_json(&self) -> serde_json::Value {
         match self {
             Self::Record { id: Some(id), .. } => id.clone(),
             _ => serde_json::Value::String(self.to_string()),
@@ -108,7 +108,7 @@ impl DocumentId {
     /// The display label with newlines, carriage returns and tabs escaped, so a line of
     /// human-readable output stays one line. Backslashes are kept so Windows paths stay intact.
     #[must_use]
-    pub fn single_line(&self) -> String {
+    pub(crate) fn single_line(&self) -> String {
         self.to_string()
             .replace('\n', "\\n")
             .replace('\r', "\\r")

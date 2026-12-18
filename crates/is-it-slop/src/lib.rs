@@ -85,7 +85,6 @@ pub use backend::{Backend, BackendInfo, available_backends};
 pub use calibration::BranchScores;
 pub use classification::{Basis, Classification, Strength};
 pub use error::{Error, Result};
-use is_it_slop_preprocessing::as_strs;
 pub use model::{DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS};
 use resolved::Resolved;
 pub use settings::{BACKEND_ENV, CPU_FALLBACK_ENV, CpuFallback, EnvError, ParseError};
@@ -370,7 +369,8 @@ impl Detector {
     ///   in that pass.
     #[must_use]
     pub fn analyze_each<'t, T: AsRef<str>>(&self, texts: &'t [T]) -> Vec<Result<Analysis<'t>>> {
-        self.analyze_strs(&as_strs(texts))
+        let texts: Vec<&str> = texts.iter().map(AsRef::as_ref).collect();
+        self.analyze_strs(&texts)
     }
 
     fn analyze_strs<'t>(&self, texts: &[&'t str]) -> Vec<Result<Analysis<'t>>> {

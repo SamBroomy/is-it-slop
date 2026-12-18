@@ -9,9 +9,7 @@ use std::{borrow::Cow, ops::Range};
 
 use crate::{
     as_strs,
-    pre_processor::{
-        PAD_ID, TokenId, VOCAB_SIZE, text_cleaner_for_inference, token_len, tokenize, tokenize_one,
-    },
+    pre_processor::{PAD_ID, TextCleaner, TokenId, VOCAB_SIZE, token_len, tokenize, tokenize_one},
 };
 
 /// The tokenizer name a bundle's `encoder_config.json` records.
@@ -29,6 +27,7 @@ pub const MAX_CHUNKS_PER_DOCUMENT: usize = 256;
 
 /// Failures loading or validating encoder artifacts.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum EncoderError {
     /// `encoder_config.json` (de)serialization failure.
     #[error(transparent)]
@@ -74,7 +73,8 @@ pub enum EncoderError {
 }
 
 /// The bundle's `encoder_config.json`: everything inference needs to reproduce this encoding.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
 pub struct EncoderBundleConfig {
     /// Which build of this crate produced the bundle; inference must tokenize identically.
     pub preprocessing_version: String,
@@ -133,7 +133,8 @@ pub struct EncodedText {
 ///
 /// The training parquets were cleaned during dataset curation, so the training path tokenizes
 /// them as-is; raw user input at inference gets the universal cleanup first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TextCleaning {
     /// Tokenize the input as-is (training on curated data).
     Off,
@@ -142,7 +143,7 @@ pub enum TextCleaning {
 }
 
 /// Encodes documents into `[max_chunks, chunk_size]` grids of token ids.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DocumentEncoder {
     chunk_size: usize,
     max_chunks: usize,
@@ -286,7 +287,7 @@ impl DocumentEncoder {
                 tokenize(&trimmed)
             }
             TextCleaning::Inference => {
-                let cleaner = text_cleaner_for_inference();
+                let cleaner = TextCleaner::inference();
                 let cleaned: Vec<String> = cleaner.clean_batch(texts);
                 let trimmed: Vec<&str> = cleaned.iter().map(|t| t.trim()).collect();
                 tokenize(&trimmed)
@@ -298,7 +299,7 @@ impl DocumentEncoder {
     fn cleaned<'a>(&self, text: &'a str) -> Cow<'a, str> {
         match self.cleaning {
             TextCleaning::Off => Cow::Borrowed(text.trim()),
-            TextCleaning::Inference => match text_cleaner_for_inference().clean(text) {
+            TextCleaning::Inference => match TextCleaner::inference().clean(text) {
                 Cow::Borrowed(cleaned) => Cow::Borrowed(cleaned.trim()),
                 Cow::Owned(cleaned) => {
                     let trimmed = cleaned.trim();
@@ -398,7 +399,7 @@ impl DocumentEncoder {
                     .collect();
                 (raw.to_owned(), origin)
             }
-            TextCleaning::Inference => text_cleaner_for_inference().clean_with_offsets(raw),
+            TextCleaning::Inference => TextCleaner::inference().clean_with_offsets(raw),
         };
         let start = text.len() - text.trim_start().len();
         let end = (start + text.trim().len()).max(start);

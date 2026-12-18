@@ -16,6 +16,6 @@ pub mod pre_processor;
 ///
 /// Public batch functions accept `impl AsRef<str>` for ergonomics but do their work on `&[&str]`,
 /// so only this shell is monomorphised per caller type and the bodies compile once.
-pub fn as_strs<T: AsRef<str>>(texts: &[T]) -> Vec<&str> {
+pub(crate) fn as_strs<T: AsRef<str>>(texts: &[T]) -> Vec<&str> {
     texts.iter().map(AsRef::as_ref).collect()
 }

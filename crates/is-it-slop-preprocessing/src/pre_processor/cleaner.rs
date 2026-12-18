@@ -20,8 +20,8 @@
 //! curation and not at inference. Universal cleaning (including markdown stripping) runs at both
 //! training curation and inference.
 //!
-//! With the `training` feature enabled, `text_cleaner_for_training()` adds dataset-artifact
-//! cleaning on top of universal cleaning; `text_cleaner_for_training_keeping_markdown()` is for
+//! With the `training` feature enabled, `TextCleaner::training()` adds dataset-artifact
+//! cleaning on top of universal cleaning; `TextCleaner::training_keeping_markdown()` is for
 //! comparison experiments.
 
 #![expect(
@@ -453,9 +453,9 @@ pub fn trim_edges(text: &str) -> &str {
 /// # Usage
 ///
 /// ```rust
-/// use is_it_slop_preprocessing::pre_processor::text_cleaner_for_inference;
+/// use is_it_slop_preprocessing::pre_processor::TextCleaner;
 ///
-/// let cleaner = text_cleaner_for_inference();
+/// let cleaner = TextCleaner::inference();
 /// let result = cleaner.clean("Text with &quot;HTML&quot;");
 /// ```
 #[derive(Debug, Clone)]
@@ -547,33 +547,35 @@ static TRAINING_CLEANER_KEEPING_MARKDOWN: LazyLock<TextCleaner> = LazyLock::new(
     dataset_artifacts: Some(DATASET_ARTIFACT_CLEANER.clone()),
 });
 
-/// The universal cleaner applied to raw input at inference.
-///
-/// ```
-/// use is_it_slop_preprocessing::pre_processor::text_cleaner_for_inference;
-///
-/// let cleaned = text_cleaner_for_inference().clean("Text with &quot;quotes&quot;");
-/// ```
-#[must_use]
-pub fn text_cleaner_for_inference() -> &'static TextCleaner {
-    &INFERENCE_CLEANER
-}
+impl TextCleaner {
+    /// The universal cleaner applied to raw input at inference.
+    ///
+    /// ```
+    /// use is_it_slop_preprocessing::pre_processor::TextCleaner;
+    ///
+    /// let cleaned = TextCleaner::inference().clean("Text with &quot;quotes&quot;");
+    /// ```
+    #[must_use]
+    pub fn inference() -> &'static Self {
+        &INFERENCE_CLEANER
+    }
 
-/// The training curation cleaner: dataset-artifact cleaning, then universal cleaning.
-#[cfg(feature = "training")]
-#[must_use]
-pub fn text_cleaner_for_training() -> &'static TextCleaner {
-    &TRAINING_CLEANER
-}
+    /// The training curation cleaner: dataset-artifact cleaning, then universal cleaning.
+    #[cfg(feature = "training")]
+    #[must_use]
+    pub fn training() -> &'static Self {
+        &TRAINING_CLEANER
+    }
 
-/// The training cleaner without markdown stripping.
-///
-/// Only for comparison experiments: a model trained on text cleaned this way must be run on text
-/// cleaned this way, and the shipped inference cleaner strips markdown.
-#[cfg(feature = "training")]
-#[must_use]
-pub fn text_cleaner_for_training_keeping_markdown() -> &'static TextCleaner {
-    &TRAINING_CLEANER_KEEPING_MARKDOWN
+    /// The training cleaner without markdown stripping.
+    ///
+    /// Only for comparison experiments: a model trained on text cleaned this way must be run on
+    /// text cleaned this way, and the shipped inference cleaner strips markdown.
+    #[cfg(feature = "training")]
+    #[must_use]
+    pub fn training_keeping_markdown() -> &'static Self {
+        &TRAINING_CLEANER_KEEPING_MARKDOWN
+    }
 }
 
 #[cfg(test)]
@@ -1067,7 +1069,7 @@ mod tests {
 
         #[test]
         fn test_inference_mode_universal_only() {
-            let cleaner = text_cleaner_for_inference();
+            let cleaner = TextCleaner::inference();
 
             // Should clean HTML entities (universal)
             let input = "Test&#39;s working";
@@ -1085,7 +1087,7 @@ mod tests {
         #[cfg(feature = "training")]
         #[test]
         fn test_training_mode_both_cleaners() {
-            let cleaner = text_cleaner_for_training();
+            let cleaner = TextCleaner::training();
 
             // Should clean HTML entities (universal)
             let input = "Test&#39;s working";
@@ -1102,7 +1104,7 @@ mod tests {
 
         #[test]
         fn test_trimming() {
-            let cleaner = text_cleaner_for_inference();
+            let cleaner = TextCleaner::inference();
 
             // Leading/trailing whitespace
             assert_eq!(cleaner.clean("  text  "), "text");
@@ -1120,7 +1122,7 @@ mod tests {
         #[cfg(feature = "training")]
         #[test]
         fn test_empty_after_cleaning() {
-            let cleaner = text_cleaner_for_training();
+            let cleaner = TextCleaner::training();
 
             assert_eq!(cleaner.clean("   "), "");
             assert_eq!(cleaner.clean("'\"'"), "");
@@ -1130,7 +1132,7 @@ mod tests {
         #[cfg(feature = "training")]
         #[test]
         fn test_complex_mixed_artifacts() {
-            let cleaner = text_cleaner_for_training();
+            let cleaner = TextCleaner::training();
 
             let input = "  WASHINGTON — (AP) The &quot;president&quot; said[1]  ";
             let expected = "The \"president\" said";
@@ -1140,7 +1142,7 @@ mod tests {
         #[cfg(feature = "training")]
         #[test]
         fn test_real_world_news_article() {
-            let cleaner = text_cleaner_for_training();
+            let cleaner = TextCleaner::training();
 
             let input = "WASHINGTON, D.C. — (Reuters) President Biden announced[1] today that &quot;climate change&quot; is a priority. The announcement at 3:00 PM EST came after consultations[2][3].";
 
@@ -1152,7 +1154,7 @@ mod tests {
         #[cfg(feature = "training")]
         #[test]
         fn test_real_world_academic_paper() {
-            let cleaner = text_cleaner_for_training();
+            let cleaner = TextCleaner::training();
 
             let input = "ABSTRACT: This paper presents a novel approach[1] to text classification.\nMETHODS: We collected data from multiple sources[2].";
 
@@ -1163,7 +1165,7 @@ mod tests {
 
         #[test]
         fn test_strips_markdown_but_keeps_the_words() {
-            let cleaner = text_cleaner_for_inference();
+            let cleaner = TextCleaner::inference();
 
             // Markdown is a formatting habit, not a property of the words, so the markers go
             // (the model must not learn "uses bold" as "is AI"); the words stay.
@@ -1183,7 +1185,7 @@ mod tests {
 
         #[test]
         fn test_accepts_string_ownership() {
-            let cleaner = text_cleaner_for_inference();
+            let cleaner = TextCleaner::inference();
 
             let owned = String::from("test&#39;s");
             let result = cleaner.clean(&owned);
@@ -1192,7 +1194,7 @@ mod tests {
 
         #[test]
         fn test_accepts_str_reference() {
-            let cleaner = text_cleaner_for_inference();
+            let cleaner = TextCleaner::inference();
 
             let result = cleaner.clean("test&#39;s");
             assert_eq!(result, "test's");
@@ -1200,7 +1202,7 @@ mod tests {
 
         #[test]
         fn test_unicode_preservation() {
-            let cleaner = text_cleaner_for_inference();
+            let cleaner = TextCleaner::inference();
 
             // Should preserve legitimate unicode
             assert_eq!(cleaner.clean("Café résumé"), "Café résumé");
@@ -1212,7 +1214,7 @@ mod tests {
         #[test]
         fn test_long_text_performance() {
             use std::fmt::Write;
-            let cleaner = text_cleaner_for_training();
+            let cleaner = TextCleaner::training();
 
             // Generate a longer text with multiple issues
             let input = (0..100).fold(String::new(), |mut output, i| {
@@ -1271,13 +1273,13 @@ mod tests {
         #[cfg(feature = "training")]
         #[test]
         fn test_only_whitespace_and_artifacts() {
-            let cleaner = text_cleaner_for_training();
+            let cleaner = TextCleaner::training();
             assert_eq!(cleaner.clean("  [1]  [2]  "), "");
         }
 
         #[test]
         fn test_newlines_collapsed_to_single() {
-            let cleaner = text_cleaner_for_inference();
+            let cleaner = TextCleaner::inference();
             assert_eq!(
                 cleaner.clean("Line1\nLine2\n\nLine3"),
                 "Line1\nLine2\nLine3"
@@ -1286,7 +1288,7 @@ mod tests {
 
         #[test]
         fn test_no_over_trimming() {
-            let cleaner = text_cleaner_for_inference();
+            let cleaner = TextCleaner::inference();
             // Should preserve internal quotes
             assert_eq!(
                 cleaner.clean("He said 'hello' there"),
@@ -1302,10 +1304,10 @@ mod tests {
                 "Text with &quot;quotes&quot; and  multiple  spaces",
             ];
 
-            let batch_results = text_cleaner_for_inference().clean_batch(&texts);
+            let batch_results = TextCleaner::inference().clean_batch(&texts);
             let sequential: Vec<String> = texts
                 .iter()
-                .map(|t| text_cleaner_for_inference().clean(t).to_string())
+                .map(|t| TextCleaner::inference().clean(t).to_string())
                 .collect();
 
             assert_eq!(batch_results.len(), sequential.len());
@@ -1345,14 +1347,14 @@ mod tests {
             #[cfg(feature = "training")]
             {
                 vec![
-                    text_cleaner_for_inference(),
-                    text_cleaner_for_training(),
-                    text_cleaner_for_training_keeping_markdown(),
+                    TextCleaner::inference(),
+                    TextCleaner::training(),
+                    TextCleaner::training_keeping_markdown(),
                 ]
             }
             #[cfg(not(feature = "training"))]
             {
-                vec![text_cleaner_for_inference()]
+                vec![TextCleaner::inference()]
             }
         }
 
@@ -1398,7 +1400,7 @@ mod tests {
         #[test]
         fn untouched_text_maps_to_itself_after_a_trimmed_margin() {
             let raw = "  hello wörld  ";
-            let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
+            let (text, origin) = TextCleaner::inference().clean_with_offsets(raw);
             assert_eq!(text, "hello wörld");
             for (c, source) in sources(raw, &text, &origin) {
                 assert_eq!(source, c.to_string());
@@ -1409,7 +1411,7 @@ mod tests {
         #[test]
         fn replacements_map_to_the_whole_text_they_replaced() {
             let raw = "A&amp;B &quot;c&quot;<br/>d";
-            let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
+            let (text, origin) = TextCleaner::inference().clean_with_offsets(raw);
             assert_eq!(text, "A&B \"c\" d");
             let map = sources(raw, &text, &origin);
             assert_eq!(map[0], ('A', "A"));
@@ -1427,7 +1429,7 @@ mod tests {
             // Zero-width characters are deleted and the NBSP is rewritten; `end` must still point
             // at its own bytes in the raw text, which are far from where a naive offset would land.
             let raw = "a\u{200B}\u{200B}\u{200B} b\u{a0}c   end";
-            let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
+            let (text, origin) = TextCleaner::inference().clean_with_offsets(raw);
             assert_eq!(text, "a b c end");
             let end_at = text.find("end").unwrap();
             assert_eq!(&raw[origin[end_at].start..origin[end_at + 2].end], "end");
@@ -1438,7 +1440,7 @@ mod tests {
         #[test]
         fn collapsed_runs_keep_the_first_character_of_the_run() {
             let raw = "one     two\n\n\n\nthree";
-            let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
+            let (text, origin) = TextCleaner::inference().clean_with_offsets(raw);
             assert_eq!(text, "one two\nthree");
             let two = text.find("two").unwrap();
             assert_eq!(&raw[origin[two].start..origin[two + 2].end], "two");
@@ -1449,7 +1451,7 @@ mod tests {
         #[test]
         fn multibyte_punctuation_maps_back_to_source_character() {
             let raw = "“hi” … 2020–2024";
-            let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
+            let (text, origin) = TextCleaner::inference().clean_with_offsets(raw);
             assert_eq!(text, "hi\" ... 2020-2024");
             let dots = text.find("...").unwrap();
             for offset in dots..dots + 3 {
@@ -1462,7 +1464,7 @@ mod tests {
         #[test]
         fn markdown_markers_vanish_and_the_words_keep_their_place() {
             let raw = "Some **bold** and `code` words";
-            let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
+            let (text, origin) = TextCleaner::inference().clean_with_offsets(raw);
             assert_eq!(text, "Some bold and code words");
             let words = text.find("words").unwrap();
             assert_eq!(&raw[origin[words].start..origin[words + 4].end], "words");
@@ -1475,7 +1477,7 @@ mod tests {
         #[test]
         fn empty_and_blank_input_have_no_offsets() {
             for raw in ["", "   ", "\n\t "] {
-                let (text, origin) = text_cleaner_for_inference().clean_with_offsets(raw);
+                let (text, origin) = TextCleaner::inference().clean_with_offsets(raw);
                 assert!(text.is_empty() && origin.is_empty(), "{raw:?}");
             }
         }

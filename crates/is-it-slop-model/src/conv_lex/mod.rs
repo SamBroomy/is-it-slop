@@ -142,6 +142,7 @@ pub struct ConvLex {
 
 /// The model's raw outputs for one batch.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ConvLexOutput {
     /// Document logits, `[batch]`: the mean of the two branch logits.
     pub doc_logits: Tensor<1>,

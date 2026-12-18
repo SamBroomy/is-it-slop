@@ -18,7 +18,7 @@ use crate::{
 
 /// The `--backend` value on the command line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
-pub enum BackendChoice {
+pub(crate) enum BackendChoice {
     /// First available accelerator, else Flex
     #[default]
     Auto,
