@@ -406,28 +406,24 @@ impl DocumentEncoder {
         (text[start..end].to_owned(), origin[start..end].to_vec())
     }
 
-    /// Encode a batch of raw texts with their labels, one grid per document.
+    /// Encode a batch of `(raw text, label)` documents, one grid per document.
     ///
     /// A document longer than the grid is truncated — this is the evaluation-side encoding,
     /// where one document must yield exactly one prediction.
-    pub fn encode_batch<T: AsRef<str>>(&self, texts: &[T], labels: &[f32]) -> Vec<EncodedDocument> {
-        self.encode_strs(&as_strs(texts), labels)
-    }
-
-    fn encode_strs(&self, texts: &[&str], labels: &[f32]) -> Vec<EncodedDocument> {
-        assert_eq!(
-            texts.len(),
-            labels.len(),
-            "every text needs exactly one label"
-        );
-        self.token_lists(texts)
+    pub fn encode_batch<T: AsRef<str>>(&self, documents: &[(T, f32)]) -> Vec<EncodedDocument> {
+        self.token_lists_of(documents)
             .iter()
-            .zip(labels)
-            .map(|(tokens, &label)| EncodedDocument {
+            .zip(documents)
+            .map(|(tokens, &(_, label))| EncodedDocument {
                 ids: self.grid(tokens),
                 label,
             })
             .collect()
+    }
+
+    fn token_lists_of<T: AsRef<str>>(&self, documents: &[(T, f32)]) -> Vec<Vec<TokenId>> {
+        let texts: Vec<&str> = documents.iter().map(|(text, _)| text.as_ref()).collect();
+        self.token_lists(&texts)
     }
 
     /// Encode a batch for training, splitting long documents instead of truncating them.
@@ -442,22 +438,12 @@ impl DocumentEncoder {
     /// metrics.
     pub fn encode_batch_split<T: AsRef<str>>(
         &self,
-        texts: &[T],
-        labels: &[f32],
+        documents: &[(T, f32)],
     ) -> Vec<EncodedDocument> {
-        self.encode_split_strs(&as_strs(texts), labels)
-    }
-
-    fn encode_split_strs(&self, texts: &[&str], labels: &[f32]) -> Vec<EncodedDocument> {
-        assert_eq!(
-            texts.len(),
-            labels.len(),
-            "every text needs exactly one label"
-        );
-        self.token_lists(texts)
+        self.token_lists_of(documents)
             .iter()
-            .zip(labels)
-            .flat_map(|(tokens, &label)| {
+            .zip(documents)
+            .flat_map(|(tokens, &(_, label))| {
                 self.split_grids(tokens)
                     .into_iter()
                     .map(move |ids| EncodedDocument { ids, label })
@@ -856,7 +842,7 @@ mod tests {
         // The fixed evaluation grid is the one that truncates, at the configured budget.
         let eval = DocumentEncoder::new().with_grid(CHUNK_SIZE, 32, 0.10);
         let long = words(40 * 256);
-        let [doc] = eval.encode_batch(&[long], &[0.0]).try_into().unwrap();
+        let [doc] = eval.encode_batch(&[(long, 0.0)]).try_into().unwrap();
         assert_eq!(doc.ids.len(), 32 * 256);
         assert!(doc.ids.iter().all(|&id| id != PAD_ID));
     }
