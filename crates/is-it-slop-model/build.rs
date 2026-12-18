@@ -51,16 +51,15 @@ pub const DOC_AI_THRESHOLD: f32 = {doc_ai:?};
 /// strong mixed-authorship evidence read as `Uncertain`.
 pub const DOC_HUMAN_THRESHOLD: f32 = {doc_human:?};
 
-/// Long-document temperature the document logit is divided by before the sigmoid.
+/// The temperature curve the document logit is divided by before the sigmoid; see
+/// [`document_temperature`].
 ///
-/// Use [`document_temperature`] rather than this directly: the temperature grows for short
-/// documents. Fitted on the validation split; the document thresholds above were fitted on
-/// the calibrated probabilities, so they must be applied together.
-pub const CALIBRATION_TEMPERATURE: f32 = {temperature:?};
-
-/// How much a short document's temperature exceeds [`CALIBRATION_TEMPERATURE`]: the temperature
-/// is `CALIBRATION_TEMPERATURE + LENGTH_TEMPERATURE_COEFF / sqrt(tokens)`.
-pub const LENGTH_TEMPERATURE_COEFF: f32 = {coeff:?};
+/// Fitted on the validation split; the document thresholds above were fitted on the calibrated
+/// probabilities, so they must be applied together.
+pub const LENGTH_TEMPERATURE: LengthTemperature = LengthTemperature {{
+    base: {temperature:?},
+    coeff: {coeff:?},
+}};
 
 /// Multinomial logistic weights `[3, 6]` mapping `[tok_logits(3), chunk_log_priors(3)]` to
 /// calibrated 3-state CRF unary potentials (`human`, `ai-assisted`, `ai-generated`).

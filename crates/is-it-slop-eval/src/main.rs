@@ -27,7 +27,10 @@ use is_it_slop_eval::{
     data::{SplitData, read_split},
     evaluation::{fit_temperature, roc_auc, score, threshold_at_best_f1},
 };
-use is_it_slop_model::{ConvLex, ConvLexConfig, pretrained};
+use is_it_slop_model::{
+    ConvLex, ConvLexConfig,
+    pretrained::{self, LengthTemperature},
+};
 use is_it_slop_preprocessing::encoder::{DocumentEncoder, MAX_CHUNKS_PER_DOCUMENT, TextCleaning};
 
 /// Documents per forward pass.
@@ -75,16 +78,32 @@ struct Bundle {
 
 /// The document-level part of `calibration.json`.
 #[derive(serde::Deserialize)]
+#[serde(from = "CalibrationJson")]
 struct Calibration {
+    temperature: LengthTemperature,
+    doc_ai_threshold: f32,
+    doc_human_threshold: f32,
+}
+
+/// [`Calibration`] as `calibration.json` spells it.
+#[derive(serde::Deserialize)]
+struct CalibrationJson {
     temperature: f32,
     length_temperature_coeff: f32,
     doc_ai_threshold: f32,
     doc_human_threshold: f32,
 }
 
-impl Calibration {
-    fn temperature_for(&self, tokens: usize) -> f32 {
-        pretrained::length_temperature(self.temperature, self.length_temperature_coeff, tokens)
+impl From<CalibrationJson> for Calibration {
+    fn from(json: CalibrationJson) -> Self {
+        Self {
+            temperature: LengthTemperature {
+                base: json.temperature,
+                coeff: json.length_temperature_coeff,
+            },
+            doc_ai_threshold: json.doc_ai_threshold,
+            doc_human_threshold: json.doc_human_threshold,
+        }
     }
 }
 
@@ -95,8 +114,7 @@ impl Bundle {
             model: pretrained::load(device),
             encoder: curated_encoder(pretrained::ENCODER_CONFIG)?,
             calibration: Calibration {
-                temperature: pretrained::CALIBRATION_TEMPERATURE,
-                length_temperature_coeff: pretrained::LENGTH_TEMPERATURE_COEFF,
+                temperature: pretrained::LENGTH_TEMPERATURE,
                 doc_ai_threshold: pretrained::DOC_AI_THRESHOLD,
                 doc_human_threshold: pretrained::DOC_HUMAN_THRESHOLD,
             },
@@ -229,8 +247,8 @@ fn evaluate(args: &EvaluateArgs) -> Result<()> {
     let calibration = &bundle.calibration;
     println!(
         "temperature {:.4} + {:.4}/sqrt(tokens), human <= {:.4}, ai >= {:.4}",
-        calibration.temperature,
-        calibration.length_temperature_coeff,
+        calibration.temperature.base,
+        calibration.temperature.coeff,
         calibration.doc_human_threshold,
         calibration.doc_ai_threshold,
     );
@@ -240,7 +258,7 @@ fn evaluate(args: &EvaluateArgs) -> Result<()> {
     for name in &args.splits {
         let split = load(&args.data_dir, args.limit, name)?;
         let (logits, tokens) = logits(&bundle, &split, &device);
-        let probs = calibrated(&logits, |row| calibration.temperature_for(tokens[row]));
+        let probs = calibrated(&logits, |row| calibration.temperature.at(tokens[row]));
 
         let metrics = score(&split.labels, &probs, calibration.doc_ai_threshold);
         #[expect(
