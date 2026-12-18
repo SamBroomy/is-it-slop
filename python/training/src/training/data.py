@@ -189,6 +189,23 @@ def short_crop_pools(offsets: np.ndarray, labels: np.ndarray) -> tuple[np.ndarra
     return np.flatnonzero(long_enough & (labels == 0)), np.flatnonzero(long_enough & (labels == 1))
 
 
+def build_short_crops(
+    ids: np.ndarray, offsets: np.ndarray, labels: np.ndarray, n_per_class: int, seed: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return `(ids, offsets, labels)` of prefix crops of up to `n_per_class` human and as many AI documents."""
+    rng = np.random.default_rng(seed)
+    pools = short_crop_pools(offsets, labels)
+    n = min(n_per_class, *(len(p) for p in pools))
+    if n == 0:
+        msg = f"short crops need human and AI documents longer than {SHORT_CROP_TOKENS[1]} tokens"
+        raise ValueError(msg)
+    docs = np.concatenate([rng.choice(p, size=n, replace=False) for p in pools])
+    lengths = rng.integers(SHORT_CROP_TOKENS[0], SHORT_CROP_TOKENS[1] + 1, size=len(docs))
+    crop_ids = np.concatenate([ids[offsets[d] : offsets[d] + n_tok] for d, n_tok in zip(docs, lengths, strict=True)])
+    crop_offsets = np.concatenate([[0], np.cumsum(lengths)])
+    return crop_ids, crop_offsets, labels[docs]
+
+
 SpanSample = tuple[np.ndarray, np.ndarray, np.ndarray, np.float32, np.float32, np.bool_, np.float32]
 
 

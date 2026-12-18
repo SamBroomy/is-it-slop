@@ -10,17 +10,19 @@ torch = pytest.importorskip("torch")  # the cpu or cu135 extra, see the package 
 
 from training.calibrate import (  # ruff: ignore[module-import-not-at-top-of-file]
     Calibration,
+    fit_calibration,
     fit_crf_from_outputs,
     fit_length_temperature,
     threshold_at_fnr,
     threshold_at_fpr,
 )
 from training.config import ModelConfig  # ruff: ignore[module-import-not-at-top-of-file]
-from training.data import SHORT_CROP_TOKENS, PackedSpanCollate, SpanCutMixTrainDataset  # ruff: ignore[module-import-not-at-top-of-file]
+from training.data import SHORT_CROP_TOKENS, PackedSpanCollate, SpanCutMixTrainDataset, build_short_crops  # ruff: ignore[module-import-not-at-top-of-file]
 from training.evaluate import (  # ruff: ignore[module-import-not-at-top-of-file]
     PHI_15X3,
     build_token_features,
     crf_viterbi_and_marginals,
+    eval_docs_span,
     fit_temperature,
     merge_short_runs,
     sentence_ranges_from_offsets,
@@ -334,3 +336,42 @@ def test_short_crops_are_class_balanced_prefixes_of_long_documents() -> None:
         assert np.isnan(t_logit)  # the teacher scored the whole document, not the crop
         targets.append(float(doc_y))
     assert np.mean(targets) == pytest.approx(0.5, abs=0.1)
+
+
+def test_calibration_short_crops_are_balanced_and_repeatable() -> None:
+    ids, offsets, labels = _crop_corpus()
+    crop_ids, crop_offsets, crop_labels = build_short_crops(ids, offsets, labels, n_per_class=100, seed=3)
+    assert crop_labels.tolist() == [0] * 6 + [1] * 6
+    lengths = np.diff(crop_offsets)
+    assert ((lengths >= SHORT_CROP_TOKENS[0]) & (lengths <= SHORT_CROP_TOKENS[1])).all()
+    for start, n, label in zip(crop_offsets[:-1], lengths, crop_labels, strict=True):
+        doc = int(crop_ids[start]) - 100
+        assert doc < 36
+        assert labels[doc] == label
+        np.testing.assert_array_equal(crop_ids[start : start + n], ids[offsets[doc] : offsets[doc] + n])
+    again = build_short_crops(ids, offsets, labels, n_per_class=100, seed=3)
+    np.testing.assert_array_equal(again[0], crop_ids)
+
+
+def test_fit_calibration_runs_on_a_tiny_model_and_scores_long_documents_whole() -> None:
+    cfg = ModelConfig(n_embeddings=65, embed_dim=8, trunk_dim=16, hidden=32, chunk_size=16, max_chunks=4)
+    torch.manual_seed(0)
+    model = ConvLex(cfg)
+    rng = np.random.default_rng(0)
+    lengths = np.array([40, 640] * 20)  # 640 tokens are 40 chunks
+    offsets = np.concatenate([[0], np.cumsum(lengths)])
+    ids = rng.integers(0, cfg.pad_id, int(offsets[-1])).astype(np.uint16)
+    labels = (np.arange(len(lengths)) // 2) % 2
+    device = torch.device("cpu")
+
+    ev = eval_docs_span(model, ids, offsets, cfg.chunk_size, cfg.pad_id, device, return_details=True)
+    assert [len(p) for p in ev.pos_logits] == lengths.tolist()
+
+    suite_lengths = np.array([64, 64, 64, 64])
+    suite_offsets = np.concatenate([[0], np.cumsum(suite_lengths)])
+    suite_labels = [np.zeros(64), np.ones(64), np.r_[np.zeros(32), np.ones(32)], np.r_[np.ones(32), np.zeros(32)]]
+    suite = (ids[:256], suite_offsets, suite_labels, np.array(["pure_hu", "pure_ai", "cross", "cross"]))
+    calibration = fit_calibration(model, (ids, offsets, labels), suite, device)
+    assert calibration.temperature > 0.0
+    assert 0.0 <= calibration.doc_human_threshold <= 1.0
+    assert 0.0 <= calibration.doc_ai_threshold <= 1.0
