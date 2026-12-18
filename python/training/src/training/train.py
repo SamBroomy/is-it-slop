@@ -139,7 +139,7 @@ def train(args: argparse.Namespace) -> None:
     lut = boundary_lut(config.n_embeddings)
 
     print(
-        f"\n=== SPAN RUN: {args.name} | p_cross={args.p_cross} p_short={args.p_short_cross} p_same={args.p_same} "
+        f"\n=== SPAN RUN: {args.name} | p_cross={args.p_cross} p_short={args.p_short_cross} p_same={args.p_same} p_crop={args.p_short_crop} "
         f"pos_w={args.pos_loss_weight} frac_w={args.frac_loss_weight} ==="
     )
 
@@ -176,6 +176,7 @@ def train(args: argparse.Namespace) -> None:
         p_cross=args.p_cross,
         p_short_cross=args.p_short_cross,
         p_same=args.p_same,
+        p_short_crop=args.p_short_crop,
         seed=args.seed,
         teacher_doc_logits=teacher_logits,
     )

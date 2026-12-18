@@ -132,6 +132,9 @@ def main() -> None:
     fit.add_argument("--p-cross", type=float, default=0.22)
     fit.add_argument("--p-short-cross", type=float, default=0.08)
     fit.add_argument("--p-same", type=float, default=0.10)
+    fit.add_argument(
+        "--p-short-crop", type=float, default=0.05, help="share of windows replaced by a 16-96 token document prefix"
+    )
     fit.add_argument("--pos-loss-weight", type=float, default=0.45)
     fit.add_argument("--frac-loss-weight", type=float, default=0.20)
     fit.add_argument("--chunk-loss-weight", type=float, default=0.30)

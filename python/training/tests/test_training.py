@@ -16,7 +16,7 @@ from training.calibrate import (  # ruff: ignore[module-import-not-at-top-of-fil
     threshold_at_fpr,
 )
 from training.config import ModelConfig  # ruff: ignore[module-import-not-at-top-of-file]
-from training.data import PackedSpanCollate, SpanCutMixTrainDataset  # ruff: ignore[module-import-not-at-top-of-file]
+from training.data import SHORT_CROP_TOKENS, PackedSpanCollate, SpanCutMixTrainDataset  # ruff: ignore[module-import-not-at-top-of-file]
 from training.evaluate import (  # ruff: ignore[module-import-not-at-top-of-file]
     PHI_15X3,
     build_token_features,
@@ -163,7 +163,15 @@ def test_dataset_collate_and_crf_fit_end_to_end() -> None:
     lut = np.zeros(cfg.n_embeddings, dtype=np.bool_)
 
     ds = SpanCutMixTrainDataset(
-        tok_ids, offs, lbls, doms, lut, chunk_size=cfg.chunk_size, max_chunks=cfg.max_chunks, pad_id=cfg.pad_id
+        tok_ids,
+        offs,
+        lbls,
+        doms,
+        lut,
+        chunk_size=cfg.chunk_size,
+        max_chunks=cfg.max_chunks,
+        pad_id=cfg.pad_id,
+        p_short_crop=0.0,  # every document is shorter than a crop
     )
     batch = PackedSpanCollate(cfg.max_chunks, cfg.pad_id)([ds[i] for i in range(4)])
     flat_ids, flat_cls, flat_tw, idx, cm, ch_fai, ch_mix, doc_y, true_fai, is_pure, t_logit = batch
@@ -281,3 +289,48 @@ def test_dataset_draws_repeat_for_a_seed_and_change_with_the_epoch() -> None:
     np.testing.assert_array_equal(draws(1, 1), draws(1, 1))
     assert not np.array_equal(draws(1, 1), draws(1, 2))
     assert not np.array_equal(draws(1, 1), draws(2, 1))
+
+
+def _crop_corpus() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """30 long human documents, 6 long AI ones and 10 short ones of each class; each starts with its own id."""
+    lengths = np.array([200] * 36 + [30] * 20)
+    labels = np.array([0] * 30 + [1] * 6 + [0, 1] * 10)
+    offsets = np.concatenate([[0], np.cumsum(lengths)])
+    ids = np.full(int(offsets[-1]), 7, dtype=np.uint16)
+    ids[offsets[:-1]] = np.arange(len(lengths)) + 100
+    return ids, offsets, labels
+
+
+def test_short_crops_are_class_balanced_prefixes_of_long_documents() -> None:
+    ids, offsets, labels = _crop_corpus()
+    lo, hi = SHORT_CROP_TOKENS
+    ds = SpanCutMixTrainDataset(
+        ids,
+        offsets,
+        labels,
+        np.array(["news"] * len(labels)),
+        np.zeros(400, dtype=np.bool_),
+        chunk_size=256,
+        max_chunks=2,
+        pad_id=399,
+        p_short_crop=1.0,
+        teacher_doc_logits=np.zeros(len(labels), dtype=np.float32),
+    )
+    targets = []
+    for i in range(400):
+        grid, c_grid, w_grid, doc_y, true_fai, is_pure, t_logit = ds[i % len(ds)]
+        assert grid.shape == (1, 256)
+        real = grid[0] != 399
+        n = int(real.sum())
+        assert lo <= n <= hi
+        doc = int(grid[0, 0]) - 100
+        assert doc < 36  # a long document, so the crop truncates it
+        np.testing.assert_array_equal(grid[0, :n], ids[offsets[doc] : offsets[doc] + n])
+        assert doc_y == true_fai == labels[doc]
+        assert (c_grid[0, :n] == 2 * labels[doc]).all()
+        assert (c_grid[0, n:] == -100).all()
+        np.testing.assert_array_equal(w_grid[0], real.astype(np.float32))
+        assert is_pure
+        assert np.isnan(t_logit)  # the teacher scored the whole document, not the crop
+        targets.append(float(doc_y))
+    assert np.mean(targets) == pytest.approx(0.5, abs=0.1)

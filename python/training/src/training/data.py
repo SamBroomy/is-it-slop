@@ -4,7 +4,9 @@ The curated splits are tokenized once into ragged caches (`*.joint32k.ids.npy` p
 A training example is a window of up to `max_chunks` chunks of one document. With probability
 `p_cross` a window is spliced with a document of the *other* class from the same domain, and with
 probability `p_same` with one of its own class (a seam control: a splice alone must not look like
-AI). Every token carries its own label, which supervises the per-token head.
+AI). With probability `p_short_crop` a window is replaced by the first 16-96 tokens of a longer
+document, so the model sees truncated prose as well as naturally short text. Every token carries its
+own label, which supervises the per-token head.
 """
 
 from __future__ import annotations
@@ -177,6 +179,16 @@ def splice_short_spans(
     return cur_t, cur_y, sw
 
 
+SHORT_CROP_TOKENS = (16, 96)
+"""Inclusive token range of the prefix crops that show the model truncated prose, not only naturally short text."""
+
+
+def short_crop_pools(offsets: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return the human and the AI documents longer than the longest crop, so every crop truncates."""
+    long_enough = (offsets[1:] - offsets[:-1]) > SHORT_CROP_TOKENS[1]
+    return np.flatnonzero(long_enough & (labels == 0)), np.flatnonzero(long_enough & (labels == 1))
+
+
 SpanSample = tuple[np.ndarray, np.ndarray, np.ndarray, np.float32, np.float32, np.bool_, np.float32]
 
 
@@ -197,6 +209,7 @@ class SpanCutMixTrainDataset(Dataset[SpanSample]):
         p_cross: float = 0.22,
         p_short_cross: float = 0.08,
         p_same: float = 0.10,
+        p_short_crop: float = 0.05,
         min_fill: float = 0.10,
         seed: int = 42,
         no_cutmix_mask: np.ndarray | None = None,
@@ -218,6 +231,11 @@ class SpanCutMixTrainDataset(Dataset[SpanSample]):
         self.p_cross = p_cross
         self.p_short_cross = p_short_cross
         self.p_same = p_same
+        self.p_short_crop = p_short_crop
+        self.crop_pools = short_crop_pools(offsets, labels)
+        if p_short_crop > 0.0 and not all(len(p) for p in self.crop_pools):
+            msg = f"short crops need human and AI documents longer than {SHORT_CROP_TOKENS[1]} tokens"
+            raise ValueError(msg)
         self.min_tail = min_fill * chunk_size
         self.seed = seed
         self.no_cutmix_mask = no_cutmix_mask
@@ -277,7 +295,24 @@ class SpanCutMixTrainDataset(Dataset[SpanSample]):
         return np.full(length, 2 if bin_label == 1 else 0, dtype=np.int8)
 
     def __getitem__(self, index: int) -> SpanSample:
-        """Return window `index` as chunk ids, 3-class token labels, seam weights, doc targets and teacher logit."""
+        """Return window `index` as chunk ids, 3-class token labels, seam weights, doc targets and teacher logit.
+
+        With probability `p_short_crop` the window is replaced by a short prefix of a human or an AI document,
+        each class half the time.
+        """
+        rng = self._get_rng()
+        if rng.random() < self.p_short_crop:
+            pool = self.crop_pools[int(rng.integers(0, 2))]
+            doc = int(pool[int(rng.integers(0, len(pool)))])
+            n_tok = int(rng.integers(SHORT_CROP_TOKENS[0], SHORT_CROP_TOKENS[1] + 1))
+            s0 = int(self.offsets[doc])
+            toks = np.asarray(self.ids[s0 : s0 + n_tok], dtype=np.int32)
+            tok_cls = self._get_tok_cls(doc, 0, n_tok, int(self.labels[doc])).astype(np.int64)
+            is_pure = self.pure_doc_mask is None or bool(self.pure_doc_mask[doc])
+            return self._pack(
+                doc, toks, tok_cls, np.ones(n_tok, dtype=np.float32), is_pure=is_pure, teacher_applies=False
+            )
+
         doc = int(self.win_doc[index])
         w = int(self.win_idx[index])
         s0 = int(self.offsets[doc])
@@ -291,7 +326,6 @@ class SpanCutMixTrainDataset(Dataset[SpanSample]):
         dom = str(self.domains[doc])
         a_cls = self._get_tok_cls(doc, rel_start, len(a_ids), y_a)
 
-        rng = self._get_rng()
         u = float(rng.random())
         allow_cm = self.no_cutmix_mask is None or not bool(self.no_cutmix_mask[doc])
         is_pure = self.pure_doc_mask is None or bool(self.pure_doc_mask[doc])
@@ -338,7 +372,20 @@ class SpanCutMixTrainDataset(Dataset[SpanSample]):
             is_pure = True
         else:
             toks, tok_cls, tok_sw = a_ids, a_cls.astype(np.int64), np.ones(len(a_ids), dtype=np.float32)
+        return self._pack(doc, toks, tok_cls, tok_sw, is_pure=is_pure, teacher_applies=not spliced)
 
+    def _pack(
+        self,
+        doc: int,
+        toks: np.ndarray,
+        tok_cls: np.ndarray,
+        tok_sw: np.ndarray,
+        *,
+        is_pure: bool,
+        teacher_applies: bool,
+    ) -> SpanSample:
+        """Lay `toks` of document `doc` out in chunks; the teacher logit is kept only if `teacher_applies`."""
+        y_a = int(self.labels[doc])
         cs = self.chunk_size
         n_tok = len(toks)
         n_full = n_tok // cs
@@ -366,7 +413,7 @@ class SpanCutMixTrainDataset(Dataset[SpanSample]):
         doc_target = float(y_a) if is_pure else true_f_ai
         t_logit = (
             float(self.teacher_doc_logits[doc])
-            if (is_pure and not spliced and self.teacher_doc_logits is not None)
+            if (is_pure and teacher_applies and self.teacher_doc_logits is not None)
             else float("nan")
         )
         return (
