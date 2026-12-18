@@ -86,8 +86,23 @@ pub struct Warnings {
     /// The token shares meet a `Mixed` rule (see [`Analysis::classification`]), whatever the
     /// verdict.
     pub mixed_content: bool,
-    /// The text was longer than the model reads; the result covers its first part.
+    /// The text was longer than the model reads; the result covers its first part, which
+    /// [`Analysis::truncation`] measures.
     pub truncated: bool,
+}
+
+/// The part of a too-long text the model read, always from its start; see
+/// [`Analysis::truncation`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct Truncation {
+    /// Tokens read.
+    pub tokens_read: usize,
+    /// Characters from the start of the text that those tokens cover.
+    pub chars_read: usize,
+    /// Characters in the whole text.
+    pub chars_total: usize,
 }
 
 /// One chunk of the text the model scored: a stretch of the input and the chunk's AI probability.
@@ -334,6 +349,20 @@ impl<'t> Analysis<'t> {
     #[must_use]
     pub const fn token_count(&self) -> usize {
         self.tokens.len()
+    }
+
+    /// How much of the text the model read, when it was too long to read whole
+    /// ([`Warnings::truncated`]).
+    #[must_use]
+    pub fn truncation(&self) -> Option<Truncation> {
+        self.truncated.then(|| {
+            let end = self.spans.last().map_or(0, |token| token.span.end);
+            Truncation {
+                tokens_read: self.token_count(),
+                chars_read: self.text[..end].chars().count(),
+                chars_total: self.text.chars().count(),
+            }
+        })
     }
 
     /// The fraction of tokens decoded as AI-written, AI-assisted, or human-written.

@@ -80,7 +80,7 @@ mod tokens;
 
 use std::num::NonZeroUsize;
 
-pub use analysis::{Analysis, Chunk, MIN_JUDGED_TOKENS, Warnings};
+pub use analysis::{Analysis, Chunk, MIN_JUDGED_TOKENS, Truncation, Warnings};
 pub use backend::{Backend, BackendInfo, available_backends};
 pub use calibration::BranchScores;
 pub use classification::{Basis, Classification, Strength};
@@ -684,6 +684,21 @@ mod tests {
         assert!(analysis.num_chunks() > 8, "got {}", analysis.num_chunks());
         assert!(analysis.chunk_dispersion().is_some());
         assert!(!analysis.warnings().truncated);
+        assert_eq!(analysis.truncation(), None);
+    }
+
+    #[test]
+    fn texts_past_the_chunk_cap_report_how_much_was_read() {
+        let chunk_cap_tokens = is_it_slop_preprocessing::encoder::MAX_CHUNKS_PER_DOCUMENT * 256;
+        let long = "Every sentence in this text adds a few more tokens to read. ".repeat(10_000);
+        let analysis = analyze(&long).unwrap();
+        assert!(analysis.warnings().truncated);
+        let cut = analysis.truncation().unwrap();
+        assert_eq!(cut.tokens_read, analysis.token_count());
+        assert!(cut.tokens_read <= chunk_cap_tokens);
+        assert!(cut.tokens_read > chunk_cap_tokens - 256);
+        assert_eq!(cut.chars_total, long.chars().count());
+        assert!(0 < cut.chars_read && cut.chars_read < cut.chars_total);
     }
 
     #[test]

@@ -241,8 +241,14 @@ pub(crate) fn warnings(analysis: &Analysis<'_>) -> Vec<String> {
             analysis.token_count()
         ));
     }
-    if flags.truncated {
-        out.push("Long text: only the first part was read.".to_owned());
+    if let Some(cut) = analysis.truncation() {
+        out.push(format!(
+            "Long text: only the first {} tokens were read, {} of {} characters ({:.1}%).",
+            cut.tokens_read,
+            cut.chars_read,
+            cut.chars_total,
+            percent(cut.chars_read, cut.chars_total),
+        ));
     }
     // Without a threshold, mixed content is the Mixed verdict itself.
     if flags.mixed_content && analysis.basis() == Basis::Threshold {
@@ -262,6 +268,15 @@ pub(crate) fn warning_flags(analysis: &Analysis<'_>) -> Vec<&'static str> {
     .into_iter()
     .filter_map(|(raised, name)| raised.then_some(name))
     .collect()
+}
+
+/// `part` as a percentage of `whole`, for display.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "character counts stay far below 2^52"
+)]
+fn percent(part: usize, whole: usize) -> f64 {
+    part as f64 * 100.0 / whole as f64
 }
 
 #[cfg(test)]
