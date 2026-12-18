@@ -4,9 +4,10 @@
 //!
 //! 1. **Universal Cleaning** (always applied):
 //!    - HTML entities (`&quot;`, `&#39;`, etc.)
-//!    - Encoding artifacts (malformed UTF-8, byte order marks)
-//!    - Markdown formatting (bold, headers, bullets, code blocks)
-//!    - Cyrillic encoding corruption artifacts
+//!    - UTF-8 punctuation mis-decoded as Windows-1252 (`â€™`)
+//!    - Invisible characters, Unicode spaces, and typographic quotes, dashes and ellipses
+//!    - Simple HTML tags (`<br>`, `<p>`, ...)
+//!    - Markdown formatting (bold, headers, bullets, code blocks, tables)
 //!    - Whitespace normalization
 //!
 //! 2. **Dataset Artifact Cleaning** (curation only):
@@ -47,7 +48,7 @@ use super::rewrite::{Rewrite, Tracked};
 
 /// Universal text cleaning - applied at BOTH training and inference.
 ///
-/// Only the patterns that genuinely need regexes are compiled here; literal encoding/entity
+/// Only the patterns that need regexes are compiled here; literal encoding/entity
 /// fixes and whitespace normalization run in fast, allocation-free passes when nothing matches.
 #[derive(Debug, Clone)]
 struct UniversalCleaner {
@@ -539,13 +540,13 @@ static TRAINING_CLEANER_KEEPING_MARKDOWN: LazyLock<TextCleaner> = LazyLock::new(
     dataset_artifacts: Some(DATASET_ARTIFACT_CLEANER.clone()),
 });
 
-/// Create a `TextCleaner` for inference
+/// The universal cleaner applied to raw input at inference.
 #[must_use]
 pub fn text_cleaner_for_inference() -> &'static TextCleaner {
     &INFERENCE_CLEANER
 }
 
-/// Create a `TextCleaner` for training
+/// The training curation cleaner: dataset-artifact cleaning, then universal cleaning.
 #[cfg(feature = "training")]
 #[must_use]
 pub fn text_cleaner_for_training() -> &'static TextCleaner {

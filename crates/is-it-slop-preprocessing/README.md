@@ -33,7 +33,7 @@ let encoded = encoder.encode_batch(&texts, &[0.0, 1.0]);
 
 **Two-stage Cleaning:**
 
-- **Universal cleaner** (always): HTML entities, encoding artifacts, whitespace normalization
+- **Universal cleaner** (always): HTML entities and tags, encoding artifacts, typographic punctuation, markdown markers, whitespace normalization
 - **Dataset artifact cleaner** (training only): Citations, news datelines, academic headers
 
 > Two cleaners ensure that the model learns actual patterns rather than overfitting to specific dataset quirks (which there are a lot that I could find and still likely missed many).
