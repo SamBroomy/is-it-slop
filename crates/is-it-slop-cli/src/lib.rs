@@ -120,7 +120,8 @@ const AFTER_LONG_HELP_REST: &str = "  --threshold replaces this with a binary AI
 \u{1b}[1;33mAgent mode:\u{1b}[0m
   When invoked inside a coding agent harness (Claude Code, Codex, Pi, Gemini, Cursor, etc.),
   default output switches to ANSI-free structured text (`-o agent`). --verbose and --quiet apply
-  to it as to pretty. Override with --agent or --no-agent, or pick a format with --output.
+  to it as to pretty. IS_IT_SLOP_AGENT=1 or 0 forces it on or off for a whole environment;
+  --agent, --no-agent and --output override both.
 
 \u{1b}[1;33mExit status:\u{1b}[0m
   0 on success, 1 if any document could not be scored, 2 for an invalid command line.
@@ -420,7 +421,7 @@ fn execute(cli: &Cli) -> Result<u8, Failure> {
         print!("{}", backend_info_text(cli)?);
         return Ok(0);
     }
-    run(&Config::from_cli(cli, Environment::detect())?)
+    run(&Config::from_cli(cli, Environment::detect()?)?)
 }
 
 /// The backend the command line resolves to; a backend this host cannot run is a usage error, as

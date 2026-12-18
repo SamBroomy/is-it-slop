@@ -1,8 +1,9 @@
 //! Detect when the CLI is invoked inside an AI coding agent harness (modeled on `bosun`).
 //!
 //! Detection checks standard harness session environment variables and requires non-empty values
-//! so unset or blank variables never trigger agent mode. Callers can always override detection
-//! explicitly via `--agent`, `--no-agent`, or `--output <FORMAT>`.
+//! so unset or blank variables never trigger agent mode. `IS_IT_SLOP_AGENT` overrides detection
+//! for a whole environment (a justfile, a CI job); `--agent`, `--no-agent` and `--output <FORMAT>`
+//! override both.
 
 use std::ffi::OsString;
 
@@ -28,10 +29,24 @@ pub(crate) fn detect_with(env: impl Fn(&str) -> Option<OsString>) -> Option<&'st
         .find(|name| env(name).is_some_and(|value| !value.is_empty()))
 }
 
-/// Whether the current process environment looks like an agent harness session.
-#[must_use]
-pub(crate) fn is_agent_env() -> bool {
-    detect_with(|name| std::env::var_os(name)).is_some()
+/// Set to `1` to force agent mode or `0` to turn detection off.
+pub(crate) const AGENT_ENV: &str = "IS_IT_SLOP_AGENT";
+
+/// Whether to default to agent output in `env`: [`AGENT_ENV`] if set, else harness detection.
+///
+/// # Errors
+///
+/// Returns a message naming [`AGENT_ENV`] if it is set to anything but `0`, `1` or blank.
+pub(crate) fn agent_mode_with(env: impl Fn(&str) -> Option<OsString>) -> Result<bool, String> {
+    match env(AGENT_ENV) {
+        Some(value) if value == "1" => Ok(true),
+        Some(value) if value == "0" => Ok(false),
+        Some(value) if !value.is_empty() => Err(format!(
+            "{AGENT_ENV}={} is not valid: use 1 (agent mode) or 0 (no agent mode)",
+            value.to_string_lossy()
+        )),
+        _ => Ok(detect_with(env).is_some()),
+    }
 }
 
 #[cfg(test)]
@@ -45,6 +60,22 @@ mod tests {
                 .find(|(k, _)| *k == name)
                 .map(|(_, v)| OsString::from(v))
         }
+    }
+
+    #[test]
+    fn the_override_beats_detection_and_rejects_other_values() {
+        let harness = ("CLAUDECODE", "1");
+        assert_eq!(agent_mode_with(env_lookup(&[harness])), Ok(true));
+        assert_eq!(
+            agent_mode_with(env_lookup(&[harness, (AGENT_ENV, "0")])),
+            Ok(false)
+        );
+        assert_eq!(agent_mode_with(env_lookup(&[(AGENT_ENV, "1")])), Ok(true));
+        assert_eq!(
+            agent_mode_with(env_lookup(&[harness, (AGENT_ENV, "")])),
+            Ok(true)
+        );
+        agent_mode_with(env_lookup(&[(AGENT_ENV, "yes")])).unwrap_err();
     }
 
     #[test]

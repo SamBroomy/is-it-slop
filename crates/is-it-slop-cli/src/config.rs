@@ -59,7 +59,8 @@ impl std::fmt::Display for BackendChoice {
 /// What the process sees around it; read once, and passed in so tests can vary it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Environment {
-    /// Running inside a coding-agent harness, so the default format is `agent`.
+    /// Running inside a coding-agent harness (or `IS_IT_SLOP_AGENT=1`), so the default format is
+    /// `agent`.
     pub agent_harness: bool,
     /// Stdin is a terminal, so with no other input there is nothing to read.
     pub stdin_is_terminal: bool,
@@ -69,14 +70,18 @@ pub(crate) struct Environment {
 
 impl Environment {
     /// Read the real environment.
-    #[must_use]
-    pub(crate) fn detect() -> Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns a usage error if `IS_IT_SLOP_AGENT` is set to a value it does not accept.
+    pub(crate) fn detect() -> Result<Self, clap::Error> {
         use std::io::IsTerminal;
-        Self {
-            agent_harness: crate::agent::is_agent_env(),
+        Ok(Self {
+            agent_harness: crate::agent::agent_mode_with(|name| std::env::var_os(name))
+                .map_err(|message| usage(ErrorKind::InvalidValue, &message))?,
             stdin_is_terminal: std::io::stdin().is_terminal(),
             stdout_supports_color: supports_color::on(supports_color::Stream::Stdout).is_some(),
-        }
+        })
     }
 
     /// Whether to colour output under `choice`.
