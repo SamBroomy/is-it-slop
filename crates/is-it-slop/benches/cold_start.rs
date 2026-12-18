@@ -97,21 +97,21 @@ fn parent(samples: usize) {
         &["default"]
     };
     for &mode in modes {
-        let (first, second): (Vec<f64>, Vec<f64>) = (0..samples)
-            .map(|_| {
-                let out = Command::new(&exe)
-                    .args([CHILD, mode])
-                    .output()
-                    .expect("spawn child");
-                assert!(out.status.success(), "child failed: {out:?}");
-                let text = String::from_utf8_lossy(&out.stdout);
-                let (a, b) = text.trim().split_once(' ').expect("child prints two times");
-                (
-                    a.parse::<f64>().expect("first"),
-                    b.parse::<f64>().expect("second"),
-                )
-            })
-            .unzip();
+        let (first, second): (Vec<f64>, Vec<f64>) = std::iter::repeat_with(|| {
+            let out = Command::new(&exe)
+                .args([CHILD, mode])
+                .output()
+                .expect("spawn child");
+            assert!(out.status.success(), "child failed: {out:?}");
+            let text = String::from_utf8_lossy(&out.stdout);
+            let (a, b) = text.trim().split_once(' ').expect("child prints two times");
+            (
+                a.parse::<f64>().expect("first"),
+                b.parse::<f64>().expect("second"),
+            )
+        })
+        .take(samples)
+        .unzip();
         let (first, second) = (median(first), median(second));
         println!(
             "  {mode:<13} {first:>9.1} {second:>9.1} {:>9.1}",

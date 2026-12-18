@@ -394,7 +394,7 @@ pub(crate) fn usage(kind: ErrorKind, message: &str) -> clap::Error {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use clap::{Parser, ValueEnum};
+    use clap::Parser;
 
     use super::*;
 
@@ -634,8 +634,8 @@ pub(crate) mod tests {
             let cli = Cli::try_parse_from(argv).unwrap();
             assert!(Config::from_cli(&cli, env).is_err(), "{argv:?}");
         }
-        assert!(Cli::try_parse_from(["is-it-slop", "--threads", "0", "hello"]).is_err());
-        assert!(Cli::try_parse_from(["is-it-slop", "--readers", "0", "hello"]).is_err());
+        Cli::try_parse_from(["is-it-slop", "--threads", "0", "hello"]).unwrap_err();
+        Cli::try_parse_from(["is-it-slop", "--readers", "0", "hello"]).unwrap_err();
     }
 
     #[test]

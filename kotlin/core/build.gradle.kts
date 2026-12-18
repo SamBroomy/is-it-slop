@@ -8,13 +8,16 @@ plugins {
 }
 
 val repoRoot = rootDir.parentFile
-val libraryVersion: String = Regex("""\[workspace\.package][^\[]*?\nversion\s*=\s*"([^"]+)"""")
-    .find(repoRoot.resolve("Cargo.toml").readText())
-    ?.groupValues?.get(1)
-    ?: error("could not find [workspace.package] version in Cargo.toml")
+val libraryVersion: String =
+    Regex("""\[workspace\.package][^\[]*?\nversion\s*=\s*"([^"]+)"""")
+        .find(repoRoot.resolve("Cargo.toml").readText())
+        ?.groupValues
+        ?.get(1)
+        ?: error("could not find [workspace.package] version in Cargo.toml")
 
 kotlin {
     jvmToolchain(17)
+    explicitApi()
 }
 
 // Release packaging stages per-platform native libraries under native/<os>-<arch>/.
@@ -42,7 +45,7 @@ mavenPublishing {
         KotlinJvm(
             javadocJar = JavadocJar.Empty(),
             sourcesJar = SourcesJar.Sources(),
-        )
+        ),
     )
     coordinates("io.github.sambroomy", "is-it-slop", libraryVersion)
     if (providers.gradleProperty("signingInMemoryKey").isPresent) {

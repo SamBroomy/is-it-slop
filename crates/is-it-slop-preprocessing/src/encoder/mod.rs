@@ -266,8 +266,8 @@ impl DocumentEncoder {
     #[must_use]
     pub fn bundle_config(&self) -> EncoderBundleConfig {
         EncoderBundleConfig {
-            preprocessing_version: env!("CARGO_PKG_VERSION").to_string(),
-            tokenizer: TOKENIZER_NAME.to_string(),
+            preprocessing_version: env!("CARGO_PKG_VERSION").to_owned(),
+            tokenizer: TOKENIZER_NAME.to_owned(),
             chunk_size: self.chunk_size,
             max_chunks_seen_in_training: self.max_chunks,
             min_fill: self.min_fill,
@@ -586,7 +586,7 @@ fn token_spans(tokens: &[TokenId], origin: &[Range<usize>]) -> Vec<TokenSpan> {
 }
 
 /// Cargo's compatibility rule: the same major, and also the same minor while the major is 0.
-/// Pre-release and build tags are ignored; anything unparseable is incompatible.
+/// Pre-release and build tags are ignored; anything unparsable is incompatible.
 fn compatible_versions(a: &str, b: &str) -> bool {
     fn major_minor(version: &str) -> Option<(u64, u64)> {
         let mut parts = version.split(['.', '-', '+']);
@@ -741,7 +741,7 @@ mod tests {
         // rows. Both must agree on which tokens land in which chunk, including the tail rules.
         let enc = encoder(4, 3);
         let pad = enc.pad_id();
-        for n in [0u16, 1, 3, 4, 5, 12, 13, 24, 25, 30, 100] {
+        for n in [0_u16, 1, 3, 4, 5, 12, 13, 24, 25, 30, 100] {
             let tokens = ids(n);
             let from_windows: Vec<u16> = enc
                 .split_grids(&tokens)
@@ -845,7 +845,7 @@ mod tests {
     #[test]
     fn inference_keeps_every_chunk_past_the_training_budget() {
         let enc = DocumentEncoder::new().with_cleaning(TextCleaning::Inference);
-        for chunks in [9usize, 32, 33, 50] {
+        for chunks in [9_usize, 32, 33, 50] {
             let text = words(chunks * 256);
             assert_eq!(
                 real_chunks(&enc, &text),

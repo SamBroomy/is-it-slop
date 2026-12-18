@@ -16,8 +16,6 @@ use std::sync::LazyLock;
 use bpe::byte_pair_encoding::BytePairEncoding;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
-#[cfg(feature = "parallel")]
-use rayon::slice::ParallelSlice; // For par_chunks
 use regex_automata::{Anchored, Input, meta::Regex};
 
 use super::{TokenId, VOCAB_SIZE};
@@ -356,14 +354,14 @@ mod tests {
 
         // 7 texts: never parallelize (even with huge size)
         let huge_text = "a".repeat(2_000_000); // 2MB each
-        let seven_huge: Vec<_> = (0..7).map(|_| huge_text.as_str()).collect();
+        let seven_huge: Vec<_> = std::iter::repeat_n(huge_text.as_str(), 7).collect();
         assert!(
             !should_use_parallel(&seven_huge),
             "< 8 texts never parallelize"
         );
 
         // 8 texts with enough bytes: should parallelize
-        let eight_huge: Vec<_> = (0..8).map(|_| huge_text.as_str()).collect();
+        let eight_huge: Vec<_> = std::iter::repeat_n(huge_text.as_str(), 8).collect();
         assert!(
             should_use_parallel(&eight_huge),
             "8 texts with >= 1MB should parallelize"
@@ -371,7 +369,7 @@ mod tests {
 
         // 8 texts without enough bytes: should not parallelize
         let small_text = "hello";
-        let eight_small: Vec<_> = (0..8).map(|_| small_text).collect();
+        let eight_small: Vec<_> = std::iter::repeat_n(small_text, 8).collect();
         assert!(
             !should_use_parallel(&eight_small),
             "8 small texts below byte threshold should not parallelize"
@@ -601,7 +599,7 @@ mod tests {
 
         // 8 large texts (at threshold, enough bytes)
         let large_text = "a".repeat(150_000); // 150KB each, 8 * 150KB = 1.2MB
-        let eight_large: Vec<_> = (0..8).map(|_| large_text.as_str()).collect();
+        let eight_large: Vec<_> = std::iter::repeat_n(large_text.as_str(), 8).collect();
         assert!(
             should_use_parallel(&eight_large),
             "8 texts with >= 1MB should parallelize"

@@ -45,7 +45,9 @@ fn main() {
 pub const DOC_AI_THRESHOLD: f32 = {doc_ai:?};
 
 /// Calibrated probability at or below which a document reads as human-written (fitted at 2%
-/// validation FNR). Documents between [`DOC_HUMAN_THRESHOLD`] and [`DOC_AI_THRESHOLD`] without
+/// validation FNR).
+///
+/// Documents between [`DOC_HUMAN_THRESHOLD`] and [`DOC_AI_THRESHOLD`] without
 /// strong mixed-authorship evidence read as `Uncertain`.
 pub const DOC_HUMAN_THRESHOLD: f32 = {doc_human:?};
 

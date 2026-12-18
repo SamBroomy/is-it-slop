@@ -9,9 +9,7 @@ requires-python = ">=3.15"
 keywords        = ["pyo3", "rust", "text-cleaning", "tokenization"]
 classifiers     = [
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
-    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Rust",
     "Topic :: Text Processing",
     "Typing :: Typed",
@@ -38,5 +36,7 @@ module-name   = "is_it_slop_preprocessing._is_it_slop_preprocessing_rust_binding
 profile       = "release"
 python-source = "src"
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
+[tool.pytest]
+filterwarnings = ["error"]
+strict         = true
+testpaths      = ["tests"]

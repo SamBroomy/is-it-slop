@@ -8,6 +8,20 @@ dev = [
     "ty>=1.4.0",
 ]
 
+[tool.ty.terminal]
+error-on-warning = true
+
+# Rules that are off by default and catch real mistakes here; the unsound-* and
+# truthiness-test-of-none-union rules stay off because untyped libraries return `Any` and
+# `if value:` on an optional string is intended.
+[tool.ty.rules]
+blanket-ignore-comment        = "error"
+division-by-zero              = "error"
+missing-type-argument         = "error"
+possibly-missing-attribute    = "error"
+possibly-missing-import       = "error"
+possibly-unresolved-reference = "error"
+
 # torch comes from training's `cpu` or `cu135` extra (see its README), which a plain sync leaves out.
 [[tool.ty.overrides]]
 include = ["python/training/**"]

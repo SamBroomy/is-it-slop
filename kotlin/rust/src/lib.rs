@@ -544,25 +544,21 @@ mod tests {
 
     #[test]
     fn rejects_invalid_threshold() {
-        assert!(
-            analyze_each_bytes(
-                &["hello"],
-                AnalyzeOptions {
-                    threshold: Some(1.5),
-                    ..AnalyzeOptions::default()
-                }
-            )
-            .is_err()
-        );
-        assert!(
-            analyze_each_bytes(
-                &["hello"],
-                AnalyzeOptions {
-                    docs_per_forward: Some(0),
-                    ..AnalyzeOptions::default()
-                }
-            )
-            .is_err()
-        );
+        analyze_each_bytes(
+            &["hello"],
+            AnalyzeOptions {
+                threshold: Some(1.5),
+                ..AnalyzeOptions::default()
+            },
+        )
+        .unwrap_err();
+        analyze_each_bytes(
+            &["hello"],
+            AnalyzeOptions {
+                docs_per_forward: Some(0),
+                ..AnalyzeOptions::default()
+            },
+        )
+        .unwrap_err();
     }
 }

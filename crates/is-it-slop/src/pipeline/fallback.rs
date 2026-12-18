@@ -259,7 +259,7 @@ fn cooldown(consecutive_failures: u32) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, time::Duration};
+    use std::cell::Cell;
 
     use burn::tensor::TensorReadError;
 

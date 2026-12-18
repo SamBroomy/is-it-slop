@@ -181,7 +181,7 @@ def splice_short_spans(
 SpanSample = tuple[np.ndarray, np.ndarray, np.ndarray, np.float32, np.float32, np.bool_, np.float32]
 
 
-class SpanCutMixTrainDataset(Dataset):
+class SpanCutMixTrainDataset(Dataset[SpanSample]):
     """On-the-fly same-domain CutMix + short-span + seam-control dataset over CSR token caches."""
 
     def __init__(

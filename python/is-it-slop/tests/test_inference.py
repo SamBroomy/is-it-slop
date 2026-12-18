@@ -136,7 +136,7 @@ class TestSingleInference:
         text = "Reclassify this analysis at other thresholds."
         result = analyze(text)
         assert result.threshold is None
-        assert analyze(text, threshold=0.3).threshold == 0.3
+        assert analyze(text, threshold=0.3).threshold == pytest.approx(0.3)
         for t in (0.0, 0.25, 0.3, result.ai_probability, 1.0):
             at = analyze(text, threshold=t)
             assert result.classification_at(t) is at.classification

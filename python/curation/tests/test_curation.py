@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path  # ruff: ignore[typing-only-standard-library-import]
 from typing import Any
 
@@ -32,7 +33,7 @@ from curation import loaders
 SEED = 42
 
 
-def source(name: str = "s", *, take: Quota | str | int | dict | None = "all", **fields: Any) -> Source:
+def source(name: str = "s", *, take: Quota | str | int | dict[str, int] | None = "all", **fields: Any) -> Source:
     """Build a source with sensible defaults for tests."""
     quota = take if isinstance(take, Quota) else Quota.parse(take)
     fields = {"loader": "frame", "label_column": "label", **fields}
@@ -161,7 +162,7 @@ def test_exact_duplicates_inside_a_source_collapse() -> None:
 # ---------------------------------------------------------------------------------------------
 
 
-def guarded(rows: list[tuple[str, int, str]], prefix_chars: int = 0) -> tuple[pl.DataFrame, dict]:
+def guarded(rows: list[tuple[str, int, str]], prefix_chars: int = 0) -> tuple[pl.DataFrame, dict[str, dict[str, int]]]:
     df = pl.DataFrame(rows, schema={"text": pl.Utf8, "label": pl.Int8, "split": pl.Utf8}, orient="row")
     return apply_guards(add_keys(df, SEED, prefix_chars), prefix_chars=prefix_chars)
 
@@ -367,8 +368,6 @@ def test_build_is_reproducible(synthetic: Config, tmp_path) -> None:  # ruff: ig
 
 
 def test_sources_needing_credentials_are_skipped_not_fatal(synthetic: Config, tmp_path, monkeypatch) -> None:  # ruff: ignore[unannotated-parameter]
-    import dataclasses
-
     gated = dataclasses.replace(synthetic.sources[0], name="gated", requires="hf_token")
     config = dataclasses.replace(synthetic, sources=(*synthetic.sources, gated))
     monkeypatch.setattr(loaders, "get_token", lambda: None)
@@ -603,7 +602,7 @@ def test_normalise_breaks_and_ascii_punctuation() -> None:
     assert out["text"].to_list() == ['One-two "quoted"...\n\nNext paragraph.\n\nLast.']
 
 
-def _keys(n: int, *, generators: list, domains: list | None = None) -> pl.DataFrame:
+def _keys(n: int, *, generators: list[str | None], domains: list[str] | None = None) -> pl.DataFrame:
     return pl.DataFrame({
         "doc": list(range(n)),
         "label": [0 if g is None else 1 for g in generators],

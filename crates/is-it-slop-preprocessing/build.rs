@@ -23,7 +23,7 @@ fn main() {
 
     let gzipped = std::fs::read(DICTIONARY_PATH).expect("the joint-32k dictionary is present");
     let mut dictionary = String::new();
-    flate2::read::GzDecoder::new(&gzipped[..])
+    flate2::read::GzDecoder::new(gzipped.as_slice())
         .read_to_string(&mut dictionary)
         .expect("the joint-32k dictionary decompresses");
     let tokens = read_tiktoken(&dictionary).expect("the joint-32k dictionary is tiktoken");

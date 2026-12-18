@@ -58,8 +58,8 @@ pub(crate) fn prewarm(
     model: &ConvLex,
 ) -> Result<(), ForwardError> {
     let batch = super::strategy_for(backend).docs_per_forward().get();
-    let chunk = vec![0u16; ENCODER.chunk_size()];
-    let docs: Vec<&[u16]> = (0..batch).map(|_| chunk.as_slice()).collect();
+    let chunk = vec![0_u16; ENCODER.chunk_size()];
+    let docs: Vec<&[u16]> = std::iter::repeat_n(chunk.as_slice(), batch).collect();
     run_with(model, device, &docs).map(|_| ())
 }
 

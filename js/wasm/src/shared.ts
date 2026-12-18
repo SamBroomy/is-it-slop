@@ -5,15 +5,15 @@ export type Verdict = "human" | "ai_assisted" | "ai";
 
 export interface AnalyzeOptions {
   /** Override the four-way calibration with a binary AI threshold in `[0.0, 1.0]`. */
-  threshold?: number;
+  threshold?: number | undefined;
   /** Texts per forward pass, at least `1`. Scheduling changes speed, never results. */
-  docsPerForward?: number;
+  docsPerForward?: number | undefined;
   /** Run forward passes concurrently; this build is single-threaded, so it has no effect. */
-  concurrent?: boolean;
+  concurrent?: boolean | undefined;
   /** Include sentence-aligned CRF hotspots (`Analysis.hotspots`). Defaults to `false`. */
-  spans?: boolean;
+  spans?: boolean | undefined;
   /** Number of highest-scoring AI-leaning sentences to return. Defaults to `0`. */
-  topSentences?: number;
+  topSentences?: number | undefined;
 }
 
 export type ClassifyOptions = Pick<

@@ -1,5 +1,5 @@
 # cargo-deny policy: dependencies must be audited, permissively licensed, and
-# fetched only from crates.io. Package-scoped exceptions cover weak-copyleft or
+# fetched only from crates.io, with no wildcard versions or OpenSSL. Package-scoped exceptions cover weak-copyleft or
 # data-license crates pulled in by Burn, dirs, and webpki.
 [graph]
 targets      = []
@@ -43,3 +43,12 @@ unknown-registry = "deny"
 unknown-git      = "deny"
 allow-registry   = ["https://github.com/rust-lang/crates.io-index"]
 allow-git        = []
+
+[bans]
+multiple-versions    = "allow"  # Burn's dependency graph has duplicates
+wildcards            = "deny"
+allow-wildcard-paths = true  # workspace path dependencies
+deny                 = [
+    # The static musl CLI and the cross-built wheels have no system OpenSSL to link.
+    { crate = "openssl-sys", reason = "TLS goes through rustls; static musl builds have no system OpenSSL" },
+]

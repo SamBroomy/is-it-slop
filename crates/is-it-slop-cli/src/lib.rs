@@ -40,10 +40,22 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use owo_colors::OwoColorize;
 
 mod agent;
+#[expect(
+    unnameable_types,
+    reason = "`Cli` field types; the launchers only parse and dispatch a `Cli`"
+)]
 mod config;
 mod failure;
+#[expect(
+    unnameable_types,
+    reason = "`Cli` field types; the launchers only parse and dispatch a `Cli`"
+)]
 mod input;
 mod install_source;
+#[expect(
+    unnameable_types,
+    reason = "`Cli` field types; the launchers only parse and dispatch a `Cli`"
+)]
 mod output;
 mod self_update;
 
@@ -382,9 +394,10 @@ pub fn init_logging() {
         .try_init();
 }
 
-/// Run a parsed command line and return the process exit code. `install_source` is asked only for
-/// `self update`, so a host whose executable is not the CLI (the Python and Node.js launchers)
-/// can say how it was installed.
+/// Run a parsed command line and return the process exit code.
+///
+/// `install_source` is asked only for `self update`, so a host whose executable is not the CLI (the
+/// Python and Node.js launchers) can say how it was installed.
 #[must_use]
 pub fn dispatch(cli: &Cli, install_source: impl FnOnce() -> InstallSource) -> u8 {
     match &cli.command {
@@ -486,9 +499,11 @@ fn run(config: &Config) -> Result<u8, Failure> {
     Ok(result?.exit_code(config.exit))
 }
 
-/// Documents handed to the detector per pass; the backend's scheduling strategy decides how
-/// a pass is spread over forwards and threads. Bounds memory and how much output waits on the
-/// model at once; 256 also holds four of the accelerator backends' 64-document passes.
+/// Documents handed to the detector per pass.
+///
+/// The backend's scheduling strategy decides how a pass is spread over forwards and threads. Bounds
+/// memory and how much output waits on the model at once; 256 also holds four of the accelerator
+/// backends' 64-document passes.
 pub const BATCH_SIZE: usize = 256;
 
 const DEFAULT_BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(BATCH_SIZE).expect("BATCH_SIZE > 0");
@@ -621,7 +636,7 @@ fn drive(
     drop(result_tx);
 
     let mut pending: BTreeMap<usize, BatchResult> = BTreeMap::new();
-    let mut next_seq = 0usize;
+    let mut next_seq = 0_usize;
     let mut summary = RunSummary::default();
     let mut failure: Option<Failure> = sink.begin(out).err().map(Failure::Output);
     let mut worker_panicked = false;
@@ -728,14 +743,14 @@ fn produce_batches(
         receivers.push(Some(rx));
     }
     let spawn_limit = readers.max(1).min(count);
-    let mut next_spawn = 0usize;
+    let mut next_spawn = 0_usize;
     let mut handles = Vec::with_capacity(count);
     while next_spawn < spawn_limit {
         spawn_reader(next_spawn, locations, &mut senders, &mut handles)?;
         next_spawn += 1;
     }
     let mut batch = Vec::with_capacity(batch_size);
-    let mut seq = 0usize;
+    let mut seq = 0_usize;
     for (location, receiver) in receivers.iter_mut().enumerate() {
         let receiver = receiver.take().expect("each location has a receiver");
         loop {
@@ -863,7 +878,8 @@ fn process_batch(
     batch: Batch,
 ) -> Vec<WorkerItem> {
     let items = batch.items;
-    let mut outcomes: Vec<Option<WorkerItem>> = (0..items.len()).map(|_| None).collect();
+    let mut outcomes: Vec<Option<WorkerItem>> =
+        std::iter::repeat_with(|| None).take(items.len()).collect();
     {
         let texts: Vec<&str> = items
             .iter()
@@ -917,7 +933,7 @@ fn process_batch(
 #[cfg(test)]
 mod tests {
     use config::{Classify, Render, tests::every_command_line};
-    use output::{ExitPolicy, Item};
+    use output::Item;
 
     use super::*;
 

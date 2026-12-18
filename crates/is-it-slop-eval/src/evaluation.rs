@@ -1,5 +1,7 @@
 //! The evaluation metrics: ROC AUC, the best-F1 threshold, temperature scaling and threshold
-//! metrics, each unit-tested against the sklearn function it matches. Labels are `{0.0, 1.0}`
+//! metrics.
+//!
+//! Each is unit-tested against the sklearn function it matches. Labels are `{0.0, 1.0}`
 //! floats and scores are probabilities (or anything monotone in them, for AUC).
 
 /// Area under the ROC curve via the Mann-Whitney U statistic, with average ranks for ties.
@@ -22,7 +24,7 @@ pub fn roc_auc(labels: &[f32], scores: &[f32]) -> f64 {
 
     // Average ranks over tied score runs (1-based ranks, as in the U statistic). The comparison
     // is deliberately exact: only bitwise-equal scores are a tie, matching sklearn.
-    let mut ranks = vec![0.0f64; scores.len()];
+    let mut ranks = vec![0.0_f64; scores.len()];
     let mut i = 0;
     #[expect(
         clippy::float_cmp,
@@ -79,7 +81,7 @@ fn pr_curve(labels: &[f32], probs: &[f32]) -> Vec<PrPoint> {
     );
 
     let mut points = Vec::new();
-    let (mut tp, mut fp) = (0.0f64, 0.0f64);
+    let (mut tp, mut fp) = (0.0_f64, 0.0_f64);
     #[expect(
         clippy::float_cmp,
         reason = "ties are defined by bitwise-equal scores, as in sklearn"
@@ -144,13 +146,13 @@ pub fn fit_temperature(labels: &[f32], logits: &[f32]) -> f64 {
             .zip(logits)
             .map(|(&y, &z)| {
                 let z = f64::from(z) / t;
-                z.max(0.0) - z * f64::from(y) + (1.0 + (-z.abs()).exp()).ln()
+                z.max(0.0) - z * f64::from(y) + (-z.abs()).exp().ln_1p()
             })
             .sum::<f64>()
             / labels.len() as f64
     };
-    let (mut lo, mut hi) = (0.05f64.ln(), 20f64.ln());
-    let phi = (5f64.sqrt() - 1.0) / 2.0;
+    let (mut lo, mut hi) = (0.05_f64.ln(), 20_f64.ln());
+    let phi = (5_f64.sqrt() - 1.0) / 2.0;
     let (mut a, mut b) = (hi - phi * (hi - lo), lo + phi * (hi - lo));
     let (mut fa, mut fb) = (nll(a.exp()), nll(b.exp()));
     for _ in 0..60 {
@@ -194,7 +196,7 @@ pub struct ThresholdMetrics {
 /// Score `prob >= threshold` predictions against the labels.
 #[must_use]
 pub fn score(labels: &[f32], probs: &[f32], threshold: f32) -> ThresholdMetrics {
-    let (mut tp, mut fp, mut tn, mut fn_) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let (mut tp, mut fp, mut tn, mut fn_) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
     for (&label, &prob) in labels.iter().zip(probs) {
         match (label > 0.5, prob >= threshold) {
             (true, true) => tp += 1.0,
@@ -252,7 +254,7 @@ mod tests {
 
     #[test]
     fn threshold_at_best_f1_matches_sklearn() {
-        let cases = [(A, 0.35f32), (B, 0.65), (C, 0.7)];
+        let cases = [(A, 0.35_f32), (B, 0.65), (C, 0.7)];
         for ((labels, probs), want) in cases {
             let got = threshold_at_best_f1(labels, probs);
             assert!((got - want).abs() < 1e-9, "got {got}, sklearn says {want}");
@@ -270,7 +272,7 @@ mod tests {
         // of positives is sigmoid(z / 2), so the NLL-optimal temperature is 2 (up to count
         // rounding).
         let (mut labels, mut logits) = (Vec::new(), Vec::new());
-        for z in [-4.0f32, -2.0, 0.0, 2.0, 4.0] {
+        for z in [-4.0_f32, -2.0, 0.0, 2.0, 4.0] {
             let p = 1.0 / (1.0 + (-z / 2.0).exp());
             let pos = (1000.0 * p).round() as usize;
             for i in 0..1000 {
@@ -287,7 +289,7 @@ mod tests {
         // sklearn accuracy/precision/recall/f1/mcc on case B at three thresholds.
         let cases = [
             (
-                0.5f32,
+                0.5_f32,
                 0.625,
                 0.6,
                 0.75,

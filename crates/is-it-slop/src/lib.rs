@@ -496,7 +496,7 @@ mod tests {
         let texts = ["Real text here.", "   ", "", "More real text."];
         let results = Detector::new().analyze_each(&texts);
         assert_eq!(results.len(), 4);
-        assert!(results[0].is_ok());
+        results[0].as_ref().unwrap();
         assert_eq!(results[1].as_ref().err(), Some(&Error::EmptyInput));
         assert_eq!(results[2].as_ref().err(), Some(&Error::EmptyInput));
         let alone = analyze("More real text.").unwrap();
@@ -508,15 +508,17 @@ mod tests {
     #[test]
     fn analyze_batch_is_all_or_nothing() {
         let detector = Detector::new();
-        assert!(detector.analyze_batch(&["Real text here.", "   "]).is_err());
-        assert!(detector.analyze_batch::<&str>(&[]).is_err());
+        detector
+            .analyze_batch(&["Real text here.", "   "])
+            .unwrap_err();
+        detector.analyze_batch::<&str>(&[]).unwrap_err();
         assert_eq!(detector.analyze_batch(&["One.", "Two."]).unwrap().len(), 2);
     }
 
     #[test]
     fn blank_text_is_an_error() {
-        assert!(analyze("").is_err());
-        assert!(analyze("   \n\t  ").is_err());
+        analyze("").unwrap_err();
+        analyze("   \n\t  ").unwrap_err();
     }
 
     #[test]

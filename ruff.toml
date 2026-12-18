@@ -48,46 +48,24 @@ split-on-trailing-comma = false
     "too-many-nested-blocks",
     "complex-structure",
 ]
-"python/training/bench_corpus.py"     = [
-    "missing-docstring-returns-section",
-    "undocumented-raised-exception",
-    "print",
-    "raise-exception-with-message",
-]
+"python/training/bench_corpus.py"     = ["print"]
 "python/training/plot_bench.py"       = [
-    "missing-docstring-returns-section",
     "print",
-    "too-many-parameters",
-    "too-many-positional-parameters",
     "too-many-locals",
-    "too-many-statements",
     "too-many-branches",
     "complex-structure",
 ]
 "python/**/tests/**"                  = [
     "implicit-namespace-package",  # test folders are not packages (one pytest run covers several)
-    "import-outside-top-level",  # tests import what they exercise lazily
-    "undocumented-public-module",
-    "undocumented-public-class",
     "undocumented-public-method",
     "undocumented-public-function",
-    "undocumented-public-package",
     "missing-docstring-returns-section",
-    "commented-out-code",
-    "non-executable-file-with-shebang",
-    "boolean-positional-value-in-call",
-    "non-lowercase-parameter-name",
-    "non-lowercase-variable-in-function",
     "too-many-locals",
-    "too-many-statements",
     "magic-value-comparison",
-    "print",
     "assert",
     "suspicious-pickle-usage",
     "suspicious-pickle-import",
-    "float-equality-comparison",
     "unused-self",
-    "pytest-raises-too-broad",
     "any-type",  # helpers over a module loaded by path have no importable types
     "raise-exception-with-message",  # test doubles raise with short literal messages
     "string-literal-in-exception",

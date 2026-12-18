@@ -58,6 +58,7 @@
 !/.config/yamlfmt.yaml
 !.editorconfig
 !.clang-format
+!/typos.toml
 !.zed/settings.json
 !assets/*.svg
 !assets/*.png
@@ -100,6 +101,7 @@
 !/c/README.md
 !/c/justfile
 !/c/compile_flags.txt
+!/c/.clang-tidy
 !/c/include/*.h
 !/c/tests/*.c
 !/c/scripts/*.sh

@@ -258,7 +258,7 @@ pub(crate) fn warning_flags(analysis: &Analysis<'_>) -> Vec<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use is_it_slop::{Detector, Threshold};
+    use is_it_slop::Detector;
 
     use super::*;
 

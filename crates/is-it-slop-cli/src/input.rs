@@ -318,7 +318,7 @@ fn frame<'a>(
             }
         }
         Framing::Jsonl => {
-            let mut record_index = 0usize;
+            let mut record_index = 0_usize;
             Box::new(numbered_lines(reader).filter_map(move |(i, line)| {
                 let line_number = i + 1;
                 let line = match line {
@@ -534,7 +534,7 @@ mod tests {
             Framing::Jsonl,
         ));
         assert_eq!(docs.len(), 3);
-        assert!(docs[0].is_ok());
+        docs[0].as_ref().unwrap();
         let err = docs[1].as_ref().unwrap_err();
         assert_eq!(err.id, record(2, None));
         assert!(err.error.to_string().contains("record 2"), "{}", err.error);
@@ -594,12 +594,12 @@ mod tests {
         let bytes: &[u8] = b"caf\xe9\nnext line\n";
         let lines: Vec<_> = numbered_lines(Box::new(bytes)).collect();
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].1.is_err());
+        lines[0].1.as_ref().unwrap_err();
         assert_eq!(lines[1].1.as_deref().unwrap(), "next line");
 
         let lines: Vec<_> = numbered_lines(Box::new(BufReader::new(Broken))).collect();
         assert_eq!(lines.len(), 1, "one error, then no more lines");
-        assert!(lines[0].1.is_err());
+        lines[0].1.as_ref().unwrap_err();
     }
 
     #[test]
@@ -661,6 +661,6 @@ mod tests {
 
     #[test]
     fn text_and_file_conflict() {
-        assert!(Cli::try_parse_from(["is-it-slop", "-f", "a.txt", "hello"]).is_err());
+        Cli::try_parse_from(["is-it-slop", "-f", "a.txt", "hello"]).unwrap_err();
     }
 }
