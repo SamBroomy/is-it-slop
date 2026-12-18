@@ -56,6 +56,7 @@ use jni::{
     errors::ThrowRuntimeExAndDefault,
     jni_str,
     objects::{JClass, JObjectArray, JString},
+    refs::IntoAuto,
     strings::JNIString,
     sys::{jboolean, jbyteArray, jfloat, jint, jstring},
 };
@@ -336,7 +337,9 @@ fn read_texts(
     let len = texts.len(env)?;
     (0..len)
         .map(|i| {
-            let element = texts.get_element(env, i)?;
+            // Free each element's local reference now: Android 7's local reference table holds
+            // 512, so a large batch would overflow it before the native call returns.
+            let element = texts.get_element(env, i)?.auto();
             Ok(element.try_to_string(env)?)
         })
         .collect()
