@@ -1,7 +1,12 @@
 import { createRequire } from "node:module";
 
 export type Classification = "human" | "ai" | "mixed" | "uncertain";
-export type Basis = "score" | "spans" | "contradiction" | "threshold";
+export type Basis =
+  | "score"
+  | "spans"
+  | "contradiction"
+  | "threshold"
+  | "too_short";
 export type Strength = "clear" | "close";
 export type Verdict = "human" | "ai_assisted" | "ai";
 /** Every backend name, `"auto"` first; `availableBackends()` lists the ones this host can run. */
@@ -153,6 +158,7 @@ interface NativeAddon {
   docAiThreshold(): number;
   docHumanThreshold(): number;
   shortTextWarningTokens(): number;
+  minJudgedTokens(): number;
   mixedMinShare(): number;
   branchSplitGap(): number;
   availableBackends(): ConcreteBackend[];
@@ -223,6 +229,7 @@ export const DOC_AI_THRESHOLD: number = native.docAiThreshold();
 export const DOC_HUMAN_THRESHOLD: number = native.docHumanThreshold();
 export const SHORT_TEXT_WARNING_TOKENS: number =
   native.shortTextWarningTokens();
+export const MIN_JUDGED_TOKENS: number = native.minJudgedTokens();
 export const MIXED_MIN_SHARE: number = native.mixedMinShare();
 export const BRANCH_SPLIT_GAP: number = native.branchSplitGap();
 

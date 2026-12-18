@@ -1,5 +1,10 @@
 export type Classification = "human" | "ai" | "mixed" | "uncertain";
-export type Basis = "score" | "spans" | "contradiction" | "threshold";
+export type Basis =
+  | "score"
+  | "spans"
+  | "contradiction"
+  | "threshold"
+  | "too_short";
 export type Strength = "clear" | "close";
 export type Verdict = "human" | "ai_assisted" | "ai";
 

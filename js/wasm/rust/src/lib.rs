@@ -12,8 +12,8 @@
 use std::num::NonZeroUsize;
 
 use is_it_slop::{
-    Analysis, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error, MODEL_VERSION,
-    SHORT_TEXT_WARNING_TOKENS, Threshold, ThresholdError,
+    Analysis, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error, MIN_JUDGED_TOKENS,
+    MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, ThresholdError,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
     offsets::Cursor,
     tuning::Concurrency,
@@ -248,6 +248,14 @@ pub fn doc_human_threshold() -> f32 {
 #[wasm_bindgen]
 pub fn short_text_warning_tokens() -> u32 {
     u32::try_from(SHORT_TEXT_WARNING_TOKENS).expect("SHORT_TEXT_WARNING_TOKENS fits u32")
+}
+
+/// Return the token count below which the default verdict is `"uncertain"` with basis
+/// `"too_short"`.
+#[must_use]
+#[wasm_bindgen]
+pub fn min_judged_tokens() -> u32 {
+    u32::try_from(MIN_JUDGED_TOKENS).expect("MIN_JUDGED_TOKENS fits u32")
 }
 
 /// Return the minimum span share required for `Mixed`.
