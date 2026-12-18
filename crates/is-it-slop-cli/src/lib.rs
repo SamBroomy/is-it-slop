@@ -70,8 +70,8 @@ fn after_long_help() -> String {
     )
 }
 
-const AFTER_LONG_HELP_REST: &str = "\
-    \u{1b}[1mMixed\u{1b}[0m      Substantial parts read human and others AI, or much of the text is
+// Starts on the opening line: a `\` line continuation would also strip the Mixed row's indent.
+const AFTER_LONG_HELP_REST: &str = "    \u{1b}[1mMixed\u{1b}[0m      Substantial parts read human and others AI, or much of the text is
                AI-assisted (human writing rewritten by AI). Decided sentence by sentence,
                whatever the overall score.
     \u{1b}[1mUncertain\u{1b}[0m  The score is between the cutoffs, or it reads AI while the sentences read
@@ -1076,6 +1076,15 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn help_verdict_rows_share_one_indent() {
+        let help = after_long_help();
+        for verdict in ["Human", "AI", "Mixed", "Uncertain"] {
+            let row = format!("\n    \u{1b}[1m{verdict}\u{1b}[0m");
+            assert!(help.contains(&row), "{verdict} row is not indented");
         }
     }
 
