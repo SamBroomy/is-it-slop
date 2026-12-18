@@ -3928,6 +3928,7 @@ dependencies = [
  "criterion",
  "is-it-slop-model",
  "is-it-slop-preprocessing",
+ "llvm-sys",
  "rayon",
  "serde",
  "serde_json",

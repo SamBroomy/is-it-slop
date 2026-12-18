@@ -12,6 +12,9 @@ keywords.workspace     = true
 categories.workspace   = true
 exclude                = ["benches/**", "tests/fixtures/**"]
 
+[package.metadata.cargo-shear]
+ignored = ["llvm-sys"]
+
 [features]
 default      = ["flex-simd", "parallel"]
 # The feature set CI builds, tests and docs with. `--all-features` is never a valid build of this
@@ -19,7 +22,7 @@ default      = ["flex-simd", "parallel"]
 # macOS.
 all-testable = ["flex-simd", "parallel", "serde"]
 apple-amx    = ["burn/apple-amx"]
-cuda         = ["burn/cuda", "gpu"]
+cuda         = ["dep:llvm-sys", "burn/cuda", "gpu"]
 # Inference backends. Flex (burn's pure-Rust CPU backend) is always compiled; GPU backends are
 # compiled feature-by-feature and selected at run time (see `backend::Backend`). A build with any
 # GPU backend keeps a Flex model for small calls and fallback. Only Flex runs in CI; wgpu and
@@ -56,6 +59,9 @@ is-it-slop-model         = { workspace = true }
 is-it-slop-preprocessing = { workspace = true }
 
 burn      = { workspace = true, features = ["flex", "safetensors", "std"] }
+# Not used directly: pins cubecl-cuda's llvm-sys, whose 231.0.6 drops the target initialisers
+# pliron-llvm imports, so the cuda build fails to compile without `--locked`.
+llvm-sys  = { version = "=231.0.4", optional = true }
 rayon     = { workspace = true, optional = true }
 serde     = { workspace = true, optional = true }
 thiserror = { workspace = true }
