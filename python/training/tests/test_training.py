@@ -1,7 +1,7 @@
 """Offline checks of the pieces the Rust crate depends on."""
 
 import json
-from pathlib import Path
+lazy from pathlib import Path
 
 import numpy as np
 import pytest

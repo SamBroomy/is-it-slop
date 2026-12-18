@@ -15,9 +15,9 @@ from pathlib import Path
 from dotenv import find_dotenv, load_dotenv
 from loguru import logger
 
-from .build import build
-from .config import load_config
-from .loaders import missing_credentials
+from curation.build import build
+from curation.config import load_config
+from curation.loaders import missing_credentials
 
 DEFAULT_CONFIG = resources.files("curation") / "sources.toml"
 

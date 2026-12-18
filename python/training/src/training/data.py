@@ -18,7 +18,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from .paths import TOKENIZER_ASSET
+from training.paths import TOKENIZER_ASSET
 
 if TYPE_CHECKING:
     from pathlib import Path

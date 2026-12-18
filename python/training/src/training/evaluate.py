@@ -13,12 +13,12 @@ from scipy.special import logsumexp
 from sklearn.metrics import roc_auc_score
 from torch.nn import functional
 
-from .config import N_BUCKETS
+from training.config import N_BUCKETS
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from .model import ConvLex
+    from training.model import ConvLex
 
 BUCKET_CENTERS = np.linspace(0.0, 1.0, N_BUCKETS, dtype=np.float32)
 """Centers of the 15 ordered per-chunk AI-fraction buckets."""

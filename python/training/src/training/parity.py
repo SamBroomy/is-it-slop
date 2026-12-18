@@ -20,8 +20,8 @@ import numpy as np
 import torch
 from safetensors.torch import load_file, save_file
 
-from .config import ModelConfig
-from .model import ConvLex
+from training.config import ModelConfig
+from training.model import ConvLex
 
 if TYPE_CHECKING:
     import argparse

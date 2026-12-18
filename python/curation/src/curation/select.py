@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 
 if TYPE_CHECKING:
-    from .config import Source
+    from curation.config import Source
 
 SPLITS = ("train", "test", "validation", "holdout")
 PROPORTIONAL = SPLITS[:3]

@@ -1,21 +1,25 @@
 """Command line: `training prepare`, `train`, `export`, `parity` and `tokenizer`.
 
-torch is an optional extra, so only the commands that run the model import it, when they run.
+torch is an optional extra: the imports are lazy, so `prepare` and `tokenizer` run without it.
 """
-
-# ruff: file-ignore[import-outside-top-level]
-
-from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from .config import ModelConfig
-from .paths import FIXTURES, REPO
+lazy import numpy as np
+lazy import polars as pl
+lazy import torch
 
-if TYPE_CHECKING:
-    import numpy as np
+from training.config import ModelConfig
+from training.paths import FIXTURES, REPO
+lazy from training.calibrate import fit_calibration
+lazy from training.data import boundary_lut, build_synthetic_hybrid_eval
+lazy from training.export import export, half_precision_cost
+lazy from training.model import ConvLex
+lazy from training.parity import real, tiny
+lazy from training.prepare import prepare
+lazy from training.tokenizer import rebuild
+lazy from training.train import train
 
 CALIBRATION_SUITE_SEED = 999
 """Seed of the validation splice suite the token thresholds are fitted on. Each threshold is a 5% tail of
@@ -24,28 +28,16 @@ a few hundred pure documents, so another seed moves them noticeably; keep it to 
 
 def default_device() -> str:
     """CUDA when torch can see a GPU, else the CPU."""
-    import torch
-
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
 def _load_split(cache: Path, split: str) -> tuple[np.ndarray, np.ndarray]:
-    import numpy as np
 
     return np.load(cache / f"{split}.joint32k.ids.npy", mmap_mode="r"), np.load(cache / f"{split}.joint32k.offsets.npy")
 
 
 def run_export(args: argparse.Namespace) -> None:
     """Calibrate a checkpoint and write the files the Rust crate embeds."""
-    import numpy as np
-    import polars as pl
-    import torch
-
-    from .calibrate import fit_calibration
-    from .data import boundary_lut, build_synthetic_hybrid_eval
-    from .export import export, half_precision_cost
-    from .model import ConvLex
-
     device = torch.device(args.device or default_device())
     fallback = ModelConfig(trunk_dim=args.trunk_dim, hidden=args.hidden, max_chunks=args.max_chunks)
     model, config = ConvLex.from_checkpoint(args.checkpoint, device=device, fallback=fallback)
@@ -79,37 +71,27 @@ def run_export(args: argparse.Namespace) -> None:
 
 def run_prepare(args: argparse.Namespace) -> None:
     """Tokenize the curated splits into the caches training reads."""
-    from .prepare import prepare
-
     prepare(args.data_dir, args.cache_dir)
 
 
 def run_tokenizer(args: argparse.Namespace) -> None:
     """Retrain the joint-32k tokenizer, to reproduce or audit the shipped one."""
-    from .tokenizer import rebuild
-
     print(rebuild(args.data_dir, args.out, args.hn_parquets))
 
 
 def run_train(args: argparse.Namespace) -> None:
     """Train one model; see `training.train`."""
-    from .train import train
-
     args.device = args.device or default_device()
     train(args)
 
 
 def run_parity_tiny(args: argparse.Namespace) -> None:
     """Write a small random-weight model and padded documents that exercise every masking path."""
-    from .parity import tiny
-
     tiny(args)
 
 
 def run_parity_real(args: argparse.Namespace) -> None:
     """Write a trained checkpoint and 32 holdout documents, spread over the length distribution."""
-    from .parity import real
-
     real(args)
 
 

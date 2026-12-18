@@ -25,10 +25,10 @@ from torch.nn import functional
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 
-from .config import ModelConfig
-from .data import PackedSpanCollate, SpanCutMixTrainDataset, boundary_lut, build_synthetic_hybrid_eval
-from .evaluate import eval_docs_span, eval_hybrid_suite, fit_temperature, holdout_breakdown, sigmoid
-from .model import ConvLex, soft_bucket_targets
+from training.config import ModelConfig
+from training.data import PackedSpanCollate, SpanCutMixTrainDataset, boundary_lut, build_synthetic_hybrid_eval
+from training.evaluate import eval_docs_span, eval_hybrid_suite, fit_temperature, holdout_breakdown, sigmoid
+from training.model import ConvLex, soft_bucket_targets
 
 if TYPE_CHECKING:
     import argparse

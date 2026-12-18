@@ -17,7 +17,7 @@ from typing import Any
 
 import polars as pl
 
-from .stats import FORMAT_FEATURES
+from curation.stats import FORMAT_FEATURES
 
 LENGTH_BREAKS = (400, 800, 1600, 3200)
 CELL_FEATURES = ("markdown", "paragraph_breaks", "non_ascii", "em_dash")

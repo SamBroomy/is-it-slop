@@ -83,7 +83,7 @@ jobs:
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           target: ${{ matrix.platform.target }}
-          args: --profile dist --features ${{ matrix.platform.features }} --out dist --interpreter 3.11 3.12 3.13 3.14
+          args: --profile dist --features ${{ matrix.platform.features }} --out dist --interpreter 3.11 3.12 3.13 3.14 3.15
           rust-toolchain: 1.100.1
           manylinux: ${{ matrix.platform.manylinux }}
           working-directory: ${{ matrix.python-crate.path }}

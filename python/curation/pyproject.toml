@@ -5,7 +5,7 @@ description     = "Builds the human/AI text dataset the is-it-slop model is trai
 authors         = [
     { name = "SamBroomy", email = "36888606+SamBroomy@users.noreply.github.com" },
 ]
-requires-python = ">=3.12"
+requires-python = ">=3.15"
 readme          = "README.md"
 license         = { text = "MIT" }
 dependencies    = [

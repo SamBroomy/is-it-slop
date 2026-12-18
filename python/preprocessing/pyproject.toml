@@ -5,7 +5,7 @@ description     = "The is-it-slop text cleaner and tokenizer, for building train
 authors         = [
     { name = "SamBroomy", email = "36888606+SamBroomy@users.noreply.github.com" },
 ]
-requires-python = ">=3.12"
+requires-python = ">=3.15"
 keywords        = ["pyo3", "rust", "text-cleaning", "tokenization"]
 classifiers     = [
     "Programming Language :: Python :: 3 :: Only",

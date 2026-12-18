@@ -21,7 +21,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional
 
-from .config import N_BUCKETS, ModelConfig
+from training.config import N_BUCKETS, ModelConfig
 
 if TYPE_CHECKING:
     from pathlib import Path

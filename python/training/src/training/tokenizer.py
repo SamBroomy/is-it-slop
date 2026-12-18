@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 from tokenizers import Regex, Tokenizer, decoders, models, pre_tokenizers, trainers
 
-from .paths import TOKENIZER_ASSET
+from training.paths import TOKENIZER_ASSET
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

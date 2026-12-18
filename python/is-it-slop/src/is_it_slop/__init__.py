@@ -4,7 +4,7 @@ Fast Rust-backed inference for detecting AI-generated text, with both a Python A
 and a command-line interface.
 """
 
-from ._internal import (
+from is_it_slop._internal import (
     BRANCH_SPLIT_GAP,
     DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD,

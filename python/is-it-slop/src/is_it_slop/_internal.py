@@ -13,25 +13,25 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
-from ._is_it_slop_rust_bindings import BRANCH_SPLIT_GAP as _BRANCH_SPLIT_GAP
-from ._is_it_slop_rust_bindings import DOC_AI_THRESHOLD as _DOC_AI_THRESHOLD
-from ._is_it_slop_rust_bindings import DOC_HUMAN_THRESHOLD as _DOC_HUMAN_THRESHOLD
-from ._is_it_slop_rust_bindings import MIXED_MIN_SHARE as _MIXED_MIN_SHARE
-from ._is_it_slop_rust_bindings import MODEL_VERSION as _MODEL_VERSION
-from ._is_it_slop_rust_bindings import SHORT_TEXT_WARNING_TOKENS as _SHORT_TEXT_WARNING_TOKENS
-from ._is_it_slop_rust_bindings import AnalysisResult as _AnalysisResult
-from ._is_it_slop_rust_bindings import Chunk as _Chunk
-from ._is_it_slop_rust_bindings import Hotspot as _Hotspot
-from ._is_it_slop_rust_bindings import SentenceScore as _SentenceScore
-from ._is_it_slop_rust_bindings import __version__
-from ._is_it_slop_rust_bindings import analyze as _analyze
-from ._is_it_slop_rust_bindings import analyze_batch as _analyze_batch
-from ._is_it_slop_rust_bindings import analyze_each as _analyze_each
-from ._is_it_slop_rust_bindings import available_backends as _available_backends
-from ._is_it_slop_rust_bindings import backend_info as _backend_info
-from ._is_it_slop_rust_bindings import classify as _classify
-from ._is_it_slop_rust_bindings import fallback_report as _fallback_report
-from ._is_it_slop_rust_bindings import warm_up as _warm_up
+from is_it_slop._is_it_slop_rust_bindings import BRANCH_SPLIT_GAP as _BRANCH_SPLIT_GAP
+from is_it_slop._is_it_slop_rust_bindings import DOC_AI_THRESHOLD as _DOC_AI_THRESHOLD
+from is_it_slop._is_it_slop_rust_bindings import DOC_HUMAN_THRESHOLD as _DOC_HUMAN_THRESHOLD
+from is_it_slop._is_it_slop_rust_bindings import MIXED_MIN_SHARE as _MIXED_MIN_SHARE
+from is_it_slop._is_it_slop_rust_bindings import MODEL_VERSION as _MODEL_VERSION
+from is_it_slop._is_it_slop_rust_bindings import SHORT_TEXT_WARNING_TOKENS as _SHORT_TEXT_WARNING_TOKENS
+from is_it_slop._is_it_slop_rust_bindings import AnalysisResult as _AnalysisResult
+from is_it_slop._is_it_slop_rust_bindings import Chunk as _Chunk
+from is_it_slop._is_it_slop_rust_bindings import Hotspot as _Hotspot
+from is_it_slop._is_it_slop_rust_bindings import SentenceScore as _SentenceScore
+from is_it_slop._is_it_slop_rust_bindings import __version__
+from is_it_slop._is_it_slop_rust_bindings import analyze as _analyze
+from is_it_slop._is_it_slop_rust_bindings import analyze_batch as _analyze_batch
+from is_it_slop._is_it_slop_rust_bindings import analyze_each as _analyze_each
+from is_it_slop._is_it_slop_rust_bindings import available_backends as _available_backends
+from is_it_slop._is_it_slop_rust_bindings import backend_info as _backend_info
+from is_it_slop._is_it_slop_rust_bindings import classify as _classify
+from is_it_slop._is_it_slop_rust_bindings import fallback_report as _fallback_report
+from is_it_slop._is_it_slop_rust_bindings import warm_up as _warm_up
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

@@ -11,18 +11,18 @@ import is_it_slop_preprocessing
 import polars as pl
 from loguru import logger
 
-from . import stats
-from .balance import balance
-from .features import COLUMNS as FEATURE_COLUMNS
-from .features import add_features
-from .guards import add_keys, apply_guards, clean
-from .loaders import load_source, missing_credentials
-from .select import PROPORTIONAL, SPLITS, assign_splits, key_rows
+from curation import stats
+from curation.balance import balance
+from curation.features import COLUMNS as FEATURE_COLUMNS
+from curation.features import add_features
+from curation.guards import add_keys, apply_guards, clean
+from curation.loaders import load_source, missing_credentials
+from curation.select import PROPORTIONAL, SPLITS, assign_splits, key_rows
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from .config import Config, Source
+    from curation.config import Config, Source
 
 DISABLED = "disabled in sources.toml"
 

@@ -1,6 +1,10 @@
-line-length = 120
-show-fixes  = true
-src         = ["python/"]
+line-length             = 120
+# The published binding supports every Python its wheels are built for; the internal workspace
+# packages (preprocessing, curation, training) run on the workspace Python only.
+target-version          = "py311"
+per-file-target-version = { "python/preprocessing/**" = "py315", "python/curation/**" = "py315", "python/training/**" = "py315" }
+show-fixes              = true
+src                     = ["python/"]
 
 [lint]
 preview = true
@@ -12,6 +16,9 @@ ignore  = [
     "incorrect-blank-line-before-class-docstring",  # incompatible with D211 (no blank line), which stays on
     "multiline-docstring-summary-on-first-line",  # incompatible with D213 (summary on the second line), which stays on
 ]
+
+[lint.flake8-tidy-imports]
+ban-relative-imports = "all"
 
 [lint.isort]
 split-on-trailing-comma = false

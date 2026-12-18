@@ -20,15 +20,15 @@ import torch
 from safetensors.torch import save_file
 from sklearn.metrics import roc_auc_score
 
-from .evaluate import eval_docs_span
-from .paths import REPO
+from training.evaluate import eval_docs_span
+from training.paths import REPO
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from .calibrate import Calibration
-    from .config import ModelConfig
-    from .model import ConvLex
+    from training.calibrate import Calibration
+    from training.config import ModelConfig
+    from training.model import ConvLex
 
 TOKENIZER = "joint-32k"
 VOCAB_SIZE = 32_768

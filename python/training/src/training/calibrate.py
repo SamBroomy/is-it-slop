@@ -26,7 +26,7 @@ import numpy as np
 from scipy.optimize import minimize
 from sklearn.linear_model import LogisticRegression
 
-from .evaluate import (
+from training.evaluate import (
     build_token_features,
     crf_viterbi_and_marginals,
     eval_docs_span,
@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
     import torch
 
-    from .model import ConvLex
+    from training.model import ConvLex
 
 MIN_LENGTH_TOKENS = 8
 """Documents shorter than this are treated as this long when picking their temperature."""
