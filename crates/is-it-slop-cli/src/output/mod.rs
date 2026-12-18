@@ -491,13 +491,20 @@ pub(super) fn preview(text: &str, max_chars: usize) -> String {
     out
 }
 
-/// `"{id}: "` when results need their id, otherwise nothing.
+/// `"{id}: "` when results need their id, otherwise nothing. Newlines, carriage returns and tabs
+/// in the id are escaped so a result stays on one line; backslashes are left alone so Windows
+/// paths stay intact.
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "private formatting helper; the flag is named at every call site"
 )]
 fn prefix(labelled: bool, id: &DocumentId) -> String {
     if labelled {
+        let id = id
+            .to_string()
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+            .replace('\t', "\\t");
         format!("{id}: ")
     } else {
         String::new()
@@ -623,5 +630,16 @@ pub(super) mod tests {
         assert_eq!(row["status"], "error");
         assert_eq!(row["id"], "texts.txt:2");
         assert_eq!(row["error"], "boom");
+    }
+
+    #[test]
+    fn prefix_escapes_line_breaks_and_keeps_backslashes() {
+        let id = DocumentId::Record {
+            source: Source::File(PathBuf::from(r"C:\texts\a.txt")),
+            index: 1,
+            id: Some(serde_json::json!("a\nb\rc\td")),
+        };
+        assert_eq!(prefix(true, &id), r"C:\texts\a.txt:a\nb\rc\td: ");
+        assert_eq!(prefix(false, &id), "");
     }
 }
