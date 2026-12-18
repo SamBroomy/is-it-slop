@@ -19,6 +19,8 @@
 !justfile
 !flake.nix
 !flake.lock
+!/nix/*.nix
+!/scripts/*.sh
 !.envrc
 !dist-workspace.toml
 !deny.toml
@@ -78,6 +80,7 @@
 # Kotlin/JVM & Android library (everything lives under /kotlin; see kotlin/README.md)
 !/kotlin/README.md
 !/kotlin/justfile
+!/kotlin/devshell.nix
 !/kotlin/gradlew
 !/kotlin/gradlew.bat
 !/kotlin/gradle/wrapper/gradle-wrapper.jar
@@ -105,6 +108,7 @@
 
 # JS / TypeScript bindings (WASM + native Node.js addon)
 !/js/justfile
+!/js/devshell.nix
 !/js/.oxlintrc.json
 !/js/.oxfmtrc.json
 !/js/**/README.md

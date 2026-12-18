@@ -147,114 +147,59 @@
           # compiler and linker; the default shell uses the host's (see `default` below).
           ccPackages = [ pkgs.stdenv.cc ];
 
-          kotlinPackages = with pkgs; [
-            jdk17
-          ];
+          # Per-module tools live next to each module's justfile; `just <module>::<recipe>` enters the
+          # matching shell through scripts/in-shell.sh when its tools are missing.
+          rustTargetsHook = import ./nix/rust-targets.nix;
+          js = import ./js/devshell.nix { inherit pkgs rustTargetsHook; };
+          kotlin = import ./kotlin/devshell.nix {
+            inherit
+              nixpkgs
+              pkgs
+              system
+              rustTargetsHook
+              ;
+          };
 
-          jsPackages = with pkgs; [
-            nodejs
-            wasm-bindgen-cli
-            wasm-tools
-          ];
-
-          checkRustTargetsHook = targets: ''
-            required_targets="${targets}"
-            installed_targets="$(rustup target list --installed 2>/dev/null | tr '\n' ' ' || true)"
-            missing_targets=""
-            for target in $required_targets; do
-              case " $installed_targets " in
-                *" $target "*) ;;
-                *) missing_targets="$missing_targets $target" ;;
-              esac
-            done
-            if [ -n "$missing_targets" ]; then
-              echo "Installing missing Rust targets:$missing_targets"
-              rustup target add $missing_targets
-            fi
-          '';
-
-          # Cross C/C++ compilers for cross-target `cargo check` / tests on x86_64 Linux.
-          # cc-rs looks for the target-prefixed compiler in C/C++ build scripts, not just rustc's target.
-          crossShellHook =
-            pkgs.lib.optionalString (pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isx86_64)
-              ''
-                export CC_aarch64_unknown_linux_gnu="${pkgs.pkgsCross.aarch64-multiplatform.stdenv.cc}/bin/aarch64-unknown-linux-gnu-gcc"
-                export CXX_aarch64_unknown_linux_gnu="${pkgs.pkgsCross.aarch64-multiplatform.stdenv.cc}/bin/aarch64-unknown-linux-gnu-g++"
-                export AR_aarch64_unknown_linux_gnu="${pkgs.pkgsCross.aarch64-multiplatform.stdenv.cc}/bin/aarch64-unknown-linux-gnu-ar"
-                export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="${pkgs.pkgsCross.aarch64-multiplatform.stdenv.cc}/bin/aarch64-unknown-linux-gnu-gcc"
-                export CC_x86_64_unknown_linux_musl="${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-gcc"
-                export CXX_x86_64_unknown_linux_musl="${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-g++"
-                export AR_x86_64_unknown_linux_musl="${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-ar"
-                export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-gcc"
-              '';
-
-          # Android SDK and NDK are unfree and ~2 GB, so keep them in an opt-in shell (`nix develop .#android`).
-          androidPkgs = import nixpkgs {
-            inherit system;
-            config = {
-              allowUnfree = true;
-              android_sdk.accept_license = true;
+          # mkShellNoCC avoids injecting Nix's cc-wrapper/glibc over host CUDA and system linkers on non-NixOS Linux.
+          mkShell =
+            {
+              packages ? [ ],
+              env ? { },
+              shellHook ? "",
+            }:
+            pkgs.mkShellNoCC {
+              inherit env shellHook;
+              packages = basePackages ++ packages;
             };
-          };
-          ndkVersion = "27.0.12077973";
-          buildToolsVersion = "35.0.0";
-          androidComposition = androidPkgs.androidenv.composeAndroidPackages {
-            platformVersions = [ "35" ];
-            buildToolsVersions = [ buildToolsVersion ];
-            includeNDK = true;
-            ndkVersions = [ ndkVersion ];
-          };
-          androidSdk = androidComposition.androidsdk;
-          androidSdkRoot = "${androidSdk}/libexec/android-sdk";
         in
         {
-          # mkShellNoCC avoids injecting Nix's cc-wrapper/glibc over host CUDA and system linkers on non-NixOS Linux.
-          default = pkgs.mkShellNoCC {
-            packages = basePackages;
-          };
+          default = mkShell { };
 
           # Cross-target C/C++ toolchains are only needed when checking other triples; keep them out
           # of the everyday shells (large closure) and use `nix develop .#cross`.
-          cross = pkgs.mkShellNoCC {
-            packages = basePackages;
-            shellHook = crossShellHook;
+          cross = mkShell { shellHook = import ./nix/cross.nix { inherit pkgs; }; };
+
+          kotlin = mkShell {
+            packages = ccPackages ++ kotlin.jvm.packages;
+            inherit (kotlin.jvm) env;
           };
 
-          kotlin = pkgs.mkShellNoCC {
-            packages = basePackages ++ ccPackages ++ kotlinPackages;
-            JAVA_HOME = "${pkgs.jdk17.home}";
-          };
-
-          js = pkgs.mkShellNoCC {
-            packages = basePackages ++ ccPackages ++ jsPackages;
-            shellHook = checkRustTargetsHook "wasm32-unknown-unknown";
+          js = mkShell {
+            packages = ccPackages ++ js.packages;
+            inherit (js) shellHook;
           };
 
           # Everything needed to build and test Rust, Python, C, Kotlin/JVM, JS/WASM, and JS/Node locally
           # without pulling the ~2 GB unfree Android SDK (`nix develop .#android` adds Android on top of `kotlin`).
-          bindings = pkgs.mkShellNoCC {
-            packages = basePackages ++ ccPackages ++ kotlinPackages ++ jsPackages;
-            JAVA_HOME = "${pkgs.jdk17.home}";
-            shellHook = checkRustTargetsHook "wasm32-unknown-unknown";
+          bindings = mkShell {
+            packages = ccPackages ++ kotlin.jvm.packages ++ js.packages;
+            inherit (kotlin.jvm) env;
+            inherit (js) shellHook;
           };
 
-          android = androidPkgs.mkShellNoCC {
-            packages =
-              basePackages
-              ++ ccPackages
-              ++ kotlinPackages
-              ++ (with androidPkgs; [
-                cargo-ndk
-                androidSdk
-              ]);
-
-            JAVA_HOME = "${pkgs.jdk17.home}";
-            ANDROID_HOME = androidSdkRoot;
-            ANDROID_SDK_ROOT = androidSdkRoot;
-            ANDROID_NDK_HOME = "${androidSdkRoot}/ndk/${ndkVersion}";
-            GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidSdkRoot}/build-tools/${buildToolsVersion}/aapt2";
-
-            shellHook = checkRustTargetsHook "aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android";
+          android = mkShell {
+            packages = ccPackages ++ kotlin.android.packages;
+            inherit (kotlin.android) env shellHook;
           };
         }
       );

@@ -336,7 +336,7 @@ just fmt
 # Lint every source (pre-commit stage hooks)
 just lint
 
-# Test Rust and every binding (the bindings need `nix develop .#bindings`)
+# Test Rust and every binding (recipes enter the Nix shell they need, see below)
 just test
 
 # Full local CI (lint, pre-push hooks, Python tests)
@@ -345,6 +345,8 @@ just check
 # Evaluate the embedded model on a dataset
 just eval::evaluate --data-dir data/6.0.0
 ```
+
+Run these from `nix develop` (or direnv). Recipes that need tools outside the default shell (JDK, Node, WASM tools, Android SDK) run through `nix develop .#<shell>` when those tools are not on PATH, so they also work from the default shell and on CI. Each module's tools are declared in its `devshell.nix` (`kotlin/`, `js/`), composed into the shells in `flake.nix`; `nix develop .#bindings` has all of them without the Android SDK.
 
 Package registries and release channels are listed in [`docs/publishing.md`](docs/publishing.md).
 
