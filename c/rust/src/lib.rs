@@ -614,7 +614,7 @@ pub struct IsItSlopFallbackReport {
 }
 
 /// # Safety
-/// `ptr` must be valid for `len` bytes when `len > 0` (or `NULL` only if `len == 0` is rejected).
+/// `ptr` must be `NULL` or valid for `len` readable bytes.
 unsafe fn read_utf8<'a>(ptr: *const c_char, len: usize) -> Result<&'a str, IsItSlopStatus> {
     if ptr.is_null() {
         return Err(IsItSlopStatus::NullPointer);
@@ -632,7 +632,7 @@ fn guarded(body: impl FnOnce() -> IsItSlopStatus) -> IsItSlopStatus {
     catch_unwind(AssertUnwindSafe(body)).unwrap_or(IsItSlopStatus::Panic)
 }
 
-/// NUL-terminated static model version string (for example `"6.2.0"`).
+/// NUL-terminated static model version string.
 static MODEL_VERSION_C: std::sync::LazyLock<std::ffi::CString> = std::sync::LazyLock::new(|| {
     std::ffi::CString::new(MODEL_VERSION).expect("MODEL_VERSION contains no NUL bytes")
 });
@@ -824,12 +824,9 @@ pub unsafe extern "C" fn is_it_slop_analyze(
         unsafe { *out = ptr::null_mut() };
 
         // SAFETY: `text`/`len` validated by caller contract.
-        let Ok(text) = (unsafe { read_utf8(text, len) }) else {
-            return if text.is_null() {
-                IsItSlopStatus::NullPointer
-            } else {
-                IsItSlopStatus::InvalidUtf8
-            };
+        let text = match unsafe { read_utf8(text, len) } {
+            Ok(s) => s,
+            Err(status) => return status,
         };
         // SAFETY: `options` is null or valid per `# Safety`.
         let (opts, detector) = match unsafe { configure(options) } {
@@ -1149,11 +1146,13 @@ pub extern "C" fn is_it_slop_status_message(status: c_int) -> *const c_char {
         7 => c"invalid docs_per_forward".as_ptr(),
         8 => c"invalid backend".as_ptr(),
         9 => c"backend unavailable".as_ptr(),
+        5 => c"internal panic".as_ptr(),
+        6 => c"unknown error".as_ptr(),
         10 => c"invalid cpu_fallback".as_ptr(),
         12 => c"invalid options struct_size".as_ptr(),
         13 => c"device failure".as_ptr(),
         14 => c"invalid IS_IT_SLOP_* environment variable".as_ptr(),
-        _ => c"internal error".as_ptr(),
+        _ => c"unknown status".as_ptr(),
     }
 }
 

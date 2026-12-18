@@ -351,12 +351,17 @@ impl Options {
     }
 }
 
+// The first device probe (`available_backends`, `Detector::with_backend`) initialises the driver,
+// which can take seconds, so detectors are built with the GIL released, like inference.
+
 #[pyfunction(name = "available_backends")]
-fn available_backends_py() -> Vec<&'static str> {
-    available_backends()
-        .into_iter()
-        .map(Backend::as_str)
-        .collect()
+fn available_backends_py(py: Python<'_>) -> Vec<&'static str> {
+    py.detach(|| {
+        available_backends()
+            .into_iter()
+            .map(Backend::as_str)
+            .collect()
+    })
 }
 
 fn collect_texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
@@ -365,13 +370,12 @@ fn collect_texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
 
 #[pyfunction]
 #[pyo3(signature = (*, backend=None))]
-fn backend_info(backend: Option<String>) -> PyResult<BackendInfo> {
-    let info = Options {
+fn backend_info(py: Python<'_>, backend: Option<String>) -> PyResult<BackendInfo> {
+    let options = Options {
         backend,
         ..Options::default()
-    }
-    .detector()?
-    .backend_info();
+    };
+    let info = py.detach(|| options.detector())?.backend_info();
     Ok(BackendInfo {
         backend: info.backend.as_str(),
         device: info.device,
@@ -380,13 +384,12 @@ fn backend_info(backend: Option<String>) -> PyResult<BackendInfo> {
 
 #[pyfunction]
 #[pyo3(signature = (*, backend=None))]
-fn fallback_report(backend: Option<String>) -> PyResult<Option<FallbackReport>> {
-    let report = Options {
+fn fallback_report(py: Python<'_>, backend: Option<String>) -> PyResult<Option<FallbackReport>> {
+    let options = Options {
         backend,
         ..Options::default()
-    }
-    .detector()?
-    .fallback_report();
+    };
+    let report = py.detach(|| options.detector())?.fallback_report();
     Ok(report.map(|report| FallbackReport {
         summary: report.to_string(),
         backend: report.backend.as_str(),
@@ -401,14 +404,17 @@ fn fallback_report(backend: Option<String>) -> PyResult<Option<FallbackReport>> 
 #[pyfunction]
 #[pyo3(signature = (*, backend=None, cpu_fallback=None))]
 fn warm_up(py: Python<'_>, backend: Option<String>, cpu_fallback: Option<bool>) -> PyResult<()> {
-    let detector = Options {
+    let options = Options {
         backend,
         cpu_fallback,
         ..Options::default()
-    }
-    .detector()?;
-    py.detach(|| detector.warm_up())
-        .map_err(|e| analysis_error(&e))
+    };
+    py.detach(|| {
+        options
+            .detector()?
+            .warm_up()
+            .map_err(|e| analysis_error(&e))
+    })
 }
 
 #[pyfunction]

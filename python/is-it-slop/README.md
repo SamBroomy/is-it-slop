@@ -147,7 +147,7 @@ Return the inference backends this build can run on this host (always includes `
 
 **`warm_up(*, backend=None, cpu_fallback=None) -> None`**
 
-Load the embedded model eagerly and prepare the selected accelerator, blocking until it is ready, so the first real call is fast. Raises `RuntimeError` if the accelerator fails to initialise.
+Load the embedded model eagerly and prepare the selected accelerator, blocking until it is ready, so the first real call is fast. Raises `ValueError` if `backend` is unknown or unavailable, and `RuntimeError` if the accelerator fails to initialise.
 
 **`backend_info(*, backend=None) -> BackendInfo`**
 
@@ -175,11 +175,11 @@ Return what the accelerator fallback has done in this process (failures, groups 
 - `chunks` (tuple[`Chunk`, ...]): Per-chunk character ranges and calibrated AI and human probabilities (`text[c.start:c.end]` is the chunk)
 - `hotspots` (tuple[`Hotspot`, ...] | None): With `spans=True`, stretches decoded as `ai`, `ai_assisted`, or `human`
 - `top_ai_sentences` (tuple[`SentenceScore`, ...]): With `top_sentences=N`, up to `N` highest AI-scoring sentences (`text[s.start:s.end]`)
+- `token_probabilities` (tuple[float, ...]): Per-token CRF AI probability, `token_count` long
 
 and methods:
 
 - `classification_at(threshold)`, `is_ai_at(threshold)`: Binary verdict at another threshold, without running the model again (raises `ValueError` outside `[0.0, 1.0]`)
-- `token_probabilities` (tuple[float, ...]): Per-token CRF AI probability, `token_count` long
 
 ```python
 >>> result = analyze("Some text")

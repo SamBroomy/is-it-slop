@@ -15,7 +15,9 @@ typedef enum IsItSlopStatus {
   IS_IT_SLOP_ERR_INVALID_UTF8 = 2,
   IS_IT_SLOP_ERR_EMPTY_INPUT = 3,
   IS_IT_SLOP_ERR_INVALID_THRESHOLD = 4,
+  /* A bug inside the library; the call stopped without unwinding into C */
   IS_IT_SLOP_ERR_PANIC = 5,
+  /* An error newer than this header */
   IS_IT_SLOP_ERR_UNKNOWN = 6,
   IS_IT_SLOP_ERR_INVALID_DOCS_PER_FORWARD = 7,
   IS_IT_SLOP_ERR_INVALID_BACKEND = 8,
@@ -169,6 +171,9 @@ typedef struct IsItSlopAnalysisBatch {
   size_t len;
 } IsItSlopAnalysisBatch;
 
+/* Every function is safe to call from several threads at once. Returned
+ * strings are static: do not free them. */
+
 /* Constants and defaults */
 IsItSlopOptions is_it_slop_options_default(void);
 const char *is_it_slop_model_version(void);
@@ -223,7 +228,8 @@ IsItSlopStatus is_it_slop_classification_at(const IsItSlopAnalysis *analysis,
 IsItSlopStatus is_it_slop_is_ai_at(const IsItSlopAnalysis *analysis,
                                    float threshold, bool *out);
 
-/* Memory management (safe to pass NULL) */
+/* Memory management (safe to pass NULL). Free a batch only as a whole, never
+ * its items one by one. On error, `*out` is left NULL. */
 void is_it_slop_analysis_free(IsItSlopAnalysis *analysis);
 void is_it_slop_analysis_batch_free(IsItSlopAnalysisBatch *batch);
 

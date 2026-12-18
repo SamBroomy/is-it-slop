@@ -3,7 +3,7 @@
 Internal and unstable: the dataset pipeline uses it so training data is cleaned by exactly the
 code the Rust training crate and the model expect. Not part of the supported public API.
 
->>> from is_it_slop_preprocessing import clean_for_training, count_tokens
+>>> from is_it_slop_preprocessing import clean_for_training, count_tokens, tokenize
 >>> clean_for_training(["  Some   raw text "])
 ['Some raw text']
 >>> count_tokens(["Some raw text"])
