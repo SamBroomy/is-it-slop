@@ -671,3 +671,18 @@ fn closed_stdout_exits_cleanly_while_workers_are_busy() {
     let status = child.wait().expect("binary exits");
     assert!(status.success(), "broken pipe must exit 0, got {status:?}");
 }
+
+#[test]
+fn stats_go_to_stderr_and_leave_stdout_alone() {
+    let input = "A first line of text to score.\nA second line of text to score.\n";
+    let plain = run(&["-i", "lines", "-o", "jsonl"], input);
+    let with_stats = run(&["-i", "lines", "-o", "jsonl", "--stats"], input);
+    assert!(with_stats.status.success());
+    assert_eq!(with_stats.stdout, plain.stdout);
+    let line = stderr(&with_stats);
+    assert!(
+        line.starts_with("stats: documents=2 scored=2 failed=0 tokens="),
+        "{line}"
+    );
+    assert!(line.contains(" backend="), "{line}");
+}

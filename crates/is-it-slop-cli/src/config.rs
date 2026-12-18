@@ -263,6 +263,8 @@ pub(crate) struct Config {
     pub threads: Option<NonZeroUsize>,
     /// Input reader threads; `None` sizes them for the input.
     pub readers: Option<NonZeroUsize>,
+    /// Print run statistics to stderr when done.
+    pub stats: bool,
 }
 
 /// The threshold `-o binary` uses when `--threshold` is not given: where the calibrated
@@ -337,6 +339,7 @@ impl Config {
             detector,
             threads: cli.threads,
             readers: cli.readers,
+            stats: cli.stats,
         })
     }
 
