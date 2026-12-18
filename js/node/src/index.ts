@@ -100,6 +100,16 @@ export interface SentenceScore {
   aiProbability: number;
 }
 
+/**
+ * How much of a too-long text the model read, always from its start. The character counts are
+ * Unicode code points, not UTF-16 code units: use `[...text].length` to compare, not `text.length`.
+ */
+export interface Truncation {
+  tokensRead: number;
+  charsRead: number;
+  charsTotal: number;
+}
+
 export interface Analysis {
   aiProbability: number;
   humanProbability: number;
@@ -119,6 +129,8 @@ export interface Analysis {
   isShortText: boolean;
   isMixedContent: boolean;
   isTruncated: boolean;
+  /** The part of the text the model read, or `null` unless `isTruncated`. */
+  truncation: Truncation | null;
   chunks: Chunk[];
   hotspots: Hotspot[] | null;
   topAiSentences: SentenceScore[];
@@ -136,11 +148,12 @@ type AnalysisData = Omit<Analysis, "classificationAt" | "isAiAt">;
 
 interface RawNativeAnalysis extends Omit<
   AnalysisData,
-  "chunkDispersion" | "hotspots" | "threshold"
+  "chunkDispersion" | "hotspots" | "threshold" | "truncation"
 > {
   chunkDispersion?: number | null;
   hotspots?: Hotspot[] | null;
   threshold?: number | null;
+  truncation?: Truncation | null;
 }
 
 interface NativeOptions {
@@ -339,6 +352,7 @@ function normalizeAnalysis(
     chunkDispersion: item.chunkDispersion ?? null,
     hotspots: item.hotspots ?? null,
     threshold: item.threshold ?? null,
+    truncation: item.truncation ?? null,
   };
   return Object.assign(Object.create(analysisMethods), data);
 }
