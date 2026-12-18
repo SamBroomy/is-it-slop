@@ -2,7 +2,8 @@
 //!
 //! Turns raw text into the token-level representation the model consumes:
 //!
-//! 1. **Cleaning** — HTML entities, encoding artifacts, dataset-specific patterns
+//! 1. **Cleaning** — HTML entities, encoding artifacts, typographic punctuation, markdown,
+//!    whitespace
 //! 2. **Tokenization** — text → BPE token IDs using the embedded `joint-32k` BPE
 //! 3. **Chunking** — token IDs → fixed-size segments for long documents
 //!

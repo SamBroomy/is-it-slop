@@ -1,28 +1,20 @@
 //! Text cleaning for consistent preprocessing.
 //!
-//! This module provides two-stage text cleaning:
+//! This module provides universal text cleaning applied identically at training and inference:
+//! - HTML entities (`&quot;`, `&#39;`, `&#x200B;`, double-escaped `&amp;...`, etc.) and common tags
+//! - Encoding artifacts (malformed UTF-8, byte order marks, zero-width characters)
+//! - Typographic quote/dash normalization (preserving em-dash `—`)
+//! - Markdown formatting (fences, inline code, horizontal rules, links, headings, block quotes,
+//!   tables, bold, list markers, italics)
+//! - Whitespace and outer-quote trimming
 //!
-//! 1. **Universal Cleaning** (always applied):
-//!    - HTML entities (`&quot;`, `&#39;`, etc.)
-//!    - UTF-8 punctuation mis-decoded as Windows-1252 (`â€™`)
-//!    - Invisible characters, Unicode spaces, and typographic quotes, dashes and ellipses
-//!    - Simple HTML tags (`<br>`, `<p>`, ...)
-//!    - Markdown formatting (bold, headers, bullets, code blocks, tables)
-//!    - Whitespace normalization
+//! Source-specific collection artifacts (newswire datelines, `PubMed` headers, scraping footers,
+//! etc.) are repaired per source during curation in `python/curation/src/curation/sources.toml`
+//! rather than stripped globally here.
 //!
-//! 2. **Dataset Artifact Cleaning** (curation only):
-//!    - Academic citations `[1]`, `[2]`
-//!    - News wire metadata (datelines, agency attributions)
-//!    - Academic section headers
-//!    - Timestamps and timezone abbreviations
-//!
-//! Dataset-artifact rules target source-specific collection artifacts; they are applied during
-//! curation and not at inference. Universal cleaning (including markdown stripping) runs at both
-//! training curation and inference.
-//!
-//! With the `training` feature enabled, `TextCleaner::training()` adds dataset-artifact
-//! cleaning on top of universal cleaning; `TextCleaner::training_keeping_markdown()` is for
-//! comparison experiments.
+//! With the `training` feature enabled, `TextCleaner::training()` returns the same universal
+//! cleaner as inference; `TextCleaner::training_keeping_markdown()` is for comparison experiments
+//! only.
 
 #![expect(
     clippy::unwrap_used,
@@ -50,29 +42,33 @@ struct UniversalCleaner {
     br_tag: Regex,
     common_tags: Regex,
     // Markdown: markers go, the words stay (`None` keeps markdown, for comparison experiments)
-    markdown: Option<[(Regex, &'static str); 12]>,
+    markdown: Option<[(Regex, &'static str); 14]>,
 }
 
 /// What markdown leaves behind once its markers are removed: each step deletes the markers and
-/// keeps the words. Order matters (fences before inline code, bold before italics).
+/// keeps the words. Order matters: fences before inline code, horizontal rules before bold/lists,
+/// bold before list markers (so `**1. Item**` loses both), and list markers before italics (so
+/// `- *word*` loses both without mis-matching bullet `*`).
 ///
 /// Patterns use ASCII classes so `regex` does not need Unicode tables in inference builds.
-const MARKDOWN_STEPS: [(&str, &str); 12] = [
-    (r"(?m)^[ \t]*```[A-Za-z0-9_+-]*[ \t]*$\n?", ""), // code fences
-    (r"`([^`\n]+)`", "${1}"),                         // inline code
-    (r"(?m)^[ \t]*#{1,6}[ \t]+", ""),                 // headings
-    (r"(?m)^[ \t]*>[ \t]?", ""),                      // block quotes
+const MARKDOWN_STEPS: [(&str, &str); 14] = [
+    (r"(?m)^[ \t]*```[A-Za-z0-9_+-]*[ \t]*$\n?", ""), // 0: code fences
+    (r"`([^`\n]+)`", "${1}"),                         // 1: inline code
+    (r"(?m)^[ \t]*(?:---+|\*\*\*+|___+)[ \t]*$\n?", ""), // 2: horizontal rules
+    (r"\[([^\]\n]+)\]\(https?://[^)\s]+\)", "${1}"),  // 3: markdown links
+    (r"(?m)^[ \t]*#{1,6}[ \t]+", ""),                 // 4: headings
+    (r"(?m)^[ \t]*>[ \t]?", ""),                      // 5: block quotes
     (
         r"(?m)^[ \t]*\|?(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*:?-*:?[ \t]*$\n?",
         "",
-    ), // table rules
-    (r"(?m)^([ \t]*)\|[ \t]*", "${1}"),               // table row starts
-    (r"[ \t]*\|[ \t]*", " "),                         // table cell bars
-    (r"(?m)^[ \t]*(?:[-*\u{2022}+]|[0-9]+[.)])[ \t]+", ""), // list markers
-    (r"\*\*\*([^*\n]+)\*\*\*", "${1}"),               // bold italic
-    (r"\*\*([^*\n]+)\*\*", "${1}"),                   // bold
-    (r"__([^_\n]+)__", "${1}"),                       // bold (underscores)
-    (r"(?:^|[ \t(])\*([^*\t\n\r ][^*\n]*?)\*", " ${1}"), // italics
+    ), // 6: table rules
+    (r"(?m)^([ \t]*)\|[ \t]*", "${1}"),               // 7: table row starts
+    (r"[ \t]*\|[ \t]*", " "),                         // 8: table cell bars
+    (r"\*\*\*([^*\n]+)\*\*\*", "${1}"),               // 9: bold italic
+    (r"\*\*([^*\n]+)\*\*", "${1}"),                   // 10: bold
+    (r"__([^_\n]+)__", "${1}"),                       // 11: bold (underscores)
+    (r"(?m)^[ \t]*(?:[-*\u{2022}+]|[0-9]+[.)])[ \t]+", ""), // 12: list markers
+    (r"(?m)(^|[ \t(])\*([^*\t\n\r ][^*\n]*?)\*", "${1}${2}"), // 13: italics
 ];
 
 const fn map_non_ascii_char(c: char) -> Option<&'static str> {
@@ -132,6 +128,9 @@ fn normalize_whitespace<T: Rewrite>(mut text: T) -> T {
             .replace_literal("\r\n", "\n")
             .replace_literal("\r", "\n");
     }
+    if text.as_str().contains('\t') {
+        text = text.replace_literal("\t", " ");
+    }
     if text.as_str().contains("  ") {
         text = text.collapse_runs(' ', 1);
     }
@@ -158,7 +157,7 @@ impl UniversalCleaner {
         Self::build(None)
     }
 
-    fn build(markdown: Option<[(Regex, &'static str); 12]>) -> Self {
+    fn build(markdown: Option<[(Regex, &'static str); 14]>) -> Self {
         Self {
             markdown,
             html_numeric: Regex::new("&#(?:([0-9]{1,7})|[xX]([0-9a-fA-F]{1,6}));").unwrap(),
@@ -195,10 +194,18 @@ impl UniversalCleaner {
         let mut text = clean_non_ascii(text);
 
         if has!(text, b'&') {
+            text = text.replace_literal("&apos;", "'");
             text = text.replace_literal("&quot;", "\"");
             text = text.replace_literal("&lt;", "<");
             text = text.replace_literal("&gt;", ">");
             text = text.replace_literal("&nbsp;", " ");
+            text = text.replace_literal("&mdash;", "—");
+            text = text.replace_literal("&ndash;", "-");
+            text = text.replace_literal("&hellip;", "...");
+            text = text.replace_literal("&lsquo;", "'");
+            text = text.replace_literal("&rsquo;", "'");
+            text = text.replace_literal("&ldquo;", "\"");
+            text = text.replace_literal("&rdquo;", "\"");
         }
         if text.as_str().contains("#39") {
             apply!(text, self.partial_apostrophe, "'");
@@ -211,21 +218,37 @@ impl UniversalCleaner {
             apply!(text, self.common_tags, "");
         }
         if let Some(steps) = &self.markdown {
-            // Each markdown step can only match if its trigger byte appears in the text.
+            // Each markdown step can only match if its trigger bytes appear in the text.
             if has!(text, b'`') {
                 apply!(text, steps[0].0, steps[0].1);
                 apply!(text, steps[1].0, steps[1].1);
             }
-            if has!(text, b'#') {
+            if text.as_str().contains("---")
+                || text.as_str().contains("***")
+                || text.as_str().contains("___")
+            {
                 apply!(text, steps[2].0, steps[2].1);
             }
-            if has!(text, b'>') {
+            if text.as_str().contains("](") {
                 apply!(text, steps[3].0, steps[3].1);
             }
-            if has!(text, b'|') {
+            if has!(text, b'#') {
                 apply!(text, steps[4].0, steps[4].1);
+            }
+            if has!(text, b'>') {
                 apply!(text, steps[5].0, steps[5].1);
+            }
+            if has!(text, b'|') {
                 apply!(text, steps[6].0, steps[6].1);
+                apply!(text, steps[7].0, steps[7].1);
+                apply!(text, steps[8].0, steps[8].1);
+            }
+            if has!(text, b'*') {
+                apply!(text, steps[9].0, steps[9].1);
+                apply!(text, steps[10].0, steps[10].1);
+            }
+            if has!(text, b'_') {
+                apply!(text, steps[11].0, steps[11].1);
             }
             if text
                 .as_str()
@@ -233,17 +256,10 @@ impl UniversalCleaner {
                 .iter()
                 .any(|&b| matches!(b, b'-' | b'*' | b'+' | b'0'..=b'9' | 0xE2))
             {
-                apply!(text, steps[7].0, steps[7].1);
+                apply!(text, steps[12].0, steps[12].1);
             }
             if has!(text, b'*') {
-                apply!(text, steps[8].0, steps[8].1);
-                apply!(text, steps[9].0, steps[9].1);
-            }
-            if has!(text, b'_') {
-                apply!(text, steps[10].0, steps[10].1);
-            }
-            if has!(text, b'*') {
-                apply!(text, steps[11].0, steps[11].1);
+                apply!(text, steps[13].0, steps[13].1);
             }
         }
 
@@ -252,177 +268,6 @@ impl UniversalCleaner {
 }
 
 impl Default for UniversalCleaner {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Dataset-specific artifact cleaning - applied only during training curation.
-#[cfg(feature = "training")]
-#[derive(Debug, Clone)]
-struct DatasetArtifactCleaner {
-    // Citation markers (Wikipedia/academic artifacts)
-    citation_with_punct: Regex,
-    malformed_citation: Regex,
-    citation_newline: Regex,
-    citation_open: Regex,
-    citation_close: Regex,
-    citation_full: Regex,
-
-    // News wire attributions
-    news_agency_parens: Regex,
-    news_agency_dash: Regex,
-    news_agency_extended: Regex,
-    news_agency_dash_extended: Regex,
-    dateline_start: Regex,
-    dateline_newline: Regex,
-    dateline_ending: Regex,
-    dateline_cities_start: Regex,
-    dateline_cities_newline: Regex,
-    state_abbreviations: Regex,
-    em_dash_parens: Regex,
-
-    // Academic headers (dataset collection artifacts)
-    academic_keywords: Regex,
-    academic_section_headers: Regex,
-    wikipedia_headers: Regex,
-    wikipedia_headers_start: Regex,
-    description_header: Regex,
-    description_header_start: Regex,
-
-    // Timestamp markers (news metadata)
-    timezone_abbrev: Regex,
-    time_pattern: Regex,
-
-    // Academic prompts (dataset-specific)
-    academic_prompt_start: Regex,
-    academic_prompt_newline: Regex,
-
-    // Numbered lists (when at document start - likely table of contents artifacts)
-    numbered_start: Regex,
-    numbered_newline: Regex,
-}
-
-#[cfg(feature = "training")]
-impl DatasetArtifactCleaner {
-    fn new() -> Self {
-        Self {
-            // Citations
-            citation_with_punct: Regex::new(r"\[\d+\]([\.,;:\)\]])?").unwrap(),
-            malformed_citation: Regex::new(r"\s+\d+\]([\.,;])?").unwrap(),
-            citation_newline: Regex::new(r"\[\d+\]\s*\n").unwrap(),
-            citation_open: Regex::new(r"\[\d+").unwrap(),
-            citation_close: Regex::new(r"\d+\]").unwrap(),
-            citation_full: Regex::new(r"\[\d+\]").unwrap(),
-
-            // News wire
-            news_agency_parens: Regex::new(r"\s*\((?:AP|AFP|Reuters|UPI|Bloomberg)\)\s*").unwrap(),
-            news_agency_dash: Regex::new(r"\b(?:AP|AFP|Reuters|UPI|Bloomberg)\s*[-—]\s*").unwrap(),
-            news_agency_extended: Regex::new(r"\s*\([A-Z]{2,}\)\s*").unwrap(),
-            news_agency_dash_extended: Regex::new(r"\b[A-Z]{2,}\s*[-—]\s*").unwrap(),
-            dateline_start: Regex::new(
-                r"^(?:WASHINGTON|NEW YORK|LONDON|PARIS|BEIJING|MOSCOW|TOKYO|BERLIN|BRUSSELS|GENEVA|ROME|MADRID|SEOUL|SYDNEY|MEXICO CITY|LOS ANGELES|SAN\s*FRANCISCO|CHICAGO|BOSTON|MIAMI|ATLANTA|HOUSTON|DALLAS|PHILADELPHIA|PHOENIX|SAN DIEGO|SEATTLE|DETROIT|DENVER)(?:,\s*[A-Z][A-Za-z.]*\s*)?[,—]\s*"
-            ).unwrap(),
-            dateline_newline: Regex::new(
-                r"\n(?:WASHINGTON|NEW YORK|LONDON|PARIS|BEIJING|MOSCOW|TOKYO|BERLIN|BRUSSELS|GENEVA|ROME|MADRID|SEOUL|SYDNEY|MEXICO CITY|LOS ANGELES|SAN\s*FRANCISCO|CHICAGO|BOSTON|MIAMI|ATLANTA|HOUSTON|DALLAS|PHILADELPHIA|PHOENIX|SAN DIEGO|SEATTLE|DETROIT|DENVER)(?:,\s*[A-Za-z.]+\s*)?[,—]\s*"
-            ).unwrap(),
-            dateline_ending: Regex::new(r"—\s+(The|A)\s+").unwrap(),
-            dateline_cities_start: Regex::new(
-                r"^[A-Z][A-Z\s]+(?:,\s*(?:Ala|Ariz|Ark|Calif|Colo|Conn|Del|Fla|Ga|Ill|Ind|Kan|Ky|La|Md|Mass|Mich|Minn|Miss|Mo|Mont|Neb|Nev|N\.Y|N\.C|N\.D|Ohio|Okla|Ore|Pa|R\.I|S\.C|S\.D|Tenn|Tex|Vt|Va|Wash|W\.Va|Wis|Wyo)\.\s*)?[,—]\s*"
-            ).unwrap(),
-            dateline_cities_newline: Regex::new(
-                r"\n[A-Z][A-Z\s]+(?:,\s*(?:Ala|Ariz|Ark|Calif|Colo|Conn|Del|Fla|Ga|Ill|Ind|Kan|Ky|La|Md|Mass|Mich|Minn|Miss|Mo|Mont|Neb|Nev|N\.Y|N\.C|N\.D|Ohio|Okla|Ore|Pa|R\.I|S\.C|S\.D|Tenn|Tex|Vt|Va|Wash|W\.Va|Wis|Wyo)\.\s*)?[,—]\s*"
-            ).unwrap(),
-            state_abbreviations: Regex::new(
-                r",\s*(?:Ala|Ariz|Ark|Calif|Colo|Conn|Del|Fla|Ga|Ill|Ind|Kan|Ky|La|Md|Mass|Mich|Minn|Miss|Mo|Mont|Neb|Nev|N\.Y|N\.C|N\.D|Ohio|Okla|Ore|Pa|R\.I|S\.C|S\.D|Tenn|Tex|Vt|Va|Wash|W\.Va|Wis|Wyo)\.\s+"
-            ).unwrap(),
-            em_dash_parens: Regex::new(r"\([A-Z]+\)\s*—\s*").unwrap(),
-
-            // Academic
-            academic_keywords: Regex::new(
-                r"\b(?:ABSTRACT|BACKGROUND|OBJECTIVE|METHODS?|RESULTS?|CONCLUSIONS?|DISCUSSION|INTRODUCTION)[\s:]*"
-            ).unwrap(),
-            academic_section_headers: Regex::new(
-                r"(?:^|\n)\s*(?:BACKGROUND|OBJECTIVE|METHODS|RESULTS|CONCLUSION|CONCLUSIONS|INTRODUCTION|DISCUSSION|ABSTRACT|SUMMARY):\s*"
-            ).unwrap(),
-            wikipedia_headers: Regex::new(
-                r"\.\s*(?:History|Biography|Early life|Background|Career|Personal life|Death|Legacy|Education|Awards|References|External links)\s*\n"
-            ).unwrap(),
-            wikipedia_headers_start: Regex::new(
-                r"^\s*(?:History|Biography|Early life|Background|Career|Personal life|Death|Legacy|Education|Awards|References|External links)\s*\n"
-            ).unwrap(),
-            description_header: Regex::new(r"\.\s*Description\s*\n").unwrap(),
-            description_header_start: Regex::new(r"^\s*Description\s*\n").unwrap(),
-
-            // Timestamps
-            timezone_abbrev: Regex::new(r"\s+(?:EST|EDT|CST|CDT|MST|MDT|PST|PDT|GMT|UTC)([,\.]?)\s+").unwrap(),
-            time_pattern: Regex::new(
-                r"\s+at\s+\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\s*(?:EST|EDT|CST|CDT|MST|MDT|PST|PDT|GMT|UTC)?\s*[,\.]?"
-            ).unwrap(),
-
-            // Academic prompts
-            academic_prompt_start: Regex::new(r"^This (?:paper|study|article|abstract|research|work)\s+(?:presents|discusses|examines|explores|investigates|demonstrates|shows|describes)\s*").unwrap(),
-            academic_prompt_newline: Regex::new(r"\nThis (?:paper|study|article|abstract|research|work)\s+(?:presents|discusses|examines|explores|investigates|demonstrates|shows|describes)\s*").unwrap(),
-
-            // Numbered lists
-            numbered_start: Regex::new(r"^\d+\.\s+").unwrap(),
-            numbered_newline: Regex::new(r"\n\d+\.\s+").unwrap(),
-        }
-    }
-
-    fn clean<T: Rewrite>(&self, mut text: T) -> T {
-        macro_rules! apply {
-            ($regex:expr, $replacement:expr) => {
-                text = text.replace_regex(&$regex, $replacement)
-            };
-        }
-        // Citations
-        apply!(self.citation_with_punct, "$1");
-        apply!(self.malformed_citation, "$1");
-        apply!(self.citation_newline, "\n");
-        apply!(self.citation_open, "");
-        apply!(self.citation_close, "");
-        apply!(self.citation_full, "");
-
-        // News wire
-        apply!(self.em_dash_parens, "— ");
-        apply!(self.news_agency_parens, "");
-        apply!(self.news_agency_dash, "");
-        apply!(self.news_agency_extended, " ");
-        apply!(self.news_agency_dash_extended, "");
-        apply!(self.dateline_start, "");
-        apply!(self.dateline_newline, "\n");
-        apply!(self.dateline_ending, " $1 ");
-        apply!(self.state_abbreviations, ", ");
-        apply!(self.dateline_cities_start, "");
-        apply!(self.dateline_cities_newline, "\n");
-
-        // Academic
-        apply!(self.academic_keywords, "");
-        apply!(self.academic_section_headers, "\n");
-        apply!(self.wikipedia_headers, ".\n");
-        apply!(self.wikipedia_headers_start, "");
-        apply!(self.description_header, ".\n");
-        apply!(self.description_header_start, "");
-
-        // Timestamps
-        apply!(self.timezone_abbrev, "$1 ");
-        apply!(self.time_pattern, " ");
-
-        // Academic prompts
-        apply!(self.academic_prompt_start, "");
-        apply!(self.academic_prompt_newline, "\n");
-
-        // Numbered lists
-        apply!(self.numbered_start, "");
-        apply!(self.numbered_newline, "\n");
-
-        text
-    }
-}
-
-#[cfg(feature = "training")]
-impl Default for DatasetArtifactCleaner {
     fn default() -> Self {
         Self::new()
     }
@@ -442,17 +287,10 @@ pub fn trim_edges(text: &str) -> &str {
     text.trim_matches(is_edge)
 }
 
-/// Two-stage text cleaner for training and inference.
+/// Text cleaner for training and inference.
 ///
-/// Combines universal cleaning (always applied) with optional dataset artifact
-/// cleaning (training only, behind the `training` feature).
-///
-/// # Stages
-///
-/// 1. **Dataset Artifacts** (if enabled): Remove training-specific patterns
-///    - Academic citations, news metadata, timestamps
-/// 2. **Universal Cleaning** (always): Normalize text for consistent tokenization
-///    - HTML entities, encoding artifacts, markdown formatting
+/// Applies universal normalization (HTML entities, encoding artifacts, markdown formatting,
+/// whitespace and outer-quote trimming) identically at curation and inference.
 ///
 /// # Usage
 ///
@@ -465,8 +303,6 @@ pub fn trim_edges(text: &str) -> &str {
 #[derive(Debug, Clone)]
 pub struct TextCleaner {
     universal: UniversalCleaner,
-    #[cfg(feature = "training")]
-    dataset_artifacts: Option<DatasetArtifactCleaner>,
 }
 
 impl TextCleaner {
@@ -490,12 +326,6 @@ impl TextCleaner {
 
     /// The one cleaning pipeline, run over plain or offset-tracking text.
     fn run<T: Rewrite>(&self, text: T) -> T {
-        // Apply dataset-artifact cleaning first when enabled (training curation only).
-        #[cfg(feature = "training")]
-        let text = match &self.dataset_artifacts {
-            Some(cleaner) => cleaner.clean(text),
-            None => text,
-        };
         self.universal.clean(text).trim_matches(is_edge)
     }
 
@@ -529,26 +359,14 @@ impl TextCleaner {
 
 // Use lazy lock to avoid recompiling regexes on each call
 static UNIVERSAL_CLEANER: LazyLock<UniversalCleaner> = LazyLock::new(UniversalCleaner::new);
-#[cfg(feature = "training")]
-static DATASET_ARTIFACT_CLEANER: LazyLock<DatasetArtifactCleaner> =
-    LazyLock::new(DatasetArtifactCleaner::new);
-
-#[cfg(feature = "training")]
-static TRAINING_CLEANER: LazyLock<TextCleaner> = LazyLock::new(|| TextCleaner {
-    universal: UNIVERSAL_CLEANER.clone(),
-    dataset_artifacts: Some(DATASET_ARTIFACT_CLEANER.clone()),
-});
 
 static INFERENCE_CLEANER: LazyLock<TextCleaner> = LazyLock::new(|| TextCleaner {
     universal: UNIVERSAL_CLEANER.clone(),
-    #[cfg(feature = "training")]
-    dataset_artifacts: None,
 });
 
 #[cfg(feature = "training")]
 static TRAINING_CLEANER_KEEPING_MARKDOWN: LazyLock<TextCleaner> = LazyLock::new(|| TextCleaner {
     universal: UniversalCleaner::keeping_markdown(),
-    dataset_artifacts: Some(DATASET_ARTIFACT_CLEANER.clone()),
 });
 
 impl TextCleaner {
@@ -564,11 +382,11 @@ impl TextCleaner {
         &INFERENCE_CLEANER
     }
 
-    /// The training curation cleaner: dataset-artifact cleaning, then universal cleaning.
+    /// The training curation cleaner (identical to [`Self::inference`]).
     #[cfg(feature = "training")]
     #[must_use]
     pub fn training() -> &'static Self {
-        &TRAINING_CLEANER
+        &INFERENCE_CLEANER
     }
 
     /// The training cleaner without markdown stripping.
@@ -611,6 +429,26 @@ mod tests {
             assert_eq!(strip("```rust\nlet x = 1;\n```\nDone"), "let x = 1;\nDone");
             assert_eq!(strip("> quoted\n> more"), "quoted\nmore");
             assert_eq!(strip("| a | b |\n|---|---|\n| 1 | 2 |"), "a b\n1 2 ");
+            assert_eq!(
+                strip(
+                    "Intro\n**1. First Item**\n- *Second Item*\n---\nSee [Docs](https://example.com) now."
+                ),
+                "Intro\nFirst Item\nSecond Item\nSee Docs now."
+            );
+            assert_eq!(
+                strip("a\n*Example:* test\n***\n___\nb"),
+                "a\nExample: test\nb"
+            );
+            assert_eq!(strip("hello\t\tworld"), "hello world");
+        }
+
+        #[test]
+        fn html_hex_and_double_escaped_entities() {
+            let cleaner = UniversalCleaner::new();
+            assert_eq!(
+                cleaner.clean(Cow::from("a&#x200B;b &amp;#x200B;c &amp;nbsp;d &mdash; &ndash; &hellip; &lsquo;x&rsquo; &ldquo;y&rdquo; &apos;z&apos;")),
+                "ab c d — - ... 'x' \"y\" 'z'"
+            );
         }
 
         #[cfg(feature = "training")]
@@ -721,10 +559,10 @@ mod tests {
             assert_eq!(cleaner.clean(Cow::from("zero&#8203;width")), "zerowidth");
             // Invalid code points and control characters are dropped.
             assert_eq!(cleaner.clean(Cow::from("a&#xD800;b&#0;c")), "abc");
-            // Line breaks and tabs are kept, like their literal characters.
+            // Line breaks and tabs are kept as their literal characters and then normalized.
             assert_eq!(
                 cleaner.clean(Cow::from("foo&#10;bar&#9;baz&#13;qux")),
-                "foo\nbar\tbaz\nqux"
+                "foo\nbar baz\nqux"
             );
         }
 
@@ -826,292 +664,41 @@ mod tests {
     }
 
     // ============================================================================
-    // Dataset Artifact Cleaner Tests (training only)
-    // ============================================================================
-
-    #[cfg(feature = "training")]
-    mod dataset_artifact_cleaner {
-        use super::*;
-
-        #[test]
-        fn test_citation_markers() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(
-                cleaner.clean(Cow::from("This is a fact[1].")),
-                "This is a fact."
-            );
-            assert_eq!(
-                cleaner.clean(Cow::from("Multiple[1][2][3] refs")),
-                "Multiple refs"
-            );
-            assert_eq!(cleaner.clean(Cow::from("Test[123].")), "Test.");
-            assert_eq!(
-                cleaner.clean(Cow::from("Test[1], continues")),
-                "Test, continues"
-            );
-        }
-
-        #[test]
-        fn test_malformed_citations() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean(Cow::from("Test 1].")), "Test.");
-            assert_eq!(cleaner.clean(Cow::from("Test 42], here")), "Test, here");
-        }
-
-        #[test]
-        fn test_citation_with_newline() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean(Cow::from("Test[1].\nNext")), "Test.\nNext");
-        }
-
-        #[test]
-        fn test_news_agency_parentheses() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean(Cow::from("(AP) The story")), "The story");
-            assert_eq!(
-                cleaner.clean(Cow::from("(Reuters) Breaking news")),
-                "Breaking news"
-            );
-            assert_eq!(cleaner.clean(Cow::from("(UPI) Update")), "Update");
-            assert_eq!(cleaner.clean(Cow::from("(AFP) Report")), "Report");
-            assert_eq!(cleaner.clean(Cow::from("(Bloomberg) Markets")), "Markets");
-        }
-
-        #[test]
-        fn test_news_agency_dash() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean(Cow::from("AP - The story")), "The story");
-            assert_eq!(cleaner.clean(Cow::from("Reuters — Breaking")), "Breaking");
-            assert_eq!(cleaner.clean(Cow::from("UPI - Update")), "Update");
-        }
-
-        #[test]
-        fn test_dateline_cities() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(
-                cleaner.clean(Cow::from("WASHINGTON — The president")),
-                "The president"
-            );
-            assert_eq!(cleaner.clean(Cow::from("NEW YORK, Officials")), "Officials");
-            assert_eq!(cleaner.clean(Cow::from("LONDON — Markets")), "Markets");
-            assert_eq!(cleaner.clean(Cow::from("PARIS, The summit")), "The summit");
-        }
-
-        #[test]
-        fn test_dateline_cities_after_newline() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(
-                cleaner.clean(Cow::from("Previous.\nWASHINGTON — Next")),
-                "Previous.\nNext"
-            );
-        }
-
-        #[test]
-        fn test_extended_dateline_cities() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean(Cow::from("TOKYO — Report")), "Report");
-            assert_eq!(cleaner.clean(Cow::from("BRUSSELS, Meeting")), "Meeting");
-            assert_eq!(cleaner.clean(Cow::from("SYDNEY — News")), "News");
-        }
-
-        #[test]
-        fn test_state_abbreviations() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(
-                cleaner.clean(Cow::from("City, Calif. Story")),
-                "City, Story"
-            );
-            assert_eq!(cleaner.clean(Cow::from("Town, N.Y. News")), "Town, News");
-            assert_eq!(
-                cleaner.clean(Cow::from("Place, Mass. Update")),
-                "Place, Update"
-            );
-        }
-
-        #[test]
-        fn test_dateline_endings() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean(Cow::from("CITY — The story")), "The story");
-            assert_eq!(cleaner.clean(Cow::from("PLACE — A report")), "A report");
-        }
-
-        #[test]
-        fn test_em_dash_parentheses() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean(Cow::from("(AP) — Story")), "— Story");
-        }
-
-        #[test]
-        fn test_academic_keywords() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean(Cow::from("ABSTRACT: Text here")), "Text here");
-            assert_eq!(cleaner.clean(Cow::from("INTRODUCTION Text")), "Text");
-            assert_eq!(cleaner.clean(Cow::from("METHODS: Study")), "Study");
-            assert_eq!(cleaner.clean(Cow::from("RESULTS Data")), "Data");
-            assert_eq!(cleaner.clean(Cow::from("CONCLUSION: Final")), "Final");
-        }
-
-        #[test]
-        fn test_academic_section_headers() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean(Cow::from("ABSTRACT: Study")), "Study");
-            assert_eq!(cleaner.clean(Cow::from("\nMETHODS: Data")), "\nData");
-            assert_eq!(cleaner.clean(Cow::from("DISCUSSION: Findings")), "Findings");
-        }
-
-        #[test]
-        fn test_wikipedia_headers() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(
-                cleaner.clean(Cow::from("Text. Biography\nMore")),
-                "Text.\nMore"
-            );
-            assert_eq!(
-                cleaner.clean(Cow::from("Info. Early life\nData")),
-                "Info.\nData"
-            );
-            assert_eq!(
-                cleaner.clean(Cow::from("Story. Career\nNext")),
-                "Story.\nNext"
-            );
-        }
-
-        #[test]
-        fn test_wikipedia_headers_at_start() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean(Cow::from("Biography\nText")), "Text");
-            assert_eq!(cleaner.clean(Cow::from("History\nContent")), "Content");
-        }
-
-        #[test]
-        fn test_description_headers() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(
-                cleaner.clean(Cow::from("Intro. Description\nText")),
-                "Intro.\nText"
-            );
-            assert_eq!(cleaner.clean(Cow::from("Description\nContent")), "Content");
-        }
-
-        #[test]
-        fn test_timezone_abbreviations() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(
-                cleaner.clean(Cow::from("Meeting EST today")),
-                "Meeting today"
-            );
-            assert_eq!(
-                cleaner.clean(Cow::from("Call PST, tomorrow")),
-                "Call, tomorrow"
-            );
-            assert_eq!(cleaner.clean(Cow::from("Event GMT. here")), "Event. here");
-        }
-
-        #[test]
-        fn test_time_patterns() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(
-                cleaner.clean(Cow::from("Call at 3:00 PM EST today")),
-                "Call today"
-            );
-            assert_eq!(
-                cleaner.clean(Cow::from("Meeting at 10:30 tomorrow")),
-                "Meeting tomorrow"
-            );
-        }
-
-        #[test]
-        fn test_academic_prompts() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(
-                cleaner.clean(Cow::from("This paper presents a method")),
-                "a method"
-            );
-            assert_eq!(
-                cleaner.clean(Cow::from("This study shows results")),
-                "results"
-            );
-            assert_eq!(cleaner.clean(Cow::from("\nThis article discusses")), "\n");
-        }
-
-        #[test]
-        fn test_numbered_lists() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean(Cow::from("1. First item")), "First item");
-            assert_eq!(cleaner.clean(Cow::from("Text\n2. Second")), "Text\nSecond");
-            assert_eq!(cleaner.clean(Cow::from("123. Many")), "Many");
-        }
-
-        #[test]
-        fn test_complex_news_article() {
-            let cleaner = DatasetArtifactCleaner::new();
-            let input = "WASHINGTON — (AP) The president said[1] today.";
-            let expected = "The president said today.";
-            assert_eq!(cleaner.clean(Cow::from(input)), expected);
-        }
-
-        #[test]
-        fn test_complex_academic_abstract() {
-            let cleaner = DatasetArtifactCleaner::new();
-            let input = "ABSTRACT: This study presents[1] results.\nMETHODS: Data collected.";
-            let expected = "results.\nData collected.";
-            assert_eq!(cleaner.clean(Cow::from(input)), expected);
-        }
-
-        #[test]
-        fn test_raid_bench_artifacts() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(
-                cleaner.clean(Cow::from("This is important!!")),
-                "This is important!!"
-            );
-            assert_eq!(
-                cleaner.clean(Cow::from("Alert!! Please read")),
-                "Alert!! Please read"
-            );
-        }
-    }
-
-    // ============================================================================
-    // TextCleaner Tests (mode-specific behavior)
+    // TextCleaner Tests
     // ============================================================================
 
     mod text_cleaner {
         use super::*;
 
         #[test]
-        fn test_inference_mode_universal_only() {
+        fn test_inference_mode_preserves_prose_and_cleans_universal() {
             let cleaner = TextCleaner::inference();
 
-            // Should clean HTML entities (universal)
-            let input = "Test&#39;s working";
-            assert_eq!(cleaner.clean(input), "Test's working");
+            // Cleans HTML entities (universal)
+            assert_eq!(cleaner.clean("Test&#39;s working"), "Test's working");
 
-            // Should NOT remove citations (dataset artifact)
-            let input = "Fact[1] remains";
-            assert_eq!(cleaner.clean(input), "Fact[1] remains");
-
-            // Should NOT remove datelines (dataset artifact)
-            let input = "WASHINGTON — Story";
-            assert_eq!(cleaner.clean(input), "WASHINGTON — Story");
+            // Preserves prose tokens that old global dataset-artifact rules used to mangle
+            assert_eq!(cleaner.clean("Fact[1] remains"), "Fact[1] remains");
+            assert_eq!(cleaner.clean("WASHINGTON — Story"), "WASHINGTON — Story");
+            assert_eq!(
+                cleaner.clean("COVID-19 and GPT-4 (USA) at 3:00 PM EST."),
+                "COVID-19 and GPT-4 (USA) at 3:00 PM EST."
+            );
         }
 
         #[cfg(feature = "training")]
         #[test]
-        fn test_training_mode_both_cleaners() {
-            let cleaner = TextCleaner::training();
-
-            // Should clean HTML entities (universal)
-            let input = "Test&#39;s working";
-            assert_eq!(cleaner.clean(input), "Test's working");
-
-            // Should remove citations (dataset artifact)
-            let input = "Fact[1] remains";
-            assert_eq!(cleaner.clean(input), "Fact remains");
-
-            // Should remove datelines (dataset artifact)
-            let input = "WASHINGTON — Story";
-            assert_eq!(cleaner.clean(input), "Story");
+        fn test_training_and_inference_cleaners_match() {
+            let train = TextCleaner::training();
+            let infer = TextCleaner::inference();
+            for sample in [
+                "Test&#39;s working",
+                "Fact[1] remains",
+                "WASHINGTON — Story",
+                "COVID-19 (USA) **1. Heading**\n---\n*Note:* [link](https://example.com)",
+            ] {
+                assert_eq!(train.clean(sample), infer.clean(sample), "{sample:?}");
+            }
         }
 
         #[test]
@@ -1131,48 +718,13 @@ mod tests {
             assert_eq!(cleaner.clean("\" hello \""), "hello");
         }
 
-        #[cfg(feature = "training")]
         #[test]
         fn test_empty_after_cleaning() {
-            let cleaner = TextCleaner::training();
+            let cleaner = TextCleaner::inference();
 
             assert_eq!(cleaner.clean("   "), "");
             assert_eq!(cleaner.clean("'\"'"), "");
-            assert_eq!(cleaner.clean("[1][2][3]"), "");
-        }
-
-        #[cfg(feature = "training")]
-        #[test]
-        fn test_complex_mixed_artifacts() {
-            let cleaner = TextCleaner::training();
-
-            let input = "  WASHINGTON — (AP) The &quot;president&quot; said[1]  ";
-            let expected = "The \"president\" said";
-            assert_eq!(cleaner.clean(input), expected);
-        }
-
-        #[cfg(feature = "training")]
-        #[test]
-        fn test_real_world_news_article() {
-            let cleaner = TextCleaner::training();
-
-            let input = "WASHINGTON, D.C. — (Reuters) President Biden announced[1] today that &quot;climate change&quot; is a priority. The announcement at 3:00 PM EST came after consultations[2][3].";
-
-            let expected = "President Biden announced today that \"climate change\" is a priority. The announcement came after consultations.";
-
-            assert_eq!(cleaner.clean(input), expected);
-        }
-
-        #[cfg(feature = "training")]
-        #[test]
-        fn test_real_world_academic_paper() {
-            let cleaner = TextCleaner::training();
-
-            let input = "ABSTRACT: This paper presents a novel approach[1] to text classification.\nMETHODS: We collected data from multiple sources[2].";
-
-            let expected = "a novel approach to text classification.\nWe collected data from multiple sources.";
-
-            assert_eq!(cleaner.clean(input), expected);
+            assert_eq!(cleaner.clean("---\n***\n&#x200B;"), "");
         }
 
         #[test]
@@ -1222,23 +774,23 @@ mod tests {
             assert_eq!(cleaner.clean("Привет"), "Привет");
         }
 
-        #[cfg(feature = "training")]
         #[test]
         fn test_long_text_performance() {
             use std::fmt::Write;
-            let cleaner = TextCleaner::training();
+            let cleaner = TextCleaner::inference();
 
-            // Generate a longer text with multiple issues
             let input = (0..100).fold(String::new(), |mut output, i| {
-                let _ = write!(output, "Sentence {i}[{i}] with &quot;quotes&quot; here. ");
+                let _ = write!(
+                    output,
+                    "Sentence {i} with &quot;quotes&quot; and **bold**. "
+                );
                 output
             });
 
             let result = cleaner.clean(&input);
 
-            // Should clean all instances
-            assert!(!result.contains('['));
             assert!(!result.contains("&quot;"));
+            assert!(!result.contains("**"));
             assert!(result.contains("Sentence"));
         }
     }
@@ -1249,13 +801,6 @@ mod tests {
 
     mod edge_cases {
         use super::*;
-
-        #[cfg(feature = "training")]
-        #[test]
-        fn test_extremely_long_citation() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean(Cow::from("Text[123456789]")), "Text");
-        }
 
         #[test]
         fn test_mixed_quote_styles() {
@@ -1273,20 +818,6 @@ mod tests {
                 cleaner.clean(Cow::from("<div><p><strong>nested</strong></p></div>")),
                 "nested"
             );
-        }
-
-        #[cfg(feature = "training")]
-        #[test]
-        fn test_consecutive_artifacts() {
-            let cleaner = DatasetArtifactCleaner::new();
-            assert_eq!(cleaner.clean(Cow::from("[1][2][3][4][5]")), "");
-        }
-
-        #[cfg(feature = "training")]
-        #[test]
-        fn test_only_whitespace_and_artifacts() {
-            let cleaner = TextCleaner::training();
-            assert_eq!(cleaner.clean("  [1]  [2]  "), "");
         }
 
         #[test]
@@ -1353,6 +884,7 @@ mod tests {
             "too   many    spaces\n\n\n\nand newlines \n with \n padding",
             "日本語 &amp; 🎉 emoji &quot;mixed&quot; ünïcödé\u{200B}!",
             "he said *this* and   **that**  with \u{a0}\u{a0} 日本語",
+            "**1. Bold item**\n*Line italic*\n---\nSee [Docs](https://example.com)\there &amp;#x200B;&amp;nbsp;ok",
         ];
 
         fn cleaners() -> Vec<&'static TextCleaner> {

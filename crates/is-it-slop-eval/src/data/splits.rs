@@ -32,7 +32,7 @@ impl SplitData {
     }
 }
 
-/// Read a split parquet (e.g. `data/6.0.0/train.parquet`).
+/// Read a split parquet (e.g. `data/7.0.0/train.parquet`).
 ///
 /// # Errors
 ///

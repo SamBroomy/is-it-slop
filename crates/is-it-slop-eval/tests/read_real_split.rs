@@ -2,7 +2,7 @@
 //! git; run with the data directory:
 //!
 //! ```sh
-//! IS_IT_SLOP_DATA=/path/to/repo/data/6.0.0 cargo test -p is-it-slop-eval -- --ignored
+//! IS_IT_SLOP_DATA=/path/to/repo/data/7.0.0 cargo test -p is-it-slop-eval -- --ignored
 //! ```
 
 use is_it_slop_eval::data::read_split;

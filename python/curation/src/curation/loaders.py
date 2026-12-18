@@ -537,6 +537,38 @@ def strip_url_placeholders(text: pl.Expr) -> pl.Expr:
     )
 
 
+_MONTHS = (
+    r"(?:Jan\.?|Feb\.?|Mar\.?|Apr\.?|May|June?|July?|Aug\.?|Sept?\.?|Oct\.?|Nov\.?|Dec\.?|"
+    r"January|February|March|April|August|September|October|November|December)"
+)
+_DATELINE_PATTERNS = (
+    # City/country + wire agency, e.g. "BOGOTA, Colombia (CNN) -- " or "NEW YORK (AP) — "
+    r"(?m)^[A-Z][A-Z .'-]{1,28}(?:,[ \t]*[A-Za-z. ]{2,20})?[ \t]*\((?:CNN|AP|AFP|Reuters|UPI|Bloomberg)\)[ \t]*(?:--|\u2014|-)?[ \t]*",
+    # Historical newswire city + date, e.g. "PHILADELPHIA, May 21. " or "MINNEAPOLIS, MINN, May 2.-"
+    rf"(?m)^[A-Z][A-Z .'-]{{1,28}}(?:,[ \t]*[A-Z][A-Za-z.]{{1,15}})?,[ \t]+{_MONTHS}[ \t]+\d{{1,2}}\.?(?:--|-|\u2014|\.)?[ \t]*",
+    # Wire city + dash, e.g. "WASHINGTON — " or "NEW YORK, N.Y. -- "
+    r"(?m)^[A-Z][A-Z ]{2,25}(?:,[ \t]*[A-Z][A-Za-z.]{1,12})?[ \t]*(?:\u2014|--)[ \t]*",
+)
+
+
+def strip_datelines(text: pl.Expr) -> pl.Expr:
+    """Remove leading wire-service datelines from news sources."""
+    for pattern in _DATELINE_PATTERNS:
+        text = text.str.replace_all(pattern, "")
+    return text
+
+
+def strip_citations(text: pl.Expr) -> pl.Expr:
+    """Remove 1-indexed inline numeric citation markers (`[1]`, `[1, 2]`, `[3-5]`) in prose."""
+    # Two targeted passes avoid rewriting unrelated `x : int` or code indexing (`arr[1] = x`):
+    # first strip whitespace-preceded citations (absorbing the leading space), then word-attached
+    # citations directly before sentence punctuation or end-of-string.
+    cite = r"(?:\[[1-9]\d*(?:[\s,\u2013-]+[1-9]\d*)*\])+"
+    spaced = rf"[ \t]+{cite}([.,;!?)\s]|$)"
+    attached = rf"{cite}([.,;!?)]|$)"
+    return text.str.replace_all(spaced, "${1}").str.replace_all(attached, "${1}")
+
+
 def flatten_paragraphs(text: pl.Expr) -> pl.Expr:
     """Collapse every run of whitespace, newlines included, to a single space."""
     return text.str.replace_all(r"\s+", " ")
@@ -556,17 +588,27 @@ def _label_expression(source: Source) -> pl.Expr:
     return pl.col(source.label_column or "label").cast(pl.Int8)
 
 
-def _text_expression(source: Source, schema: list[str]) -> pl.Expr:
-    """Build the text column with the source's collection repairs applied."""
-    text = pl.col(source.text_column if source.text_column in schema else "text").cast(pl.Utf8)
+def _strip_collection_artifacts(source: Source, text: pl.Expr) -> pl.Expr:
+    """Apply source-specific extraction and boilerplate repairs before punctuation/break normalisation."""
     if source.strip_think:
         text = text.str.replace(r"(?s)^\s*<think>.*?</think>\s*", "")
     if source.unwrap_lines:
         text = unwrap_lines(text)
     if source.strip_url_placeholders:
         text = strip_url_placeholders(text)
+    if source.strip_datelines:
+        text = strip_datelines(text)
+    if source.strip_citations:
+        text = strip_citations(text)
     if source.remove_pattern:  # before detokenise: removing a character can leave a gap behind
         text = text.str.replace_all(source.remove_pattern, "")
+    return text
+
+
+def _text_expression(source: Source, schema: list[str]) -> pl.Expr:
+    """Build the text column with the source's collection repairs applied."""
+    text = pl.col(source.text_column if source.text_column in schema else "text").cast(pl.Utf8)
+    text = _strip_collection_artifacts(source, text)
     if source.detokenise:
         text = detokenise(text)
     if source.ascii_punctuation:

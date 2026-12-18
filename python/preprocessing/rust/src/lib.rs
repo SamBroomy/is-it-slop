@@ -45,7 +45,7 @@ fn clean_for_training(
     }))
 }
 
-/// Clean texts with the inference-time universal cleaner (no dataset-artifact stripping).
+/// Clean texts with the inference-time universal cleaner.
 #[pyfunction]
 fn clean_for_inference(py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     let texts = texts(iterable)?;

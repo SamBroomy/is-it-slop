@@ -8,7 +8,7 @@ Text preprocessing for AI text detection: cleaning, BPE tokenization, and docume
 
 This crate provides the text side of the is-it-slop pipeline — the one implementation both training and inference encode through:
 
-- **Text cleaning** (two-stage: universal + dataset artifacts)
+- **Text cleaning** (universal normalization shared by training and inference)
 - **Tokenization** (embedded `joint-32k` BPE)
 - **Document encoding** (fixed-size token-grid chunking, plus byte spans mapping tokens back to the raw text)
 
@@ -31,12 +31,10 @@ let encoded = encoder.encode_batch(&documents);
 
 ## Architecture
 
-**Two-stage Cleaning:**
+**Universal Cleaning:**
 
-- **Universal cleaner** (always): HTML entities and tags, encoding artifacts, typographic punctuation, markdown markers, whitespace normalization
-- **Dataset artifact cleaner** (training only): Citations, news datelines, academic headers
-
-> Two cleaners ensure that the model learns actual patterns rather than overfitting to specific dataset quirks (which there are a lot that I could find and still likely missed many).
+- **Universal cleaner** (shared by curation and inference): HTML entities and tags, encoding artifacts, typographic punctuation, markdown markers, and whitespace normalization.
+- Source-specific collection quirks (wire datelines, scraped citations, boilerplate headers) are handled per source in `python/curation/src/curation/sources.toml` rather than stripped globally at inference.
 
 **Encoding:** Token ids are the embedding rows (`joint-32k` has no out-of-vocabulary tokens). They fill fixed-size chunk grids — padded, never back-filled — that the model consumes directly.
 

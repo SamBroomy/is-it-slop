@@ -76,7 +76,7 @@ def run_prepare(args: argparse.Namespace) -> None:
 
 def run_tokenizer(args: argparse.Namespace) -> None:
     """Retrain the joint-32k tokenizer, to reproduce or audit the shipped one."""
-    print(rebuild(args.data_dir, args.out, args.hn_parquets))
+    print(rebuild(args.data_dir, args.out, args.hn_parquets, hn_repo=args.hn_repo, json_out=args.json_out))
 
 
 def run_train(args: argparse.Namespace) -> None:
@@ -113,9 +113,20 @@ def main() -> None:
         type=Path,
         action="append",
         default=[],
-        help="hard-negative/mirror parquet with a text column; repeat in the original training order",
+        help="local hard-negative/mirror parquet with a text column; repeat if passing multiple files",
+    )
+    tok.add_argument(
+        "--hn-repo",
+        default=None,
+        help="Hugging Face dataset repo containing data/hard_negative_mirrors.parquet (e.g. BobBurgers/is-it-slop-synthetic)",
     )
     tok.add_argument("--out", type=Path, required=True)
+    tok.add_argument(
+        "--json-out",
+        type=Path,
+        default=None,
+        help="optional path to also write the Hugging Face tokenizers JSON alongside --out",
+    )
     tok.set_defaults(run=run_tokenizer)
 
     fit = sub.add_parser("train", help=run_train.__doc__)

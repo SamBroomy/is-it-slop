@@ -129,6 +129,8 @@ class Source:
     strip_url_placeholders: bool = (
         False  # unwrap [text](_URL_0_) / [text] (URL_0) links and delete bare URL_0 placeholders
     )
+    strip_datelines: bool = False  # drop leading ALL-CAPS wire datelines ("LONDON, Nov. 22-", "NEW YORK (CNN) -- ")
+    strip_citations: bool = False  # drop inline numeric citations ("[1]", "[1, 2]") without touching code indexing
     drop_pattern: str | None = None  # drop rows whose text matches this regex (contamination filter)
     min_chars: int = 0  # drop rows shorter than this after repairs
     params: dict[str, Any] = field(default_factory=dict)

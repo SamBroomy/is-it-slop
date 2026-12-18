@@ -6,7 +6,7 @@ The harness is `crates/is-it-slop/benches/matrix.rs` (recipes in `crates/is-it-s
 
 ## Corpora
 
-`python/training/bench_corpus.py` samples `data/6.0.0/train.parquet` deterministically (seed 42) into three 16,384-document JSONL files under `target/bench-corpus/`:
+`python/training/bench_corpus.py` samples `data/7.0.0/train.parquet` deterministically (seed 42) into three 16,384-document JSONL files under `target/bench-corpus/`:
 
 | Corpus | Selection | Mean chars | p50 | p95 | max |
 | --- | --- | ---: | ---: | ---: | ---: |

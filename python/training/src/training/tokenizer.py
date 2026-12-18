@@ -1,15 +1,14 @@
 """Train the `joint-32k` byte-level BPE the model and the Rust crate share.
 
 The tokenizer is trained on 100,000 human and 100,000 AI documents sampled from the training
-split plus the original hard-negative/mirror pair files, and committed as
-`crates/is-it-slop-preprocessing/assets/joint-32k.tiktoken.gz`. Retraining it would change every
-token id and so invalidate the model, which is why the output is checked against a pinned hash
-(`ASSET_SHA256`) rather than replaced. Rebuild only to reproduce or audit:
+split plus the synthetic hard-negative mirror pairs (`BobBurgers/is-it-slop-synthetic`), and
+committed as `crates/is-it-slop-preprocessing/assets/joint-32k.tiktoken.gz`. Retraining it changes
+every token id and so invalidates the model, which is why `ASSET_SHA256` stays pinned to the
+currently embedded model's asset until a new model bundle is exported. Rebuild to reproduce or prepare
+a fresh model:
 
-    training tokenizer --data-dir data/6.0.0 \
-        --hn-parquet hard_negatives_r1_pairs.parquet \
-        --hn-parquet r2_api_mirror_pairs.parquet \
-        --hn-parquet r2_basalt_mirror_pairs.parquet \
+    training tokenizer --data-dir data/7.0.0 \
+        --hn-repo BobBurgers/is-it-slop-synthetic \
         --out /tmp/joint-32k.tiktoken
 
 The BPE is trained by the Hugging Face `tokenizers` library, whose version is pinned in
@@ -22,21 +21,24 @@ import base64
 import gzip
 import hashlib
 from operator import itemgetter
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import polars as pl
+from huggingface_hub import hf_hub_download
 from tokenizers import Regex, Tokenizer, decoders, models, pre_tokenizers, trainers
 
 from training.paths import TOKENIZER_ASSET
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
 VOCAB_SIZE = 32_768
 DOCS_PER_CLASS = 100_000
 SAMPLE_SEED = 42
 MIN_FREQUENCY = 2
+SYNTHETIC_REPO = "BobBurgers/is-it-slop-synthetic"
+SYNTHETIC_MIRRORS_FILE = "data/hard_negative_mirrors.parquet"
 
 ASSET_SHA256 = "2c4417d1861b850a92bf1cc2f647eb06cf0388836ce9fd44bd559b100150334b"
 """SHA-256 of the decompressed `joint-32k.tiktoken` the crate ships."""
@@ -106,12 +108,32 @@ def shipped_sha256(asset: Path = TOKENIZER_ASSET) -> str:
         return hashlib.sha256(handle.read()).hexdigest()
 
 
-def rebuild(data_dir: Path, out: Path, hn_parquets: Sequence[Path] = ()) -> str:
-    """Train the tokenizer from `data_dir/train.parquet` plus optional hard-negative parquet text columns."""
+def fetch_synthetic_mirrors(repo_id: str = SYNTHETIC_REPO, filename: str = SYNTHETIC_MIRRORS_FILE) -> Path:
+    """Download the synthetic hard-negative mirrors parquet from Hugging Face."""
+    return Path(hf_hub_download(repo_id=repo_id, filename=filename, repo_type="dataset"))
+
+
+def rebuild(
+    data_dir: Path,
+    out: Path,
+    hn_parquets: Sequence[Path] = (),
+    *,
+    hn_repo: str | None = None,
+    json_out: Path | None = None,
+) -> str:
+    """Train the tokenizer from `data_dir/train.parquet` plus optional local or HF hard-negative parquets."""
     train = pl.read_parquet(data_dir / "train.parquet", columns=["text", "label"])
+    parquet_paths = list(hn_parquets)
+    if hn_repo:
+        parquet_paths.append(fetch_synthetic_mirrors(hn_repo))
     extra = []
-    for path in hn_parquets:
+    for path in parquet_paths:
         extra.extend(pl.read_parquet(path, columns=["text"])["text"].to_list())
-    text = to_tiktoken(train_tokenizer(sample_texts(train) + extra))
+    tokenizer = train_tokenizer(sample_texts(train) + extra)
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        tokenizer.save(str(json_out))
+    text = to_tiktoken(tokenizer)
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8")
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
