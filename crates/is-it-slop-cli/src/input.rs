@@ -266,7 +266,7 @@ fn frame<'a>(
                 .map_err(|error| SourceError { id, error });
             Box::new(iter::once(item))
         }
-        Framing::Lines => Box::new(reader.lines().enumerate().filter_map(move |(i, line)| {
+        Framing::Lines => Box::new(numbered_lines(reader).filter_map(move |(i, line)| {
             let index = i + 1;
             let id = DocumentId::Record {
                 source: source.clone(),
@@ -309,7 +309,7 @@ fn frame<'a>(
         }
         Framing::Jsonl => {
             let mut record_index = 0usize;
-            Box::new(reader.lines().enumerate().filter_map(move |(i, line)| {
+            Box::new(numbered_lines(reader).filter_map(move |(i, line)| {
                 let line_number = i + 1;
                 let line = match line {
                     Ok(line) => line,
@@ -349,6 +349,24 @@ fn frame<'a>(
             }))
         }
     }
+}
+
+/// The reader's lines with their 0-based index. A line that is not UTF-8 is an error item and
+/// reading goes on; any other read error ends the lines after it, since it would repeat forever
+/// (reading a directory fails the same way on every call).
+fn numbered_lines<'a>(
+    reader: Box<dyn BufRead + 'a>,
+) -> impl Iterator<Item = (usize, io::Result<String>)> + 'a {
+    let mut failed = false;
+    reader.lines().enumerate().map_while(move |(i, line)| {
+        if failed {
+            return None;
+        }
+        failed = line
+            .as_ref()
+            .is_err_and(|error| error.kind() != io::ErrorKind::InvalidData);
+        Some((i, line))
+    })
 }
 
 fn read_all(mut reader: impl Read, source: &Source) -> Result<String> {
@@ -542,6 +560,25 @@ mod tests {
             err.error
         );
         assert_eq!(docs[2].as_ref().unwrap().text, "second");
+    }
+
+    #[test]
+    fn a_line_that_is_not_utf8_is_skipped_but_a_failing_reader_ends_the_lines() {
+        let bytes: &[u8] = b"caf\xe9\nnext line\n";
+        let lines: Vec<_> = numbered_lines(Box::new(bytes)).collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].1.is_err());
+        assert_eq!(lines[1].1.as_deref().unwrap(), "next line");
+
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::IsADirectory.into())
+            }
+        }
+        let lines: Vec<_> = numbered_lines(Box::new(BufReader::new(Broken))).collect();
+        assert_eq!(lines.len(), 1, "one error, then no more lines");
+        assert!(lines[0].1.is_err());
     }
 
     #[test]
