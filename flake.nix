@@ -117,15 +117,17 @@
             uv
             pkg-config
             prek
-            powershell
             shellcheck
             actionlint
+            zizmor
             nixfmt
             statix
             deadnix
             nixf
             tombi
-            yamllint
+            # Only its wrapped binary: as a plain input, yamllint's Python setup hook exports PYTHONPATH and
+            # _PYTHON_SYSCONFIGDATA_NAME for Python 3.14, which make maturin name extensions cp314 in any venv.
+            (pkgs.writeShellScriptBin "yamllint" ''exec ${pkgs.yamllint}/bin/yamllint "$@"'')
             yamlfmt
             rumdl
             oxlint
@@ -134,7 +136,6 @@
             ktlint
             clang-tools
             cppcheck
-            wasm-tools
             cargo-shear
             cargo-nextest
             cargo-hack
@@ -153,7 +154,7 @@
           jsPackages = with pkgs; [
             nodejs
             wasm-bindgen-cli
-            binaryen
+            wasm-tools
           ];
 
           checkRustTargetsHook = targets: ''

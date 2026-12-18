@@ -13,7 +13,7 @@ repo  = "builtin"
 hooks = [
     { id = "check-added-large-files", args = ["--maxkb=500"], exclude = '^(uv\.lock|crates/is-it-slop-model/model/model\.f16\.safetensors)$' },
     { id = "check-case-conflict" },
-    { id = "check-jsonc", types = ["json"], exclude = '^\.vscode/' },
+    { id = "check-jsonc", types = ["json"] },
     { id = "check-merge-conflict" },
     { id = "check-executables-have-shebangs" },
     { id = "check-shebang-scripts-are-executable" },
@@ -29,7 +29,6 @@ hooks = [
 repo  = "local"
 hooks = [
     { id = "just-fmt", name = "just fmt", description = "Check justfile formatting", entry = "just fmt-check-just", language = "system", files = '(^|/)justfile$|\.just$', pass_filenames = false },
-    { id = "pwsh-syntax", name = "pwsh syntax check", description = "Parse-check PowerShell scripts with pwsh", entry = "sh -ec 'for f in \"$@\"; do PS1_FILE=\"$f\" pwsh -NoLogo -NoProfile -Command \"$errors = $null; $tokens = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $env:PS1_FILE), [ref]$tokens, [ref]$errors); if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }\"; done' --", language = "system", files = '\.ps1$' },
     { id = "shellcheck", name = "shellcheck", description = "Lint shell scripts", entry = "just lint-shell", language = "system", files = '\.sh$', pass_filenames = false },
     { id = "nix-lint", name = "nix lint", description = "Check Nix formatting and lint with nixfmt, statix, deadnix and nixf-tidy", entry = "just lint-nix", language = "system", files = '\.nix$', pass_filenames = false },
     { id = "rustfmt", name = "rustfmt check", description = "Check Rust formatting with the pinned nightly rustfmt", entry = "just fmt-check-rust", language = "system", files = '\.rs$', types = ["rust"], pass_filenames = false },

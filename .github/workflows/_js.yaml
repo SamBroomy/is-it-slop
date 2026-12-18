@@ -19,23 +19,23 @@ jobs:
         # Maintenance LTS, active LTS and current. The addon is N-API, so one build serves every version.
         node-version: ["22", "24", "26"]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
         with:
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
       # wasm-bindgen-cli must match the wasm-bindgen version in Cargo.lock.
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just,wasm-bindgen-cli@0.2.130
       # `just js::build-*` compiles the TypeScript wrappers; the flake pins the same major.
       - name: Install the TypeScript compiler
-        run: npm install --global typescript@7
+        run: npm install --global typescript@7 # zizmor: ignore[adhoc-packages] the packages have no lockfile; tsc only compiles
       - name: Test the WASM package
         run: just js::test-wasm
       - name: Test the Node.js addon

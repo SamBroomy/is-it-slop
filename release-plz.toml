@@ -1,9 +1,11 @@
 [workspace]
-# Use a single tag without package name prefix
+# One `vX.Y.Z` tag for the workspace, without a package-name prefix.
 git_tag_name        = "v{{ version }}"
-dependencies_update = true
+# Prerelease versions (`-rc.1`) get a GitHub prerelease.
+git_release_type    = "auto"
+# Cargo.lock holds pins that a blanket `cargo update` would undo (llvm-sys 231.0.4 for CUDA).
+dependencies_update = false
 semver_check        = true
-# All packages share the same version
 allow_dirty         = false
 changelog_update    = false
 

@@ -49,7 +49,7 @@ default:
 # Install Python dependencies and pre-commit hooks
 [group('setup')]
 bootstrap: && install-pre-commit
-    uv sync --dev --all-extras --all-groups
+    just python::uv-sync
 
 # Install and run pre-commit hooks
 [group('setup')]
@@ -169,7 +169,7 @@ lint-toml:
 fmt-yaml:
     yamlfmt -conf .config/yamlfmt.yaml
 
-# Lint YAML files and GitHub Actions workflows
+# Lint YAML files, and GitHub Actions workflows with actionlint and zizmor
 [group('lint')]
 [script]
 lint-yaml:
@@ -179,6 +179,7 @@ lint-yaml:
     yamlfmt -conf .config/yamlfmt.yaml -lint
     workflows=$(printf '%s\n' $files | grep '^\.github/workflows/' || true)
     [ -z "$workflows" ] || actionlint $workflows
+    [ -z "$workflows" ] || zizmor --offline -q $workflows
 
 # Format Markdown files
 [group('format')]
@@ -198,59 +199,50 @@ lint-shell:
     [ -n "$files" ] || exit 0
     shellcheck -e SC3043 $files
 
-# Lint all files with the pre-commit hooks
+# Lint every source: the commit-stage hooks run each module's `lint` and the root file linters
 [group('lint')]
 lint:
     prek run --all-files --show-diff-on-failure
 
-# Run all Rust and Python tests
-[group('dev')]
-[script]
-test:
-    {{ step }}
-    step 'Rust tests' just test-rust
-    step 'Python tests' just python::test
-
-# Run binding test suites (Python, C, Kotlin Rust glue, JS WASM + Node; use `nix develop .#bindings` for JDK 17, Node, wasm-bindgen, and tsc)
-[group('dev')]
-[script]
-test-bindings:
-    {{ step }}
-    step 'Python tests' just python::test
-    step 'C tests' just c::test
-    step 'Kotlin Rust glue tests' just kotlin::test-rust
-    step 'JS tests' just js::test
-
-# Run lightweight linters across all bindings (all tools live in the default Nix shell)
-[group('lint')]
-[script]
-lint-bindings:
-    {{ step }}
-    step 'Python lint' just python::lint
-    step 'C lint' just c::lint
-    step 'Kotlin lint' just kotlin::lint
-    step 'JS lint' just js::lint
-
 # Run Rust tests with nextest (excluding PyO3/N-API cdylib crates, tested via their runtimes)
-[group('dev')]
+[group('test')]
 test-rust-nextest:
     cargo nextest run --profile ci --workspace --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --exclude is-it-slop-node --features all-testable --locked
 
 # Run Rust documentation tests
-[group('dev')]
+[group('test')]
 test-rust-doc:
     cargo test --workspace --doc --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --exclude is-it-slop-node --features all-testable --locked
 
 # Run all Rust tests: nextest plus doctests
-[group('dev')]
+[group('test')]
 [script]
 test-rust:
     {{ step }}
     step 'nextest' just test-rust-nextest
     step 'doctests' just test-rust-doc
 
-# Full local checks: pre-commit hooks, pre-push hooks (except the network audit), and Python tests
-[group('dev')]
+# Run every binding's tests (JS and Kotlin need `nix develop .#bindings`)
+[group('test')]
+[script]
+test-bindings:
+    {{ step }}
+    step 'Python' just python::test
+    step 'C' just c::test
+    step 'Kotlin Rust glue' just kotlin::test-rust
+    step 'Kotlin JVM' just kotlin::test-jvm
+    step 'JS' just js::test
+
+# Run every test suite: Rust, then each binding
+[group('test')]
+[script]
+test:
+    {{ step }}
+    step 'Rust' just test-rust
+    step 'bindings' just test-bindings
+
+# Full local checks in the default shell: commit-stage hooks, pre-push hooks (except the network audit) and Python tests
+[group('check')]
 [script]
 check:
     {{ step }}
@@ -258,22 +250,16 @@ check:
     step 'pre-push hooks' prek run --all-files --stage pre-push --skip cargo-deny
     step 'Python tests' just python::test
 
-# Alias for `just check`
-[group('dev')]
-ci: check
+alias ci := check
 
-# Pre-release validation before tagging
+# Before tagging: every local check, the dependency audit and the crates.io size limit
 [group('release')]
+[script]
 pre-release:
-    @echo "Running pre-release checks..."
-    cargo +{{ nightly }} fmt --all --check
-    cargo clippy --all-targets --workspace --features all-testable -- -D warnings
-    cargo test -p is-it-slop-preprocessing --features all-testable
-    cargo test -p is-it-slop --features all-testable
-    cargo test -p is-it-slop-cli --features all-testable
-    cargo doc --workspace --no-deps --features all-testable
-    cargo package -p is-it-slop-preprocessing -p is-it-slop-model -p is-it-slop -p is-it-slop-cli --no-verify --allow-dirty
-    @echo "All pre-release checks passed."
+    {{ step }}
+    step 'checks' just check
+    step 'audit' just audit
+    step 'package size' just package-size
 
 # Check one cross target in the dedicated Nix shell (e.g. just cross-check aarch64-unknown-linux-gnu "wgpu")
 [group('dev')]

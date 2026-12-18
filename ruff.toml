@@ -1,35 +1,16 @@
 line-length = 120
 show-fixes  = true
 src         = ["python/"]
-# exclude = ["python/**/tests/**", "python/**/test_*.py"]
 
 [lint]
 preview = true
 select  = ["ALL"]
 ignore  = [
-    # --- modules ---
-    "CPY",  # Flake8-copyright
-    "non-empty-init-module",  # non-empty-init-module
-    # # --- specific rules ---
-    # "ASYNC240", # Async functions should not use pathlib.Path methods
-    # "N999",     # Invalid module name
-    "missing-trailing-comma",  # Commas should be used to separate items in a list
-    # "D100",     # Missing docstring in public module
-    # "D101",     # Missing docstring in public class
-    # "D102",     # Missing docstring in public method
-    # "D103",     # Missing docstring in public function
-    # "D104",     # Missing docstring in public package
-    # "D105",     # Missing docstring in magic method
-    # "D107",     # Missing docstring in __init__
-    "incorrect-blank-line-before-class-docstring",  # 1 blank line required before class docstring
-    "multiline-docstring-summary-on-first-line",  # Multi-line docstring closing quotes should be on a separate line
-    # "D401",   # First line should be in imperative mood
-    # "DOC201", # Return is not documented in the docstring
-    # "DOC501", # Raised exception missing from docstring
-    # "ERA001", # Found commented-out code
-    # "S404",   # Use of subprocess module is possibly insecure
-    # "TRY003", # Try/except block does not specify the exception type
-    # "T201", # Use of print detected
+    "CPY",  # no per-file copyright headers
+    "non-empty-init-module",
+    "missing-trailing-comma",  # the formatter decides trailing commas
+    "incorrect-blank-line-before-class-docstring",  # incompatible with D211 (no blank line), which stays on
+    "multiline-docstring-summary-on-first-line",  # incompatible with D213 (summary on the second line), which stays on
 ]
 
 [lint.isort]
@@ -60,7 +41,6 @@ split-on-trailing-comma = false
     "too-many-nested-blocks",
     "complex-structure",
 ]
-"scripts/**"                          = ["missing-docstring-returns-section", "print"]
 "python/training/bench_corpus.py"     = [
     "missing-docstring-returns-section",
     "undocumented-raised-exception",
@@ -77,36 +57,27 @@ split-on-trailing-comma = false
     "too-many-branches",
     "complex-structure",
 ]
-# Standalone fixture generator for the Rust parity tests (PEP 723 script, not part of the workspace).
-"crates/**/tests/parity/*.py"         = [
-    "undocumented-public-function",
-    "missing-return-annotation-for-public-function",
-    "unannotated-parameter",
-    "import-outside-top-level",  # the reference code is imported after its path is set
-    "print",
-    "too-many-locals",
-]
 "python/**/tests/**"                  = [
     "implicit-namespace-package",  # test folders are not packages (one pytest run covers several)
     "import-outside-top-level",  # tests import what they exercise lazily
-    "undocumented-public-module",  # Missing docstring in public module
-    "undocumented-public-class",  # Missing docstring in public class
-    "undocumented-public-method",  # Missing docstring in public method
-    "undocumented-public-function",  # Missing docstring in public function
-    "undocumented-public-package",  # Missing docstring in public package
-    "missing-docstring-returns-section",  # Return is not documented in the docstring
-    "commented-out-code",  # Commented-out code
-    "non-executable-file-with-shebang",  # Shebang is present but file is not executableetected
-    "boolean-positional-value-in-call",  # Boolean position value in function
-    "non-lowercase-parameter-name",  # Argument name should be lowercase
-    "non-lowercase-variable-in-function",  # Variable in function should be lowercase
-    "too-many-locals",  # Too many branches in function
-    "too-many-statements",  # Too many statements in function
-    "magic-value-comparison",  # Magic value
-    "print",  # Use of print detected
-    "assert",  # Use of assert detected
-    "suspicious-pickle-usage",  # Use of unsafe pickle load detected
-    "suspicious-pickle-import",  # Use of insecure pickle module
+    "undocumented-public-module",
+    "undocumented-public-class",
+    "undocumented-public-method",
+    "undocumented-public-function",
+    "undocumented-public-package",
+    "missing-docstring-returns-section",
+    "commented-out-code",
+    "non-executable-file-with-shebang",
+    "boolean-positional-value-in-call",
+    "non-lowercase-parameter-name",
+    "non-lowercase-variable-in-function",
+    "too-many-locals",
+    "too-many-statements",
+    "magic-value-comparison",
+    "print",
+    "assert",
+    "suspicious-pickle-usage",
+    "suspicious-pickle-import",
     "float-equality-comparison",
     "unused-self",
     "pytest-raises-too-broad",
