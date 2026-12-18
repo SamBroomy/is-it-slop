@@ -1,8 +1,7 @@
 //! Reading the released dataset splits.
 //!
-//! The splits are the parquets under `data/<version>/` (`train`, `validation`, `test`), already
-//! cleaned during curation. Only `text` and `label` are read; the `dataset` source column exists
-//! for `CutMix` partner selection, which is not ported.
+//! The splits are the parquets under `data/<version>/` (`train`, `validation`, `test`, `holdout`),
+//! already cleaned during curation. Only `text` and `label` are read.
 
 use std::path::Path;
 
