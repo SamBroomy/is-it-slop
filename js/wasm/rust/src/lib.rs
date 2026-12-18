@@ -9,7 +9,7 @@
     reason = "wasm-bindgen exports are called across the JS/WASM boundary"
 )]
 
-use std::num::NonZeroUsize;
+use std::{num::NonZeroUsize, ops::Range};
 
 use is_it_slop::{
     Analysis, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error, MIN_JUDGED_TOKENS,
@@ -103,7 +103,7 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
         .chunks()
         .iter()
         .map(|chunk| {
-            let (start, end) = cursor.range(chunk.range());
+            let Range { start, end } = cursor.range(chunk.range());
             let ai_probability = chunk.ai_probability();
             ChunkDto {
                 start: start.utf16,
@@ -119,7 +119,7 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
             .hotspots()
             .iter()
             .map(|spot| {
-                let (start, end) = cursor.range(spot.range());
+                let Range { start, end } = cursor.range(spot.range());
                 HotspotDto {
                     start: start.utf16,
                     end: end.utf16,
@@ -135,7 +135,7 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
         .top_ai_sentences(options.top_sentences)
         .iter()
         .map(|sentence| {
-            let (start, end) = cursor.range(sentence.range());
+            let Range { start, end } = cursor.range(sentence.range());
             SentenceScoreDto {
                 start: start.utf16,
                 end: end.utf16,

@@ -9,7 +9,7 @@
     reason = "napi-derive requires owned parameters for JS-to-Rust conversions"
 )]
 
-use std::num::NonZeroUsize;
+use std::{num::NonZeroUsize, ops::Range};
 
 use is_it_slop::{
     Analysis, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
@@ -161,7 +161,7 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
         .chunks()
         .iter()
         .map(|chunk| {
-            let (start, end) = cursor.range(chunk.range());
+            let Range { start, end } = cursor.range(chunk.range());
             let ai_probability = f64::from(chunk.ai_probability());
             NativeChunk {
                 start: to_u32(start.utf16),
@@ -177,7 +177,7 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
             .hotspots()
             .iter()
             .map(|spot| {
-                let (start, end) = cursor.range(spot.range());
+                let Range { start, end } = cursor.range(spot.range());
                 NativeHotspot {
                     start: to_u32(start.utf16),
                     end: to_u32(end.utf16),
@@ -193,7 +193,7 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
         .top_ai_sentences(top_sentences)
         .iter()
         .map(|sentence| {
-            let (start, end) = cursor.range(sentence.range());
+            let Range { start, end } = cursor.range(sentence.range());
             NativeSentenceScore {
                 start: to_u32(start.utf16),
                 end: to_u32(end.utf16),
