@@ -291,7 +291,7 @@ impl Pretty {
             self.verdict(analysis.classification()),
             self.overall_track(analysis, COMPACT_TRACK),
             pct(analysis.ai_probability()),
-            truncate_left(&id.to_string(), room.max(COMPACT_MIN_ID)),
+            truncate_left(&id.single_line(), room.max(COMPACT_MIN_ID)),
         )
     }
 
@@ -710,7 +710,7 @@ impl Sink for Pretty {
             return self.write_compact(out, id, analysis);
         }
         if self.labelled {
-            writeln!(out, "--- {id} ---")?;
+            writeln!(out, "--- {} ---", id.single_line())?;
         }
         self.write_block(out, analysis)?;
         if self.labelled {

@@ -104,6 +104,16 @@ impl DocumentId {
             _ => serde_json::Value::String(self.to_string()),
         }
     }
+
+    /// The display label with newlines, carriage returns and tabs escaped, so a line of
+    /// human-readable output stays one line. Backslashes are kept so Windows paths stay intact.
+    #[must_use]
+    pub fn single_line(&self) -> String {
+        self.to_string()
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+            .replace('\t', "\\t")
+    }
 }
 
 /// One document to classify.

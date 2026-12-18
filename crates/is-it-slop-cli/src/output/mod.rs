@@ -465,7 +465,7 @@ fn error_row(id: &DocumentId, error: &anyhow::Error) -> ErrorRow {
 )]
 fn report_error(labelled: bool, id: &DocumentId, error: &anyhow::Error) {
     if labelled {
-        eprintln!("{id}: {error:#}");
+        eprintln!("{}: {error:#}", id.single_line());
     } else {
         eprintln!("Error: {error:#}");
     }
@@ -491,21 +491,14 @@ pub(super) fn preview(text: &str, max_chars: usize) -> String {
     out
 }
 
-/// `"{id}: "` when results need their id, otherwise nothing. Newlines, carriage returns and tabs
-/// in the id are escaped so a result stays on one line; backslashes are left alone so Windows
-/// paths stay intact.
+/// `"{id}: "` when results need their id, otherwise nothing.
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "private formatting helper; the flag is named at every call site"
 )]
 fn prefix(labelled: bool, id: &DocumentId) -> String {
     if labelled {
-        let id = id
-            .to_string()
-            .replace('\n', "\\n")
-            .replace('\r', "\\r")
-            .replace('\t', "\\t");
-        format!("{id}: ")
+        format!("{}: ", id.single_line())
     } else {
         String::new()
     }
