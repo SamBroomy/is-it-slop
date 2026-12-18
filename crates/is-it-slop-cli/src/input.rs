@@ -379,7 +379,7 @@ fn read_all(mut reader: impl Read, source: &Source) -> Result<String> {
 
 /// One element of a JSON array or one JSONL line: a bare string or an object with a `text`.
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "a string, or an object with a string \"text\"")]
 enum JsonRecord {
     Text(String),
     Object {
@@ -528,6 +528,13 @@ mod tests {
         let third = docs[2].as_ref().unwrap();
         assert_eq!(third.id, record(3, None));
         assert_eq!(third.text, "still reached");
+    }
+
+    #[test]
+    fn a_record_of_the_wrong_shape_says_what_was_expected() {
+        let docs = collect(&argument("{\"text\": 5}\n", Framing::Jsonl));
+        let cause = format!("{:#}", docs[0].as_ref().unwrap_err().error);
+        assert!(cause.contains("a string, or an object"), "{cause}");
     }
 
     #[test]
