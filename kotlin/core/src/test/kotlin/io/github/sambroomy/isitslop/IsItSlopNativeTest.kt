@@ -94,6 +94,21 @@ class IsItSlopNativeTest {
     }
 
     @Test
+    fun truncationReportsWhatTheModelRead() {
+        val short = IsItSlop.analyzeBlocking(humanText)
+        assertEquals(false, short.isTruncated)
+        assertNull(short.truncation)
+
+        val text = "The quick brown fox jumps over the lazy dog. ".repeat(10_000)
+        val long = IsItSlop.analyzeBlocking(text)
+        assertTrue(long.isTruncated)
+        val cut = assertNotNull(long.truncation)
+        assertEquals(long.tokenCount, cut.tokensRead)
+        assertTrue(cut.charsRead in 1 until cut.charsTotal)
+        assertEquals(text.length, cut.charsTotal)
+    }
+
+    @Test
     fun tokenProbabilitiesCoverEveryToken() {
         val result = IsItSlop.analyzeBlocking(aiText)
         assertTrue(result.tokenCount > 0)

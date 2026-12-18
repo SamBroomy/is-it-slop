@@ -126,6 +126,18 @@ public enum class Backend(
     Vulkan("vulkan"),
 }
 
+/**
+ * How much of a too-long text the model read, always from its start.
+ *
+ * The character counts are Unicode code points, not UTF-16 code units, so they are smaller than
+ * [String.length] when the text has characters outside the Basic Multilingual Plane such as emoji.
+ */
+public data class Truncation(
+    val tokensRead: Int,
+    val charsRead: Int,
+    val charsTotal: Int,
+)
+
 /** Full result of analyzing a document with [IsItSlop]. */
 public data class Analysis(
     val aiProbability: Float,
@@ -145,6 +157,8 @@ public data class Analysis(
     val isShortText: Boolean,
     val isMixedContent: Boolean,
     val isTruncated: Boolean,
+    /** The part of the text the model read, or `null` unless [isTruncated]. */
+    val truncation: Truncation?,
     val chunks: List<Chunk>,
     val hotspots: List<Hotspot>?,
     val topAiSentences: List<SentenceScore>,
@@ -595,6 +609,12 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
     val rawTokenAiMean = buf.float
     val rawThreshold = buf.float
     val threshold = if (rawThreshold.isNaN()) null else rawThreshold
+    val truncation =
+        if (isTruncated) {
+            Truncation(tokensRead = buf.int, charsRead = buf.int, charsTotal = buf.int)
+        } else {
+            null
+        }
 
     val chunksLen = buf.int
     val chunks =
@@ -660,6 +680,7 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
         isShortText = isShortText,
         isMixedContent = isMixedContent,
         isTruncated = isTruncated,
+        truncation = truncation,
         chunks = chunks,
         hotspots = hotspots,
         topAiSentences = topAiSentences,
