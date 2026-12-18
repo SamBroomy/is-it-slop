@@ -8,8 +8,8 @@
 //!
 //! Automatically switches between sequential and parallel processing based on workload:
 //!
-//! - Parallel: >= 1,000 texts OR >= 1MB total bytes
-//! - Sequential: smaller workloads (avoids thread overhead)
+//! - Parallel: >= 1,000 texts, or >= 8 texts totalling >= 1 MB
+//! - Sequential: anything smaller, including one text of any size (avoids thread overhead)
 
 use std::sync::LazyLock;
 
@@ -191,8 +191,8 @@ pub fn tokenize_one(text: &str) -> Vec<TokenId> {
 
 /// Tokenize texts with `joint-32k`.
 ///
-/// Automatically parallelizes for large workloads (>= 1,000 texts or >= 1MB bytes) when the
-/// `parallel` feature is enabled.
+/// With the `parallel` feature, large workloads (>= 1,000 texts, or >= 8 texts totalling >= 1 MB)
+/// run in parallel.
 ///
 /// # Arguments
 /// * `texts` - Input documents
@@ -298,8 +298,8 @@ mod tests {
 
     #[cfg(feature = "parallel")]
     #[test]
-    fn test_tokenize_1mb_single_text_parallel() {
-        // Single text >= 1MB should now use SEQUENTIAL (< 8 texts threshold)
+    fn test_tokenize_1mb_single_text_sequential() {
+        // Fewer than 8 texts never parallelize, whatever their size.
         let large_text = "a".repeat(1_000_000);
         let texts = vec![large_text.as_str()];
 

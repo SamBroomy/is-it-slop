@@ -1,4 +1,4 @@
-//! Loading a `PyTorch` state dict into [`ConvLex`](super::ConvLex).
+//! Loading a `PyTorch` state dict into [`ConvLex`].
 
 use burn::{
     store::{

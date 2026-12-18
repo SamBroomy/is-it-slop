@@ -348,8 +348,8 @@ impl<'t> Analysis<'t> {
     }
 
     /// Runs of consecutive tokens sharing a decoded class (`AI`, `AI-assisted`, or `Human`), with
-    /// the stretch of the text each covers. Runs shorter than `crf_min_run` are absorbed into
-    /// their longest neighbour before building hotspots.
+    /// the stretch of the text each covers. Runs are snapped to sentences, and a run shorter than
+    /// the model's minimum run length is absorbed into its longer neighbour.
     #[must_use]
     pub fn hotspots(&self) -> Vec<Hotspot<'t>> {
         self.tokens.hotspots(self.text, &self.spans)

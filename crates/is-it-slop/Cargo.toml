@@ -55,14 +55,12 @@ name    = "matrix"
 is-it-slop-model         = { workspace = true }
 is-it-slop-preprocessing = { workspace = true }
 
-burn       = { workspace = true, features = ["flex", "safetensors", "std"] }
-rayon      = { workspace = true, optional = true }
-serde      = { workspace = true, optional = true }
-serde_json = { workspace = true }
-thiserror  = { workspace = true }
-# Only accelerated builds emit fallback warnings/recovery at runtime; tests use it for the
-# policy-path fallback tests.
-tracing    = { workspace = true, optional = true }
+burn      = { workspace = true, features = ["flex", "safetensors", "std"] }
+rayon     = { workspace = true, optional = true }
+serde     = { workspace = true, optional = true }
+thiserror = { workspace = true }
+# Fallback warnings and recovery messages on accelerated builds.
+tracing   = { workspace = true, optional = true }
 
 [dev-dependencies]
 anyhow     = { workspace = true }

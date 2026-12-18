@@ -5,8 +5,6 @@
 
 use std::sync::LazyLock;
 
-#[cfg(accelerated)]
-use burn::tensor::Device;
 pub use is_it_slop_model::pretrained::{
     CRF_GAMMA, CRF_LAMBDA, CRF_MIN_RUN, CRF_UNARY_BIAS, CRF_UNARY_WEIGHT, DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, document_temperature,
@@ -94,16 +92,9 @@ fn vulkan_model() -> &'static ConvLex {
 }
 
 fn load(backend: Backend) -> ConvLex {
-    let device = backend::device_for(backend)
+    let device = backend::probe(backend)
         .unwrap_or_else(|| panic!("the {} backend has no device", backend.as_str()));
     pretrained::load(&device)
-}
-
-/// The device for a concrete backend.
-#[cfg(accelerated)]
-pub(crate) fn device_for(backend: Backend) -> Device {
-    backend::device_for(backend)
-        .unwrap_or_else(|| panic!("the {} backend has no device", backend.as_str()))
 }
 
 /// The document encoder, reconstructing the exact encoding the model was trained with
