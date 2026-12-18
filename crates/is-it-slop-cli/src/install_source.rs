@@ -9,7 +9,8 @@ use std::{
 };
 
 /// A package manager that owns the installed files and so does the updating.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Manager {
     /// Homebrew, from the tap.
     Homebrew,
@@ -80,7 +81,7 @@ impl Manager {
 }
 
 /// Where the running executable came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InstallSource {
     /// Put in dist's install directory by its shell or PowerShell installer, which `self update`
     /// can run again.
