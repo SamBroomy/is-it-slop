@@ -613,7 +613,7 @@ mod tests {
             );
         }
         assert_eq!(
-            decided(fake("", 8.0, &[14], &vec![tok_ai(); MIN_JUDGED_TOKENS])),
+            decided(fake("", 8.0, &[14], &[tok_ai(); MIN_JUDGED_TOKENS])),
             (Classification::Ai, Basis::Score, Strength::Close),
             "judged, but close under the short-text warning"
         );
