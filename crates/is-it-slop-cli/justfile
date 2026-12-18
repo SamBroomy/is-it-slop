@@ -15,7 +15,7 @@ build:
 # Install the standalone CLI into ~/.cargo/bin
 [no-cd]
 install:
-    cargo install --path crates/is-it-slop-cli --force
+    cargo install --path crates/is-it-slop-cli --locked --force
 
 # Run the CLI on a single text with verbose output
 [no-cd]
@@ -26,28 +26,6 @@ run TEXT:
 [no-cd]
 help:
     cargo run -p is-it-slop-cli --bin is-it-slop -- --help
-
-# Test binary packaging locally for a given target triple
-[no-cd]
-[script]
-package TARGET:
-    echo "Building for target: {{ TARGET }}"
-    cargo build --profile dist -p is-it-slop-cli --target {{ TARGET }}
-
-    if [[ "{{ TARGET }}" == *"windows"* ]]; then
-        BINARY="is-it-slop.exe"
-        ARCHIVE="is-it-slop-{{ TARGET }}.zip"
-        cd target/{{ TARGET }}/dist
-        zip "../../../${ARCHIVE}" "${BINARY}"
-        cd ../../..
-    else
-        BINARY="is-it-slop"
-        ARCHIVE="is-it-slop-{{ TARGET }}.tar.gz"
-        tar -czf "target/${ARCHIVE}" -C "target/{{ TARGET }}/dist" "${BINARY}"
-    fi
-
-    SIZE=$(du -h "target/${ARCHIVE}" | cut -f1)
-    echo "Created target/${ARCHIVE} (${SIZE})"
 
 # We can see if an essay is AI-generated or not (alias for `cli::examples::is-the-essay-slop`).
 [no-cd]
