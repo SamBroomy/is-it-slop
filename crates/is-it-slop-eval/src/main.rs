@@ -114,10 +114,13 @@ impl Bundle {
         };
         let config: ConvLexConfig =
             serde_json::from_str(&read("model_config.json")?).context("model_config.json")?;
-        let weights = ["model.f16.safetensors", "model.safetensors"]
-            .iter()
-            .find_map(|name| std::fs::read(dir.join(name)).ok())
-            .with_context(|| format!("no model weights in {}", dir.display()))?;
+        let weights = match std::fs::read(dir.join("model.f16.safetensors")) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::read(dir.join("model.safetensors"))
+            }
+            other => other,
+        }
+        .with_context(|| format!("reading model weights from {}", dir.display()))?;
         let calibration: Calibration =
             serde_json::from_str(&read("calibration.json")?).context("calibration.json")?;
         Ok(Self {
