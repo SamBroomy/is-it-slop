@@ -105,7 +105,7 @@ def fit_length_temperature(labels: np.ndarray, logits: np.ndarray, lengths: np.n
     y = labels.astype(np.float64)
 
     def softplus(x: float) -> float:
-        return float(np.log1p(np.exp(x)))
+        return float(np.logaddexp(0.0, x))
 
     def nll(params: np.ndarray) -> float:
         temp = np.maximum(softplus(params[0]) + softplus(params[1]) * inv_sqrt_len, 0.05)
