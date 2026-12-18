@@ -183,9 +183,16 @@ SHORT_CROP_TOKENS = (16, 96)
 """Inclusive token range of the prefix crops that show the model truncated prose, not only naturally short text."""
 
 
-def short_crop_pools(offsets: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Return the human and the AI documents longer than the longest crop, so every crop truncates."""
+def short_crop_pools(
+    offsets: np.ndarray, labels: np.ndarray, pure_doc_mask: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the human and the AI documents longer than the longest crop, so every crop truncates.
+
+    With `pure_doc_mask`, only pure documents qualify: a mixed document's opening tokens may not match its label.
+    """
     long_enough = (offsets[1:] - offsets[:-1]) > SHORT_CROP_TOKENS[1]
+    if pure_doc_mask is not None:
+        long_enough &= pure_doc_mask.astype(bool)
     return np.flatnonzero(long_enough & (labels == 0)), np.flatnonzero(long_enough & (labels == 1))
 
 
@@ -249,7 +256,7 @@ class SpanCutMixTrainDataset(Dataset[SpanSample]):
         self.p_short_cross = p_short_cross
         self.p_same = p_same
         self.p_short_crop = p_short_crop
-        self.crop_pools = short_crop_pools(offsets, labels)
+        self.crop_pools = short_crop_pools(offsets, labels, pure_doc_mask)
         if p_short_crop > 0.0 and not all(len(p) for p in self.crop_pools):
             msg = f"short crops need human and AI documents longer than {SHORT_CROP_TOKENS[1]} tokens"
             raise ValueError(msg)

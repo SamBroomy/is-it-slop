@@ -17,7 +17,13 @@ from training.calibrate import (  # ruff: ignore[module-import-not-at-top-of-fil
     threshold_at_fpr,
 )
 from training.config import ModelConfig  # ruff: ignore[module-import-not-at-top-of-file]
-from training.data import SHORT_CROP_TOKENS, PackedSpanCollate, SpanCutMixTrainDataset, build_short_crops  # ruff: ignore[module-import-not-at-top-of-file]
+from training.data import (  # ruff: ignore[module-import-not-at-top-of-file]
+    SHORT_CROP_TOKENS,
+    PackedSpanCollate,
+    SpanCutMixTrainDataset,
+    build_short_crops,
+    short_crop_pools,
+)
 from training.evaluate import (  # ruff: ignore[module-import-not-at-top-of-file]
     PHI_15X3,
     build_token_features,
@@ -337,6 +343,15 @@ def test_short_crops_are_class_balanced_prefixes_of_long_documents() -> None:
         assert np.isnan(t_logit)  # the teacher scored the whole document, not the crop
         targets.append(float(doc_y))
     assert np.mean(targets) == pytest.approx(0.5, abs=0.1)
+
+
+def test_short_crops_skip_mixed_documents() -> None:
+    _, offsets, labels = _crop_corpus()
+    pure = np.ones(len(labels), dtype=np.bool_)
+    pure[[0, 1, 30]] = False
+    human, ai = short_crop_pools(offsets, labels, pure)
+    assert human.tolist() == list(range(2, 30))
+    assert ai.tolist() == list(range(31, 36))
 
 
 def test_calibration_short_crops_are_balanced_and_repeatable() -> None:
