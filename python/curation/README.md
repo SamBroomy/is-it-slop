@@ -61,10 +61,12 @@ Sources are repaired for _how they were collected_, never for what their authors
 | `detokenise` | pre-tokenised text (`it 's`, `word .`, `` `` '' `` quotes) |
 | `normalise_breaks` | one class marks paragraphs with a single newline and the other with two |
 | `ascii_punctuation` | curly quotes, en/em dashes and ellipses kept by only one side of a source |
+| `ascii_quotes` | curly quotes kept by only one side of a source |
 | `remove_pattern` | boilerplate characters (applied before `detokenise`: removing one can leave a gap) |
 | `trim_fragments` | text that begins or ends mid-sentence (also re-applied after the Rust cleaner) |
 | `flatten_paragraphs` | a source whose human text has no paragraph breaks while its AI text does, only because of collection |
 | `strip_think` | a leading `<think>...</think>` reasoning trace |
+| `strip_url_placeholders` | anonymised links (`[words](_URL_0_)`) and bare `URL_0` placeholders |
 | `drop_pattern` | contamination: rows matching a regex are dropped |
 | `min_chars` | fragments |
 

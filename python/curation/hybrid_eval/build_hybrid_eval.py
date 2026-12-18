@@ -7,7 +7,7 @@
 Nothing here feeds training: the output is a local offline check of how a detector treats text that
 is partly human and partly machine. See `README.md` in this folder for the audit of each source.
 
-    uv run --script build_hybrid_eval.py --out-dir ~/src/scratch/is-it-slop-experiments/hybrid_eval
+    uv run --script build_hybrid_eval.py --out-dir /path/to/hybrid_eval
 
 Every row of every output file has the same columns:
 
@@ -816,7 +816,7 @@ def dedupe(loaded: dict[str, Loaded]) -> None:
 
     Variants of one document inside a single dataset are kept (Beemo's edits, MixSet's revisions)
     unless they are exact repeats. Hybrids are compared exactly only: two datasets that polish the
-    same original give different texts that start alike, and those graded variants are the point.
+    same original give different texts that start alike, and those graded variants are what the set measures.
     """
     rank = {name: PRIORITY.index(name) if name in PRIORITY else len(PRIORITY) for name in loaded}
     entries = [Entry(name, row, normalise(row.text)) for name, source in loaded.items() for row in source.rows]
