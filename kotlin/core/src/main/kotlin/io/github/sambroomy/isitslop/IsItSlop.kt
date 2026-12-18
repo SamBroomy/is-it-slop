@@ -27,6 +27,7 @@ enum class Basis(
     Spans("spans"),
     Contradiction("contradiction"),
     Threshold("threshold"),
+    TooShort("too_short"),
 }
 
 /** Whether the classification cleared its decision boundary comfortably. */
@@ -200,6 +201,9 @@ object IsItSlop {
     @JvmStatic val DOC_HUMAN_THRESHOLD: Float by lazy { runNative { NativeBridge.docHumanThreshold() } }
 
     @JvmStatic val SHORT_TEXT_WARNING_TOKENS: Int by lazy { runNative { NativeBridge.shortTextWarningTokens() } }
+
+    /** Below this many tokens the default verdict is [Classification.Uncertain] with [Basis.TooShort]. */
+    @JvmStatic val MIN_JUDGED_TOKENS: Int by lazy { runNative { NativeBridge.minJudgedTokens() } }
 
     @JvmStatic val MIXED_MIN_SHARE: Float by lazy { runNative { NativeBridge.mixedMinShare() } }
 
@@ -565,7 +569,8 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
             0 -> Basis.Score
             1 -> Basis.Spans
             2 -> Basis.Contradiction
-            else -> Basis.Threshold
+            3 -> Basis.Threshold
+            else -> Basis.TooShort
         }
     val strength =
         when (buf.get().toInt()) {

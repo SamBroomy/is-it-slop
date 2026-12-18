@@ -16,7 +16,7 @@
 //!   - `lexical_ai_probability: f32`
 //!   - `branch_disagreement: f32`
 //!   - `classification: u8` (`0=Human, 1=AI, 2=Mixed, 3=Uncertain`)
-//!   - `basis: u8` (`0=Score, 1=Spans, 2=Contradiction, 3=Threshold`)
+//!   - `basis: u8` (`0=Score, 1=Spans, 2=Contradiction, 3=Threshold, 4=TooShort`)
 //!   - `strength: u8` (`0=Clear, 1=Close`)
 //!   - `warning_flags: u8` (`1=short_text, 2=mixed_content, 4=truncated`)
 //!   - `num_chunks: u32`
@@ -44,7 +44,7 @@ use std::{
 
 use is_it_slop::{
     Analysis, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
-    Detector, EnvError, Error, FallbackReport, MODEL_VERSION, ParseError,
+    Detector, EnvError, Error, FallbackReport, MIN_JUDGED_TOKENS, MODEL_VERSION, ParseError,
     SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, ThresholdError, Verdict,
     available_backends as slop_available,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
@@ -110,7 +110,8 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
         Basis::Score => 0,
         Basis::Spans => 1,
         Basis::Contradiction => 2,
-        _ => 3,
+        Basis::Threshold => 3,
+        _ => 4,
     });
     buf.push(match analysis.strength() {
         Strength::Clear => 0,
@@ -501,6 +502,15 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_shortTextW
     _class: JClass<'local>,
 ) -> jint {
     i32::try_from(SHORT_TEXT_WARNING_TOKENS).expect("SHORT_TEXT_WARNING_TOKENS fits i32")
+}
+
+/// `NativeBridge.minJudgedTokens(): Int`
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_minJudgedTokens<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jint {
+    i32::try_from(MIN_JUDGED_TOKENS).expect("MIN_JUDGED_TOKENS fits i32")
 }
 
 /// `NativeBridge.mixedMinShare(): Float`
