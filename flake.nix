@@ -119,6 +119,7 @@
             prek
             shellcheck
             actionlint
+            zizmor
             nixfmt
             statix
             deadnix

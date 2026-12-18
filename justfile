@@ -169,7 +169,7 @@ lint-toml:
 fmt-yaml:
     yamlfmt -conf .config/yamlfmt.yaml
 
-# Lint YAML files and GitHub Actions workflows
+# Lint YAML files, and GitHub Actions workflows with actionlint and zizmor
 [group('lint')]
 [script]
 lint-yaml:
@@ -179,6 +179,7 @@ lint-yaml:
     yamlfmt -conf .config/yamlfmt.yaml -lint
     workflows=$(printf '%s\n' $files | grep '^\.github/workflows/' || true)
     [ -z "$workflows" ] || actionlint $workflows
+    [ -z "$workflows" ] || zizmor --offline -q $workflows
 
 # Format Markdown files
 [group('format')]

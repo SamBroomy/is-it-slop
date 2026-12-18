@@ -48,6 +48,7 @@
 # dist generates release.yml and calls its custom jobs by `<name>.yml`.
 !/.github/workflows/**/*.yml
 !/.github/workflows/**/*.md
+!/.github/zizmor.yml
 !release-plz.toml
 !/.config/tombi.toml
 !/.config/nextest.toml
