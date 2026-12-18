@@ -155,7 +155,7 @@ fn as_f16(weights: &[u8]) -> Vec<u8> {
                 .iter()
                 .flat_map(|b| f16::from_f32(f32::from_le_bytes(*b)).to_le_bytes())
                 .collect();
-            (name.to_string(), view.shape().to_vec(), bytes)
+            (name.to_owned(), view.shape().to_vec(), bytes)
         })
         .collect();
     let views = converted.iter().map(|(name, shape, bytes)| {

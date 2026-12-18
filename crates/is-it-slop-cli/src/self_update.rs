@@ -294,8 +294,8 @@ mod tests {
             decide("0.7.0-alpha.1", "v0.7.0-alpha.2").unwrap(),
             UpdateDecision::Upgrade
         );
-        assert!(decide("not-a-version", "v0.7.0").is_err());
+        decide("not-a-version", "v0.7.0").unwrap_err();
         // The tag charset allows two-part versions, which are not semver.
-        assert!(decide("0.7.0", "v1.2").is_err());
+        decide("0.7.0", "v1.2").unwrap_err();
     }
 }

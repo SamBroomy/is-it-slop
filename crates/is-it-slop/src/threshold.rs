@@ -160,36 +160,36 @@ mod tests {
     #[test]
     fn test_threshold_from_str() {
         assert!((("0.65".parse::<Threshold>().unwrap()).value() - 0.65).abs() < 1e-6);
-        assert!("1.5".parse::<Threshold>().is_err());
-        assert!("not-a-number".parse::<Threshold>().is_err());
+        "1.5".parse::<Threshold>().unwrap_err();
+        "not-a-number".parse::<Threshold>().unwrap_err();
     }
 
     #[test]
     fn test_threshold_try_new_valid() {
-        assert!(Threshold::try_new(0.0).is_ok());
-        assert!(Threshold::try_new(0.5).is_ok());
-        assert!(Threshold::try_new(1.0).is_ok());
+        Threshold::try_new(0.0).unwrap();
+        Threshold::try_new(0.5).unwrap();
+        Threshold::try_new(1.0).unwrap();
     }
 
     #[test]
     fn test_threshold_try_new_invalid() {
-        assert!(Threshold::try_new(-0.1).is_err());
-        assert!(Threshold::try_new(1.1).is_err());
+        Threshold::try_new(-0.1).unwrap_err();
+        Threshold::try_new(1.1).unwrap_err();
         let err = Threshold::try_new(-0.5).unwrap_err();
         assert_eq!(err, ThresholdError::OutOfRange(-0.5));
     }
 
     #[test]
     fn test_threshold_try_from() {
-        assert!(Threshold::try_from(0.5_f32).is_ok());
-        assert!(Threshold::try_from(1.5_f32).is_err());
-        assert!(Threshold::try_from(0.5_f64).is_ok());
-        assert!(Threshold::try_from(-0.1_f64).is_err());
+        Threshold::try_from(0.5_f32).unwrap();
+        Threshold::try_from(1.5_f32).unwrap_err();
+        Threshold::try_from(0.5_f64).unwrap();
+        Threshold::try_from(-0.1_f64).unwrap_err();
         assert!(
             Threshold::try_from(1.0 + 1e-10_f64).is_err(),
             "out-of-range f64 that rounds to 1.0_f32 must still fail"
         );
-        assert!(Threshold::try_from(f64::NAN).is_err());
+        Threshold::try_from(f64::NAN).unwrap_err();
     }
 
     #[cfg(feature = "serde")]
@@ -199,7 +199,7 @@ mod tests {
         let json = serde_json::to_string(&threshold).unwrap();
         assert_eq!(json, "0.7");
         assert_eq!(serde_json::from_str::<Threshold>(&json).unwrap(), threshold);
-        assert!(serde_json::from_str::<Threshold>("1.5").is_err());
-        assert!(serde_json::from_str::<Threshold>("NaN").is_err());
+        serde_json::from_str::<Threshold>("1.5").unwrap_err();
+        serde_json::from_str::<Threshold>("NaN").unwrap_err();
     }
 }

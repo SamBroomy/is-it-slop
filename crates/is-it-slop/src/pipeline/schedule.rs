@@ -232,7 +232,6 @@ pub(crate) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::ENCODER;
 
     #[test]
     fn groups_respect_the_token_budget_and_doc_limit() {

@@ -66,7 +66,7 @@ impl Rewrite for Cow<'_, str> {
 
     fn collapse_runs(self, run_char: char, max_run: usize) -> Self {
         let mut out = String::with_capacity(self.len());
-        let mut run = 0usize;
+        let mut run = 0_usize;
         for ch in self.chars() {
             if ch == run_char {
                 run += 1;
@@ -203,7 +203,7 @@ impl Rewrite for Tracked {
 
     fn collapse_runs(self, run_char: char, max_run: usize) -> Self {
         let mut edits = Vec::new();
-        let mut run = 0usize;
+        let mut run = 0_usize;
         for (at, ch) in self.text.char_indices() {
             if ch == run_char {
                 run += 1;

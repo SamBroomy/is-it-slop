@@ -20,15 +20,6 @@
 //! curation and not at inference. Universal cleaning (including markdown stripping) runs at both
 //! training curation and inference.
 //!
-//! # Usage
-//!
-//! ```rust
-//! use is_it_slop_preprocessing::pre_processor::text_cleaner_for_inference;
-//!
-//! let cleaner = text_cleaner_for_inference();
-//! let cleaned = cleaner.clean("Text with &quot;quotes&quot;");
-//! ```
-//!
 //! With the `training` feature enabled, `text_cleaner_for_training()` adds dataset-artifact
 //! cleaning on top of universal cleaning; `text_cleaner_for_training_keeping_markdown()` is for
 //! comparison experiments.
@@ -157,11 +148,11 @@ impl UniversalCleaner {
     fn build(markdown: Option<[(Regex, &'static str); 12]>) -> Self {
         Self {
             markdown,
-            html_numeric: Regex::new(r"&#([0-9]+);").unwrap(),
-            partial_apostrophe: Regex::new(r"&?#39;?").unwrap(),
-            partial_quote: Regex::new(r"&?quot;").unwrap(),
+            html_numeric: Regex::new("&#([0-9]+);").unwrap(),
+            partial_apostrophe: Regex::new("&?#39;?").unwrap(),
+            partial_quote: Regex::new("&?quot;").unwrap(),
             br_tag: Regex::new(r"<br[ \t\r\n]*/?>").unwrap(),
-            common_tags: Regex::new(r"</?(p|div|span|strong|em|b|i|ul|ol|li|h[1-6])>").unwrap(),
+            common_tags: Regex::new("</?(p|div|span|strong|em|b|i|ul|ol|li|h[1-6])>").unwrap(),
         }
     }
 
@@ -423,9 +414,10 @@ const fn is_edge(c: char) -> bool {
     c.is_whitespace() || c == '\'' || c == '"'
 }
 
-/// Strip whitespace and straight quotes from both ends of `text`, the last step of every
-/// [`TextCleaner`]. A pipeline that edits cleaned text (training curation trims fragments) calls
-/// this again last, so its texts end the way inference input does.
+/// Strip whitespace and straight quotes from both ends of `text`.
+///
+/// This is the last step of every [`TextCleaner`]. A pipeline that edits cleaned text (training
+/// curation trims fragments) calls this again last, so its texts end the way inference input does.
 #[must_use]
 pub fn trim_edges(text: &str) -> &str {
     text.trim_matches(is_edge)
@@ -541,6 +533,12 @@ static TRAINING_CLEANER_KEEPING_MARKDOWN: LazyLock<TextCleaner> = LazyLock::new(
 });
 
 /// The universal cleaner applied to raw input at inference.
+///
+/// ```
+/// use is_it_slop_preprocessing::pre_processor::text_cleaner_for_inference;
+///
+/// let cleaned = text_cleaner_for_inference().clean("Text with &quot;quotes&quot;");
+/// ```
 #[must_use]
 pub fn text_cleaner_for_inference() -> &'static TextCleaner {
     &INFERENCE_CLEANER

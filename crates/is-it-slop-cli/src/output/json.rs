@@ -72,7 +72,7 @@ mod tests {
         super::{SCHEMA_VERSION, tests::*},
         *,
     };
-    use crate::input::{DocumentId, Source};
+    use crate::input::Source;
 
     fn plain() -> SinkOptions {
         SinkOptions::default()
