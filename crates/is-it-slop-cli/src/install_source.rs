@@ -91,14 +91,19 @@ pub enum InstallSource {
     Unknown,
 }
 
-/// The directory dist's installers put the binary in: the first of `install-path` in
-/// `dist-workspace.toml` whose variable is set.
-fn standalone_dir(home: Option<&Path>) -> Option<PathBuf> {
+/// The directories dist's installers may put the binary in: every entry of `install-path` in
+/// `dist-workspace.toml` whose variable is set. The installer takes the first, but a binary
+/// installed before a variable was set still sits in a later one.
+fn standalone_dirs(home: Option<&Path>) -> Vec<PathBuf> {
     let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
-    var("XDG_BIN_HOME")
-        .map(PathBuf::from)
-        .or_else(|| var("XDG_DATA_HOME").map(|data| PathBuf::from(data).join("../bin")))
-        .or_else(|| home.map(|home| home.join(".local/bin")))
+    [
+        var("XDG_BIN_HOME").map(PathBuf::from),
+        var("XDG_DATA_HOME").map(|data| PathBuf::from(data).join("../bin")),
+        home.map(|home| home.join(".local/bin")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn canonical(path: PathBuf) -> PathBuf {
@@ -118,13 +123,11 @@ impl InstallSource {
             .map(PathBuf::from)
             .or_else(|| home.as_ref().map(|home| home.join(".cargo")))
             .map(canonical);
-        let standalone = standalone_dir(home.as_deref()).map(canonical);
-        Self::classify(
-            &exe,
-            standalone.as_deref(),
-            cargo_home.as_deref(),
-            system_owner,
-        )
+        let standalone: Vec<PathBuf> = standalone_dirs(home.as_deref())
+            .into_iter()
+            .map(canonical)
+            .collect();
+        Self::classify(&exe, &standalone, cargo_home.as_deref(), system_owner)
     }
 
     /// The source of a Python console script, whose executable is the interpreter: told apart
@@ -144,7 +147,7 @@ impl InstallSource {
     /// `owner` names the system package manager that owns a file under `/usr` or `/opt`.
     fn classify(
         exe: &Path,
-        standalone: Option<&Path>,
+        standalone: &[PathBuf],
         cargo_home: Option<&Path>,
         owner: impl Fn(&Path) -> Option<Manager>,
     ) -> Self {
@@ -165,7 +168,10 @@ impl InstallSource {
             Self::Managed(Manager::WindowsInstaller)
         } else if cargo_home.is_some_and(|cargo| exe.starts_with(cargo.join("bin"))) {
             Self::Managed(Manager::Cargo)
-        } else if standalone.is_some_and(|dir| exe.parent() == Some(dir)) {
+        } else if exe
+            .parent()
+            .is_some_and(|dir| standalone.iter().any(|s| s == dir))
+        {
             Self::Standalone
         } else if exe.starts_with("/usr") || exe.starts_with("/opt") {
             owner(exe).map_or(Self::Unknown, Self::Managed)
@@ -226,7 +232,7 @@ mod tests {
     fn classify(exe: &str) -> InstallSource {
         InstallSource::classify(
             Path::new(exe),
-            Some(Path::new("/home/me/.local/bin")),
+            &[PathBuf::from("/home/me/.local/bin")],
             Some(Path::new("/home/me/.cargo")),
             |_| Some(Manager::Apt),
         )
@@ -271,11 +277,28 @@ mod tests {
     }
 
     #[test]
+    fn any_dist_install_directory_is_standalone() {
+        let dirs = [
+            PathBuf::from("/home/me/bin-xdg"),
+            PathBuf::from("/home/me/.local/bin"),
+        ];
+        let classify = |exe: &str| InstallSource::classify(Path::new(exe), &dirs, None, |_| None);
+        assert_eq!(
+            classify("/home/me/bin-xdg/is-it-slop"),
+            InstallSource::Standalone
+        );
+        assert_eq!(
+            classify("/home/me/.local/bin/is-it-slop"),
+            InstallSource::Standalone
+        );
+    }
+
+    #[test]
     fn anything_else_is_unknown() {
         assert_eq!(classify("/tmp/is-it-slop"), InstallSource::Unknown);
         assert_eq!(classify("/home/me/bin/is-it-slop"), InstallSource::Unknown);
         let unowned =
-            InstallSource::classify(Path::new("/usr/local/bin/is-it-slop"), None, None, |_| None);
+            InstallSource::classify(Path::new("/usr/local/bin/is-it-slop"), &[], None, |_| None);
         assert_eq!(unowned, InstallSource::Unknown);
     }
 
