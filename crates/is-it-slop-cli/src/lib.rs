@@ -26,6 +26,7 @@ use std::{
     num::NonZeroUsize,
     path::PathBuf,
     thread,
+    time::Instant,
 };
 
 use anyhow::{Context as _, Result};
@@ -247,6 +248,7 @@ pub struct Cli {
     pub(crate) no_agent: bool,
 
     /// Print run statistics to stderr when done: documents, tokens, scoring time, throughput
+    /// (not printed if writing the results fails)
     #[arg(long, help_heading = HEADING_OUTPUT)]
     pub(crate) stats: bool,
 
@@ -480,7 +482,7 @@ fn run(config: &Config) -> Result<u8, Failure> {
         .transpose()
         .context("building the scoring thread pool")?;
     let worker_detector = detector.clone();
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let result = drive(
         input,
         move |batch| match &pool {
@@ -499,6 +501,7 @@ fn run(config: &Config) -> Result<u8, Failure> {
     if let Some(report) = detector.fallback_report() {
         eprintln!("warning: {report}");
     }
+    // A run that fails to write its results loses its summary, so it has no stats line.
     let summary = result?;
     if config.stats {
         eprintln!(

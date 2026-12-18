@@ -679,6 +679,7 @@ fn stats_go_to_stderr_and_leave_stdout_alone() {
     let with_stats = run(&["-i", "lines", "-o", "jsonl", "--stats"], input);
     assert!(with_stats.status.success());
     assert_eq!(with_stats.stdout, plain.stdout);
+    assert!(!stderr(&plain).contains("stats:"));
     let line = stderr(&with_stats);
     assert!(
         line.starts_with("stats: documents=2 scored=2 failed=0 tokens="),

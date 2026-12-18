@@ -608,7 +608,10 @@ pub(super) mod tests {
             "no documents means no AI found"
         );
 
-        summary.record(&Ok(analyzed_as("A short text.", Classification::Human)));
+        let human = analyzed_as("A short text.", Classification::Human);
+        let human_tokens = human.token_count();
+        summary.record(&Ok(human));
+        assert_eq!(summary.tokens, human_tokens);
         assert_eq!(summary.exit_code(ExitPolicy::Standard), 0);
         assert_eq!(summary.exit_code(ExitPolicy::Classification), 1);
 
