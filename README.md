@@ -29,7 +29,7 @@ _**Unsure if the article you just read was AI generated slop?**_
 - **Fast**: Rust-based multi-threaded preprocessing and inference; Flex scores single documents concurrently, while optional GPU builds batch on CUDA, ROCm, Metal, Vulkan or wgpu
 - **Small**: an 8.7 MB model with no transformer stack; GPU acceleration is optional
 - **Portable**: Single ~18 MB binary with embedded model and no Python runtime required
-- **Accurate**: 0.993 AUC on the validation split and 0.979 on a holdout of benchmarks the model never saw (nine sources, many generators)
+- **Accurate**: 0.995 AUC on the unseen validation slice and 0.984 on a holdout of benchmarks the model never saw (nine sources, many generators)
 - **Long documents and mixed text**: reads every 256-token chunk, and reports the share of tokens that look AI, human or neither, with the spans behind them
 - **Cross-platform**: macOS (ARM64, x86_64), Linux (x86_64, ARM64, ARMv7, RISC-V; glibc or static musl), Windows (x86_64, ARM64)
 - **Multiple interfaces**: Command-line tool, Rust, Python, Kotlin/JVM & Android, C ABI, and JavaScript/TypeScript (WASM + native Node.js)
@@ -296,7 +296,7 @@ Text → Clean → Tokenize (joint-32k BPE) → 256-token chunks → ConvLexV2 �
 
 ### Held-out results
 
-Scored on the 23,892-document holdout of `data/6.0.0`: whole sources and generators withheld from training.
+Scored on the 23,869-document holdout of `data/7.0.0`: whole sources and generators withheld from training.
 
 ![Score distribution, ROC, calibration, verdict matrix, precision and recall, and AUC per held-out source](https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/assets/holdout.png)
 
@@ -304,7 +304,7 @@ Scored on the 23,892-document holdout of `data/6.0.0`: whole sources and generat
 
 The model is trained in PyTorch ([`python/training`](python/training/README.md)) on the splits built by [`python/curation`](python/curation/README.md). Training mixes in same-domain CutMix: a span of a document is replaced by a span from the other class, and the per-token head learns which tokens came from where. `training export` writes the weights, the configs and the calibration to `crates/is-it-slop-model/model/`, and the Rust tests check that Burn reproduces PyTorch's outputs.
 
-The f32 reference weights and model card are published on Hugging Face alongside the generated synthetic hard-negative mirrors and AI-edited passages at [`BobBurgers/is-it-slop-synthetic`](https://huggingface.co/datasets/BobBurgers/is-it-slop-synthetic); the curated splits are reproducible directly from [`python/curation/src/curation/sources.toml`](python/curation/src/curation/sources.toml).
+The f32 reference weights and model card live on Hugging Face at [`BobBurgers/is-it-slop-model`](https://huggingface.co/BobBurgers/is-it-slop-model) alongside the generated synthetic hard-negative mirrors and AI-edited passages at [`BobBurgers/is-it-slop-synthetic`](https://huggingface.co/datasets/BobBurgers/is-it-slop-synthetic); the curated splits are reproducible directly from [`python/curation/src/curation/sources.toml`](python/curation/src/curation/sources.toml).
 
 ## Architecture
 

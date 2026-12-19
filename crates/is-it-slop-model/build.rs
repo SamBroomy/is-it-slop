@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 /// The version of the embedded model. Bump it whenever `model/model.f16.safetensors` changes: the
 /// crate version moves on its own schedule, and this is what a caller can use to tell models apart.
-const MODEL_VERSION: &str = "6.4.0";
+const MODEL_VERSION: &str = "7.0.0";
 
 /// `model/calibration.json`, written by `training export`.
 #[derive(Deserialize)]
@@ -61,7 +61,7 @@ pub const LENGTH_TEMPERATURE: LengthTemperature = LengthTemperature {{
     coeff: {coeff:?},
 }};
 
-/// Multinomial logistic weights `[3, 6]` mapping `[tok_logits(3), chunk_log_priors(3)]` to
+/// Multinomial logistic weights `[3, 6]` mapping `[tok_log_probs(3), chunk_log_priors(3)]` to
 /// calibrated 3-state CRF unary potentials (`human`, `ai-assisted`, `ai-generated`).
 pub const CRF_UNARY_WEIGHT: [[f32; 6]; 3] = {unary_w:?};
 

@@ -70,6 +70,9 @@ def test_crf_and_short_run_merge_match_rust_invariants() -> None:
     buckets = np.zeros((1, 15), dtype=np.float32)
     feats = build_token_features(pos, buckets, chunk_size=256)
     assert feats.shape == (40, 6)
+    # Token features use log_softmax(pos_logits), so constant logit shifts leave features invariant.
+    shifted = build_token_features(pos + 7.5, buckets, chunk_size=256)
+    np.testing.assert_allclose(feats, shifted, atol=1e-6)
 
     # 2-token span gives unary gain 2 * 3.0 = 6.0:
     # - mixed = 0 => tau = -10.0 => 2 transitions cost 20.0 > 6.0 => stays state 0.

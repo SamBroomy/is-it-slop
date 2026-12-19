@@ -40,7 +40,7 @@ MIN_FREQUENCY = 2
 SYNTHETIC_REPO = "BobBurgers/is-it-slop-synthetic"
 SYNTHETIC_MIRRORS_FILE = "data/hard_negative_mirrors.parquet"
 
-ASSET_SHA256 = "2c4417d1861b850a92bf1cc2f647eb06cf0388836ce9fd44bd559b100150334b"
+ASSET_SHA256 = "f463a761c509733e51c6cc5a868aeed615c7b0a90910de6a39859889974c59be"
 """SHA-256 of the decompressed `joint-32k.tiktoken` the crate ships."""
 
 PRETOKENIZER = (
