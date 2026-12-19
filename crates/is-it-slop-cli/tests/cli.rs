@@ -268,7 +268,13 @@ fn exit_status_reports_whether_any_document_is_ai() {
               cause-and-effect relationships in human affairs.";
     let output = run(&["-e", "-o", "label", ai], "");
     let label = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    let expected = i32::from(label != "AI");
+    let expected = match label.as_str() {
+        "AI" => 0,
+        "Human" => 1,
+        "Mixed" => 3,
+        "Uncertain" => 4,
+        other => panic!("unexpected label {other:?}"),
+    };
     assert_eq!(output.status.code(), Some(expected), "label {label}");
 
     let output = run(&["-e", "-i", "lines", "-o", "label"], "\n\n");
