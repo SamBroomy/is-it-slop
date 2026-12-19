@@ -13,6 +13,7 @@ The binding crates expose `cuda`, `metal`, `rocm`, `wgpu` and `vulkan` passthrou
 | Python wheel | Linux x86_64, glibc and musl | `cuda,rocm,wgpu` |
 | Python wheel | Linux aarch64, glibc and musl | `cuda,wgpu` |
 | Python wheel | Windows x86_64 | `cuda,wgpu` |
+| Python wheel | Windows arm64 | `wgpu` |
 | Python wheel | macOS x86_64/arm64 | `metal` |
 | Node addon | Linux x64, glibc and musl | `cuda,rocm,wgpu` |
 | Node addon | Linux arm64, glibc and musl | `cuda,wgpu` |

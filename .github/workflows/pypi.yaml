@@ -55,6 +55,11 @@ jobs:
             manylinux: null
             features: cuda,wgpu
             smoke-test: true
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            manylinux: null
+            features: wgpu
+            smoke-test: true
           # macOS runners
           - runner: macos-15-intel
             target: x86_64-apple-darwin
