@@ -101,35 +101,84 @@ pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
     }
 }
 
-/// `Mixed`: the overall lean, contrasted with the share of the text that reads the other way.
+/// `Mixed`: describe the actual sentence mix directly rather than contrasting it against the
+/// whole-text score.
 fn mixed_summary(analysis: &Analysis<'_>) -> String {
-    let ai = analysis.ai_probability();
     let shares = analysis.shares();
-    // Below the minimum human share, Mixed can only come from the AI-assisted rule.
-    if shares.human() < MIXED_MIN_SHARE {
+    let hu = shares.human();
+    let aa = shares.ai_assisted();
+    let ai = shares.ai();
+    // Below the minimum human share, Mixed comes from the AI-assisted rule.
+    if hu < MIXED_MIN_SHARE {
+        if ai >= 0.05 {
+            return format!(
+                "Mix of AI-assisted ({}) and AI ({}) passages.",
+                pct(aa),
+                pct(ai)
+            );
+        }
         return format!(
-            "{} reads as AI-assisted: human writing rewritten by AI.",
-            pct(shares.ai_assisted())
+            "Reads as AI-assisted ({}): human writing rewritten by AI.",
+            pct(aa)
         );
     }
-    if ai < 0.5 {
-        let (share, kind) = if shares.ai() >= 0.05 && shares.ai_assisted() >= 0.05 {
-            (shares.ai() + shares.ai_assisted(), "AI or AI-assisted")
-        } else if shares.ai_assisted() > shares.ai() {
-            (shares.ai_assisted(), "AI-assisted")
+
+    let mut parts = vec![format!("human ({})", pct(hu))];
+    if aa >= 0.05 {
+        parts.push(format!("AI-assisted ({})", pct(aa)));
+    }
+    if ai >= 0.05 {
+        parts.push(format!("AI ({})", pct(ai)));
+    }
+    if parts.len() == 1 {
+        if aa >= ai {
+            parts.push(format!("AI-assisted ({})", pct(aa)));
         } else {
-            (shares.ai(), "AI")
-        };
+            parts.push(format!("AI ({})", pct(ai)));
+        }
+    }
+    match parts.as_slice() {
+        [a, b] => format!("Mix of {a} and {b} passages."),
+        [a, b, c] => format!("Mix of {a}, {b} and {c} passages."),
+        _ => format!("Mix of {} passages.", parts.join(", ")),
+    }
+}
+
+/// Explain how the whole-text `Overall` score relates to the `Sentences` breakdown on `Mixed`.
+fn mixed_reason(analysis: &Analysis<'_>) -> String {
+    let ai_prob = analysis.ai_probability();
+    let shares = analysis.shares();
+    let hu = shares.human();
+    let aa = shares.ai_assisted();
+    let ai = shares.ai();
+    let ai_kind = if ai >= 0.05 && aa >= 0.05 {
+        "AI/AI-assisted"
+    } else if aa > ai {
+        "AI-assisted"
+    } else {
+        "AI"
+    };
+
+    if hu < MIXED_MIN_SHARE {
         format!(
-            "Leans human overall ({} AI), but {} reads as {kind}.",
-            pct(ai),
-            pct(share)
+            "Overall ({}) scores the whole text; sentences read as AI-assisted.",
+            pct(ai_prob)
+        )
+    } else if ai_prob >= DOC_AI_THRESHOLD {
+        format!(
+            "Overall ({}) is AI-presence likelihood; clear {ai_kind} parts push it high.",
+            pct(ai_prob)
+        )
+    } else if ai_prob <= DOC_HUMAN_THRESHOLD {
+        format!(
+            "Overall ({}) stays low, though {} of sentences read as {ai_kind}.",
+            pct(ai_prob),
+            pct(aa + ai)
         )
     } else {
         format!(
-            "Leans AI overall ({}), but {} reads as human.",
-            pct(ai),
-            pct(shares.human())
+            "Overall ({}) sits in the middle as sentences split human and {ai_kind}.",
+            pct(ai_prob)
         )
     }
 }
@@ -159,8 +208,7 @@ pub(crate) fn reasons(analysis: &Analysis<'_>) -> Vec<String> {
             pct(DOC_HUMAN_THRESHOLD),
             pct(DOC_AI_THRESHOLD)
         )),
-        (_, Basis::Spans) => out
-            .push("Mixed is decided sentence by sentence, whatever the overall score.".to_owned()),
+        (_, Basis::Spans) => out.push(mixed_reason(analysis)),
         (_, Basis::Contradiction) => out.push(format!(
             "{} of the text reads human, so the AI score is not trusted.",
             pct(shares.human())
@@ -192,33 +240,35 @@ pub(crate) fn reasons(analysis: &Analysis<'_>) -> Vec<String> {
         );
     }
 
-    if branches.is_split() {
-        out.push(format!(
-            "Structure ({} AI) and word choice ({} AI) disagree.",
-            pct(structure),
-            pct(word_choice)
-        ));
-    } else if structure >= 0.7 && word_choice >= 0.7 {
-        out.push("Structure and word choice both read AI.".to_owned());
-    } else if structure <= 0.3 && word_choice <= 0.3 {
-        out.push("Structure and word choice both read human.".to_owned());
-    }
+    if analysis.basis() != Basis::TooShort {
+        if branches.is_split() {
+            out.push(format!(
+                "Structure ({} AI) and word choice ({} AI) disagree.",
+                pct(structure),
+                pct(word_choice)
+            ));
+        } else if structure >= 0.7 && word_choice >= 0.7 {
+            out.push("Structure and word choice both read AI.".to_owned());
+        } else if structure <= 0.3 && word_choice <= 0.3 {
+            out.push("Structure and word choice both read human.".to_owned());
+        }
 
-    let ai_any = shares.ai() + shares.ai_assisted();
-    if analysis.token_count() > 0 && raw >= 0.15 && ai_any < 0.05 {
-        out.push(format!(
-            "Some phrases lean AI ({}), but no AI passage was long enough to count.",
-            pct(raw)
-        ));
-    } else if analysis.token_count() > 0
-        && raw <= 0.85
-        && shares.ai() > 0.95
-        && analysis.ai_probability() < 0.9
-    {
-        out.push(format!(
-            "Every sentence reads AI, though the word-level signal is softer ({} AI).",
-            pct(raw)
-        ));
+        let ai_any = shares.ai() + shares.ai_assisted();
+        if analysis.token_count() > 0 && raw >= 0.15 && ai_any < 0.05 {
+            out.push(format!(
+                "Some phrases lean AI ({}), but no AI passage was long enough to count.",
+                pct(raw)
+            ));
+        } else if analysis.token_count() > 0
+            && raw <= 0.85
+            && shares.ai() > 0.95
+            && analysis.ai_probability() < 0.9
+        {
+            out.push(format!(
+                "Every sentence reads AI, though the word-level signal is softer ({} AI).",
+                pct(raw)
+            ));
+        }
     }
 
     if let Some(spread) = analysis.chunk_dispersion()
@@ -357,8 +407,32 @@ mod tests {
         assert_eq!(analysis.classification(), Classification::Mixed);
         assert!(analysis.shares().human() < 0.05);
         let line = summary(&analysis);
-        assert!(line.contains("reads as AI-assisted"), "{line}");
+        assert!(line.starts_with("Reads as AI-assisted"), "{line}");
         assert!(!line.contains("human."), "{line}");
+    }
+
+    #[test]
+    fn mixed_with_high_overall_score_explains_overall_vs_sentences() {
+        let spliced = format!(
+            "{GETTYSBURG} In today's rapidly evolving digital landscape, the intersection of \
+             artificial intelligence and modern education represents a transformative paradigm \
+             shift that offers unprecedented opportunities for personalized learning. By \
+             leveraging sophisticated algorithms and data-driven insights, educators can tailor \
+             instructional materials to meet the diverse needs of individual students, thereby \
+             fostering deeper engagement and cultivating essential critical-thinking skills. \
+             Furthermore, these innovative tools empower teachers to streamline administrative \
+             workflows, allowing them to dedicate more meaningful time to mentorship and holistic \
+             student development. Ultimately, embracing these technological advancements with \
+             thoughtful ethical frameworks will pave the way for a more equitable, dynamic, and \
+             future-ready educational ecosystem."
+        );
+        let analysis = Detector::new().analyze(&spliced).unwrap();
+        assert_eq!(analysis.classification(), Classification::Mixed);
+        let line = summary(&analysis);
+        assert!(line.starts_with("Mix of human ("), "{line}");
+        assert!(!line.contains("but"), "{line}");
+        let why = reasons(&analysis);
+        assert!(why[0].contains("AI-presence likelihood"), "{why:?}");
     }
 
     #[test]
@@ -391,6 +465,13 @@ mod tests {
         );
         assert!(
             reasons(&analysis)[0].contains("too unreliable to decide on"),
+            "{:?}",
+            reasons(&analysis)
+        );
+        assert!(
+            reasons(&analysis)
+                .iter()
+                .all(|r| !r.starts_with("Structure and word choice")),
             "{:?}",
             reasons(&analysis)
         );

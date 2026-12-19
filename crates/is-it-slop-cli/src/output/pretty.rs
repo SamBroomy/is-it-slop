@@ -125,7 +125,9 @@ impl Pretty {
         writeln!(out, "{}", self.ticks(Decision::of(analysis)))?;
         if verbose {
             let caption = match Decision::of(analysis) {
-                Decision::Bands { .. } => "Whole-text score. The dotted band is too close to call.",
+                Decision::Bands { .. } => {
+                    "Chance AI appears overall. The dotted band is too close to call."
+                }
                 Decision::Threshold { .. } => {
                     "The whole text's score against the --threshold cutoff."
                 }
@@ -239,6 +241,17 @@ impl Pretty {
             write_chunk_spread(out, analysis)?;
         }
         self.write_top_sentences(out, analysis)?;
+        if analysis.classification() == Classification::Mixed && !self.spans {
+            writeln!(out)?;
+            writeln!(
+                out,
+                "{INDENT}{}",
+                self.paint(
+                    "Run with --spans to see which passages read human vs AI.",
+                    STYLE_DIM
+                )
+            )?;
+        }
         // Last: marked text and the chunk list can be long, so the summary stays at the top.
         if self.spans {
             self.write_marked(out, analysis)?;
