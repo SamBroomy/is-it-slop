@@ -1,6 +1,6 @@
 {
   "name": "is-it-slop",
-  "version": "0.7.0-alpha.1",
+  "version": "0.7.0-rc.1",
   "description": "is-it-slop for Node.js: native bindings and the is-it-slop command line tool.",
   "keywords": [
     "ai-detection",
@@ -35,14 +35,14 @@
     "test": "node --test tests/test.mjs"
   },
   "optionalDependencies": {
-    "is-it-slop-darwin-arm64": "0.7.0-alpha.1",
-    "is-it-slop-darwin-x64": "0.7.0-alpha.1",
-    "is-it-slop-linux-arm64-gnu": "0.7.0-alpha.1",
-    "is-it-slop-linux-arm64-musl": "0.7.0-alpha.1",
-    "is-it-slop-linux-x64-gnu": "0.7.0-alpha.1",
-    "is-it-slop-linux-x64-musl": "0.7.0-alpha.1",
-    "is-it-slop-win32-arm64": "0.7.0-alpha.1",
-    "is-it-slop-win32-x64": "0.7.0-alpha.1"
+    "is-it-slop-darwin-arm64": "0.7.0-rc.1",
+    "is-it-slop-darwin-x64": "0.7.0-rc.1",
+    "is-it-slop-linux-arm64-gnu": "0.7.0-rc.1",
+    "is-it-slop-linux-arm64-musl": "0.7.0-rc.1",
+    "is-it-slop-linux-x64-gnu": "0.7.0-rc.1",
+    "is-it-slop-linux-x64-musl": "0.7.0-rc.1",
+    "is-it-slop-win32-arm64": "0.7.0-rc.1",
+    "is-it-slop-win32-x64": "0.7.0-rc.1"
   },
   "engines": {
     "node": ">=22"

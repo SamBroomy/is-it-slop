@@ -15,7 +15,7 @@ members  = [
 ]
 
 [workspace.package]
-version      = "0.7.0-alpha.1"
+version      = "0.7.0-rc.1"
 authors      = ["SamBroomy <36888606+SamBroomy@users.noreply.github.com>"]
 edition      = "2024"
 rust-version = "1.100"
@@ -40,10 +40,10 @@ categories   = [
 [workspace.dependencies]
 # default-features = false here, not on members: Cargo 1.96+ rejects a member that tries to
 # override its workspace dependency's default-features. Each member opts into the features it needs.
-is-it-slop               = { path = "crates/is-it-slop", version = "=0.7.0-alpha.1", default-features = false }
-is-it-slop-cli           = { path = "crates/is-it-slop-cli", version = "=0.7.0-alpha.1", default-features = false }
-is-it-slop-model         = { path = "crates/is-it-slop-model", version = "=0.7.0-alpha.1" }
-is-it-slop-preprocessing = { path = "crates/is-it-slop-preprocessing", version = "=0.7.0-alpha.1", default-features = false }
+is-it-slop               = { path = "crates/is-it-slop", version = "=0.7.0-rc.1", default-features = false }
+is-it-slop-cli           = { path = "crates/is-it-slop-cli", version = "=0.7.0-rc.1", default-features = false }
+is-it-slop-model         = { path = "crates/is-it-slop-model", version = "=0.7.0-rc.1" }
+is-it-slop-preprocessing = { path = "crates/is-it-slop-preprocessing", version = "=0.7.0-rc.1", default-features = false }
 
 anyhow             = "1.0.100"
 approx             = "0.7"

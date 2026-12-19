@@ -23,6 +23,8 @@ _**Unsure if the article you just read was AI generated slop?**_
 **No transformers, no Python runtime, and no GPU required. Just a single ~18 MB Rust binary with embedded model artifacts; GPU acceleration is optional.**
 
 > Inspired by [Magika](https://github.com/google/magika) for serving a small, fast model in Rust.
+>
+> **New in 0.7:** replaces the v0.6 TF-IDF + ensemble pipeline with an 8.7 MB convolutional network (`ConvLexV2`) over a custom 32k BPE tokenizer (`joint-32k`), cutting the release binary by 3.6x (~18.6 MB vs 66.5 MB) while raising holdout AUC from 0.86 to 0.984. Adds full-document chunking with 3-state token spans, calibrated four-way verdicts, optional GPU acceleration (CUDA, ROCm, Metal, wgpu), static musl/ARM/RISC-V builds, and native Python, Node.js, WASM, Kotlin/JVM, Android, and C99 bindings.
 
 ## Features
 

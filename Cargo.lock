@@ -3919,7 +3919,7 @@ dependencies = [
 
 [[package]]
 name = "is-it-slop"
-version = "0.7.0-alpha.1"
+version = "0.7.0-rc.1"
 dependencies = [
  "anyhow",
  "approx",
@@ -3938,14 +3938,14 @@ dependencies = [
 
 [[package]]
 name = "is-it-slop-c"
-version = "0.7.0-alpha.1"
+version = "0.7.0-rc.1"
 dependencies = [
  "is-it-slop",
 ]
 
 [[package]]
 name = "is-it-slop-cli"
-version = "0.7.0-alpha.1"
+version = "0.7.0-rc.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -3965,7 +3965,7 @@ dependencies = [
 
 [[package]]
 name = "is-it-slop-eval"
-version = "0.7.0-alpha.1"
+version = "0.7.0-rc.1"
 dependencies = [
  "anyhow",
  "arrow-array",
@@ -3982,7 +3982,7 @@ dependencies = [
 
 [[package]]
 name = "is-it-slop-kotlin"
-version = "0.7.0-alpha.1"
+version = "0.7.0-rc.1"
 dependencies = [
  "is-it-slop",
  "jni",
@@ -3991,7 +3991,7 @@ dependencies = [
 
 [[package]]
 name = "is-it-slop-model"
-version = "0.7.0-alpha.1"
+version = "0.7.0-rc.1"
 dependencies = [
  "burn",
  "half",
@@ -4003,7 +4003,7 @@ dependencies = [
 
 [[package]]
 name = "is-it-slop-node"
-version = "0.7.0-alpha.1"
+version = "0.7.0-rc.1"
 dependencies = [
  "clap",
  "is-it-slop",
@@ -4015,7 +4015,7 @@ dependencies = [
 
 [[package]]
 name = "is-it-slop-preprocessing"
-version = "0.7.0-alpha.1"
+version = "0.7.0-rc.1"
 dependencies = [
  "bpe",
  "flate2",
@@ -4030,7 +4030,7 @@ dependencies = [
 
 [[package]]
 name = "is-it-slop-preprocessing-python"
-version = "0.7.0-alpha.1"
+version = "0.7.0-rc.1"
 dependencies = [
  "is-it-slop-preprocessing",
  "pyo3",
@@ -4038,7 +4038,7 @@ dependencies = [
 
 [[package]]
 name = "is-it-slop-python"
-version = "0.7.0-alpha.1"
+version = "0.7.0-rc.1"
 dependencies = [
  "clap",
  "is-it-slop",
@@ -4048,7 +4048,7 @@ dependencies = [
 
 [[package]]
 name = "is-it-slop-wasm"
-version = "0.7.0-alpha.1"
+version = "0.7.0-rc.1"
 dependencies = [
  "is-it-slop",
  "serde",
