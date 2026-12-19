@@ -31,4 +31,4 @@ just pytraining::export /path/to/runs/run/best_val.pt /path/to/cache
 
 ## The tokenizer
 
-`joint-32k` is trained once per model release and committed in `crates/is-it-slop-preprocessing/assets/`. `training tokenizer` retrains it from the curated training split plus synthetic mirror pairs on Hugging Face (`--hn-repo BobBurgers/is-it-slop-synthetic`, or local `--hn-parquet`). `tests/test_tokenizer.py` pins `ASSET_SHA256` to the currently embedded model's tokenizer until a new model bundle is exported.
+`joint-32k` is trained once per model release and committed in `crates/is-it-slop-preprocessing/assets/`. `training tokenizer` retrains it from the curated training split plus optional synthetic mirror pairs (private `--hn-repo BobBurgers/is-it-slop-synthetic` or local `--hn-parquet`). `tests/test_tokenizer.py` pins `ASSET_SHA256` to the currently embedded model's tokenizer until a new model bundle is exported.

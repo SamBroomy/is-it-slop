@@ -304,7 +304,7 @@ Scored on the 23,869-document holdout of `data/7.0.0`: whole sources and generat
 
 The model is trained in PyTorch ([`python/training`](python/training/README.md)) on the splits built by [`python/curation`](python/curation/README.md). Training mixes in same-domain CutMix: a span of a document is replaced by a span from the other class, and the per-token head learns which tokens came from where. `training export` writes the weights, the configs and the calibration to `crates/is-it-slop-model/model/`, and the Rust tests check that Burn reproduces PyTorch's outputs.
 
-The f32 reference weights and model card live on Hugging Face at [`BobBurgers/is-it-slop-model`](https://huggingface.co/BobBurgers/is-it-slop-model) alongside the generated synthetic hard-negative mirrors and AI-edited passages at [`BobBurgers/is-it-slop-synthetic`](https://huggingface.co/datasets/BobBurgers/is-it-slop-synthetic); the curated splits are reproducible directly from [`python/curation/src/curation/sources.toml`](python/curation/src/curation/sources.toml).
+The f32 reference weights and model card are published on Hugging Face at [`BobBurgers/is-it-slop-model`](https://huggingface.co/BobBurgers/is-it-slop-model), and the curated training splits are reproducible directly from [`python/curation/src/curation/sources.toml`](python/curation/src/curation/sources.toml).
 
 ## Architecture
 
