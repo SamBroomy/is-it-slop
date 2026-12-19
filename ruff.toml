@@ -55,6 +55,14 @@ split-on-trailing-comma = false
     "too-many-branches",
     "complex-structure",
 ]
+"python/training/plot_holdout.py"     = [
+    "print",
+    "too-many-locals",
+    "too-many-branches",
+    "too-many-statements",
+    "complex-structure",
+    "magic-value-comparison",
+]
 "python/**/tests/**"                  = [
     "implicit-namespace-package",  # test folders are not packages (one pytest run covers several)
     "undocumented-public-method",
