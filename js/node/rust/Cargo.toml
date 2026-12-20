@@ -1,0 +1,34 @@
+[package]
+name                   = "is-it-slop-node"
+version.workspace      = true
+authors.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+description            = "Native Node.js (N-API) bindings for is-it-slop with SIMD and rayon parallelism."
+repository.workspace   = true
+license.workspace      = true
+publish                = false
+
+[features]
+cuda   = ["is-it-slop/cuda"]
+metal  = ["is-it-slop/metal"]
+rocm   = ["is-it-slop/rocm"]
+vulkan = ["is-it-slop/vulkan"]
+wgpu   = ["is-it-slop/wgpu"]
+
+[lib]
+crate-type = ["cdylib"]
+name       = "is_it_slop_node"
+
+[dependencies]
+clap           = { workspace = true }
+is-it-slop     = { workspace = true, features = ["flex-simd", "parallel"] }
+is-it-slop-cli = { workspace = true }
+napi           = { version = "3", default-features = false, features = ["napi4"] }
+napi-derive    = "3"
+
+[build-dependencies]
+napi-build = "2"
+
+[lints]
+workspace = true

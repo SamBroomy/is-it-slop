@@ -1,0 +1,27 @@
+[package]
+name                   = "is-it-slop-c"
+version.workspace      = true
+authors.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+description            = "C ABI bindings for is-it-slop."
+repository.workspace   = true
+license.workspace      = true
+publish                = false
+
+[features]
+cuda   = ["is-it-slop/cuda"]
+metal  = ["is-it-slop/metal"]
+rocm   = ["is-it-slop/rocm"]
+vulkan = ["is-it-slop/vulkan"]
+wgpu   = ["is-it-slop/wgpu"]
+
+[lib]
+crate-type = ["cdylib", "rlib", "staticlib"]
+name       = "is_it_slop_c"
+
+[dependencies]
+is-it-slop = { workspace = true, features = ["flex-simd", "parallel"] }
+
+[lints]
+workspace = true

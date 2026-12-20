@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1090" width="1000" height="1090" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs>
+<rect width="1000" height="1090" rx="12" fill="#ffffff"/><text x="500.0" y="30" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a">ConvLexV2: how is-it-slop reads a document</text>
+<rect x="300" y="50" width="400" height="50" rx="8" fill="#eef1f5" stroke="#64748b" stroke-width="1.5"/>
+<text x="500.0" y="71.0" text-anchor="middle" font-weight="700" font-size="13">Token ids  [documents, chunks, 256]</text>
+<text x="500.0" y="88.0" text-anchor="middle" font-size="12" fill="#334155">joint-32k BPE, 256-token chunks, padding id 32768</text>
+<line x1="500" y1="100" x2="500" y2="118" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="300" y="118" width="400" height="46" rx="8" fill="#eef1f5" stroke="#64748b" stroke-width="1.5"/>
+<text x="500.0" y="137.0" text-anchor="middle" font-weight="700" font-size="13">Embedding  32,769 × 64</text>
+<text x="500.0" y="154.0" text-anchor="middle" font-size="12" fill="#334155">padding positions are zeroed and masked everywhere</text>
+<line x1="420" y1="164" x2="280" y2="200" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="580" y1="164" x2="760" y2="200" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="280" y="196" text-anchor="middle" font-size="11" fill="#64748b" font-weight="400"></text>
+<text x="280" y="214" text-anchor="middle" font-size="12" fill="#2563eb" font-weight="700">SYNTACTIC BRANCH  (word order and structure)</text>
+<text x="760" y="214" text-anchor="middle" font-size="12" fill="#ea580c" font-weight="700">LEXICAL BRANCH  (which word pairs appear)</text>
+<rect x="40" y="224" width="480" height="50" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<text x="280.0" y="253.5" text-anchor="middle" font-weight="700" font-size="13">Linear 64→256 · LayerNorm · GELU</text>
+<line x1="280" y1="274" x2="280" y2="292" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="40" y="292" width="480" height="96" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<text x="280.0" y="319.0" text-anchor="middle" font-weight="700" font-size="13">4 × residual dilated block</text>
+<text x="280.0" y="336.0" text-anchor="middle" font-size="12" fill="#334155">LayerNorm → depthwise Conv1d (kernel 5, dilation 1 · 2 · 4 · 8)</text>
+<text x="280.0" y="353.0" text-anchor="middle" font-size="12" fill="#334155">→ MLP 256→512→256 → add input</text>
+<text x="280.0" y="370.0" text-anchor="middle" font-size="12" fill="#334155">together each token sees 61 neighbours</text>
+<line x1="280" y1="388" x2="280" y2="414" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="40" y="414" width="480" height="86" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<text x="280.0" y="436.0" text-anchor="middle" font-weight="700" font-size="13">Chunk pool  (per 256-token chunk)</text>
+<text x="280.0" y="453.0" text-anchor="middle" font-size="12" fill="#334155">attention + mean + max over the tokens</text>
+<text x="280.0" y="470.0" text-anchor="middle" font-size="12" fill="#334155">Linear 768→320 · LayerNorm · GELU</text>
+<text x="280.0" y="487.0" text-anchor="middle" font-size="12" fill="#334155">→ one 320-number vector per chunk</text>
+<rect x="600" y="224" width="320" height="50" rx="8" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+<text x="760.0" y="245.0" text-anchor="middle" font-weight="700" font-size="13">Conv1d, width 2, over token pairs</text>
+<text x="760.0" y="262.0" text-anchor="middle" font-size="12" fill="#334155">64→256 · GELU · LayerNorm</text>
+<line x1="760" y1="274" x2="760" y2="292" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="600" y="292" width="320" height="50" rx="8" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+<text x="760.0" y="313.0" text-anchor="middle" font-weight="700" font-size="13">Linear 256→256 · GELU</text>
+<text x="760.0" y="330.0" text-anchor="middle" font-size="12" fill="#334155">features for every adjacent pair</text>
+<line x1="760" y1="342" x2="760" y2="414" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="600" y="414" width="320" height="86" rx="8" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+<text x="760.0" y="444.5" text-anchor="middle" font-weight="700" font-size="13">Chunk pool</text>
+<text x="760.0" y="461.5" text-anchor="middle" font-size="12" fill="#334155">mean + max over the pairs · LayerNorm</text>
+<text x="760.0" y="478.5" text-anchor="middle" font-size="12" fill="#334155">→ one 512-number vector per chunk</text>
+<line x1="160" y1="500" x2="160" y2="538" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="400" y1="500" x2="400" y2="538" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="40" y="538" width="250" height="80" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+<text x="165.0" y="557.0" text-anchor="middle" font-weight="700" font-size="13">Chunk heads</text>
+<text x="165.0" y="574.0" text-anchor="middle" font-size="12" fill="#334155">15 AI-fraction buckets</text>
+<text x="165.0" y="591.0" text-anchor="middle" font-size="12" fill="#334155">+ mixed-authorship logit</text>
+<text x="165.0" y="608.0" text-anchor="middle" font-size="12" fill="#334155">(per chunk, for highlighting)</text>
+<rect x="300" y="538" width="220" height="80" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<text x="410.0" y="557.0" text-anchor="middle" font-weight="700" font-size="13">Document pool</text>
+<text x="410.0" y="574.0" text-anchor="middle" font-size="12" fill="#334155">soft attention + mean + std</text>
+<text x="410.0" y="591.0" text-anchor="middle" font-size="12" fill="#334155">over chunks → LayerNorm</text>
+<text x="410.0" y="608.0" text-anchor="middle" font-size="12" fill="#334155">→ Linear → syntactic logit</text>
+<line x1="760" y1="500" x2="760" y2="538" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="600" y="538" width="320" height="80" rx="8" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+<text x="760.0" y="557.0" text-anchor="middle" font-weight="700" font-size="13">Document pool</text>
+<text x="760.0" y="574.0" text-anchor="middle" font-size="12" fill="#334155">mean + std over chunks</text>
+<text x="760.0" y="591.0" text-anchor="middle" font-size="12" fill="#334155">→ LayerNorm → Linear</text>
+<text x="760.0" y="608.0" text-anchor="middle" font-size="12" fill="#334155">→ lexical logit</text>
+<line x1="410" y1="618" x2="500" y2="660" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="760" y1="618" x2="600" y2="660" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="340" y="660" width="320" height="46" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="500.0" y="687.5" text-anchor="middle" font-weight="700" font-size="13">Document logit = mean of the two</text>
+<line x1="500" y1="706" x2="500" y2="734" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="160" y="734" width="680" height="64" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="500.0" y="753.5" text-anchor="middle" font-weight="700" font-size="13">Calibration</text>
+<text x="500.0" y="770.5" text-anchor="middle" font-size="12" fill="#334155">probability = sigmoid(logit / T),  T = t + c / √tokens  (fitted on validation)</text>
+<text x="500.0" y="787.5" text-anchor="middle" font-size="12" fill="#334155">thresholds → Human · Uncertain · Mixed · AI, and a "clear" or "close" strength</text>
+<text x="500" y="838" text-anchor="middle" font-size="12" fill="#16a34a" font-weight="700">PER-TOKEN PATH  (which tokens look AI?)</text>
+<rect x="300" y="848" width="400" height="84" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+<text x="500.0" y="869.0" text-anchor="middle" font-weight="700" font-size="13">Token head</text>
+<text x="500.0" y="886.0" text-anchor="middle" font-size="12" fill="#334155">inputs: syntactic features, their 31- and 63-token window means,</text>
+<text x="500.0" y="903.0" text-anchor="middle" font-size="12" fill="#334155">and the pair features (31-token mean and max) spread onto tokens</text>
+<text x="500.0" y="920.0" text-anchor="middle" font-size="12" fill="#334155">LayerNorm → Linear 1280→256 → GELU → Linear 256→3</text>
+<path d="M 40 340 L 22 340 L 22 890 L 298 890" fill="none" stroke="#475569" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a)"/>
+<path d="M 920 317 L 978 317 L 978 890 L 702 890" fill="none" stroke="#475569" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a)"/>
+<text transform="rotate(-90 30 620)" x="30" y="620" text-anchor="middle" font-size="11" fill="#64748b" font-weight="400">syntactic features</text>
+<text transform="rotate(90 970 620)" x="970" y="620" text-anchor="middle" font-size="11" fill="#64748b" font-weight="400">pair features</text>
+<line x1="500" y1="932" x2="500" y2="958" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="260" y="958" width="480" height="50" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+<text x="500.0" y="979.0" text-anchor="middle" font-weight="700" font-size="13">3-state CRF over the tokens</text>
+<text x="500.0" y="996.0" text-anchor="middle" font-size="12" fill="#334155">human · ai-assisted · ai, snapped to sentence boundaries</text>
+<line x1="500" y1="1008" x2="500" y2="1034" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="260" y="1034" width="480" height="44" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="500.0" y="1060.5" text-anchor="middle" font-weight="700" font-size="13">Shares of each class and the spans behind them</text>
+</svg>

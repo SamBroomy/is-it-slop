@@ -1,469 +1,199 @@
-//! Inference pipeline for AI text detection.
+//! Encoding and scoring: from raw texts to the network's raw scores.
 //!
-//! This module implements the complete prediction pipeline for classifying text as
-//! human-written or AI-generated.
+//! 1. **Encoding**: clean (universal rules), tokenize with the embedded `joint-32k` BPE, and tile
+//!    into 256-token chunks, the exact encoding the model was trained with, reconstructed from the
+//!    shipped config. One pass also records the raw bytes behind every token and chunk.
+//! 2. **Forward pass**: Burn forwards over `[docs, chunks, 256]`, spread over passes and threads by
+//!    the selected backend's [`Strategy`] (one document per pass, concurrent, on Flex; many per
+//!    pass, sequential, on an accelerator). With [`Backend::Auto`](crate::Backend::Auto) on an
+//!    accelerated build, `crate::engine` decides per call whether documents run on the device or on
+//!    a Flex copy of the model. The network's document head aggregates the chunks (learned end to
+//!    end, nothing outside the model recombines chunk scores).
 //!
-//! # Pipeline Flow
+//! Long documents are not truncated at a training-sized window: the chunk axis is dynamic, so every
+//! chunk of the document goes through the same forward pass (up to [`MAX_CHUNKS_PER_DOCUMENT`]),
+//! and a document is padded only to its own last chunk.
 //!
-//! 1. **Text Cleaning**: Remove HTML entities, encoding artifacts (universal cleaning only)
-//! 2. **Tokenization**: Convert text to BPE token IDs using tiktoken `o200k_base`
-//! 3. **Chunking**: Split token sequences into overlapping 150-token chunks
-//! 4. **Vectorization**: Transform chunks to sparse TF-IDF feature vectors
-//! 5. **ONNX Inference**: Run batched prediction on all chunks
-//! 6. **Aggregation**: Combine chunk predictions into document-level result
-//!
-//! # Aggregation Methods
-//!
-//! Multiple strategies for combining chunk predictions:
-//! - [`AggregationMethod::Mean`]: Simple average of chunk probabilities
-//! - [`AggregationMethod::Max`]: Most suspicious chunk (highest AI probability)
-//! - [`AggregationMethod::WeightedMean`]: Weight by distance from threshold (default)
-//!
-//! # Public API
-//!
-//! - [`predict`]: Single text prediction with aggregation
-//! - [`predict_batch`]: Batch prediction for multiple texts
-//!
-//! # Example
-//!
-//! ```rust,no_run
-//! use is_it_slop::Predictor;
-//!
-//! let predictor = Predictor::new();
-//! let result = predictor.predict("Example text").unwrap();
-//! println!(
-//!     "AI probability: {:.2}%",
-//!     result.prediction.ai_probability() * 100.0
-//! );
-//! println!(
-//!     "Classification: {}",
-//!     result.classification(predictor.threshold())
-//! );
-//! ```
+//! Calibrating the raw scores is `crate::calibration`; the result users see is
+//! [`crate::Analysis`].
 
-mod classification;
-mod prediction;
+mod forward;
+mod schedule;
+#[cfg(accelerated)]
+pub(crate) use forward::ForwardError;
 
-use std::sync::Mutex;
+#[cfg(any(accelerated, test))]
+mod fallback;
+#[cfg(accelerated)]
+use burn::tensor::Device;
+use is_it_slop_preprocessing::encoder::{EncodedText, MAX_CHUNKS_PER_DOCUMENT};
+pub use schedule::{Concurrency, Strategy};
 
-pub use classification::Classification;
-pub use error::{PipelineError, Result};
-use is_it_slop_preprocessing::pre_processor::{text_cleaner_for_inference, tokenize};
-use ndarray::Ix2;
-use ort::{
-    session::Session,
-    value::{Tensor, Value},
-};
-pub use prediction::{AggregationMethod, Prediction, UnifiedPrediction};
-use sprs::CsMat;
+#[cfg(accelerated)]
+use crate::backend::Backend;
+use crate::{CpuFallback, Error, calibration::RawScores, resolved::Resolved};
 
-use crate::model::{PRE_PROCESSOR, TOKEN_CHUNKER};
-
-fn prepare_input_for_inference(
-    input_vector: &CsMat<f32>,
-) -> ort::Result<Value<ort::value::TensorValueType<f32>>> {
-    let dense = input_vector.to_dense();
-    let shape = dense.shape().to_vec();
-    let data = dense.into_raw_vec_and_offset().0.into_boxed_slice();
-    Tensor::from_array((shape, data))
+/// One document after encoding and the forward pass.
+#[derive(Debug)]
+pub(crate) struct Scored {
+    /// The scored part of the encoding: chunks and spans of the tokens the model read.
+    pub encoded: EncodedText,
+    /// The network's output.
+    pub raw: RawScores,
+    /// Whether the document had more chunks than [`MAX_CHUNKS_PER_DOCUMENT`].
+    pub truncated: bool,
 }
 
-fn run_model_inference(
-    model: &mut Session,
-    input: Value<ort::value::TensorValueType<f32>>,
-) -> ort::Result<ort::session::SessionOutputs<'_>> {
-    let input_name = model.inputs()[0].name().to_string();
-    let inputs = ort::inputs![input_name => input];
-    model.run(inputs)
-}
-
-fn parse_model_outputs_batch(
-    outputs: &ort::session::SessionOutputs<'_>,
-) -> ort::Result<Vec<Prediction>> {
-    let probs_array = outputs[1]
-        .try_extract_array::<f32>()?
-        .into_dimensionality::<Ix2>()
-        .expect("valid 2d array");
-
-    Ok(probs_array
-        .outer_iter()
-        .map(|row| [row[0], row[1]].into())
-        .collect())
-}
-
-fn run_inference_batch(
-    model: &mut Session,
-    input: Value<ort::value::TensorValueType<f32>>,
-) -> ort::Result<Vec<Prediction>> {
-    let outputs = run_model_inference(model, input)?;
-    parse_model_outputs_batch(&outputs)
-}
-
-/// Predict classification for a single text.
+/// Calls of [`Backend::Auto`] below this many documents route to Flex on a ready accelerator; a
+/// named accelerator scores every call.
 ///
-/// Runs the complete pipeline: clean → tokenize → chunk → vectorize → ONNX → aggregate.
-///
-/// # Arguments
-///
-/// * `session` - ONNX Runtime session (typically [`MODEL`](crate::model::MODEL))
-/// * `input` - Text to classify
-/// * `agg_method` - Strategy for combining chunk predictions
-///
-/// # Returns
-///
-/// [`UnifiedPrediction`] containing aggregated probabilities, individual chunk predictions,
-/// and chunk agreement score.
-///
-/// # Example
-///
-/// ```rust
-/// use is_it_slop::{
-///     model::MODEL,
-///     pipeline::{AggregationMethod, PipelineError, predict},
-/// };
-///
-/// let result = predict(&MODEL, "Some text", AggregationMethod::default())?;
-/// println!(
-///     "AI probability: {:.2}%",
-///     result.prediction.ai_probability() * 100.0
-/// );
-/// # Ok::<(), PipelineError>(())
-/// ```
-pub fn predict(
-    session: &Mutex<Session>,
-    input: &str,
-    agg_method: AggregationMethod,
-) -> Result<UnifiedPrediction> {
-    if input.trim().is_empty() {
-        return Err(PipelineError::EmptyInput);
+/// Warm device calls win from one document on every measured accelerator (CUDA, WGPU, Metal). This
+/// threshold only applies once the device is ready.
+#[cfg(accelerated)]
+pub(crate) const fn cpu_route_limit(backend: Backend) -> usize {
+    match backend {
+        Backend::Metal | Backend::Cuda | Backend::Rocm | Backend::Wgpu | Backend::Vulkan => 1,
+        Backend::Auto | Backend::Flex => 0,
     }
-    let input = text_cleaner_for_inference().clean(input);
-    if input.trim().is_empty() {
-        return Err(PipelineError::EmptyInput);
-    }
-    let tokens = tokenize(&[input]);
-    let tokens = tokens[0].as_ref();
-
-    let chunks = TOKEN_CHUNKER.chunk(tokens);
-
-    // Capture token count for single-chunk documents
-    let single_chunk_token_count = if chunks.len() == 1 {
-        Some(chunks[0].len())
-    } else {
-        None
-    };
-
-    let chunk_features = PRE_PROCESSOR.vectorize_from_tokens(&chunks);
-    let input_tensor = prepare_input_for_inference(&chunk_features)?;
-
-    let output = {
-        let mut model = session.lock().unwrap();
-        run_inference_batch(&mut model, input_tensor)
-    }?;
-
-    let mut prediction = UnifiedPrediction::new(output, agg_method);
-    prediction.single_chunk_token_count = single_chunk_token_count;
-    Ok(prediction)
 }
 
-/// Predict classifications for multiple texts.
-///
-/// Processes texts in parallel through the pipeline. Each text is independently:
-/// cleaned → tokenized → chunked → vectorized → predicted → aggregated.
-///
-/// # Arguments
-///
-/// * `session` - ONNX Runtime session (typically [`MODEL`](crate::model::MODEL))
-/// * `inputs` - Slice of texts to classify
-/// * `agg_method` - Strategy for combining chunk predictions (applied to each text)
-///
-/// # Returns
-///
-/// Vector of [`UnifiedPrediction`] values, one per input text.
-///
-/// # Example
-///
-/// ```rust
-/// use is_it_slop::{
-///     model::MODEL,
-///     pipeline::{AggregationMethod, PipelineError, predict_batch},
-/// };
-///
-/// let texts = vec!["Text 1", "Text 2", "Text 3"];
-/// let results = predict_batch(&MODEL, &texts, AggregationMethod::default())?;
-///
-/// for (i, result) in results.iter().enumerate() {
-///     println!(
-///         "Text {}: {:.2}% AI",
-///         i + 1,
-///         result.prediction.ai_probability() * 100.0
-///     );
-/// }
-/// # Ok::<(), PipelineError>(())
-/// ```
-pub fn predict_batch(
-    session: &Mutex<Session>,
-    inputs: &[&str],
-    agg_method: AggregationMethod,
-) -> Result<Vec<UnifiedPrediction>> {
-    if inputs.is_empty() {
-        return Err(PipelineError::EmptyInput);
-    }
-    // This should really check for any input is empty and we should return a
-    // Vec<Result<UnifiedPrediction>> instead of failing the whole batch, but for simplicity we'll
-    // just check if all are empty and return a single error if so.
-    if inputs.iter().all(|i| i.trim().is_empty()) {
-        return Err(PipelineError::EmptyInput);
-    }
-    let text_cleaner = text_cleaner_for_inference();
-    let a = inputs
-        .iter()
-        .map(|i| text_cleaner.clean(i))
-        .collect::<Vec<_>>();
-    let tokens = tokenize(&a);
+#[cfg(accelerated)]
+pub(crate) fn prewarm(
+    backend: Backend,
+    device: &Device,
+    model: &is_it_slop_model::ConvLex,
+) -> Result<(), ForwardError> {
+    forward::prewarm(backend, device, model)
+}
 
-    let chunked_inputs = TOKEN_CHUNKER.chunk_batch(&tokens);
+/// Score non-blank texts on `resolved`, a result per text in input order.
+///
+/// On an accelerated build, `crate::engine::route` decides whether a call runs on the device or
+/// on Flex. `strategy` replaces the backend's own policy for passes on the resolved backend;
+/// documents Flex scores use Flex's policy.
+pub(crate) fn infer_each(
+    texts: &[&str],
+    resolved: &Resolved,
+    strategy: Option<Strategy>,
+    cpu_fallback: CpuFallback,
+) -> Vec<Result<Scored, Error>> {
+    #[cfg(accelerated)]
+    if resolved.backend.is_accelerated() {
+        return infer_routed(texts, resolved, strategy, cpu_fallback);
+    }
+    infer_on(texts, resolved, strategy, cpu_fallback)
+}
 
-    // Flatten to process all chunks at once.
-    // Keep track of chunk counts per input for later aggregation.
-    let total_chunks: usize = chunked_inputs.iter().map(Vec::len).sum();
-    let mut chunk_counts = Vec::with_capacity(chunked_inputs.len());
-    let mut single_chunk_token_counts = Vec::with_capacity(chunked_inputs.len());
-    let mut all_chunks = Vec::with_capacity(total_chunks);
-    for chunks in &chunked_inputs {
-        chunk_counts.push(chunks.len());
-        // Track token counts for single-chunk documents
-        if chunks.len() == 1 {
-            single_chunk_token_counts.push(Some(chunks[0].len()));
-        } else {
-            single_chunk_token_counts.push(None);
+/// Score `texts` on `resolved` itself.
+fn infer_on(
+    texts: &[&str],
+    resolved: &Resolved,
+    strategy: Option<Strategy>,
+    cpu_fallback: CpuFallback,
+) -> Vec<Result<Scored, Error>> {
+    let strategy = strategy.unwrap_or_else(|| Strategy::for_backend(resolved.backend));
+    schedule::run(texts, strategy, |docs| {
+        forward::run_for(resolved.backend, &resolved.device, docs, cpu_fallback)
+    })
+}
+
+/// Score `texts` on an accelerated build: on the device, on Flex, or on Flex until
+/// [`engine::Switch`](crate::engine::Switch) moves the documents not yet started to the device.
+#[cfg(accelerated)]
+fn infer_routed(
+    texts: &[&str],
+    resolved: &Resolved,
+    strategy: Option<Strategy>,
+    cpu_fallback: CpuFallback,
+) -> Vec<Result<Scored, Error>> {
+    use crate::engine::{self, Route, Switch};
+
+    let flex = Resolved::flex();
+    match engine::route(resolved, cpu_fallback, texts) {
+        Ok(Route::Device) => infer_on(texts, resolved, strategy, cpu_fallback),
+        Ok(Route::Flex) => infer_on(texts, &flex, None, cpu_fallback),
+        Ok(Route::FlexFirst) => {
+            let switch = Switch::new(resolved, texts);
+            let on_flex = |&text: &&str| {
+                switch.claim(text).then(|| {
+                    let started = std::time::Instant::now();
+                    let scored = schedule::score_one(text, |docs| {
+                        forward::run_for(Backend::Flex, &flex.device, docs, cpu_fallback)
+                    });
+                    switch.scored(text, started.elapsed());
+                    scored
+                })
+            };
+            #[cfg(feature = "parallel")]
+            let flexed: Vec<Option<Result<Scored, Error>>> = {
+                use rayon::prelude::*;
+                texts.par_iter().map(on_flex).collect()
+            };
+            #[cfg(not(feature = "parallel"))]
+            let flexed: Vec<Option<Result<Scored, Error>>> = texts.iter().map(on_flex).collect();
+            let Some(prepared) = switch.finish() else {
+                return flexed
+                    .into_iter()
+                    .map(|scored| {
+                        scored.expect(
+                            "a call that never prepared the device scored every document on Flex",
+                        )
+                    })
+                    .collect();
+            };
+            let left: Vec<&str> = texts
+                .iter()
+                .zip(&flexed)
+                .filter_map(|(&text, scored)| scored.is_none().then_some(text))
+                .collect();
+            let rest = match prepared {
+                Ok(()) => infer_on(&left, resolved, strategy, cpu_fallback),
+                Err(_) if cpu_fallback == CpuFallback::Enabled => {
+                    infer_on(&left, &flex, None, cpu_fallback)
+                }
+                Err(error) => left.iter().map(|_| Err(error.clone())).collect(),
+            };
+            fill_gaps(flexed, rest)
         }
-        all_chunks.extend_from_slice(chunks);
-    }
-
-    let chunk_features = PRE_PROCESSOR.vectorize_from_tokens(&all_chunks);
-    let input_tensor = prepare_input_for_inference(&chunk_features)?;
-
-    let output = {
-        let mut session = session.lock().unwrap();
-        run_inference_batch(&mut session, input_tensor)
-    }?;
-
-    // Aggregate predictions back to original inputs.
-    // Use index-based slicing instead of drain() to avoid shifting elements.
-    let results: Vec<UnifiedPrediction> = {
-        let mut offset = 0;
-        chunk_counts
-            .iter()
-            .zip(single_chunk_token_counts.iter())
-            .map(|(&count, &token_count)| {
-                let chunk_preds = output[offset..offset + count].to_vec();
-                offset += count;
-                let mut prediction = UnifiedPrediction::new(chunk_preds, agg_method);
-                prediction.single_chunk_token_count = token_count;
-                prediction
-            })
-            .collect()
-    };
-
-    Ok(results)
-}
-
-mod error {
-    use thiserror::Error;
-
-    /// Result type for the prediction pipeline.
-    pub type Result<T> = std::result::Result<T, PipelineError>;
-
-    /// Errors that can occur during the prediction pipeline.
-    #[derive(Debug, Error)]
-    pub enum PipelineError {
-        /// The input text is empty or reduces to nothing after cleaning.
-        ///
-        /// This covers both a literally empty/whitespace-only string and text
-        /// that contains only cleaning artifacts (HTML entities, encoding noise,
-        /// etc.) with no real content left after the universal cleaning step.
-        #[error("Input text must be non-empty")]
-        EmptyInput,
-        /// An error occurred during ONNX model inference.
-        #[error("Inference error: {0}")]
-        InferenceError(#[from] ort::Error),
+        Err(error) => texts.iter().map(|_| Err(error.clone())).collect(),
     }
 }
 
-#[cfg(test)]
+/// `flexed` in input order with each gap filled from `rest`, the results for the gaps in order.
+#[cfg(accelerated)]
+fn fill_gaps<T>(flexed: Vec<Option<T>>, rest: Vec<T>) -> Vec<T> {
+    let mut rest = rest.into_iter();
+    let filled = flexed
+        .into_iter()
+        .map(|item| item.unwrap_or_else(|| rest.next().expect("a result for every gap")))
+        .collect();
+    assert!(rest.next().is_none(), "a gap for every result");
+    filled
+}
+
+/// Fallback report for `backend`, or `None` when it is Flex or has never failed.
+#[cfg(accelerated)]
+pub(crate) fn fallback_report(backend: Backend) -> Option<crate::FallbackReport> {
+    forward::fallback_report(backend)
+}
+
+#[cfg(all(test, accelerated))]
 mod tests {
     use super::*;
-    use crate::model::MODEL;
 
     #[test]
-    fn test_predict_end_to_end() {
-        let result = predict(
-            &MODEL,
-            "This is a test sentence for the full pipeline.",
-            AggregationMethod::default(),
-        )
-        .expect("End-to-end predict should succeed");
-
-        assert!(result.prediction.human_probability() >= 0.0);
-        assert!(result.prediction.human_probability() <= 1.0);
-        assert!(result.prediction.ai_probability() >= 0.0);
-        assert!(result.prediction.ai_probability() <= 1.0);
-        assert!(
-            (result.prediction.human_probability() + result.prediction.ai_probability() - 1.0)
-                .abs()
-                < 1e-5
-        );
-        assert!(!result.chunk_predictions.is_empty());
-    }
-
-    #[test]
-    fn test_predict_batch_end_to_end() {
-        let texts = vec![
-            "First test sentence.",
-            "Second test sentence here.",
-            "Third example of text.",
-        ];
-        let results = predict_batch(&MODEL, &texts, AggregationMethod::default())
-            .expect("Batch predict should succeed");
-
-        assert_eq!(results.len(), 3);
-        for result in &results {
-            assert!(result.prediction.human_probability() >= 0.0);
-            assert!(result.prediction.ai_probability() <= 1.0);
-        }
-    }
-
-    #[test]
-    fn test_predict_rejects_empty() {
-        assert!(predict(&MODEL, "", AggregationMethod::default()).is_err());
-        assert!(predict(&MODEL, "   \n\t  ", AggregationMethod::default()).is_err());
-    }
-
-    #[test]
-    fn test_predict_batch_rejects_empty() {
-        let empty: &[&str] = &[];
-        assert!(predict_batch(&MODEL, empty, AggregationMethod::default()).is_err());
-
-        let all_whitespace = vec!["   ", "\t\t", "\n\n"];
-        assert!(predict_batch(&MODEL, &all_whitespace, AggregationMethod::default()).is_err());
-    }
-
-    #[test]
-    fn test_prepare_input_for_inference_shape() {
-        // Test that sparse matrix conversion produces correct tensor shape
-        use sprs::CsMat;
-
-        // Create a simple 2x3 sparse matrix
-        let indptr = vec![0, 2, 3];
-        let indices = vec![0, 2, 1];
-        let data = vec![1.0, 2.0, 3.0];
-        let sparse = CsMat::new((2, 3), indptr, indices, data);
-
-        let tensor_result = prepare_input_for_inference(&sparse);
-        assert!(
-            tensor_result.is_ok(),
-            "Should convert sparse to dense tensor"
-        );
-    }
-
-    #[test]
-    fn test_predict_empty_string_handling() {
-        // Empty string should tokenize to empty token sequence
-        // Should produce single chunk (even if empty)
-        // Document expected behavior (may need special handling)
-
-        let cleaner = text_cleaner_for_inference();
-        let cleaned = cleaner.clean("");
-        assert_eq!(cleaned, "");
-
-        let tokens = tokenize(&[cleaned]);
-        assert_eq!(tokens.len(), 1);
-        assert_eq!(tokens[0].len(), 0);
-
-        // With empty tokens, chunker should return single empty chunk
-        let chunks = TOKEN_CHUNKER.chunk(&tokens[0]);
+    fn device_results_fill_the_documents_flex_left_in_order() {
+        let flexed = vec![Some('a'), None, Some('c'), None, None, Some('f')];
         assert_eq!(
-            chunks.len(),
-            1,
-            "Empty input should produce single empty chunk"
+            fill_gaps(flexed, vec!['b', 'd', 'e']),
+            ['a', 'b', 'c', 'd', 'e', 'f']
         );
+        assert_eq!(fill_gaps(vec![Some(1), Some(2)], vec![]), [1, 2]);
     }
 
     #[test]
-    fn test_predict_whitespace_only() {
-        // Whitespace-only text should clean to empty or minimal content
-        let cleaner = text_cleaner_for_inference();
-        let cleaned = cleaner.clean("   \n\t  ");
-
-        // After cleaning, should have normalized whitespace
-        assert!(cleaned.trim().is_empty() || cleaned.len() <= 1);
-    }
-
-    #[test]
-    fn test_predict_only_cleaning_artifacts() {
-        // Text with artifacts that get cleaned
-        let cleaner = text_cleaner_for_inference();
-
-        // HTML entities (may or may not be cleaned depending on implementation)
-        let cleaned = cleaner.clean("&nbsp;&mdash;&quot;");
-        // Just verify it doesn't panic and produces some output
-        assert!(!cleaned.is_empty(), "Cleaning should not panic");
-
-        // Encoding artifacts - verify cleaning doesn't panic
-        let _ = cleaner.clean("\u{c3}\u{a9}\u{c3}\u{ae}\u{c3}\u{b1}");
-    }
-
-    #[test]
-    fn test_text_cleaning_inference_mode() {
-        // Verify inference uses universal cleaning only (not dataset artifacts)
-        let cleaner = text_cleaner_for_inference();
-
-        // Universal cleaning should apply
-        let cleaned = cleaner.clean("Test&nbsp;text");
-        assert!(!cleaned.contains("&nbsp;"));
-
-        // Dataset artifact cleaning should NOT apply (these are training-only)
-        // Citations like [1], [2] should remain
-        let with_citation = cleaner.clean("Test text [1] more text");
-        // In inference mode, citations might be kept (implementation-specific)
-        // The key is: no panic, consistent behavior
-        assert!(with_citation.contains("Test"));
-    }
-
-    #[test]
-    fn test_aggregation_method_default() {
-        // Verify default aggregation method uses chunk threshold
-        let default_agg = AggregationMethod::default();
-        assert!(matches!(default_agg, AggregationMethod::WeightedMean(_)));
-
-        if let AggregationMethod::WeightedMean(threshold) = default_agg {
-            assert!(*threshold > 0.0 && *threshold < 1.0);
-        }
-    }
-
-    #[test]
-    fn test_token_chunker_available() {
-        // Verify TOKEN_CHUNKER is initialized
-        let tokens: Vec<u32> = (0..200).collect();
-        let chunks = TOKEN_CHUNKER.chunk(&tokens);
-        assert!(!chunks.is_empty());
-        assert!(
-            chunks.len() > 1,
-            "200 tokens should produce multiple chunks"
-        );
-    }
-
-    #[test]
-    fn test_vectorizer_available() {
-        // Verify PRE_PROCESSOR is initialized
-        // Basic smoke test: vectorize should not panic
-        let tokens1 = vec![vec![1, 2, 3, 4, 5]];
-        let result = PRE_PROCESSOR.vectorize_from_tokens(&tokens1);
-        assert_eq!(result.rows(), 1);
-        assert!(
-            result.cols() > 0,
-            "Vectorizer should have non-zero vocabulary"
-        );
+    #[should_panic(expected = "a gap for every result")]
+    fn a_result_without_a_gap_is_a_bug() {
+        fill_gaps(vec![Some(1)], vec![2]);
     }
 }

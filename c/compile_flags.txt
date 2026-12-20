@@ -1,0 +1,14 @@
+-std=c99
+-Iinclude
+-Wall
+-Wextra
+-pedantic
+-Wshadow
+-Wconversion
+-Wsign-conversion
+-Wstrict-prototypes
+-Wmissing-prototypes
+-Wcast-qual
+-Wformat=2
+-Wundef
+-Wvla

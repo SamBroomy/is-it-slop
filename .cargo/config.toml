@@ -1,4 +1,3 @@
 [alias]
-# Run the CLI with features enabled automatically
-run-cli = "run --profile dist --features cli,self-update --bin is-it-slop"
-build-cli-release = "build --profile dist --features cli,self-update --bin is-it-slop"
+# The CLI as release builds it, for the `cli::examples` recipes.
+run-cli = "run --profile dist -p is-it-slop-cli --bin is-it-slop"

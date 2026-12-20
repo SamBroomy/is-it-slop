@@ -1,0 +1,64 @@
+# CLI (`is-it-slop`) recipes. Run from repo root as `just cli::<recipe>`.
+
+set script-interpreter := ['bash', '-euo', 'pipefail']
+
+mod examples 'examples.just'
+
+default:
+    @just --list
+
+# Build the standalone CLI in dist profile
+[no-cd]
+build:
+    cargo build --profile dist -p is-it-slop-cli --bin is-it-slop
+
+# Install the standalone CLI into ~/.cargo/bin
+[no-cd]
+install:
+    cargo install --path crates/is-it-slop-cli --locked --force
+
+# Run the CLI on a single text with verbose output
+[no-cd]
+run TEXT:
+    cargo run --release -p is-it-slop-cli --bin is-it-slop -- "{{ TEXT }}" --verbose
+
+# Show CLI help
+[no-cd]
+help:
+    cargo run -p is-it-slop-cli --bin is-it-slop -- --help
+
+# We can see if an essay is AI-generated or not (alias for `cli::examples::is-the-essay-slop`).
+[no-cd]
+is-the-essay-slop:
+    @just --justfile {{ source_directory() }}/examples.just is-the-essay-slop
+
+# Whole-process CLI timings (model load included) for each backend in `backends`, with hyperfine.
+# `flex` is the default CPU backend. Results go to target/bench-cli/*.md.
+[no-cd]
+[script]
+bench backends="flex cuda vulkan wgpu" runs="10":
+    out=target/bench-cli
+    mkdir -p "$out"
+    corpus=crates/is-it-slop/benches/corpus.jsonl
+    short="A short sentence to score."
+    long=$(head -n 1 "$corpus" | jq -r .text)
+    for backend in {{ backends }}; do
+        features=$([ "$backend" = flex ] || echo "--features $backend")
+        cargo build -q --profile dist -p is-it-slop-cli --bin is-it-slop $features
+        cp target/dist/is-it-slop "$out/is-it-slop-$backend"
+    done
+    printf '%s' "$long" > "$out/long.txt"
+    for scenario in short long corpus; do
+        set --
+        for backend in {{ backends }}; do
+            bin="$out/is-it-slop-$backend"
+            case $scenario in
+                short) cmd="$bin --backend $backend -o score '$short'" ;;
+                long) cmd="$bin --backend $backend -o score -f $out/long.txt" ;;
+                corpus) cmd="$bin --backend $backend -i jsonl -o jsonl -f $corpus" ;;
+            esac
+            set -- "$@" -n "$backend" "$cmd"
+        done
+        echo "== $scenario"
+        hyperfine -w 2 -r {{ runs }} --export-markdown "$out/$scenario.md" "$@"
+    done

@@ -1,0 +1,46 @@
+# Kotlin/JVM and Android bindings. Run from the repo root as `just kotlin::<recipe>`.
+# JDK 17 comes from the default Nix shell (kotlin/devshell.nix). Recipes that need the Android SDK enter
+# `nix develop .#android` unless its tools and `ANDROID_HOME` are already set up, as on CI.
+
+set working-directory := '.'
+
+android := source_directory() + "/../scripts/in-shell.sh android java,cargo-ndk,env:ANDROID_HOME"
+
+# Show available Kotlin/Android recipes
+default:
+    @just --list
+
+# Lint Kotlin sources with ktlint
+[group('lint')]
+lint:
+    ktlint "core/src/**/*.kt" "**/*.kts"
+
+# Format Kotlin sources in place with ktlint
+[group('lint')]
+fmt:
+    ktlint --format "core/src/**/*.kt" "**/*.kts"
+
+# Run the Rust JNI glue tests (fast, no JVM required)
+[group('test')]
+test-rust:
+    cargo test -p is-it-slop-kotlin --release
+
+# Run pure-JVM Kotlin tests against the host-built JNI library
+[group('test')]
+test-jvm:
+    ./gradlew :core:test
+
+# Build the Android release AAR (runs cargo-ndk for all 4 ABIs)
+[group('build')]
+build-aar:
+    {{ android }} ./gradlew :android:assembleRelease
+
+# Publish :core and :android to ~/.m2 for local testing
+[group('build')]
+publish-local:
+    {{ android }} ./gradlew :core:publishToMavenLocal :android:publishToMavenLocal
+
+# Clean Gradle build outputs
+[group('dev')]
+clean:
+    ./gradlew clean

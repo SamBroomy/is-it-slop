@@ -2,19 +2,19 @@
 
 Fast and accurate AI text detection using machine learning.
 
-Python bindings for the is-it-slop AI text detection library, powered by Rust and ONNX Runtime.
+Python bindings for the is-it-slop AI text detection library, written and served natively in Rust with [Burn](https://burn.dev).
 
-> **This is the main inference library.** For most users, this is all you need. If you want to access the preprocessing pipeline directly, see [`is-it-slop-preprocessing`](https://pypi.org/project/is-it-slop-preprocessing/).
+> **This is the main inference library.** For most users, this is all you need.
 
 ## Features
 
-- **Fast inference**: Rust-backed ONNX runtime with optimized preprocessing
+- **Fast inference**: Rust-backed, runs natively on the CPU with Flex by default — no runtime downloads or system dependencies
 - **Pre-trained model**: Embedded at compile time, no downloads required
 - **Simple API**: Single function call for predictions
 - **Batch processing**: Efficient multi-text inference
-- **Text chunking**: Handles variable-length documents (50-5000+ tokens)
+- **Long documents**: The chunked model reads up to 256 chunks of 256 tokens (65,536 tokens) and reports how much of a longer text it read
 - **Command-line interface**: CLI included, no separate installation needed
-- **Cross-platform**: Linux, macOS (Apple Silicon), Windows
+- **Cross-platform**: Linux, macOS (Apple Silicon and Intel), Windows
 
 ## Installation
 
@@ -39,24 +39,24 @@ uvx is-it-slop "Your text here"
 ### Python API
 
 ```python
-from is_it_slop import is_this_slop
+from is_it_slop import analyze, analyze_batch, classify
 
-# Predict on single text
-result = is_this_slop("Your text here")
-print(result.classification)  # "Human" or "AI"
+# Analyse a single text
+result = analyze("Your text here")
+print(result.classification.label)  # Human, AI, Mixed or Uncertain
+print(result.basis)  # the rule behind it: score, spans, contradiction, threshold or too_short
+print(result.strength)  # clear, or close to the line that decided it
 print(f"AI probability: {result.ai_probability:.2%}")
 
-# Use custom threshold
-result = is_this_slop("Your text here", threshold=0.7)
-print(result.classification)
+# Custom binary threshold or verdict-only helper
+result = analyze("Your text here", threshold=0.7)
+verdict = classify("Your text here")
 
 # Batch processing
-from is_it_slop import is_this_slop_batch
-
 texts = ["First text", "Second text", "Third text"]
-results = is_this_slop_batch(texts)
+results = analyze_batch(texts)
 for text, result in zip(texts, results):
-    print(f"{text}: {result.classification} ({result.ai_probability:.1%})")
+    print(f"{text}: {result.classification.label} ({result.ai_probability:.1%})")
 ```
 
 ### Command-Line Interface
@@ -64,41 +64,48 @@ for text, result in zip(texts, results):
 The package includes a CLI that can be used after installation:
 
 ```bash
-# Default: classification bar with confidence metrics
+# Default: verdict, score bars on one Human -> AI axis, and reasons
 is-it-slop "Your text here"
 
 # Classification label only
-is-it-slop "Text" --label
+is-it-slop "Text" -o label
 # Output: Human
 
-# Label with score
-is-it-slop "Text" --label --score
-# Output: Human (0.2340)
-
 # Bare AI probability for scripting
-is-it-slop "Text" --score
+is-it-slop "Text" -o score
 # Output: 0.2340
 
-# Exit code mode (0=AI, 1=Human, 2=error)
-is-it-slop "Text" --classify
+# 1 for AI, 0 for Human, at --threshold (0.5 without it)
+is-it-slop "Text" -o binary
+# Output: 0
 
-# Full JSON output
-is-it-slop "Text" --json
+# Tab-separated, with a header row: id, classification, basis, strength, ai_probability
+is-it-slop "Text" -o tsv
 
-# JSON lines (one object per line, useful for streaming)
-is-it-slop "Text" --jsonl
+# Exit status: 0 = AI, 1 = Human only, 2 = error, 3 = Mixed, 4 = Uncertain
+is-it-slop "Text" -e -o label
 
-# Batch processing (auto-detects .json vs line-delimited)
-is-it-slop -b texts.txt
+# JSON array of results, or one JSON object per line
+is-it-slop "Text" -o json
+is-it-slop "Text" -o jsonl
+
+# One document per file
+is-it-slop -f essay.txt -f draft.txt -o score
+
+# One document per line; --input also takes json (array) and jsonl
+is-it-slop -f texts.txt --input lines
 
 # Custom threshold
 is-it-slop "Text" --threshold 0.7
 
-# Verbose: show model internals
+# Verbose: explain each row and add diagnostics
 is-it-slop "Text" --verbose
 
-# Quiet: bar only, no metrics
+# Quiet: verdict, overall score and warnings only
 is-it-slop "Text" --quiet
+
+# Chunks: every 256-token chunk with its own score and text
+is-it-slop -f essay.txt --chunks
 
 # Read from stdin
 echo "Your text" | is-it-slop
@@ -111,92 +118,84 @@ is-it-slop --help
 
 ### Functions
 
-**`is_this_slop(text, threshold=None)`**
+**`analyze(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, spans=False, top_sentences=0) -> Analysis`**
 
-Predict whether a single text is AI-generated or human-written.
+Analyse a single text. Raises `ValueError` if the text is blank, `threshold` is outside `[0.0, 1.0]`, or `backend` is unknown or unavailable, and `RuntimeError` if the accelerator fails with no Flex fallback.
 
-**Parameters:**
+- `threshold`: Optional binary override threshold in `[0.0, 1.0]`. When omitted, returns a calibrated four-way verdict (`human`, `ai`, `mixed`, or `uncertain`) using `DOC_HUMAN_THRESHOLD` and `DOC_AI_THRESHOLD`; a text under `MIN_JUDGED_TOKENS` tokens is `uncertain`. A `threshold` forces `human` or `ai` even for short texts.
+- `spans`: When `True`, populates `hotspots` with sentence-aligned stretches decoded as `ai`, `ai_assisted`, or `human`.
+- `top_sentences`: When `> 0`, populates `top_ai_sentences` with up to that many highest AI-scoring sentences from the pre-CRF token head.
+- `docs_per_forward`, `concurrent`: Batch scheduling: texts per forward pass (at least `1`) and whether passes run on a thread pool. Unset ones keep the library default. They change speed, never results.
+- `backend`: Inference backend, a `Backend` member or its name (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or `"vulkan"`). `None` reads `IS_IT_SLOP_BACKEND`, else uses `"auto"`, which scores each call on Flex or the device, whichever it predicts is faster; naming a device always uses it. `available_backends()` lists the backends this build can run on this host. Default source builds are Flex-only; release wheels compile the platform backend set into the same package and keep the same API (see [`docs/gpu-wheels.md`](../../docs/gpu-wheels.md)).
+- `cpu_fallback`: When `False`, a runtime accelerator failure raises `RuntimeError` instead of scoring on Flex with cooldown retry. `None` reads `IS_IT_SLOP_CPU_FALLBACK`, else `True`.
 
-- `text` (str): Input text string
-- `threshold` (float, optional): Classification threshold (0.0-1.0). If not provided, uses the default optimized threshold.
+**`classify(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None) -> Classification`**
 
-**Returns:** `PredictionResult` object
+Return only the `Classification` verdict for one text.
 
-**Example:**
+**`analyze_batch(texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, spans=False, top_sentences=0) -> list[Analysis]`**
+
+Analyse multiple texts at once, all or nothing (raises `ValueError` if empty or any text is blank).
+
+**`analyze_each(texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, spans=False, top_sentences=0) -> list[Analysis | None]`**
+
+Analyse multiple texts in input order. Blank texts yield `None` in place instead of failing the batch; an empty iterable returns `[]`. A device error (with `cpu_fallback=False`) fails the whole call.
+
+**`available_backends() -> list[Backend]`**
+
+Return the inference backends this build can run on this host (always includes `"flex"`).
+
+**`warm_up(*, backend=None, cpu_fallback=None) -> None`**
+
+Load the embedded model eagerly and prepare the selected accelerator, blocking until it is ready, so the first real call is fast. Raises `ValueError` if `backend` is unknown or unavailable, and `RuntimeError` if the accelerator fails to initialise.
+
+**`backend_info(*, backend=None) -> BackendInfo`**
+
+Return the concrete backend and device label (`BackendInfo(backend=Backend.CUDA, device="cuda:0")`) a call with these options runs on.
+
+**`fallback_report(*, backend=None) -> FallbackReport | None`**
+
+Return what the accelerator fallback has done in this process (failures, groups scored on Flex, the last device error, time to the next retry), or `None` if the device has not failed. `str(report)` is the summary the CLI prints.
+
+### `Analysis` and `Classification`
+
+`Analysis` is a frozen dataclass with:
+
+- `classification` (`Classification`, a `StrEnum` with `HUMAN == "human"`, `AI == "ai"`, `MIXED == "mixed"`, and `UNCERTAIN == "uncertain"`, matching the CLI's JSON; `.label` gives the display form such as `"AI"`)
+- `basis` (`Basis`, a `StrEnum`): the rule that produced `classification` (`SCORE`, `SPANS`, `CONTRADICTION`, `THRESHOLD`, or `TOO_SHORT` for a text under `MIN_JUDGED_TOKENS` tokens, which is `UNCERTAIN` whatever its score)
+- `strength` (`Strength`, a `StrEnum`): `CLEAR` or `CLOSE`
+- `human_probability`, `ai_probability` (float): Calibrated probabilities summing to `1.0`
+- `syntactic_ai_probability`, `lexical_ai_probability`, `branch_disagreement` (float): Separate calibrated AI probabilities from the syntactic (structure) and lexical (word-choice) document branches, and their absolute gap
+- `num_chunks` (int) and `chunk_dispersion` (float | None): Per-chunk count and std dev (`None` for single-chunk texts)
+- `token_count` (int): Number of tokens the model read
+- `is_short_text`, `is_mixed_content`, `is_truncated` (bool): Reliability warnings
+- `truncation` (`Truncation` | None): For a text past the model's 256-chunk cap (`is_truncated`), the `tokens_read`, `chars_read` (Unicode code points, as Python slices count them) and `chars_total`; `None` otherwise
+- `ai_share`, `ai_assisted_share`, `human_share` (float): CRF-decoded token shares summing to `1.0`, or all `0.0` for a text with no tokens
+- `raw_token_ai_mean` (float): Mean pre-CRF per-token AI probability
+- `threshold` (float | None): The `threshold` the analysis was made with
+- `chunks` (tuple[`Chunk`, ...]): Per-chunk character ranges and calibrated AI and human probabilities (`text[c.start:c.end]` is the chunk)
+- `hotspots` (tuple[`Hotspot`, ...] | None): With `spans=True`, stretches decoded as `ai`, `ai_assisted`, or `human`
+- `top_ai_sentences` (tuple[`SentenceScore`, ...]): With `top_sentences=N`, up to `N` highest AI-scoring sentences (`text[s.start:s.end]`)
+- `token_probabilities` (tuple[float, ...]): Per-token CRF AI probability, `token_count` long
+
+and methods:
+
+- `classification_at(threshold)`, `is_ai_at(threshold)`: Binary verdict at another threshold, without running the model again (raises `ValueError` outside `[0.0, 1.0]`)
 
 ```python
-result = is_this_slop("This text was written by a human.")
-print(result.classification)  # "Human" or "AI"
-print(result.ai_probability)  # 0.0 to 1.0
-print(result.human_probability)  # 0.0 to 1.0
-```
-
----
-
-**`is_this_slop_batch(texts, threshold=None)`**
-
-Predict whether multiple texts are AI-generated or human-written.
-
-**Parameters:**
-
-- `texts` (list[str]): List of text strings
-- `threshold` (float, optional): Classification threshold (0.0-1.0)
-
-**Returns:** List of `PredictionResult` objects
-
-**Example:**
-
-```python
-results = is_this_slop_batch([
-    "First document to check",
-    "Second document to check",
-    "Third document to check"
-])
-
-for i, result in enumerate(results):
-    print(f"Text {i+1}: {result.classification}")
-```
-
-### PredictionResult Object
-
-Result object with classification and probabilities:
-
-**Attributes:**
-
-- `classification` (str): Either `"Human"` or `"AI"`
-- `human_probability` (float): Probability of human-written text (0.0-1.0)
-- `ai_probability` (float): Probability of AI-generated text (0.0-1.0)
-- `num_chunks` (int): Number of text chunks processed (1 for short texts, more for long)
-- `chunk_agreement` (float): Agreement across chunks (0.5-1.0). 1.0 = all chunks agree
-
-**Note:** `human_probability + ai_probability == 1.0`
-
-**String representation:**
-
-```python
->>> result = is_this_slop("Some text")
+>>> result = analyze("Some text")
 >>> print(result)
-Human (AI: 12.3%)
-
->>> repr(result)
-'PredictionResult(human=0.877, ai=0.123, class=Human)'
+Uncertain (AI: 12.3%)
 ```
 
 ### Constants
 
-**`CLASSIFICATION_THRESHOLD`**
-
-The default threshold value used for classification. This threshold is optimized for overall F1 score based on validation data.
-
-```python
-from is_it_slop import CLASSIFICATION_THRESHOLD
-
-print(f"Default threshold: {CLASSIFICATION_THRESHOLD}")
-```
-
-**`MODEL_VERSION`**
-
-The version of the embedded model.
+- `MODEL_VERSION` (`str`): Version of the embedded model.
+- `DOC_AI_THRESHOLD`, `DOC_HUMAN_THRESHOLD` (`float`): Calibrated document cutoffs (`1%` val FPR / `2%` val FNR).
+- `SHORT_TEXT_WARNING_TOKENS` (`int`): Token count below which `is_short_text` is raised (`64`).
+- `MIN_JUDGED_TOKENS` (`int`): Token count below which the default verdict is `UNCERTAIN` with basis `TOO_SHORT` (`16`).
+- `MIXED_MIN_SHARE` (`float`): Minimum opposing token share for `Mixed` (`0.20`).
+- `BRANCH_SPLIT_GAP` (`float`): Minimum branch gap that counts as branch disagreement (`0.25`).
 
 ```python
 from is_it_slop import MODEL_VERSION
@@ -207,20 +206,21 @@ print(f"Model version: {MODEL_VERSION}")
 ## How It Works
 
 1. **Text Cleaning**: Normalizes HTML entities, encoding artifacts, and whitespace
-2. **Tokenization**: Uses tiktoken (o200k_base) BPE encoding
-3. **Chunking**: Splits long texts into 150-token overlapping chunks
-4. **Vectorization**: TF-IDF with 2-4 token n-grams
-5. **Inference**: ONNX Runtime with LogisticRegression model
-6. **Aggregation**: Combines chunk predictions using weighted mean
+2. **Tokenization**: A 32k-token byte-level BPE (`joint-32k`)
+3. **Encoding**: Tiles the token ids into 256-token chunks, up to 256 chunks; a longer text is truncated and reported in `truncation`
+4. **Inference**: One forward pass of the ConvLexV2 network (Burn; Flex CPU by default, optional accelerator builds); its document head aggregates the chunks itself, and a 3-class per-token head decoded through a Potts CRF with sentence-boundary snapping gives the AI, AI-assisted, and human shares
+5. **Calibration**: The document logit is temperature-scaled, with a higher temperature for short texts, so the reported probability is meaningful
 
-This pipeline ensures consistent preprocessing between training and inference.
+The same Rust encoding runs at training and inference time, so the two can never drift.
 
 ## Alternative: Standalone Rust CLI
 
 If you need faster startup time or want a standalone binary without Python, you can install the Rust CLI separately:
 
 ```bash
-cargo install is-it-slop --features cli
+cargo binstall is-it-slop-cli
+# or build from source:
+cargo install is-it-slop-cli --locked
 ```
 
 The standalone Rust binary has slightly faster startup but requires the Rust toolchain to install. The Python package CLI provides the same functionality and is easier to install.
@@ -229,8 +229,8 @@ The standalone Rust binary has slightly faster startup but requires the Rust too
 
 Pre-built wheels available for:
 
-- **Linux**: x86_64, aarch64 (manylinux_2_28)
-- **macOS**: Apple Silicon (ARM64)
+- **Linux**: x86_64, aarch64 (manylinux_2_28 and musllinux_1_2)
+- **macOS**: Apple Silicon (ARM64), Intel (x86_64)
 - **Windows**: x86_64
 
 ## License
@@ -241,4 +241,3 @@ MIT
 
 - [PyPI Package](https://pypi.org/project/is-it-slop/)
 - [GitHub Repository](https://github.com/SamBroomy/is-it-slop)
-- [Preprocessing Library](https://pypi.org/project/is-it-slop-preprocessing/)

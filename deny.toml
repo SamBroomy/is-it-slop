@@ -1,0 +1,54 @@
+# cargo-deny policy: dependencies must be audited, permissively licensed, and
+# fetched only from crates.io, with no wildcard versions or OpenSSL. Package-scoped exceptions cover weak-copyleft or
+# data-license crates pulled in by Burn, dirs, and webpki.
+[graph]
+targets      = []
+all-features = true
+
+[advisories]
+version = 2
+yanked  = "deny"
+ignore  = []
+
+[licenses]
+version                  = 2
+include-dev              = true
+include-build            = true
+unused-allowed-license   = "deny"
+unused-license-exception = "deny"
+confidence-threshold     = 0.8
+allow                    = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Zlib",
+]
+exceptions               = [
+    { allow = ["MPL-2.0"], crate = "buildid@1.1.0" },
+    { allow = ["MPL-2.0"], crate = "colored@3.1.1" },
+    { allow = ["MPL-2.0"], crate = "option-ext@0.2.0" },
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots@1.0.12" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git      = "deny"
+allow-registry   = ["https://github.com/rust-lang/crates.io-index"]
+allow-git        = []
+
+[bans]
+multiple-versions    = "allow"  # Burn's dependency graph has duplicates
+wildcards            = "deny"
+allow-wildcard-paths = true  # workspace path dependencies
+deny                 = [
+    # The static musl CLI and the cross-built wheels have no system OpenSSL to link.
+    { crate = "openssl-sys", reason = "TLS goes through rustls; static musl builds have no system OpenSSL" },
+]

@@ -1,0 +1,68 @@
+# JavaScript / TypeScript bindings (WASM + native Node.js addon).
+# Run from the repo root as `just js::<recipe>`. Node and the WASM tools come from the default Nix shell
+# (js/devshell.nix), or from the setup actions on CI.
+
+set working-directory := '.'
+set script-interpreter := ['bash', '-euo', 'pipefail']
+
+# Show available JS/TS recipes
+default:
+    @just --list
+
+# Build the WebAssembly package (`js/wasm/pkg/` + compiled `js/wasm/dist/`) with WASM SIMD128
+[group('wasm')]
+build-wasm:
+    RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" cargo build --release --target wasm32-unknown-unknown -p is-it-slop-wasm
+    wasm-bindgen --target web --out-dir wasm/pkg ../target/wasm32-unknown-unknown/release/is_it_slop_wasm.wasm
+    sh -c 'if command -v wasm-tools >/dev/null 2>&1; then wasm-tools validate --features all wasm/pkg/is_it_slop_wasm_bg.wasm; fi'
+    tsc -p wasm/tsconfig.json
+
+# Run Rust unit tests and Node.js integration tests for the WASM bindings
+[group('wasm')]
+test-wasm: build-wasm
+    cargo test -p is-it-slop-wasm --release
+    cd wasm && node --test tests/test.mjs
+
+# Build the native Node.js addon (`js/node/is_it_slop_node.node` + compiled `js/node/dist/`)
+[group('node')]
+[script]
+build-node:
+    cargo build --release -p is-it-slop-node
+    if [ -f ../target/release/libis_it_slop_node.so ]; then
+        cp ../target/release/libis_it_slop_node.so node/is_it_slop_node.node
+    elif [ -f ../target/release/libis_it_slop_node.dylib ]; then
+        cp ../target/release/libis_it_slop_node.dylib node/is_it_slop_node.node
+    elif [ -f ../target/release/is_it_slop_node.dll ]; then
+        cp ../target/release/is_it_slop_node.dll node/is_it_slop_node.node
+    else
+        echo "built is-it-slop-node shared library not found in ../target/release" >&2
+        exit 1
+    fi
+    tsc -p node/tsconfig.json
+
+# Run Node.js integration tests for the native N-API addon
+[group('node')]
+test-node: build-node
+    cd node && node --test tests/test.mjs
+
+# Type-check both TypeScript packages with strict mode
+[group('lint')]
+typecheck:
+    tsc --noEmit -p wasm/tsconfig.json
+    tsc --noEmit -p node/tsconfig.json
+
+# Lint and check formatting with Oxlint and Oxfmt + strict TypeScript typecheck
+[group('lint')]
+lint: typecheck
+    oxlint --deny-warnings .
+    oxfmt --check .
+
+# Auto-format and apply safe Oxlint fixes in place
+[group('lint')]
+fmt:
+    oxlint --fix .
+    oxfmt .
+
+# Run both WASM and native Node.js test suites
+[group('test')]
+test: test-wasm test-node

@@ -1,161 +1,280 @@
 [workspace]
 resolver = "3"
-members = ["crates/is-it-slop", "crates/is-it-slop-preprocessing"]
+members  = [
+    "c/rust",
+    "crates/is-it-slop",
+    "crates/is-it-slop-cli",
+    "crates/is-it-slop-eval",
+    "crates/is-it-slop-model",
+    "crates/is-it-slop-preprocessing",
+    "js/node/rust",
+    "js/wasm/rust",
+    "kotlin/rust",
+    "python/is-it-slop/rust",
+    "python/preprocessing/rust",
+]
 
 [workspace.package]
-version = "0.6.3"
-edition = "2024"
-rust-version = "1.95"
-authors = ["SamBroomy <36888606+SamBroomy@users.noreply.github.com>"]
-license = "MIT"
-repository = "https://github.com/SamBroomy/is-it-slop"
-homepage = "https://github.com/SamBroomy/is-it-slop"
-readme = "README.md"
-description = "Detect AI-generated slop text using machine learning."
-categories = [
+version      = "0.7.0-rc.1"
+authors      = ["SamBroomy <36888606+SamBroomy@users.noreply.github.com>"]
+edition      = "2024"
+rust-version = "1.100"
+description  = "Detect AI-generated slop text using machine learning."
+readme       = "README.md"
+repository   = "https://github.com/SamBroomy/is-it-slop"
+license      = "MIT"
+keywords     = [
+    "AI-text-detector",
+    "Burn",
+    "Machine-learning",
+    "ai-slop-detector",
+    "text-classification",
+]
+categories   = [
     "algorithms",
     "command-line-utilities",
     "science",
     "text-processing",
 ]
-keywords = [
-    "AI-text-detector",
-    "Machine-learning",
-    "onnx",
-    "text-classification",
-    "ai-slop-detector",
-]
-
 
 [workspace.dependencies]
-is-it-slop = { path = "crates/is-it-slop" }
-is-it-slop-preprocessing = { path = "crates/is-it-slop-preprocessing", version = "=0.6.3" }
+# default-features = false here, not on members: Cargo 1.96+ rejects a member that tries to
+# override its workspace dependency's default-features. Each member opts into the features it needs.
+is-it-slop               = { path = "crates/is-it-slop", version = "=0.7.0-rc.1", default-features = false }
+is-it-slop-cli           = { path = "crates/is-it-slop-cli", version = "=0.7.0-rc.1", default-features = false }
+is-it-slop-model         = { path = "crates/is-it-slop-model", version = "=0.7.0-rc.1" }
+is-it-slop-preprocessing = { path = "crates/is-it-slop-preprocessing", version = "=0.7.0-rc.1", default-features = false }
 
-
-ahash = { version = "0.8.12", features = ["serde"] }
-anyhow = "1.0.100"
-bincode = { version = "=2.0.1", features = ["serde"] }
-bpe-openai = "0.3.0"
-clap = { version = "4.5.53", features = ["derive", "env"] }
-dashmap = "6.1.0"
-indicatif = { version = "0.18.3", features = ["rayon"] }
-jni = "0.21"
-itertools = "0.14.0"
-ndarray = "0.17"
-numpy = "0.28"
-owo-colors = { version = "4.3", features = ["supports-colors"] }
-# ONNX Runtime with pure Rust tract backend for smaller binary size
-ort = { version = "=2.0.0-rc.12", default-features = false, features = [
-    "download-binaries",
-    "ndarray",
-    "tls-native",
-    "tracing",
-] }
-pyo3 = { version = "0.28", default-features = false, features = [
+anyhow             = "1.0.100"
+approx             = "0.7"
+arrow-array        = "60"
+bpe                = "0.2.3"
+burn               = { version = "0.22", default-features = false }
+clap               = { version = "4.5.53", features = ["derive", "env"] }
+crossbeam-channel  = "0.5.17"
+half               = "2"
+jni                = "0.22"
+owo-colors         = "4.3"
+parquet            = "60"
+pyo3               = { version = "0.30", default-features = false, features = [
     "extension-module",
     "macros",
 ] }
-pyo3-log = { version = "0.13.2" }
-rayon = "1.11.0"
-regex = "1.12.2"
-rkyv = "0.8.0"
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0"
-sprs = "0.11"
-thiserror = "2.0.18"
-tracing = { version = "0.1.41", features = ["log"] }
+rayon              = "1.11.0"
+# Disable Unicode property/case tables by default so inference binaries stay small;
+# `is-it-slop-preprocessing/training` opts into `unicode-perl` for the training-only cleaner.
+regex              = { version = "1.12.2", default-features = false, features = [
+    "perf",
+    "std",
+] }
+regex-automata     = "0.4"
+rmp-serde          = "1"
+safetensors        = "0.8"
+semver             = "1"
+serde              = { version = "1.0.228", features = ["derive"] }
+serde_json         = "1.0"
+supports-color     = "3"
+thiserror          = "2.0.18"
+tracing            = { version = "0.1.41", features = ["log"] }
 tracing-subscriber = "0.3.20"
+wasm-bindgen       = "0.2.130"
 
 # dev-dependencies
-csv = "1.4.0"
-directories = "6"
-dirs = "6.0"
-flate2 = "1.1.5"
-tar = "0.4.45"
-tempfile = "3.23.0"
-ureq = "3.1.4"
-which = "8.0"
+criterion = { version = "0.8", default-features = false, features = [
+    "cargo_bench_support",
+    "rayon",
+] }
+dirs      = "7.0"
+flate2    = "1.1.5"
+tempfile  = "3.23.0"
 
-[profile.profiling]
-debug = true
-inherits = "release"
-lto = false
-panic = "abort"
-strip = false
+[workspace.lints.cargo]
+# dist copies the CLI's `homepage` into the Homebrew formula, which wants one even when it equals `repository`.
+redundant_homepage = "allow"
 
-[profile.minimal-size]
-inherits = "release"
-# Enable Full LTO for the best optimizations
-lto = "fat"
-# Reduce codegen units to 1 for better optimizations
-codegen-units = 1
-opt-level = "z"
-panic = "abort"
-strip = true
+# Every stable Clippy group is on and noisy pedantic lints are named off; the nursery group is off
+# and its useful lints are named individually. Shared options live in `clippy.toml`. CI denies
+# warnings with `cargo clippy -- -D warnings`.
+[workspace.lints.clippy]
+# --- Groups: everything stable except `nursery` and `restriction`. ---
+all         = { level = "warn", priority = -2 }
+cargo       = { level = "warn", priority = -2 }
+complexity  = { level = "warn", priority = -2 }
+correctness = { level = "warn", priority = -2 }
+pedantic    = { level = "warn", priority = -3 }
+perf        = { level = "warn", priority = -2 }
+style       = { level = "warn", priority = -2 }
+suspicious  = { level = "warn", priority = -2 }
 
-# The profile that 'cargo dist' will build with
-[profile.dist]
-inherits = "minimal-size"
+# f32/f64 precision loss is expected in numeric/ML code; the dangerous
+# float-to-int truncation and sign-loss lints stay on.
+cast_precision_loss     = "allow"
+# --- Allowed: pedantic lints that cost more noise than they return here. ---
+module_inception        = "allow"  # a leaf module named after its main item is fine
+multiple_crate_versions = "allow"  # Burn's dependency graph has duplicates
+similar_names           = "allow"
+too_many_lines          = "allow"  # long model/training functions are intentional
+unreadable_literal      = "allow"  # experiment constants and model dimensions
 
+# --- Extra lints from outside the enabled groups (all `restriction`). ---
+allow_attributes                     = "warn"  # prefer [`expect`] over `allow`
+allow_attributes_without_reason      = "warn"  # every suppression must say why
+assertions_on_result_states          = "warn"  # `r.unwrap()` shows the error that `assert!(r.is_ok())` hides
+cfg_not_test                         = "warn"
+clone_on_ref_ptr                     = "warn"  # `Rc::clone(&x)` makes cheap clones visible
+dbg_macro                            = "deny"
+deref_by_slicing                     = "warn"
+disallowed_methods                   = "deny"  # catch_unwind only at the C and JNI boundaries; see clippy.toml
+empty_drop                           = "warn"
+empty_structs_with_brackets          = "warn"
+exit                                 = "warn"  # `process::exit` outside `main` skips destructors and unflushed output
+expect_used                          = "allow"  # `expect("reason")` is the sanctioned panic
+filetype_is_file                     = "warn"
+float_cmp_const                      = "warn"
+fn_params_excessive_bools            = "warn"  # use an enum or two methods instead
+fn_to_numeric_cast_any               = "warn"
+get_unwrap                           = "warn"
+infinite_loop                        = "warn"
+iter_over_hash_type                  = "warn"  # hash order is random; output must be deterministic
+lossy_float_literal                  = "warn"
+map_err_ignore                       = "warn"  # don't drop the upstream error in `map_err`
+map_with_unused_argument_over_ranges = "warn"
+mem_forget                           = "warn"
+missing_assert_message               = "warn"  # assertions say what went wrong
+# Public API only: raised to `warn` at the `is-it-slop` crate root. The support
+# crates are implementation detail, so they do not need `# Errors` / `# Panics`.
+missing_errors_doc                   = "allow"
+missing_panics_doc                   = "allow"
+mixed_read_write_in_expression       = "warn"
+multiple_unsafe_ops_per_block        = "warn"  # one unsafe operation per block
+needless_raw_strings                 = "warn"
+non_zero_suggestions                 = "warn"
+panic_in_result_fn                   = "warn"  # a `Result` function should not also panic
+partial_pub_fields                   = "warn"  # a struct is either plain public data or fully encapsulated
+pathbuf_init_then_push               = "warn"
+precedence_bits                      = "warn"
+print_stderr                         = "allow"  # the CLI writes diagnostics to stderr
+print_stdout                         = "allow"  # the CLI writes its output to stdout
+rc_buffer                            = "warn"  # `Rc<Vec<T>>` -> `Rc<[T]>`
+renamed_function_params              = "warn"
+rest_pat_in_fully_bound_structs      = "warn"
+same_name_method                     = "warn"
+self_named_module_files              = "warn"  # folder modules use `mod.rs`; leaves use `foo.rs`; no hybrid
+str_to_string                        = "warn"  # `&str` -> `String` is `to_owned`
+string_add                           = "warn"  # build strings with `format!` / `push_str`
+string_lit_chars_any                 = "warn"
+todo                                 = "warn"
+try_err                              = "warn"
+undocumented_unsafe_blocks           = "warn"  # every `unsafe` block needs `// SAFETY:`
+unimplemented                        = "deny"
+unnecessary_safety_comment           = "warn"
+unnecessary_safety_doc               = "warn"
+unnecessary_self_imports             = "warn"
+unseparated_literal_suffix           = "warn"  # `1.0_f32`, not `1.0f32`
+unused_result_ok                     = "warn"  # `.ok()` only to discard a `Result` hides the error
+unwrap_used                          = "warn"  # tests are exempt; see `clippy.toml`
+verbose_file_reads                   = "warn"
+wildcard_imports                     = "warn"  # preludes and `use super::*` in tests are exempt
 
-[workspace.metadata.cargo-shear]
-ignored = ["is-it-slop"]
+# --- Nursery lints we opt into by name (the group is off). ---
+as_ptr_cast_mut                     = "warn"
+branches_sharing_code               = "warn"
+clear_with_drain                    = "warn"
+coerce_container_to_any             = "warn"
+collection_is_never_read            = "warn"
+debug_assert_with_mut_call          = "warn"
+derive_partial_eq_without_eq        = "warn"
+empty_enums                         = "warn"
+equatable_if_let                    = "warn"
+fallible_impl_from                  = "warn"
+future_not_send                     = "warn"
+imprecise_flops                     = "warn"
+iter_on_empty_collections           = "warn"
+iter_on_single_items                = "warn"
+iter_with_drain                     = "warn"
+literal_string_with_formatting_args = "warn"
+missing_const_for_fn                = "warn"
+needless_collect                    = "warn"
+needless_pass_by_ref_mut            = "warn"
+needless_type_cast                  = "warn"
+option_if_let_else                  = "warn"
+or_fun_call                         = "warn"
+path_buf_push_overwrite             = "warn"
+read_zero_byte_vec                  = "warn"
+redundant_clone                     = "warn"
+search_is_some                      = "warn"
+set_contains_or_insert              = "warn"
+significant_drop_in_scrutinee       = "warn"
+significant_drop_tightening         = "warn"
+single_option_map                   = "warn"
+string_lit_as_bytes                 = "warn"
+suspicious_operation_groupings      = "warn"
+too_long_first_doc_paragraph        = "warn"  # the first paragraph is the one-line summary in listings
+trailing_empty_array                = "warn"
+trait_duplication_in_bounds         = "warn"
+transmute_undefined_repr            = "warn"
+tuple_array_conversions             = "warn"
+type_repetition_in_bounds           = "warn"
+uninhabited_references              = "warn"
+unnecessary_struct_initialization   = "warn"
+unused_peekable                     = "warn"
+unused_rounding                     = "warn"
+use_self                            = "warn"
+useless_let_if_seq                  = "warn"
+volatile_composites                 = "warn"
+while_float                         = "warn"
 
 [workspace.lints.rust]
-# Standard Rust lints
-missing_docs = "warn"
-# unsafe_code = "forbid"
-deprecated = "warn"
-elided_lifetimes_in_paths = "warn"
-future_incompatible = { level = "warn", priority = -1 }
-nonstandard_style = { level = "warn", priority = -1 }
-rust_2018_idioms = { level = "warn", priority = -1 }
-rust_2021_prelude_collisions = "warn"
-trivial_casts = "warn"
-trivial_numeric_casts = "warn"
-unused_import_braces = "warn"
-unused_qualifications = "warn"
+deprecated                    = "warn"
+elided_lifetimes_in_paths     = "warn"
+future_incompatible           = { level = "warn", priority = -1 }
+impl_trait_redundant_captures = "warn"
+macro_use_extern_crate        = "warn"
+meta_variable_misuse          = "warn"
+missing_debug_implementations = "warn"
+missing_docs                  = "warn"
+non_ascii_idents              = "warn"
+nonstandard_style             = { level = "warn", priority = -1 }
+redundant_imports             = "warn"
+redundant_lifetimes           = "warn"
+rust_2018_idioms              = { level = "warn", priority = -1 }
+rust_2021_prelude_collisions  = "warn"
+trivial_casts                 = "warn"
+trivial_numeric_casts         = "warn"
+unit_bindings                 = "warn"
+unnameable_types              = "warn"  # a public item's signature names a type callers cannot import
+unreachable_pub               = "warn"
+unsafe_op_in_unsafe_fn        = "warn"
+unused_import_braces          = "warn"
+unused_lifetimes              = "warn"
+unused_macro_rules            = "warn"
+unused_qualifications         = "warn"
 
-[workspace.lints.clippy]
-multiple_crate_versions = "allow"
-# But allow some pedantic lints that might be too strict
-cast_possible_wrap = "allow"
-cast_precision_loss = "allow"
-cast_sign_loss = "allow"
-missing_errors_doc = "allow"
-missing_panics_doc = "allow"
-module_name_repetitions = "allow"
-similar_names = "allow"
-too_many_lines = "allow"
-unreadable_literal = "allow"
+# `cargo doc` denies warnings in CI (`just cargo-docs`).
+[workspace.lints.rustdoc]
+missing_crate_level_docs = "warn"
+private_doc_tests        = "warn"  # put examples on the public item a reader sees
+unescaped_backticks      = "warn"
 
-#must_use_candidate = "allow" # --fix fixes this
-cast_possible_truncation = "allow"
-return_self_not_must_use = "allow" # --fix does not fix this
+# Optimise dependencies in debug builds: unoptimised burn makes model inference, and so every
+# test that runs the model, minutes slower. Workspace crates stay unoptimised for fast rebuilds.
+[profile.dev.package."*"]
+opt-level = 3
 
-# Specific lints to deny (treat as errors)
-dbg_macro = "deny"
-# todo = "deny"
-unimplemented = "deny"
-#unwrap_used = "deny"
+# Release artifacts: dist's CLI builds and the binding release workflows (`--profile dist`).
+# Unwinding stays on: the C and JNI glue catch panics at the FFI boundary, and abort saves little.
+# "s" over "z": the Flex CLI scores as fast as at opt-level 3 and ~13% faster than at "z", for
+# +0.4 MB (+2%); opt-level 3 adds 2.5 MB.
+[profile.dist]
+inherits      = "release"
+opt-level     = "s"
+strip         = true
+lto           = "fat"
+codegen-units = 1
 
-#unreadable_literal = "warn"
-needless_pass_by_value = "warn"
-redundant_else = "warn"
-
-
-# Nursery lints (experimental but useful)
-option_if_let_else = "warn"
-redundant_pub_crate = "warn"
-use_self = "warn"
-
-
-# Enable Clippy lints for the entire workspace
-all = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
-complexity = { level = "warn", priority = -1 }
-correctness = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -2 }
-perf = { level = "warn", priority = -1 }
-style = { level = "warn", priority = -1 }
-suspicious = { level = "warn", priority = -1 }
+[profile.profiling]
+inherits = "release"
+debug    = true
+strip    = false
+lto      = false
+panic    = "abort"

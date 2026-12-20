@@ -1,26 +1,63 @@
 [workspace]
-# Use a single tag without package name prefix
-git_tag_name = "v{{ version }}"
-dependencies_update = true
-semver_check = true
-# All packages share the same version
-allow_dirty = false
-changelog_update = true
-
+# One `vX.Y.Z` tag for the workspace, without a package-name prefix.
+git_tag_name     = "v{{ version }}"
+# Prerelease versions (`-rc.1`) get a GitHub prerelease.
+git_release_type = "auto"
+semver_check     = true
+allow_dirty      = false
+changelog_update = false
 
 [[package]]
-name = "is-it-slop-preprocessing"
-version_group = "main"
-release = true
+name               = "is-it-slop-preprocessing"
+version_group      = "main"
+release            = true
 git_release_enable = false
-git_tag_enable = false
+git_tag_enable     = false
 
 [[package]]
-name = "is-it-slop"
-version_group = "main"
-release = true
+name               = "is-it-slop-model"
+version_group      = "main"
+release            = true
+git_release_enable = false
+git_tag_enable     = false
+
+[[package]]
+name               = "is-it-slop"
+version_group      = "main"
+release            = true
 git_release_enable = true
 
+[[package]]
+name               = "is-it-slop-cli"
+version_group      = "main"
+release            = true
+git_release_enable = false
+git_tag_enable     = false
 
-[changelog]
-protect_breaking_commits = true
+[[package]]
+name    = "is-it-slop-eval"
+release = false
+
+[[package]]
+name    = "is-it-slop-c"
+release = false
+
+[[package]]
+name    = "is-it-slop-kotlin"
+release = false
+
+[[package]]
+name    = "is-it-slop-wasm"
+release = false
+
+[[package]]
+name    = "is-it-slop-node"
+release = false
+
+[[package]]
+name    = "is-it-slop-python"
+release = false
+
+[[package]]
+name    = "is-it-slop-preprocessing-python"
+release = false

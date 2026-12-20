@@ -1,0 +1,122 @@
+name: CI
+
+# Everything that runs before code is merged or released. The language jobs are reusable
+# workflows (`_<language>.yaml`); `ci-ok` is the one status to require in branch protection.
+# release-plz-release calls this workflow, so main must be green before anything is published.
+
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Changed areas
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.areas.outputs.rust }}
+      python: ${{ steps.areas.outputs.python }}
+      js: ${{ steps.areas.outputs.js }}
+      c: ${{ steps.areas.outputs.c }}
+      kotlin: ${{ steps.areas.outputs.kotlin }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find the areas the change touches
+        id: areas
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Pushes without a usable base (first push, manual run) run every area.
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ] \
+            || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            changed=".github/workflows/ci.yaml"
+          else
+            changed=$(git diff --name-only "$BASE" "$GITHUB_SHA")
+          fi
+          touches() { printf '%s\n' "$changed" | grep -Eq "$1"; }
+          # Every binding builds the Rust crates, so a change there, or to the CI itself, runs all.
+          shared='^(crates/|\.cargo/|Cargo\.|rust-toolchain|clippy\.toml|rustfmt\.toml|prek\.toml|\.editorconfig|\.config/|justfile|\.github/workflows/(ci\.yaml|_))'
+          for area in rust python js c kotlin; do
+            case $area in
+              rust) own='^(justfile|dist-workspace\.toml)' ;;
+              python) own='^(python/|pyproject\.toml|uv\.lock|\.python-version)' ;;
+              js) own='^js/' ;;
+              c) own='^c/' ;;
+              kotlin) own='^kotlin/' ;;
+            esac
+            if touches "$shared" || touches "$own"; then
+              echo "$area=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$area=false" >> "$GITHUB_OUTPUT"
+            fi
+          done
+
+  lint:
+    name: Lint and format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Rust nightly for rustfmt
+        run: nix develop -c rustup toolchain install nightly-2026-12-14 --profile minimal --component rustfmt
+      # Commit-stage hooks shared with local `just lint`; heavy checks run in language workflows.
+      - name: Sync Python environment
+        run: nix develop -c just python::uv-sync
+      - name: Run just lint
+        run: nix develop -c just lint
+      # Several hooks may rewrite files and still exit 0, so a changed tree is a failure.
+      - name: Fail if a hook changed a file
+        run: git diff --exit-code
+
+  rust:
+    needs: [changes, lint]
+    if: needs.changes.outputs.rust == 'true'
+    uses: ./.github/workflows/_rust.yaml
+
+  python:
+    needs: [changes, lint]
+    if: needs.changes.outputs.python == 'true'
+    uses: ./.github/workflows/_python.yaml
+
+  js:
+    needs: [changes, lint]
+    if: needs.changes.outputs.js == 'true'
+    uses: ./.github/workflows/_js.yaml
+
+  c:
+    needs: [changes, lint]
+    if: needs.changes.outputs.c == 'true'
+    uses: ./.github/workflows/_c.yaml
+
+  kotlin:
+    needs: [changes, lint]
+    if: needs.changes.outputs.kotlin == 'true'
+    uses: ./.github/workflows/_kotlin.yaml
+
+  ci-ok:
+    name: CI passed
+    if: always()
+    needs: [changes, lint, rust, python, js, c, kotlin]
+    runs-on: ubuntu-latest
+    steps:
+      # A skipped area is fine; a failed or cancelled job is not.
+      - name: Check every job
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          case "$RESULTS" in
+            *failure*|*cancelled*) exit 1 ;;
+          esac

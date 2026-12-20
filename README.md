@@ -1,5 +1,6 @@
+<!-- markdownlint-disable MD041 -->
 <div align=center>
-<img src="https://cdn.pixabay.com/photo/2014/04/02/17/04/pink-307853_1280.png" alt-text="pigs love slop", width="350px"/>
+<img src="https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/assets/pink-307853.svg" alt="pigs love slop" width="350"/>
 
 [![Crates.io](https://img.shields.io/crates/v/is-it-slop?style=for-the-badge)](https://crates.io/crates/is-it-slop)
 [![Crates.io Downloads](https://img.shields.io/crates/d/is-it-slop?style=for-the-badge&label=crates.io%20downloads)](https://crates.io/crates/is-it-slop)
@@ -15,41 +16,52 @@
 
 # is-it-slop
 
-***Unsure if the article you just read was AI generated slop?***
+_**Unsure if the article you just read was AI generated slop?**_
 
-`is-it-slop` is a small, fast, and accurate text classifier that detects AI-generated text. Using classic ML - TF-IDF and logistic regression on token n-grams.
+`is-it-slop` is a small, fast, and accurate text classifier that detects AI-generated text. A small convolutional network over BPE tokens, run natively in Rust with Burn.
 
-**No transformers, no GPU, no Python runtime required. Just a single ~60 MB Rust binary with embedded model artifacts.**
+**No transformers, no Python runtime, and no GPU required. Just a single ~18 MB Rust binary with embedded model artifacts; GPU acceleration is optional.**
 
-> Inspired by [Magika](https://github.com/google/magika) for serving a small, fast model via ONNX Runtime in Rust.
+> Inspired by [Magika](https://github.com/google/magika) for serving a small, fast model in Rust.
+>
+> **New in 0.7:** replaces the v0.6 TF-IDF + ensemble pipeline with an 8.7 MB convolutional network (`ConvLexV2`) over a custom 32k BPE tokenizer (`joint-32k`), cutting the release binary by 3.6x (~18.6 MB vs 66.5 MB) while raising holdout AUC from 0.86 to 0.984. Adds full-document chunking with 3-state token spans, calibrated four-way verdicts, optional GPU acceleration (CUDA, ROCm, Metal, wgpu), static musl/ARM/RISC-V builds, and native Python, Node.js, WASM, Kotlin/JVM, Android, and C99 bindings.
 
 ## Features
 
-- **Fast**: Rust-based multi-threaded preprocessing and batched ONNX Runtime inference
-- **Small**: ~11.4 MB of model artifacts, no GPU or transformers needed
-- **Portable**: Single ~60 MB binary with embedded model and no Python runtime required
-- **Accurate**: 95.6% accuracy on holdout test set (F1 0.958, MCC 0.912)
-- **Chunk-aware**: Handles long documents via overlapping 150-token chunks with weighted aggregation
-- **Cross-platform**: macOS (ARM64), Linux (x86_64, ARM64), Windows (x86_64, ARM64)
-- **Multiple interfaces**: Command-line tool, Python library, Rust library, Android AAR
+- **Fast**: Rust-based multi-threaded preprocessing and inference; Flex scores single documents concurrently, while optional GPU builds batch on CUDA, ROCm, Metal, Vulkan or wgpu
+- **Small**: an 8.7 MB model with no transformer stack; GPU acceleration is optional
+- **Portable**: Single ~18 MB binary with embedded model and no Python runtime required
+- **Accurate**: 0.995 AUC on the unseen validation slice and 0.984 on a holdout of benchmarks the model never saw (nine sources, many generators)
+- **Long documents and mixed text**: reads every 256-token chunk, and reports the share of tokens that look AI, human or neither, with the spans behind them
+- **Cross-platform**: macOS (ARM64, x86_64), Linux (x86_64, ARM64, ARMv7, RISC-V; glibc or static musl), Windows (x86_64, ARM64)
+- **Multiple interfaces**: Command-line tool, Rust, Python, Kotlin/JVM & Android, C ABI, and JavaScript/TypeScript (WASM + native Node.js)
 
 ## Installation
 
 ### Command Line Tool
 
-**Quick Install** (shell script — downloads pre-built binary):
+Pre-built binaries for every platform above are attached to each [GitHub Release](https://github.com/SamBroomy/is-it-slop/releases), along with a Windows `.msi` and Debian/Ubuntu `.deb` packages.
 
 ```shell
-curl -fsSL https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/install.sh | sh
+# Linux / macOS: installs to ~/.local/bin
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/SamBroomy/is-it-slop/releases/latest/download/is-it-slop-cli-installer.sh | sh
 ```
-
-**Windows Quick Install** (PowerShell — downloads pre-built binary):
 
 ```powershell
-Invoke-RestMethod https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/install.ps1 | Invoke-Expression
+# Windows: installs to ~/.local/bin
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/SamBroomy/is-it-slop/releases/latest/download/is-it-slop-cli-installer.ps1 | iex"
 ```
 
-> Both install to `~/.local/bin`.
+| Package manager | Command |
+| --- | --- |
+| Homebrew (macOS/Linux) | `brew install SamBroomy/is-it-slop/is-it-slop` |
+| Scoop (Windows) | `scoop bucket add is-it-slop https://github.com/SamBroomy/scoop-is-it-slop` then `scoop install is-it-slop` |
+| WinGet (Windows) | `winget install SamBroomy.IsItSlop` |
+| Arch Linux (AUR) | `yay -S is-it-slop-bin` |
+| Debian 12+ / Ubuntu 22.04+ | download the `.deb` from the release, then `sudo apt install ./is-it-slop_*.deb` (older releases: the static musl binary from the shell installer) |
+| Nix | `nix run github:SamBroomy/is-it-slop -- "Your text here"` or `nix profile install github:SamBroomy/is-it-slop` |
+| cargo-binstall | `cargo binstall is-it-slop-cli` |
+| From source | `cargo install is-it-slop-cli --locked` |
 
 ### **Python** (CLI + library)
 
@@ -63,94 +75,150 @@ uvx is-it-slop "Your text here"
 uv add is-it-slop
 ```
 
-### **Homebrew** (macOS/Linux)
+### Libraries
 
 ```shell
-brew tap SamBroomy/is-it-slop
-brew install is-it-slop
+cargo add is-it-slop             # Rust
+npm install is-it-slop           # Node.js (native addon)
+npm install is-it-slop-wasm      # browsers, Bun, Deno and edge runtimes
 ```
 
-### **Rust/Cargo**
-
-Pre-built binary via `cargo-binstall` (recommended for Rust users):
-
-```shell
-cargo binstall is-it-slop
-```
-
-Build from source (requires [Rust toolchain](https://www.rust-lang.org/tools/install)):
-
-```shell
-cargo install is-it-slop --locked --features cli
-```
-
-> Model artifacts (~11.4 MB) download automatically during build and are embedded in the binary. No runtime downloads, no Python required.
-
-### Library Install
-
-#### Python Library
-
-```shell
-pip install is-it-slop
-# or with uv:
-uv add is-it-slop
-```
-
-#### Rust Library
-
-```shell
-cargo add is-it-slop
-```
+Kotlin/JVM, Android and C are covered under [Usage](#kotlin--jvm--android). The model (~8.7 MB) is embedded in every binary and package, so nothing is downloaded at build or run time.
 
 ## Usage
 
 ```bash
-$ is-it-slop "Your text here"
+$ is-it-slop -f gettysburg.txt
 
-  Human  [███████████████████░]  AI
-          95.1%           4.9%
+  Human       Clearly reads as human-written.
 
-Confidence Metrics
-  Model       95.1%
-  Sample      87.3%
-  Overall     85.1%
+  Overall      ─◆━━━━━━━━━━━━━━━━━············─────    3% AI
+                    18%                     87%
+  Sentences    ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  100% human
+
+  Structure    ─●──────────────────────────────────    5% AI
+  Word choice  ●───────────────────────────────────    2% AI
+               Human                             AI
+
+  • The score (3.3% AI) is at or below the Human cutoff (17.8%).
+  • Structure and word choice both read human.
 ```
 
-Other output modes:
+Every row shares one axis, Human on the left and AI on the right. `Overall` is the calibrated score; the dotted middle band is too close to call. `Sentences` is how much of the text reads human, AI-assisted or AI. `Structure` and `Word choice` are the two signals behind the score; when their dots are far apart they disagree. The summary says whether the verdict is clear or a close call: near its cutoff, signals split, or short text. `--verbose` explains each row in place, `--quiet` keeps only the verdict, the score and warnings. Texts under 64 tokens calibrate much worse, and the output warns when the input is that short. Under 16 tokens the score barely separates human from AI, so the verdict is `Uncertain` with basis `too_short` and the summary says `Too short to judge`, though the score is still shown. From 16 to 63 tokens a score between the cutoffs is `Uncertain` with the summary `Short text, inconclusive`; `--threshold` still forces AI or Human.
+
+With several documents, the pretty output gives one row each and a summary (`--verbose` for full blocks). Inside a coding-agent harness the default switches to `-o agent`, ANSI-free `key: value` text for the agent to read; `IS_IT_SLOP_AGENT=1` or `0` forces it on or off for a whole environment, and `--agent`, `--no-agent` or `-o` override both (any other value of the variable is an error).
+
+Output formats for scripts, selected with `-o`:
 
 ```bash
-# Classification label only
-$ is-it-slop "Your text" --label
+# Verdict only: Human, AI, Mixed or Uncertain
+$ is-it-slop -f gettysburg.txt -o label
 Human
 
-# Label with AI probability score
-$ is-it-slop "Your text" --label --score
-Human (0.0880)
+# Bare AI probability for shell scripting
+$ is-it-slop -f gettysburg.txt -o score
+0.0325
 
-# Bare float for shell scripting
-$ is-it-slop "Your text" --score
-0.0880
+# 1 for AI, 0 for Human, at --threshold (0.5 without it)
+$ is-it-slop -f gettysburg.txt -o binary
+0
 
-# Exit code mode (0=AI, 1=Human, 2=error)
-$ is-it-slop "Your text" --classify
+# Tab-separated, with a header row
+$ is-it-slop -f gettysburg.txt -o tsv
+id	classification	basis	strength	ai_probability
+gettysburg.txt	human	score	clear	0.0325
 
-# Full JSON (includes chunk predictions and confidence metrics)
-$ is-it-slop "Your text" --json
+# JSON array of results, or one JSON object per line; rows carry a schema_version
+$ is-it-slop -f gettysburg.txt -o json
+$ is-it-slop -f gettysburg.txt -o jsonl
 
-# JSON lines format (for streaming)
-$ is-it-slop "Your text" --jsonl
+# Exit status instead of reading output: 0 = AI, 1 = Human only, 2 = error, 3 = Mixed, 4 = Uncertain
+$ is-it-slop -f gettysburg.txt -e -o label
+```
 
-# Batch from file (auto-detects .json vs line-delimited)
-$ is-it-slop -b texts.txt
+Inputs, with `-i` choosing how each splits into documents:
 
+```bash
+# One document per file ("-" reads stdin)
+$ is-it-slop -f essay.txt -f draft.txt -o score
+
+# One document per line
+$ is-it-slop -f texts.txt -i lines
+
+# JSON array of strings or {"id": ..., "text": ...} objects
+$ is-it-slop -f texts.json -i json
+
+# JSON lines in, JSON lines out; record ids pass through unchanged
+$ cat texts.jsonl | is-it-slop -i jsonl -o jsonl
+```
+
+Documents that cannot be read or are blank are reported with their id: on stderr for the human-readable formats, as `{"status": "error", ...}` rows for `json` and `jsonl`. Other options:
+
+```bash
 # Custom classification threshold
 $ is-it-slop "Your text" --threshold 0.7
 
-# Verbose: show model internals (threshold, entropy)
-$ is-it-slop "Your text" --verbose
+# Pretty and agent output: every 256-token chunk with its AI score and text
+$ is-it-slop -f essay.txt --chunks
 
-# Quiet: bar only, no metrics
-$ is-it-slop "Your text" --quiet
+# Mark the stretches of text that read as AI, AI-assisted or human (also adds spans to json and jsonl)
+$ is-it-slop -f essay.txt --spans
+
+# Colour: auto (default, honours NO_COLOR), always, never
+$ is-it-slop "Your text" --color never
+
+# Backend selection and accelerator controls
+$ is-it-slop --backend-info
+$ is-it-slop --backend cuda "Your text"          # auto, flex, cuda, rocm, metal, wgpu, vulkan
+$ is-it-slop --no-cpu-fallback "Your text"       # fail instead of falling back with cooldown
+
+# Pipeline tuning for batches (defaults: 256 per pass, up to 8 Flex or 2 accelerator workers, up to 4 readers)
+$ is-it-slop -f texts.jsonl -i jsonl -o jsonl --batch-size 256 --threads 2 --readers 4
+
+# Documents, tokens, scoring time and throughput on stderr as one key=value line, for any output format
+$ is-it-slop -f texts.jsonl -i jsonl -o jsonl --stats
+```
+
+Without the flag, `--backend` reads `IS_IT_SLOP_BACKEND` and `--no-cpu-fallback` reads `IS_IT_SLOP_CPU_FALLBACK=0`. Values ignore case, a blank value counts as unset, and an unknown one is an error. The language bindings read the same variables for options left unset; the Rust library reads none of them (see `Backend::from_env`).
+
+### How the options fit together
+
+A run is four independent stages, and each takes its own options:
+
+1. **Input**: a text argument, `-f` files or stdin (read once), split into documents by `-i`.
+2. **Classify**: the calibrated four-way verdict by default, or a binary Human/AI verdict at `-t`.
+3. **Render**: one output format, plus the options that format accepts.
+4. **Exit**: standard exit codes, or verdict codes with `-e`.
+
+Stages combine freely. Only the formats have rules:
+
+| Format | For | Accepts |
+|---|---|---|
+| `pretty` | people at a terminal (default) | `-v`, `-q`, `--chunks`, `--spans`, `--color` |
+| `agent` | coding agents (default inside one) | `-v`, `-q`, `--chunks`, `--spans` |
+| `json`, `jsonl` | other programs | `--spans` |
+| `tsv`, `label`, `score`, `binary` | shell scripts and spreadsheets | none |
+
+`-q` excludes `--chunks` and `--spans`, and `--agent`/`--no-agent` cannot be combined with `-o`. Any other combination is rejected with exit code 2, before anything is read. `--color` only affects `pretty`.
+
+Recommended settings:
+
+```bash
+# People: the default view, plus the marked text to see which parts read as AI
+$ is-it-slop -f essay.txt --spans
+
+# People, many documents: one row each, or -v for a full block each
+$ is-it-slop -f a.txt -f b.txt -v
+
+# Agents: nothing to set; -v adds explanations and every chunk's text
+$ is-it-slop -f essay.txt
+
+# Programs: JSON lines, with ids passed through
+$ is-it-slop -f texts.jsonl -i jsonl -o jsonl
+
+# Shell scripts: branch on the verdict, or a strict yes/no
+$ is-it-slop -f essay.txt -o label -e
+$ is-it-slop -f essay.txt -o binary -t 0.9
 ```
 
 Run `is-it-slop --help` for all options.
@@ -158,210 +226,134 @@ Run `is-it-slop --help` for all options.
 ### Python
 
 ```python
-from is_it_slop import is_this_slop
+from is_it_slop import analyze
 
-result = is_this_slop("Your text here")
-print(result.classification)     # 'Human' or 'AI'
-print(f"AI: {result.ai_probability:.1%}")  # AI: 8.8%
+result = analyze("Your text here", spans=True, top_sentences=3)
+print(result.classification.label)  # Human, AI, Mixed or Uncertain
+print(f"AI: {result.ai_probability:.1%} ({result.basis}, {result.strength})")
 ```
+
+See [`python/is-it-slop/`](python/is-it-slop/README.md) for the full Python API (`analyze`, `analyze_batch`, `analyze_each`, `classify`, `warm_up`).
 
 ### Rust
 
 ```rust
-use is_it_slop::Predictor;
+use is_it_slop::Detector;
 
-let predictor = Predictor::new();
-let result = predictor.predict("Your text here")?;
-println!("AI probability: {:.2}%", result.prediction.ai_probability() * 100.0);
-```
-
-### Android
-
-Download `is-it-slop-aarch64-linux-android.aar` from the [latest release](https://github.com/SamBroomy/is-it-slop/releases/latest)
-and drop it into `app/libs/`, then add to `app/build.gradle.kts`:
-
-```kotlin
-dependencies {
-    implementation(files("libs/is-it-slop-aarch64-linux-android.aar"))
+let analysis = Detector::new().analyze("Your text here")?;
+println!("{}: {:.2}% AI", analysis.classification(), analysis.ai_probability() * 100.0);
+for spot in analysis.hotspots() {
+    println!("{:?}: {}", spot.verdict(), spot.text());
 }
 ```
 
-```kotlin
-import ai.isitlop.SlopDetector
+Inference runs on Burn's pure-Rust Flex CPU backend by default. The `cuda`, `rocm`, `metal`, `wgpu` and `vulkan` cargo features add an accelerator; a GPU build keeps a Flex copy of the model. `auto` picks the first available accelerator (CUDA, ROCm, Metal, wgpu), else Flex; select one with `Detector::with_backend` (which fails if this build or host cannot run it) or the CLI's `--backend`, and inspect it with `--backend-info`. `auto` scores each call on Flex or the accelerator, whichever it predicts is faster: it times Flex on this machine, and once a call (or the calls so far) would spend longer on Flex than preparing the accelerator costs, it prepares it on the calling thread and uses it for that call and every later one. Naming an accelerator always uses it. `Detector::warm_up()` prepares it eagerly. Preparation never runs on a background thread, so nothing is left inside the driver when the process exits. A GPU build scores on Flex after a runtime device failure and retries the GPU after a cooldown (2 s doubling to 5 min); disable that with `CpuFallback::Disabled`, `--no-cpu-fallback`, or `IS_IT_SLOP_CPU_FALLBACK=0`. The CLI prints a fallback summary at the end of a run, and `Detector::fallback_report()` exposes the same details to Rust callers. `vulkan` is experimental and excluded from `auto`; `wgpu` is included below the native backends. The CLI takes the same features. Release workflows compile each platform's GPU backends into the same language artifact; local builds stay Flex-only. The platform matrix is in [`docs/gpu-wheels.md`](docs/gpu-wheels.md).
 
-val result = SlopDetector.predict("Some text")
-// {"aiProbability":0.92,"humanProbability":0.08,"classification":"AI","numChunks":1,"chunkAgreement":1.0}
+### Kotlin / JVM & Android
 
-val label = SlopDetector.classify("Some text")
-// "Human" or "AI"
+A multi-module Kotlin/JVM library (`:core`) and Android AAR (`:android`) with the same `analyze`/`analyzeBatch`/`analyzeEach`/`classify` API live in [`kotlin/`](kotlin/README.md).
 
-val results = SlopDetector.predictBatch("""["text 1","text 2"]""")
-```
+### C
+
+A C99 ABI (`is-it-slop-c`, header [`c/include/is_it_slop.h`](c/include/is_it_slop.h)) lives in [`c/`](c/README.md).
+
+### JavaScript / TypeScript
+
+Two packages expose the same TypeScript API (`analyze`, `analyzeBatch`, `analyzeEach`, `classify`, `warmUp`):
+
+- [`js/wasm/`](js/wasm/README.md) — WebAssembly build (`is-it-slop-wasm`) for browsers, Node.js, Bun, Deno, and edge runtimes.
+- [`js/node/`](js/node/README.md) — Native Node-API addon (`is-it-slop`) with SIMD and multi-threaded `rayon` batching.
 
 ## Upgrading
 
-If you installed via the shell script or cargo-binstall, upgrade to the latest version with:
+If you installed with the install script, `is-it-slop self update` runs the latest release's installer (re-running the install command does the same). For a package-manager install it prints that manager's upgrade command instead of replacing itself.
+
+Otherwise use your package manager's upgrade command:
 
 ```shell
-is-it-slop self update
-```
-
-Or re-run the install script:
-
-```shell
-# Linux / macOS / WSL
-curl -fsSL https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/install.sh | sh
-```
-```powershell
-# Windows PowerShell
-Invoke-RestMethod https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/install.ps1 | Invoke-Expression
-```
-
-For package manager installations (pip, uv, Homebrew, Cargo), use your package manager's upgrade command:
-
-```shell
-pip install --upgrade is-it-slop       # Python
-uv tool install is-it-slop@latest      # uv
-brew upgrade is-it-slop                # Homebrew
-cargo install is-it-slop --locked --force --features cli  # Cargo
+pip install --upgrade is-it-slop                  # Python
+uv tool upgrade is-it-slop                        # uv
+brew upgrade is-it-slop                           # Homebrew
+scoop update is-it-slop                           # Scoop
+winget upgrade SamBroomy.IsItSlop                 # WinGet
+nix profile upgrade is-it-slop                    # Nix
+cargo install is-it-slop-cli --locked --force     # Cargo (or: cargo binstall is-it-slop-cli)
+npm update --global is-it-slop                    # npm
 ```
 
 ## How It Works
 
-**Training (Python):**
-
 ```text
-Texts → Clean → Tokenize (BPE) → Chunk → TF-IDF → Stacked Ensemble → ONNX
+Text → Clean → Tokenize (joint-32k BPE) → 256-token chunks → ConvLexV2 → document probability
+                                                                          └→ 3-state CRF → shares, spans
 ```
 
-**Inference (Rust):**
+![How ConvLexV2 reads a document](https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/assets/convlex.svg)
 
-```text
-Text → Clean → Tokenize → Chunk (150 tokens, 15 overlap) → TF-IDF per chunk → ONNX → Aggregate → Result
-```
+- **Tokenizer.** A byte-level BPE with 32,768 tokens (`joint-32k`), trained on the cleaned training split and embedded in `is-it-slop-preprocessing`. Every byte is representable, so there are no unknown tokens, and token ids are the embedding rows directly. The training code (Python) tokenizes with the same Rust code that inference runs.
+- **Chunks.** A document is cut into 256-token chunks and the network reads all of them, with no truncation up to 256 chunks (about 65k tokens). Padding is masked out of every reduction, so a document's result does not depend on what it is batched with.
+- **ConvLexV2.** Two branches over the same token embeddings: a syntactic branch (four dilated depthwise convolutions with dilations 1, 2, 4, 8 — 61 tokens of context) and a lexical branch (a width-2 convolution over token pairs). Each pools its chunks into a document logit and the document logit is their mean. About 4.3M parameters, 8.7 MB in half precision.
+- **Calibration.** Length-aware temperature scaling `sigmoid(logit / (T0 + Tc / sqrt(L)))` fitted on the validation split, with calibrated four-way thresholds (`Human`, `Uncertain`, `Mixed`, `AI`) chosen by FPR/FNR budgets. A verdict is a clear call when the score is at least one logit past its cutoff and the two branches agree, and a close call otherwise. Texts under 16 tokens are `Uncertain` as too short to judge: on holdout documents cut that short, AUC is 0.66 or below.
+- **Token scores.** A 3-class token head (`human`, `ai_assisted`, `ai`) combined with a 15-bucket chunk head is decoded with a pure-Rust 3-state Potts CRF, snapped to sentence boundaries, and cleaned by absorbing short glitches into their longest neighbour. Runs of tokens in one class become the spans `--spans` shows.
 
-### Why BPE Tokenization?
+### Held-out results
 
-We use tiktoken's BPE tokenization `o200k_base` to convert text into sequences of 2-4 consecutive tokens. This captures sub-word patterns that character or word n-grams miss, particularly useful for the predictable token sequences that AI models produce.
+Scored on the 23,869-document holdout of `data/7.0.0`: whole sources and generators withheld from training.
 
-> The idea here is that LLMs operate on tokens, and token-level n-grams can capture patterns that character or word n-grams might miss, especially for AI-generated text. Humans often have more varied token usage, while AI-generated text may have more predictable token sequences.
+![Score distribution, ROC, calibration, verdict matrix, precision and recall, and AUC per held-out source](https://raw.githubusercontent.com/SamBroomy/is-it-slop/main/assets/holdout.png)
 
-### Why Chunking?
+### Training
 
-Variable-length documents (50-5000 tokens) lose information in fixed-size feature vectors. Splitting into overlapping 150-token chunks ensures consistent feature extraction regardless of document length. Chunk predictions are aggregated via weighted mean.
+The model is trained in PyTorch ([`python/training`](python/training/README.md)) on the splits built by [`python/curation`](python/curation/README.md). Training mixes in same-domain CutMix: a span of a document is replaced by a span from the other class, and the per-token head learns which tokens came from where. `training export` writes the weights, the configs and the calibration to `crates/is-it-slop-model/model/`, and the Rust tests check that Burn reproduces PyTorch's outputs.
 
-### Why Separate Artifacts?
-
-- **TF-IDF preprocessing in Rust**: Avoids complex sklearn-to-ONNX conversion and keeps preprocessing during inference fast without Python dependencies.
-- **sklearn → ONNX model**: Portable format, no Python at inference
-- **Two-stage text cleaning**: Universal (always) + dataset artifacts (training only to remove dataset-specific noise)
-
-This also avoids complex sklearn-to-ONNX preprocessing conversion while keeping inference fast.
-
-> We use try and clean specific artifacts from the training datasets (e.g. "HuggingFace", "arXiv", "Film Reviews") to prevent the model from learning dataset-specific patterns that wouldn't generalize. While I have tried my best to ensure that the model is learning generalizable features of AI-generated text, there may still be some residual dataset-specific artifacts that could be cleaned in future iterations. The two-stage cleaning process allows us to remove universal noise while also targeting specific artifacts from the training data.
+The f32 reference weights and model card are published on Hugging Face at [`BobBurgers/is-it-slop-model`](https://huggingface.co/BobBurgers/is-it-slop-model), and the curated training splits are reproducible directly from [`python/curation/src/curation/sources.toml`](python/curation/src/curation/sources.toml).
 
 ## Architecture
 
 ```text
 crates/
-├── is-it-slop-preprocessing/  # Text → TF-IDF pipeline (PyO3 bindings for training)
-│   ├── cleaner.rs            # Two-stage text cleaning
-│   ├── tokenizer.rs          # tiktoken BPE (o200k_base)
-│   ├── chunker.rs            # Token-based chunking
-│   ├── ngrams.rs             # Token n-gram extraction
-│   └── vectorizer/           # TF-IDF vectorizer with rkyv serialization
-└── is-it-slop/               # ONNX inference + CLI + bindings
-    ├── bin/                  # CLI binary entrypoint
-    ├── cli/                  # Command-line argument parsing
-    ├── model/                # Embedded artifacts (build.rs downloads)
-    ├── pipeline/             # Prediction, aggregation, error types
-    ├── python/               # PyO3 bindings (PyPI package)
-    ├── kotlin/               # JNI bindings (Android .so / .aar)
-    └── lib.rs                # Predictor, Threshold, public re-exports
-
-python/                       # Two PyO3 packages (inference + preprocessing)
-android/                      # Kotlin wrapper for Android JNI
-notebooks/                    # Dataset curation + training
+├── is-it-slop-preprocessing/  # cleaner, joint-32k tokenizer, chunking (also PyO3 bindings for training)
+├── is-it-slop-model/          # ConvLex in Burn, plus the trained weights, config and calibration
+├── is-it-slop/                # pipeline, predictions, token shares and spans
+├── is-it-slop-cli/            # the command line
+└── is-it-slop-eval/           # evaluation and calibration checks of the exported model
+python/
+├── is-it-slop/                # PyO3 bindings (PyPI package)
+├── preprocessing/             # cleaner and tokenizer for the data pipeline
+├── curation/                  # builds the datasets
+└── training/                  # trains and exports the model
+c/                             # C99 ABI bindings (`is-it-slop-c`)
+kotlin/                        # Kotlin/JVM `:core` + Android `:android` AAR (`is-it-slop-kotlin`)
+js/
+├── wasm/                      # WebAssembly JS/TS bindings (`is-it-slop-wasm`)
+└── node/                      # Native Node-API addon (`is-it-slop-node`)
 ```
-
-## Training
-
-### Dataset
-
-Trained on **25+ diverse datasets** (~687K samples across 118K test, 95K validation):
-
-- **Human sources**: News (newswire, ag_news, imdb), essays (ivy panda, ASAP, PERSUADE), quotes, reviews
-- **AI sources**: GPT-3.5/4, Claude, Llama 3.1/3.2, Gemini 2, SmolLM2, Qwen 2.5
-- **Class balance**: ~48% human, ~52% AI
-
-**Data quality caveat:** Model performance depends on dataset label accuracy. We assume training data labels are correct (human text is genuinely human-written, AI text is genuinely AI-generated), but mislabelled examples may exist.
-
-See [`notebooks/dataset_curation.ipynb`](notebooks/dataset_curation.ipynb) for details.
-
-![Embedding visualization](./plots/embedding_visualization.png)
-
-### Training Pipeline
-
-See [`notebooks/train.ipynb`](notebooks/train.ipynb) for the complete training pipeline.
-
-### Model Architecture
-
-The classifier is a **stacked ensemble** of calibrated linear models trained on token n-gram TF-IDF features:
-
-1. **Base models** (4 classifiers):
-   - SGD Classifier (stochastic gradient descent)
-   - Logistic Regression
-   - Calibrated Linear SVC (with probability calibration)
-   - Multinomial Naive Bayes
-
-2. **Meta-learner**: Logistic Regression combines base model predictions via 5-fold stacking
-
-3. **Feature extraction**: Token n-grams (2-4 tokens) → TF-IDF vectors
-   - Uses tiktoken's `o200k_base` BPE encoding
-   - Captures subword patterns across ~105k features (2-4 grams, min_df=0.07%, 99.9% sparse)
-
-**Why this works:** AI-generated text exhibits predictable token sequence patterns. By combining multiple linear models with different learning characteristics, the ensemble captures these patterns robustly across diverse writing styles.
-
-### Model Artifacts
-
-Exported artifacts (embedded at build time):
-
-- `tfidf_vectorizer.rkyv` - Vectorizer with vocabulary
-- `slop-classifier.onnx` - Stacked ensemble model
-- `classification_threshold.txt` - Document-level threshold
-- `chunk_classification_threshold.txt` - Per-chunk threshold
-- `token_chunker_config.json` - Chunking parameters
-
-Not embedded but also available in `model_artifacts/`:
-
-- `model_metadata.json` - Metadata (training datasets, performance metrics)
-
-### `slop-classifier.onnx`
-
-![Training pipeline visualization](./plots/slop-classifier.onnx.svg)
-
-The diagram shows the full ONNX graph: input → 5 parallel classifiers → probability calibration → meta-learner → final prediction.
-
-### **Additional visualizations:**
-
->See [`plots/`](./plots/) for embedding visualizations, feature distributions, and model analysis.
->
 
 ## Development
 
 ```bash
-# Build
-cargo build --release -p is-it-slop --features cli
+# Build the CLI as releases do
+just cli::build
 
-# Test
+# Format every source
+just fmt
+
+# Lint every source (pre-commit stage hooks)
+just lint
+
+# Test Rust and every binding (recipes enter the Nix shell they need, see below)
 just test
 
-# Full CI check (fmt + clippy + tests)
+# Full local CI (lint, pre-push hooks, Python tests)
 just check
 
-# Training pipeline
-just model-pipeline
+# Evaluate the embedded model on a dataset
+just eval::evaluate --data-dir data/7.0.0
 ```
+
+Run these from `nix develop` (or direnv). The default shell has every tool except the Android SDK, whose recipes enter `nix develop .#android` when its tools are not on PATH. Each module's tools are declared in its `devshell.nix` (`kotlin/`, `js/`) and composed in `flake.nix`.
+
+Package registries and release channels are listed in [`docs/publishing.md`](docs/publishing.md).
 
 ## License
 

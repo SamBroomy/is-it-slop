@@ -1,83 +1,156 @@
-//! Text tokenization using BPE encoding.
+//! Text tokenization with the embedded `joint-32k` byte-level BPE.
 //!
-//! Uses the `o200k_base` encoding from openai vocab to convert text into token IDs.
+//! The byte-pair automaton (32,768 tokens, rank = id) is built from `assets/joint-32k.tiktoken.gz`
+//! by `build.rs`, embedded, and deserialized once on first use. Text is split with the `o200k`
+//! pre-tokenization pattern, then each piece is encoded by the `bpe` crate; the pattern and ranks
+//! match the Hugging Face tokenizer the model trains on. Byte-level BPE has no out-of-vocabulary
+//! tokens.
+//!
 //! Automatically switches between sequential and parallel processing based on workload:
 //!
-//! - Parallel: >= 1,000 texts OR >= 1MB total bytes
-//! - Sequential: smaller workloads (avoids thread overhead)
+//! - Parallel: >= 1,000 texts, or >= 8 texts totalling >= 1 MB
+//! - Sequential: anything smaller, including one text of any size (avoids thread overhead)
 
-use bpe_openai::o200k_base;
-#[cfg(feature = "progress-bars")]
-use indicatif::{ProgressBar, ProgressStyle};
+use std::sync::LazyLock;
+
+use bpe::byte_pair_encoding::BytePairEncoding;
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
-use rayon::slice::ParallelSlice; // For par_chunks
-use tracing::{debug, instrument};
+use regex_automata::{Anchored, Input, meta::Regex};
+
+use super::{TokenId, VOCAB_SIZE};
+
+/// The serialized automaton `build.rs` writes.
+const AUTOMATON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/joint-32k.bpe"));
+
+/// The `o200k` pre-tokenization pattern. The look-ahead `\s+(?!\S)` is rewritten as `\s+\s`
+/// (marked by [`LOOKAHEAD_PATTERN`], so [`Pieces`] drops its last character) plus `\s+$` for the
+/// end of input, since the automata engines have no look-ahead.
+const SPLIT_PATTERNS: [&str; 3] = [
+    concat!(
+        r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?",
+        r"|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?",
+        r"|\p{N}{1,3}",
+        r"| ?[^\s\p{L}\p{N}]+[\r\n/]*",
+        r"|\s*[\r\n]+",
+        r"|\s+$",
+    ),
+    r"\s+\s",
+    r"\s+",
+];
+
+/// Index of the look-ahead pattern in [`SPLIT_PATTERNS`].
+const LOOKAHEAD_PATTERN: usize = 1;
+
+struct Tokenizer {
+    bpe: BytePairEncoding,
+    split: Regex,
+}
+
+static TOKENIZER: LazyLock<Tokenizer> = LazyLock::new(Tokenizer::load);
+
+impl Tokenizer {
+    fn load() -> Self {
+        let bpe: BytePairEncoding = rmp_serde::from_slice(AUTOMATON)
+            .expect("the embedded joint-32k automaton deserializes");
+        assert_eq!(
+            bpe.num_tokens(),
+            VOCAB_SIZE,
+            "joint-32k has {VOCAB_SIZE} tokens"
+        );
+        Self {
+            bpe,
+            split: Regex::new_many(&SPLIT_PATTERNS).expect("the split patterns are valid"),
+        }
+    }
+
+    fn encode(&self, text: &str) -> Vec<TokenId> {
+        let mut tokens = Vec::new();
+        for piece in self.pieces(text) {
+            // The `bpe` crate speaks `u32`; narrow once here. The dictionary has `VOCAB_SIZE`
+            // entries, so every id it returns is a token.
+            tokens.extend(
+                self.bpe
+                    .encode_via_backtracking(piece.as_bytes())
+                    .into_iter()
+                    .map(|id| {
+                        TokenId::try_from(id).expect("the dictionary only yields vocabulary ids")
+                    }),
+            );
+        }
+        tokens
+    }
+
+    const fn pieces<'a>(&'a self, text: &'a str) -> Pieces<'a> {
+        Pieces {
+            split: &self.split,
+            text,
+            last: 0,
+        }
+    }
+}
+
+/// Pre-tokenization pieces of a text. Emulates the `\s+(?!\S)` look-ahead by dropping the final
+/// character of a [`LOOKAHEAD_PATTERN`] match.
+struct Pieces<'a> {
+    split: &'a Regex,
+    text: &'a str,
+    last: usize,
+}
+
+impl<'a> Iterator for Pieces<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<&'a str> {
+        let input = Input::new(&self.text[self.last..]).anchored(Anchored::Yes);
+        let found = self.split.find(input)?;
+        let start = self.last;
+        let mut end = start + found.end();
+        if found.pattern().as_usize() == LOOKAHEAD_PATTERN {
+            let last = self.text[start..end]
+                .chars()
+                .next_back()
+                .expect("a look-ahead match holds at least one character");
+            end -= last.len_utf8();
+        }
+        assert_ne!(end, start, "a split pattern must consume a character");
+        self.last = end;
+        Some(&self.text[start..end])
+    }
+}
 
 /// Minimum number of texts before even considering parallelization.
 /// Below this threshold, thread overhead exceeds benefit regardless of text size.
+#[cfg(feature = "parallel")]
 const MIN_TEXTS_FOR_PARALLEL_CONSIDERATION: usize = 8;
 
 /// Minimum number of texts to always parallelize
+#[cfg(feature = "parallel")]
 const MIN_TEXTS_FOR_PARALLEL: usize = 1_000;
 
 /// Minimum total bytes to consider parallelization (~1MB)
+#[cfg(feature = "parallel")]
 const MIN_BYTES_FOR_PARALLEL: usize = 1_000_000;
 
-#[cfg(feature = "progress-bars")]
-fn progress_bar_setup(
-    len: usize,
-    message: impl Into<std::borrow::Cow<'static, str>>,
-) -> ProgressBar {
-    let pb = ProgressBar::new(len as u64);
-    pb.set_style(
-        ProgressStyle::default_bar()
-            .template("{msg} [{bar:40.cyan/blue}] {pos}/{len} ({eta})")
-            .unwrap()
-            .progress_chars("#>-"),
-    );
-    pb.set_message(message);
-    pb
-}
-
-#[instrument(level = "debug", skip(texts), fields(num_texts = texts.len()))]
-fn tokenize_texts_par<T: AsRef<str> + Sync>(texts: &[T]) -> Vec<Vec<u32>> {
-    debug!(num_texts = texts.len(), "Using parallel tokenization");
-    let bpe = o200k_base();
+#[cfg(feature = "parallel")]
+fn tokenize_texts_par(texts: &[&str]) -> Vec<Vec<TokenId>> {
+    let tokenizer = &*TOKENIZER;
 
     // Use chunking to reduce thread synchronization overhead
     // Process ~100-1000 chunks instead of creating millions of parallel tasks
     let chunk_size = (texts.len() / 100).max(1000);
 
-    #[cfg(feature = "progress-bars")]
-    let pb = progress_bar_setup(texts.len(), "Tokenizing texts in parallel");
-
-    let token_chunks: Vec<Vec<Vec<u32>>> = texts
+    let token_chunks: Vec<Vec<Vec<TokenId>>> = texts
         .par_chunks(chunk_size)
-        .map(|chunk| {
-            chunk
-                .iter()
-                .map(|text| {
-                    let tokens = bpe.encode(text);
-                    #[cfg(feature = "progress-bars")]
-                    pb.inc(1);
-                    tokens
-                })
-                .collect()
-        })
+        .map(|chunk| chunk.iter().map(|text| tokenizer.encode(text)).collect())
         .collect();
-
-    #[cfg(feature = "progress-bars")]
-    pb.finish_with_message("Parallel tokenization complete");
 
     // Flatten chunks into single Vec
     token_chunks.into_iter().flatten().collect()
 }
 
-#[instrument(level = "debug", skip(texts), fields(num_texts = texts.len()))]
-fn tokenize_texts<T: AsRef<str>>(texts: &[T]) -> Vec<Vec<u32>> {
-    debug!(num_texts = texts.len(), "Using sequential tokenization");
-    let bpe = o200k_base();
-    texts.iter().map(|text| bpe.encode(text.as_ref())).collect()
+fn tokenize_texts(texts: &[&str]) -> Vec<Vec<TokenId>> {
+    texts.iter().map(|text| TOKENIZER.encode(text)).collect()
 }
 
 /// Determine if parallel processing should be used based on workload characteristics.
@@ -88,8 +161,9 @@ fn tokenize_texts<T: AsRef<str>>(texts: &[T]) -> Vec<Vec<u32>> {
 ///
 /// This heuristic balances thread spawning overhead against tokenization work.
 /// Very small workloads (< 8 texts) never parallelize, regardless of size.
+#[cfg(feature = "parallel")]
 #[inline]
-fn should_use_parallel<T: AsRef<str>>(texts: &[T]) -> bool {
+fn should_use_parallel(texts: &[&str]) -> bool {
     let num_texts = texts.len();
 
     // Never parallelize tiny workloads - thread overhead exceeds benefit
@@ -104,20 +178,51 @@ fn should_use_parallel<T: AsRef<str>>(texts: &[T]) -> bool {
     }
 
     // For medium-sized workloads, check total bytes
-    let total_bytes: usize = texts.iter().map(|s| s.as_ref().len()).sum();
+    let total_bytes: usize = texts.iter().map(|s| s.len()).sum();
     total_bytes >= MIN_BYTES_FOR_PARALLEL
 }
-/// Tokenize texts using bpe-openai `o200k_base` encoding.
+/// Tokenize a single text with `joint-32k`.
+#[must_use]
+pub fn tokenize_one(text: &str) -> Vec<TokenId> {
+    TOKENIZER.encode(text)
+}
+
+/// Tokenize texts with `joint-32k`.
 ///
-/// Automatically parallelizes for large workloads (>= 1,000 texts or >= 1MB bytes).
+/// With the `parallel` feature, large workloads (>= 1,000 texts, or >= 8 texts totalling >= 1 MB)
+/// run in parallel.
 ///
 /// # Arguments
 /// * `texts` - Input documents
 ///
 /// # Returns
 /// Vector of token ID sequences, one per input text
-#[instrument(level = "debug", skip(texts), fields(num_texts = texts.len(), use_parallel = should_use_parallel(texts)))]
-pub fn tokenize<T: AsRef<str> + Sync>(texts: &[T]) -> Vec<Vec<u32>> {
+pub fn tokenize<T: AsRef<str>>(texts: &[T]) -> Vec<Vec<TokenId>> {
+    tokenize_strs(&crate::as_strs(texts))
+}
+
+/// Byte length of one token: the encoding is byte-level, so a text's tokens' lengths sum to its
+/// byte length and prefix sums give token positions back in the text.
+#[must_use]
+pub fn token_len(token: TokenId) -> usize {
+    TOKENIZER.bpe.token_len(token.into())
+}
+
+/// The bytes of one token.
+#[must_use]
+pub fn token_bytes(token: TokenId) -> &'static [u8] {
+    TOKENIZER.bpe.token_bytes(token.into())
+}
+
+/// Decode token ids back to the bytes they encode.
+#[must_use]
+pub fn decode(tokens: &[TokenId]) -> Vec<u8> {
+    let raw: Vec<u32> = tokens.iter().map(|&token| token.into()).collect();
+    TOKENIZER.bpe.decode_tokens(&raw)
+}
+
+#[cfg(feature = "parallel")]
+fn tokenize_strs(texts: &[&str]) -> Vec<Vec<TokenId>> {
     if should_use_parallel(texts) {
         tokenize_texts_par(texts)
     } else {
@@ -125,43 +230,20 @@ pub fn tokenize<T: AsRef<str> + Sync>(texts: &[T]) -> Vec<Vec<u32>> {
     }
 }
 
-/// Attempt to decode token IDs back to text, returning None on failure.
-///
-/// Used for vocabulary inspection that can tolerate decode failures without panicking.
-#[must_use]
-pub fn attempt_reverse_tokenize(tokens: &[u32]) -> Option<String> {
-    if tokens.is_empty() {
-        return Some(String::new());
-    }
-    let bpe = o200k_base();
-    bpe.decode(tokens)
-}
-/// Decode token IDs back to text.
-///
-/// Used for vocabulary inspection.
-#[must_use]
-pub fn reverse_tokenize(tokens: &[u32]) -> String {
-    attempt_reverse_tokenize(tokens).unwrap_or_else(|| {
-        // Log the error with token IDs for debugging
-        tracing::warn!(
-            tokens = ?tokens,
-            "Failed to decode token IDs, using replacement character"
-        );
-        // Return a debug-friendly representation instead of !!
-        format!("[DECODE_ERROR: {tokens:?}]")
-    })
+#[cfg(not(feature = "parallel"))]
+fn tokenize_strs(texts: &[&str]) -> Vec<Vec<TokenId>> {
+    tokenize_texts(texts)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pre_processor::{CountVectorizer, VectorizerParams};
     #[test]
     fn test_tokenize_basic() {
         let texts = vec!["Hello world", "Test"];
         let tokens = tokenize(&texts);
         assert_eq!(tokens.len(), 2);
-        assert!(!tokens[0].is_empty());
+        assert_ne!(tokens[0].len(), 0);
     }
 
     #[test]
@@ -170,14 +252,6 @@ mod tests {
         assert_eq!(tokens[0].len(), 0);
     }
 
-    // #[test]
-    // fn test_reverse_tokenize_round_trip() {
-    //     let text = "Hello world";
-    //     let tokens = tokenize(&[text]);
-    //     let result = reverse_tokenize(&tokens[0]);
-    //     assert!(result.contains("Hello"));
-    // }
-
     #[test]
     fn test_tokenize_deterministic() {
         let texts = vec!["test"];
@@ -185,54 +259,16 @@ mod tests {
         let tokens2 = tokenize(&texts);
         assert_eq!(tokens1, tokens2);
     }
-    #[test]
-    fn test_vocabulary_no_decode_artifacts() {
-        let texts = vec!["Hello world", "The quick brown fox", "Test sample data"];
-        let params = VectorizerParams::new(1.0, 1.0, false);
-        let vectorizer = CountVectorizer::fit(&texts, params);
-
-        let vocab = vectorizer.vocabulary();
-
-        // Check for decode artifacts
-        let bad_entries: Vec<_> = vocab
-            .iter()
-            .filter(|(text, _)| text.contains("!!") || text.is_empty())
-            .collect();
-
-        assert!(
-            bad_entries.is_empty(),
-            "Found {} vocabulary entries with decode artifacts:\n{:#?}",
-            bad_entries.len(),
-            bad_entries
-        );
-    }
-
-    #[test]
-    fn test_reverse_tokenize_round_trip() {
-        let texts = vec!["Hello world", "Test 123"];
-        let tokenized = tokenize(&texts);
-
-        for (original, tokens) in texts.iter().zip(&tokenized) {
-            let decoded = reverse_tokenize(tokens);
-            println!("Original: '{original}'");
-            println!("Tokens: {tokens:?}");
-            println!("Decoded: '{decoded}'");
-
-            assert!(
-                !decoded.contains("!!"),
-                "Decoded text '{decoded}' contains '!!' artifact"
-            );
-        }
-    }
 
     // Threshold boundaries
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_tokenize_exactly_1000_texts_parallel() {
         // Exactly at MIN_TEXTS_FOR_PARALLEL threshold should trigger parallel
         let texts: Vec<String> = (0..1000).map(|i| format!("Text {i}")).collect();
         assert!(
-            should_use_parallel(&texts),
+            should_use_parallel(&crate::as_strs(&texts)),
             "1000 texts should use parallel"
         );
 
@@ -240,6 +276,7 @@ mod tests {
         assert_eq!(tokens.len(), 1000);
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_tokenize_999_texts_sequential() {
         // One below threshold: should check byte size
@@ -248,7 +285,7 @@ mod tests {
 
         if total_bytes < MIN_BYTES_FOR_PARALLEL {
             assert!(
-                !should_use_parallel(&texts),
+                !should_use_parallel(&crate::as_strs(&texts)),
                 "999 small texts should use sequential"
             );
         }
@@ -257,9 +294,10 @@ mod tests {
         assert_eq!(tokens.len(), 999);
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
-    fn test_tokenize_1mb_single_text_parallel() {
-        // Single text >= 1MB should now use SEQUENTIAL (< 8 texts threshold)
+    fn test_tokenize_1mb_single_text_sequential() {
+        // Fewer than 8 texts never parallelize, whatever their size.
         let large_text = "a".repeat(1_000_000);
         let texts = vec![large_text.as_str()];
 
@@ -270,9 +308,10 @@ mod tests {
 
         let tokens = tokenize(&texts);
         assert_eq!(tokens.len(), 1);
-        assert!(!tokens[0].is_empty());
+        assert_ne!(tokens[0].len(), 0);
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_tokenize_below_1mb_sequential() {
         // Below 1MB and < 1000 texts should use sequential
@@ -288,6 +327,7 @@ mod tests {
         assert_eq!(tokens.len(), 1);
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_parallel_threshold_with_byte_check() {
         // 500 texts, each 3KB = 1.5MB total -> should parallelize
@@ -299,7 +339,7 @@ mod tests {
         let total_bytes: usize = large_texts.iter().map(String::len).sum();
         assert!(total_bytes >= MIN_BYTES_FOR_PARALLEL);
         assert!(
-            should_use_parallel(&large_texts),
+            should_use_parallel(&crate::as_strs(&large_texts)),
             "500 texts with >= 1MB should parallelize"
         );
 
@@ -307,20 +347,21 @@ mod tests {
         assert_eq!(tokens.len(), 500);
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_min_texts_threshold() {
         // Test the MIN_TEXTS_FOR_PARALLEL_CONSIDERATION boundary
 
         // 7 texts: never parallelize (even with huge size)
         let huge_text = "a".repeat(2_000_000); // 2MB each
-        let seven_huge: Vec<_> = (0..7).map(|_| huge_text.as_str()).collect();
+        let seven_huge: Vec<_> = std::iter::repeat_n(huge_text.as_str(), 7).collect();
         assert!(
             !should_use_parallel(&seven_huge),
             "< 8 texts never parallelize"
         );
 
         // 8 texts with enough bytes: should parallelize
-        let eight_huge: Vec<_> = (0..8).map(|_| huge_text.as_str()).collect();
+        let eight_huge: Vec<_> = std::iter::repeat_n(huge_text.as_str(), 8).collect();
         assert!(
             should_use_parallel(&eight_huge),
             "8 texts with >= 1MB should parallelize"
@@ -328,7 +369,7 @@ mod tests {
 
         // 8 texts without enough bytes: should not parallelize
         let small_text = "hello";
-        let eight_small: Vec<_> = (0..8).map(|_| small_text).collect();
+        let eight_small: Vec<_> = std::iter::repeat_n(small_text, 8).collect();
         assert!(
             !should_use_parallel(&eight_small),
             "8 small texts below byte threshold should not parallelize"
@@ -337,6 +378,7 @@ mod tests {
 
     // Sequential/parallel equivalence
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_parallel_sequential_same_result() {
         // Force both paths and compare results
@@ -419,7 +461,7 @@ mod tests {
         assert_eq!(tokens.len(), texts.len());
 
         for token_vec in &tokens {
-            assert!(!token_vec.is_empty());
+            assert_ne!(token_vec.len(), 0);
         }
     }
 
@@ -436,7 +478,7 @@ mod tests {
 
         // Both should produce valid tokens
         for token_vec in &tokens {
-            assert!(!token_vec.is_empty());
+            assert_ne!(token_vec.len(), 0);
         }
     }
 
@@ -451,12 +493,13 @@ mod tests {
         assert_eq!(tokens.len(), 2);
 
         for token_vec in &tokens {
-            assert!(!token_vec.is_empty());
+            assert_ne!(token_vec.len(), 0);
         }
     }
 
     // Boundary conditions
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_tokenize_very_long_single_text() {
         // Test with a 10MB text (should use SEQUENTIAL - only 1 text)
@@ -507,7 +550,7 @@ mod tests {
         assert_eq!(tokens.len(), 3);
 
         for token_vec in &tokens {
-            assert!(!token_vec.is_empty());
+            assert_ne!(token_vec.len(), 0);
         }
     }
 
@@ -524,6 +567,7 @@ mod tests {
         assert_eq!(tokens1, tokens3);
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_should_use_parallel_edge_cases() {
         // Empty
@@ -555,13 +599,14 @@ mod tests {
 
         // 8 large texts (at threshold, enough bytes)
         let large_text = "a".repeat(150_000); // 150KB each, 8 * 150KB = 1.2MB
-        let eight_large: Vec<_> = (0..8).map(|_| large_text.as_str()).collect();
+        let eight_large: Vec<_> = std::iter::repeat_n(large_text.as_str(), 8).collect();
         assert!(
             should_use_parallel(&eight_large),
             "8 texts with >= 1MB should parallelize"
         );
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn test_chunked_tokenization_correctness() {
         // Test that chunked parallel tokenization produces identical results to sequential
@@ -572,19 +617,16 @@ mod tests {
             .collect();
 
         // Sequential reference
-        let bpe = o200k_base();
-        let tokens_sequential: Vec<Vec<u32>> = texts.iter().map(|text| bpe.encode(text)).collect();
+        let tokens_sequential: Vec<Vec<TokenId>> =
+            texts.iter().map(|text| tokenize_one(text)).collect();
 
         // Chunked parallel (mimics the actual implementation in tokenize_texts_par)
         let chunk_size = (texts.len() / 100).max(1000);
-        let token_chunks: Vec<Vec<Vec<u32>>> = texts
+        let token_chunks: Vec<Vec<Vec<TokenId>>> = texts
             .par_chunks(chunk_size)
-            .map(|chunk| {
-                let bpe_local = o200k_base();
-                chunk.iter().map(|text| bpe_local.encode(text)).collect()
-            })
+            .map(|chunk| chunk.iter().map(|text| tokenize_one(text)).collect())
             .collect();
-        let tokens_chunked: Vec<Vec<u32>> = token_chunks.into_iter().flatten().collect();
+        let tokens_chunked: Vec<Vec<TokenId>> = token_chunks.into_iter().flatten().collect();
 
         // Verify lengths match
         assert_eq!(
@@ -602,78 +644,6 @@ mod tests {
             assert_eq!(
                 seq_tokens, chunked_tokens,
                 "Document {i}: token sequences don't match"
-            );
-        }
-    }
-
-    #[test]
-    fn test_reverse_tokenize_empty() {
-        let result = reverse_tokenize(&[]);
-        assert_eq!(result, "");
-    }
-
-    #[test]
-    fn test_reverse_tokenize_single_token() {
-        // Token ID 100 should decode to something valid
-        let tokens = vec![100];
-        let result = reverse_tokenize(&tokens);
-        assert!(!result.is_empty());
-        assert!(!result.contains("!!"));
-    }
-
-    #[test]
-    fn test_attempt_reverse_tokenize_success() {
-        // Test successful decode path
-        let text = "Hello world";
-        let tokens = tokenize(&[text]);
-        let result = attempt_reverse_tokenize(&tokens[0]);
-
-        // Should successfully decode
-        assert!(result.is_some());
-        let decoded = result.unwrap();
-        assert!(!decoded.is_empty());
-    }
-
-    #[test]
-    fn test_attempt_reverse_tokenize_empty() {
-        // Empty tokens should return empty string
-        let result = attempt_reverse_tokenize(&[]);
-        assert_eq!(result, Some(String::new()));
-    }
-
-    #[test]
-    fn test_chunked_reverse_tokenization_preserves_content() {
-        use std::collections::HashSet;
-
-        use crate::pre_processor::TokenChunker;
-
-        let text = "Photosynthesis utilizes chlorophyll molecules.";
-        let tokens = tokenize(&[text])[0].clone();
-
-        let chunker = TokenChunker::default();
-        let chunks = chunker.chunk(&tokens);
-
-        // Decode each chunk
-        let chunk_texts: Vec<String> = chunks.iter().map(|chunk| reverse_tokenize(chunk)).collect();
-
-        // Verify: all words from original appear in at least one chunk
-        let original_words: HashSet<_> = text
-            .split_whitespace()
-            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
-            .filter(|w| !w.is_empty())
-            .collect();
-
-        let reconstructed_text = chunk_texts.join(" ");
-        let reconstructed_words: HashSet<_> = reconstructed_text
-            .split_whitespace()
-            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
-            .filter(|w| !w.is_empty())
-            .collect();
-
-        for word in &original_words {
-            assert!(
-                reconstructed_words.contains(word),
-                "Word '{word}' lost during chunking. Original: '{text}', Reconstructed: '{reconstructed_text}'"
             );
         }
     }

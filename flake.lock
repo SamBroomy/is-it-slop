@@ -1,0 +1,65 @@
+{
+  "nodes": {
+    "deslop-please": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796673059,
+        "narHash": "sha256-6473r/tSthtnpYL3xcJYvvPmdIoaHWGjaFvg7CZfQAQ=",
+        "owner": "deterministic-machines",
+        "repo": "deslop-please",
+        "rev": "18337978d886e819c96e540740fe81cf1ec11c1f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "deterministic-machines",
+        "repo": "deslop-please",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1796090349,
+        "narHash": "sha256-5srci57zsJ5GoJXaLjCpxTUI/D8FJTt+uDCcC4gMcC0=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "478c8314389ef60a6286b825d8ab363ab62f73bd",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixpkgs-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "deslop-please": "deslop-please",
+        "nixpkgs": "nixpkgs",
+        "rust-overlay": "rust-overlay"
+      }
+    },
+    "rust-overlay": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797011676,
+        "narHash": "sha256-KXEAssYuJ2WRdhxEYNBnWWFpcAk7MFJwJxNb5y35FHc=",
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "50e7fb59e4cb12a3371e42eebfb392fe9ffc963d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

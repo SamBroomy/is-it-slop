@@ -1,0 +1,53 @@
+# Python bindings recipes. Run from repo root as `just python::<recipe>`.
+
+default:
+    @just --list
+
+# Build and install editable inference bindings into the local venv
+[no-cd]
+build:
+    uv run --directory python/is-it-slop maturin develop --release --uv
+
+# Build release wheels for the inference package
+[no-cd]
+wheels:
+    uv run --directory python/is-it-slop maturin build --release
+
+# Format Python sources with Ruff (imports and formatter)
+[no-cd]
+fmt:
+    uv run --no-sync ruff check --fix --unsafe-fixes .
+    uv run --no-sync ruff format .
+
+# Check Python formatting
+[no-cd]
+fmt-check:
+    uv run --no-sync ruff check --select I .
+    uv run --no-sync ruff format --check .
+
+# Type-check the whole Python workspace with ty, in the synced environment. Not `uv check`: it
+# enables every extra, and training's `cpu` and `cu135` torch extras are exclusive.
+[no-cd]
+typecheck:
+    uv run --no-sync ty check --python .venv
+
+# Check uv.lock is up to date
+[no-cd]
+uv-lock:
+    uv lock --check
+
+# Sync the Python workspace with the locked dependencies
+[no-cd]
+uv-sync:
+    uv sync --locked --all-packages --all-groups
+
+# Build bindings and run inference Python tests
+[no-cd]
+test: build
+    uv run --directory python/is-it-slop pytest tests/ -v
+
+# Check Ruff lints and formatting across Python packages
+[no-cd]
+lint:
+    uv run --no-sync ruff check --force-exclude .
+    uv run --no-sync ruff format --check --force-exclude .

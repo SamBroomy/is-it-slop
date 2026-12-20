@@ -5,27 +5,38 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
+  # main must be green before anything is published.
+  ci:
+    name: CI
+    if: ${{ github.repository_owner == 'SamBroomy' }}
+    uses: ./.github/workflows/ci.yaml
+
   release-plz-release:
     name: Release-plz release
+    needs: ci
     runs-on: ubuntu-latest
     if: ${{ github.repository_owner == 'SamBroomy' }}
+    environment: crates
     permissions:
       contents: write
       id-token: write
     steps:
       - &checkout
         name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: true
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
       - &install-rust
         name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
       - name: Run release-plz
-        uses: release-plz/action@v0.5
+        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         with:
           command: release
         env:
@@ -45,7 +56,7 @@ jobs:
       - *checkout
       - *install-rust
       - name: Run release-plz
-        uses: release-plz/action@v0.5
+        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         with:
           command: release-pr
         env:

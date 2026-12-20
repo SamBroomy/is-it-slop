@@ -1,0 +1,60 @@
+# Local install tests: build release artifacts, install them where users would, and score a text.
+# Run from repo root as `just install-test::<recipe>`. Needs podman, nix, rustup and uv; nothing is
+# installed on the host. macOS and Windows installs can only be checked on GitHub's runners.
+
+text := "This sentence checks that the installed command runs the embedded model end to end."
+out := "target/install-tests"
+# cargo-zigbuild from PyPI brings its own zig, which also handles the armv7 target.
+zigbuild := "uvx cargo-zigbuild zigbuild --profile dist -p is-it-slop-cli --bin is-it-slop"
+
+default:
+    @just --list install-test
+
+# Every install test
+[no-cd]
+all: deb alpine-binary alpine-wheel cross
+
+# The .deb, built against glibc 2.35 as on CI's ubuntu-22.04, on Debian 12 and Ubuntu 22.04/24.04
+[no-cd]
+deb:
+    rustup target add x86_64-unknown-linux-gnu
+    {{ zigbuild }} --target x86_64-unknown-linux-gnu.2.35
+    rm -rf {{ out }}/deb
+    nix shell nixpkgs#cargo-deb --command cargo deb -p is-it-slop-cli --no-build --no-strip --profile dist --target x86_64-unknown-linux-gnu --output {{ out }}/deb/
+    for image in debian:12 ubuntu:22.04 ubuntu:24.04; do \
+        echo "== $image"; \
+        podman run --rm -v "$PWD/{{ out }}/deb:/pkgs:ro,Z" "docker.io/library/$image" sh -c \
+            'apt-get update -qq && apt-get install -y -qq /pkgs/*.deb >/dev/null && is-it-slop -o score "{{ text }}"' \
+            || exit 1; \
+    done
+
+# The static musl binary on Alpine
+[no-cd]
+alpine-binary:
+    rustup target add x86_64-unknown-linux-musl
+    {{ zigbuild }} --target x86_64-unknown-linux-musl
+    podman run --rm -v "$PWD/target/x86_64-unknown-linux-musl/dist:/bin-dir:ro,Z" docker.io/library/alpine:latest \
+        /bin-dir/is-it-slop -o score "{{ text }}"
+
+# The musllinux wheel on Alpine: `pip install`, then the CLI with the text as an argument
+[no-cd]
+alpine-wheel:
+    rustup target add x86_64-unknown-linux-musl
+    rm -rf {{ out }}/wheels
+    cd python/is-it-slop && uvx --from maturin --with ziglang maturin build --profile dist --zig \
+        --target x86_64-unknown-linux-musl --compatibility musllinux_1_2 --interpreter 3.13 \
+        --out "$OLDPWD/{{ out }}/wheels"
+    podman run --rm -v "$PWD/{{ out }}/wheels:/wheels:ro,Z" docker.io/library/python:3.13-alpine sh -c \
+        'pip install -q --root-user-action=ignore /wheels/*.whl && is-it-slop -o score "{{ text }}" && python -c "import is_it_slop; print(is_it_slop.analyze(\"{{ text }}\"))"'
+
+# Static builds for other architectures, run under qemu user-mode emulation
+[no-cd]
+cross:
+    for pair in aarch64-unknown-linux-musl:aarch64 armv7-unknown-linux-musleabihf:arm riscv64gc-unknown-linux-musl:riscv64; do \
+        target="${pair%%:*}"; arch="${pair##*:}"; \
+        echo "== $target"; \
+        rustup target add "$target" && \
+        {{ zigbuild }} --target "$target" && \
+        nix shell nixpkgs#qemu-user --command "qemu-$arch" "target/$target/dist/is-it-slop" -o score "{{ text }}" \
+            || exit 1; \
+    done

@@ -1,0 +1,7 @@
+{
+  "n_embeddings": 32769,
+  "embed_dim": 64,
+  "trunk_dim": 288,
+  "hidden": 384,
+  "n_buckets": 15
+}

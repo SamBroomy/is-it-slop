@@ -1,0 +1,58 @@
+name: Rust
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  linux:
+    name: Rust on Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: just,cargo-nextest,cargo-hack
+      - name: Clippy
+        run: just clippy
+      - name: Feature checks
+        run: just feature-checks
+      - name: Tests
+        run: just test-rust
+      - name: Docs
+        run: just cargo-docs
+      - name: Published crates stay under crates.io's size limit
+        run: just package-size
+
+  cli-os:
+    name: CLI on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Test the CLI
+        run: cargo test -p is-it-slop-cli --locked
+      - name: Run the dist build
+        shell: bash
+        run: |
+          cargo build --profile dist -p is-it-slop-cli --locked
+          target/dist/is-it-slop -o score "The quick brown fox jumps over the lazy dog."

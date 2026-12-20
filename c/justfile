@@ -1,0 +1,33 @@
+# C ABI bindings (`is-it-slop-c`). Run from repo root as `just c::<recipe>`.
+
+set working-directory := '.'
+
+default:
+    @just --list
+
+# Build libis_it_slop_c shared and static libraries in release mode
+[group('build')]
+build:
+    cargo build -p is-it-slop-c --release
+
+# Check C header and test formatting and static analysis (`clang-format`, `clang-tidy`, `cppcheck`)
+[group('lint')]
+lint:
+    clang-format --dry-run --Werror include/*.h tests/*.c
+    clang-tidy --quiet include/*.h tests/*.c
+    cppcheck --error-exitcode=1 --std=c99 --enable=warning,style,performance,portability --suppress=missingIncludeSystem -I include tests/test_c_api.c
+
+# Format C header and test sources in place
+[group('lint')]
+fmt:
+    clang-format -i include/*.h tests/*.c
+
+# Run Rust unit tests and compile/run the C99 integration test suite
+[group('test')]
+test: build
+    cargo test -p is-it-slop-c --release
+    gcc $(cat compile_flags.txt) -Werror \
+        tests/test_c_api.c \
+        -L ../target/release -Wl,-rpath,../target/release -lis_it_slop_c -lm \
+        -o ../target/release/test_c_api
+    ../target/release/test_c_api

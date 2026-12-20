@@ -1,307 +1,366 @@
-"""Tests for the is_it_slop inference API.
+"""Tests for the is_it_slop inference API."""
 
-This module tests the Python wrapper around the Rust inference engine,
-including single and batch predictions, result structure, and edge cases.
-"""
+import copy
+import dataclasses
+import pickle
 
 import pytest
-from is_it_slop import CLASSIFICATION_THRESHOLD, MODEL_VERSION, Prediction, is_this_slop, is_this_slop_batch
+from is_it_slop import (
+    BRANCH_SPLIT_GAP,
+    DOC_AI_THRESHOLD,
+    DOC_HUMAN_THRESHOLD,
+    MIN_JUDGED_TOKENS,
+    MIXED_MIN_SHARE,
+    MODEL_VERSION,
+    SHORT_TEXT_WARNING_TOKENS,
+    Analysis,
+    Backend,
+    BackendInfo,
+    Basis,
+    Chunk,
+    Classification,
+    Hotspot,
+    SentenceScore,
+    Strength,
+    Truncation,
+    Verdict,
+    analyze,
+    analyze_batch,
+    analyze_each,
+    available_backends,
+    backend_info,
+    classify,
+    fallback_report,
+    warm_up,
+)
 
 
 class TestConstants:
     """Test module constants."""
 
-    def test_classification_threshold_valid_range(self) -> None:
-        """Classification threshold should be between 0 and 1."""
-        assert 0.0 < CLASSIFICATION_THRESHOLD < 1.0
-
-    def test_classification_threshold_reasonable(self) -> None:
-        """Threshold should be in a reasonable range (not at extremes)."""
-        assert 0.1 < CLASSIFICATION_THRESHOLD < 0.9
+    def test_doc_thresholds_valid_and_ordered(self) -> None:
+        assert 0.0 < DOC_HUMAN_THRESHOLD < DOC_AI_THRESHOLD < 1.0
+        assert SHORT_TEXT_WARNING_TOKENS == 64
+        assert MIN_JUDGED_TOKENS == 16
+        assert 0.0 < MIXED_MIN_SHARE < 0.5
+        assert 0.0 < BRANCH_SPLIT_GAP < 0.5
 
     def test_model_version_format(self) -> None:
-        """Model version should follow semver format."""
         assert isinstance(MODEL_VERSION, str)
         assert MODEL_VERSION
         parts = MODEL_VERSION.split(".")
         assert len(parts) >= 2
-        # Each part should be numeric
         for part in parts:
             assert part.isdigit(), f"Version part '{part}' should be numeric"
 
 
-class TestPrediction:
-    """Test Prediction result object."""
+class TestAnalysis:
+    """Test Analysis result object."""
 
-    def test_prediction_attributes(self) -> None:
-        """Prediction should have required attributes."""
-        result = is_this_slop("This is a test text for prediction.")
+    def test_analysis_attributes_and_branches(self) -> None:
+        result = analyze("This is a test text for analysis.")
 
-        assert hasattr(result, "human_probability")
-        assert hasattr(result, "ai_probability")
-        assert hasattr(result, "classification")
-
-    def test_prediction_probabilities_sum_to_one(self) -> None:
-        """Human and AI probabilities should sum to 1.0."""
-        result = is_this_slop("Testing probability sum.")
-
-        total = result.human_probability + result.ai_probability
-        assert abs(total - 1.0) < 1e-6, f"Probabilities sum to {total}, expected 1.0"
-
-    def test_prediction_probabilities_in_range(self) -> None:
-        """Probabilities should be between 0 and 1."""
-        result = is_this_slop("Valid probability range check.")
-
+        assert isinstance(result, Analysis)
+        assert abs(result.human_probability + result.ai_probability - 1.0) < 1e-6
         assert 0.0 <= result.human_probability <= 1.0
         assert 0.0 <= result.ai_probability <= 1.0
+        assert 0.0 <= result.syntactic_ai_probability <= 1.0
+        assert 0.0 <= result.lexical_ai_probability <= 1.0
+        assert (
+            abs(result.branch_disagreement - abs(result.syntactic_ai_probability - result.lexical_ai_probability))
+            < 1e-6
+        )
+        assert 0.0 <= result.raw_token_ai_mean <= 1.0
+        assert result.classification in {"human", "ai", "mixed", "uncertain"}
+        assert repr(result)
+        assert str(result)
 
-    def test_prediction_classification_values(self) -> None:
-        """Classification should be either 'Human' or 'AI'."""
-        result = is_this_slop("Classification label test.")
+    def test_analysis_chunks_match_text(self) -> None:
+        text = "héllo wörld ✓ some sample text for chunk slicing."
+        result = analyze(text)
+        assert len(result.chunks) == result.num_chunks == 1
+        chunk = result.chunks[0]
+        assert isinstance(chunk, Chunk)
+        assert text[chunk.start : chunk.end] == text
+        assert 0.0 <= chunk.ai_probability <= 1.0
+        assert abs(chunk.ai_probability + chunk.human_probability - 1.0) < 1e-6
 
-        assert result.classification in {"Human", "AI"}
-
-    def test_prediction_classification_consistency(self) -> None:
-        """Classification should match probability threshold."""
-        result = is_this_slop("Consistency check between probability and label.")
-
-        if result.ai_probability >= CLASSIFICATION_THRESHOLD:
-            assert result.classification == "AI"
-        else:
-            assert result.classification == "Human"
-
-    def test_prediction_repr(self) -> None:
-        """Prediction should have string representation."""
-        result = is_this_slop("Test repr method.")
-
-        repr_str = repr(result)
-        assert isinstance(repr_str, str)
-        assert len(repr_str) > 0
-
-    def test_prediction_str(self) -> None:
-        """Prediction should have human-readable string."""
-        result = is_this_slop("Test str method.")
-
-        str_repr = str(result)
-        assert isinstance(str_repr, str)
-        assert len(str_repr) > 0
+    def test_top_ai_sentences_slicing_and_ordering(self) -> None:
+        text = (
+            "First ordinary human sentence with unicode café. "
+            "Furthermore, delving into this transformative paradigm shift fosters holistic synergy. "
+            "Third short closing sentence."
+        )
+        assert analyze(text).top_ai_sentences == ()
+        result = analyze(text, top_sentences=2)
+        assert 1 <= len(result.top_ai_sentences) <= 2
+        for s in result.top_ai_sentences:
+            assert isinstance(s, SentenceScore)
+            assert 0 <= s.start < s.end <= len(text)
+            assert text[s.start : s.end].strip() == text[s.start : s.end]
+            assert s.tokens > 0
+            assert 0.0 <= s.ai_probability <= 1.0
+        if len(result.top_ai_sentences) == 2:
+            assert result.top_ai_sentences[0].ai_probability >= result.top_ai_sentences[1].ai_probability
 
 
 class TestSingleInference:
-    """Test single text inference (is_this_slop)."""
+    """Test single text inference (analyze, classify, warm_up)."""
 
-    def test_basic_inference(self) -> None:
-        """Basic inference should return valid result."""
+    def test_warm_up_and_classify(self) -> None:
+        warm_up()
         text = "This is a sample text for testing the inference pipeline."
-        result = is_this_slop(text)
+        analysis = analyze(text)
+        assert classify(text) == analysis.classification
+        assert classify(text, threshold=0.0) is Classification.AI
+        assert classify(text, threshold=1.0) is Classification.HUMAN
 
-        assert isinstance(result, Prediction)
-        assert result.classification in {"Human", "AI"}
-
-    def test_short_text_inference(self) -> None:
-        """Short texts should be handled correctly."""
-        result = is_this_slop("Hello world")
-
-        assert isinstance(result, Prediction)
-        assert 0.0 <= result.ai_probability <= 1.0
-
-    def test_long_text_inference(self) -> None:
-        """Long texts should be chunked and aggregated correctly."""
-        # ~500 words to trigger chunking
+    def test_short_and_long_text_inference(self) -> None:
+        assert isinstance(analyze("Hello world"), Analysis)
         long_text = "word example test sample " * 125
-        result = is_this_slop(long_text)
+        result = analyze(long_text)
+        assert isinstance(result, Analysis)
+        assert result.num_chunks >= 2
 
-        assert isinstance(result, Prediction)
-        assert result.classification in {"Human", "AI"}
+    def test_truncation_reports_what_the_model_read(self) -> None:
+        short = analyze("A short text.")
+        assert not short.is_truncated
+        assert short.truncation is None
+
+        text = "The quick brown fox jumps over the lazy dog. " * 10_000
+        result = analyze(text)
+        assert result.is_truncated
+        cut = result.truncation
+        assert isinstance(cut, Truncation)
+        assert cut.tokens_read == result.token_count
+        assert 0 < cut.chars_read < cut.chars_total == len(text)
 
     def test_deterministic_inference(self) -> None:
-        """Same input should produce identical results."""
         text = "Deterministic test text."
-
-        result1 = is_this_slop(text)
-        result2 = is_this_slop(text)
-
-        assert result1.ai_probability == result2.ai_probability
-        assert result1.human_probability == result2.human_probability
-        assert result1.classification == result2.classification
-
-    def test_custom_threshold_lower(self) -> None:
-        """Lower threshold should classify more texts as AI."""
-        text = "Test text for threshold sensitivity."
-
-        # Very low threshold (0.1) - more sensitive to AI
-        result_low = is_this_slop(text, threshold=0.1)
-
-        # If ai_probability is between 0.1 and default threshold
-        if 0.1 <= result_low.ai_probability < CLASSIFICATION_THRESHOLD:
-            assert result_low.classification == "AI"
-
-    def test_custom_threshold_higher(self) -> None:
-        """Higher threshold should classify more texts as Human."""
-        text = "Test text for conservative classification."
-
-        # Very high threshold (0.9) - more conservative
-        result_high = is_this_slop(text, threshold=0.9)
-
-        # If ai_probability is between default threshold and 0.9
-        if CLASSIFICATION_THRESHOLD <= result_high.ai_probability < 0.9:
-            assert result_high.classification == "Human"
+        assert analyze(text) == analyze(text)
 
     def test_threshold_edge_cases(self) -> None:
-        """Test threshold boundary behavior."""
         text = "Boundary test for classification threshold."
-        result = is_this_slop(text)
-
-        # Test at exact threshold
-        result_exact = is_this_slop(text, threshold=result.ai_probability)
-        assert result_exact.classification == "AI"  # >= threshold
-
-        # Test just above
+        result = analyze(text)
+        assert analyze(text, threshold=0.0).classification is Classification.AI
+        assert analyze(text, threshold=1.0).classification is Classification.HUMAN
+        assert analyze(text, threshold=result.ai_probability).classification == "ai"
         if result.ai_probability < 0.999:
-            result_above = is_this_slop(text, threshold=result.ai_probability + 0.001)
-            assert result_above.classification == "Human"
+            assert analyze(text, threshold=result.ai_probability + 0.001).classification == "human"
+
+    def test_threshold_round_trip_and_reclassification(self) -> None:
+        text = "Reclassify this analysis at other thresholds."
+        result = analyze(text)
+        assert result.threshold is None
+        assert analyze(text, threshold=0.3).threshold == pytest.approx(0.3)
+        for t in (0.0, 0.25, 0.3, result.ai_probability, 1.0):
+            at = analyze(text, threshold=t)
+            assert result.classification_at(t) is at.classification
+            assert result.is_ai_at(t) == (at.classification is Classification.AI)
+        with pytest.raises(ValueError, match="threshold"):
+            result.classification_at(1.5)
+        with pytest.raises(ValueError, match="threshold"):
+            result.is_ai_at(-0.1)
+
+    def test_token_probabilities(self) -> None:
+        result = analyze("Every token the model reads gets its own probability.")
+        probabilities = result.token_probabilities
+        assert len(probabilities) == result.token_count > 0
+        assert all(0.0 <= p <= 1.0 for p in probabilities)
+
+    def test_analysis_is_plain_data(self) -> None:
+        result = analyze("An analysis can be pickled, copied and turned into a dict.", spans=True)
+        assert pickle.loads(pickle.dumps(result)) == result
+        assert copy.deepcopy(result) == result
+        assert dataclasses.asdict(result)["token_probabilities"] == result.token_probabilities
 
 
 class TestBatchInference:
-    """Test batch text inference (is_this_slop_batch)."""
+    """Test batch text inference (analyze_batch, analyze_each)."""
 
-    def test_basic_batch_inference(self) -> None:
-        """Batch inference should return results for all inputs."""
+    def test_basic_batch_and_consistency(self) -> None:
         texts = ["First test text.", "Second test text.", "Third test text."]
-        results = is_this_slop_batch(texts)
-
-        assert len(results) == len(texts)
-        assert all(isinstance(r, Prediction) for r in results)
-
-    def test_batch_empty_list(self) -> None:
-        """Empty batch raises ValueError."""
-        with pytest.raises(ValueError, match="non-empty list"):
-            is_this_slop_batch([])
-
-    def test_batch_single_item(self) -> None:
-        """Batch with single item should work."""
-        texts = ["Single item batch test."]
-        results = is_this_slop_batch(texts)
-
-        assert len(results) == 1
-        assert isinstance(results[0], Prediction)
-
-    def test_batch_order_preserved(self) -> None:
-        """Results should match input order."""
-        texts = ["First", "Second", "Third"]
-        results = is_this_slop_batch(texts)
-
-        # Each result should correspond to its input
-        # We can't test exact values, but we can verify length and type
-        assert len(results) == len(texts)
-        for result in results:
-            assert isinstance(result, Prediction)
-
-    def test_batch_vs_single_consistency(self) -> None:
-        """Batch inference should produce same results as individual calls."""
-        texts = ["Consistency test one.", "Consistency test two."]
-
-        # Batch inference
-        batch_results = is_this_slop_batch(texts)
-
-        # Individual inference
-        single_results = [is_this_slop(text) for text in texts]
-
-        # Results should match
-        for batch, single in zip(batch_results, single_results, strict=False):
+        batch_results = analyze_batch(texts)
+        single_results = [analyze(t) for t in texts]
+        assert len(batch_results) == len(texts)
+        for batch, single in zip(batch_results, single_results, strict=True):
             assert abs(batch.ai_probability - single.ai_probability) < 1e-6
             assert batch.classification == single.classification
 
-    def test_batch_with_custom_threshold(self) -> None:
-        """Batch inference should respect custom threshold."""
-        texts = ["Test 1", "Test 2", "Test 3"]
-        threshold = 0.7
+    def test_batch_empty_list(self) -> None:
+        with pytest.raises(ValueError, match="non-empty list"):
+            analyze_batch([])
 
-        results = is_this_slop_batch(texts, threshold=threshold)
-
-        # Verify threshold is applied to all results
-        for result in results:
-            if result.ai_probability >= threshold:
-                assert result.classification == "AI"
-            else:
-                assert result.classification == "Human"
-
-    def test_batch_large(self) -> None:
-        """Large batch should be processed efficiently."""
-        texts = [f"Test text number {i}" for i in range(100)]
-        results = is_this_slop_batch(texts)
-
-        assert len(results) == 100
-        assert all(isinstance(r, Prediction) for r in results)
-
-    def test_batch_mixed_lengths(self) -> None:
-        """Batch with texts of varying lengths should work."""
+    def test_batch_with_custom_threshold_and_mixed_lengths(self) -> None:
         texts = ["Short", "Medium length text here", "Very long text " * 50]
-        results = is_this_slop_batch(texts)
-
+        results = analyze_batch(texts, threshold=0.7)
         assert len(results) == 3
-        assert all(isinstance(r, Prediction) for r in results)
+        for r in results:
+            assert r.basis is Basis.THRESHOLD
+            assert r.classification == ("ai" if r.ai_probability >= 0.7 else "human")
+
+    def test_batch_accepts_any_iterable_and_fails_on_blank(self) -> None:
+        assert len(analyze_batch(t for t in ("One text.", "Two text."))) == 2
+        with pytest.raises(ValueError, match="empty"):
+            analyze_batch(["Fine text.", ""])
+
+    def test_each_blank_and_empty_and_consistency(self) -> None:
+        assert analyze_each([]) == []
+        results = analyze_each(["Fine text.", "", "More fine text."])
+        assert len(results) == 3
+        assert isinstance(results[0], Analysis)
+        assert results[1] is None
+        assert isinstance(results[2], Analysis)
+
+        text = "Consistency between each and single."
+        (each,) = analyze_each([text])
+        assert each is not None
+        assert abs(each.ai_probability - analyze(text).ai_probability) < 1e-4
+
+    def test_strategy_options_keep_results(self) -> None:
+        texts = ["First test text.", "A second, somewhat longer test text.", "Third."]
+        default = analyze_batch(texts)
+        for docs_per_forward, concurrent in ((1, False), (2, True), (None, False), (3, None)):
+            tuned = analyze_batch(texts, docs_per_forward=docs_per_forward, concurrent=concurrent)
+            for a, b in zip(tuned, default, strict=True):
+                assert a.ai_probability == pytest.approx(b.ai_probability, abs=1e-5)
+                assert a.classification == b.classification
+        assert analyze(texts[0], docs_per_forward=1) == analyze(texts[0])
+        for bad in (0, -1):
+            with pytest.raises(ValueError, match="docs_per_forward"):
+                analyze_batch(texts, docs_per_forward=bad)
+            with pytest.raises(ValueError, match="docs_per_forward"):
+                classify(texts[0], docs_per_forward=bad)
+
+    def test_backend_selection(self) -> None:
+        assert Backend.FLEX in available_backends()
+        assert all(isinstance(backend, Backend) for backend in available_backends())
+        assert "auto" not in available_backends()
+        text = "Backend selection keeps the score."
+        assert analyze(text, backend="flex") == analyze(text) == analyze(text, backend=Backend.FLEX)
+        assert analyze_batch([text], backend="flex")[0] == analyze(text)
+        with pytest.raises(ValueError, match="unknown backend"):
+            analyze(text, backend="tpu")
+        for backend in Backend:
+            # Every member is a name Rust knows: it runs, or this build or host lacks it.
+            if backend in {Backend.AUTO, *available_backends()}:
+                backend_info(backend=backend)
+            else:
+                with pytest.raises(ValueError, match="unavailable"):
+                    backend_info(backend=backend)
+        if "cuda" not in available_backends():
+            with pytest.raises(ValueError, match="unavailable"):
+                analyze(text, backend="cuda")
+            with pytest.raises(ValueError, match="unavailable"):
+                backend_info(backend="cuda")
+        assert backend_info(backend="flex") == BackendInfo(backend=Backend.FLEX, device="flex")
+        assert fallback_report(backend="flex") is None
+        warm_up(backend="flex")
+
+    def test_backend_reads_the_environment(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("IS_IT_SLOP_BACKEND", "bogus")
+        with pytest.raises(ValueError, match="IS_IT_SLOP_BACKEND"):
+            analyze("Some text.")
+        assert backend_info(backend="flex").backend == "flex"
+        monkeypatch.setenv("IS_IT_SLOP_BACKEND", "flex")
+        assert backend_info().backend == "flex"
+
+    def test_classification_values_match_the_cli(self) -> None:
+        assert Classification.AI == "ai"
+        assert Classification.AI.label == "AI"
+        assert Classification.UNCERTAIN.label == "Uncertain"
+        assert Verdict.AI_ASSISTED == "ai_assisted"
+        assert str(analyze("Some text.", threshold=0.0)).startswith("AI (AI: ")
+
+    def test_cpu_fallback_option_keeps_results(self) -> None:
+        text = "A short sentence for the fallback option."
+        base = analyze(text)
+        assert analyze(text, cpu_fallback=False).ai_probability == base.ai_probability
+        assert classify(text, cpu_fallback=False) == base.classification
+        assert analyze_batch([text], cpu_fallback=False)[0].ai_probability == base.ai_probability
+        each = analyze_each([text], cpu_fallback=False)[0]
+        assert each is not None
+        assert each.ai_probability == base.ai_probability
 
 
 class TestEdgeCases:
     """Test edge cases and error handling."""
 
-    def test_empty_string(self) -> None:
-        """Empty string raises ValueError."""
-        with pytest.raises(ValueError, match="non-empty"):
-            is_this_slop("")
+    def test_blank_inputs(self) -> None:
+        for blank in ("", "   \n\t  "):
+            with pytest.raises(ValueError, match="non-empty"):
+                analyze(blank)
+            with pytest.raises(ValueError, match="non-empty"):
+                classify(blank)
 
-    def test_whitespace_only(self) -> None:
-        """Whitespace-only text raises ValueError, same as empty string."""
-        with pytest.raises(ValueError, match="non-empty"):
-            is_this_slop("   \n\t  ")
-
-    def test_special_characters(self) -> None:
-        """Text with special characters should work."""
-        text = "Test with émojis 🚀 and spëcial çhars ñ"
-        result = is_this_slop(text)
-
-        assert isinstance(result, Prediction)
-
-    def test_unicode_text(self) -> None:
-        """Unicode text in various scripts should work."""
-        texts = [
-            "日本語テキスト",  # Japanese
-            "Текст на русском",  # Russian
-            "النص العربي",  # Arabic
-            "中文文本",  # Chinese
-        ]
-
-        for text in texts:
-            result = is_this_slop(text)
-            assert isinstance(result, Prediction)
-
-    def test_html_entities(self) -> None:
-        """Text with HTML entities should be cleaned."""
-        text = "Test&nbsp;with&mdash;HTML&quot;entities"
-        result = is_this_slop(text)
-
-        assert isinstance(result, Prediction)
-
-    def test_very_long_single_text(self) -> None:
-        """Very long text should not cause issues."""
-        # ~2000 words
-        long_text = "word " * 2000
-        result = is_this_slop(long_text)
-
-        assert isinstance(result, Prediction)
+    def test_unicode_and_html_entities(self) -> None:
+        for text in (
+            "Test with émojis 🚀 and spëcial çhars ñ",
+            "日本語テキスト",
+            "Текст на русском",
+            "النص العربي",
+            "Test&nbsp;with&mdash;HTML&quot;entities",
+        ):
+            assert isinstance(analyze(text), Analysis)
 
     def test_threshold_validation(self) -> None:
-        """Out-of-range threshold raises ValueError."""
         text = "Threshold validation test"
-
-        # Valid thresholds should work
-        is_this_slop(text, threshold=0.5)
-        is_this_slop(text, threshold=0.0)
-        is_this_slop(text, threshold=1.0)
-
+        analyze(text, threshold=0.0)
+        analyze(text, threshold=0.5)
+        analyze(text, threshold=1.0)
         with pytest.raises(ValueError, match="threshold"):
-            is_this_slop(text, threshold=-0.1)
-
+            analyze(text, threshold=-0.1)
         with pytest.raises(ValueError, match="threshold"):
-            is_this_slop(text, threshold=1.5)
+            analyze(text, threshold=1.5)
+        with pytest.raises(ValueError, match="top_sentences"):
+            analyze(text, top_sentences=-1)
+        with pytest.raises(ValueError, match="top_sentences"):
+            analyze("", top_sentences=-1)
+        with pytest.raises(ValueError, match="top_sentences"):
+            analyze_batch([text], top_sentences=-1)
+        with pytest.raises(ValueError, match="top_sentences"):
+            analyze_each([], top_sentences=-1)
+
+
+class TestApiShapeAndTokens:
+    """Enum labels, immutability, spans, and warnings."""
+
+    TEXT = "This is a test text for the token analysis. " * 40
+
+    def test_enums_and_immutability(self) -> None:
+        result = analyze("A short note.")
+        assert isinstance(result.classification, Classification)
+        assert isinstance(result.basis, Basis)
+        assert isinstance(result.strength, Strength)
+        assert result.is_short_text
+        assert result.strength is Strength.CLOSE
+        assert result.classification is Classification.UNCERTAIN
+        assert result.basis is Basis.TOO_SHORT
+        assert 0.0 < result.ai_probability < 1.0
+        assert analyze("Basis check text.", threshold=0.5).basis is Basis.THRESHOLD
+        assert result == analyze("A short note.")
+        assert hash(result) == hash(analyze("A short note."))
+        with pytest.raises(AttributeError):
+            result.ai_probability = 0.0  # ty: ignore[invalid-assignment]  # pyright: ignore[reportAttributeAccessIssue]
+
+    def test_shares_and_hotspots(self) -> None:
+        result = analyze(self.TEXT)
+        assert result.token_count > 0
+        assert abs(result.ai_share + result.ai_assisted_share + result.human_share - 1.0) < 1e-5
+        assert result.hotspots is None
+
+        text = "Ünïcödé ✓ " * 80
+        spots = analyze(text, spans=True).hotspots
+        assert spots is not None
+        previous_end = 0
+        for spot in spots:
+            assert isinstance(spot, Hotspot)
+            assert previous_end <= spot.start < spot.end <= len(text)
+            assert spot.verdict in {Verdict.AI, Verdict.AI_ASSISTED, Verdict.HUMAN}
+            previous_end = spot.end
+
+        texts = [self.TEXT, text]
+        expected = [analyze(t, spans=True).hotspots for t in texts]
+        assert [r.hotspots for r in analyze_batch(texts, spans=True)] == expected
+        assert [r.hotspots for r in analyze_each([*texts, ""], spans=True) if r] == expected
+        assert not analyze(self.TEXT).is_short_text

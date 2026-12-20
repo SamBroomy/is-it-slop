@@ -1,0 +1,37 @@
+[project]
+name            = "curation"
+version         = "0.1.0"
+description     = "Builds the human/AI text dataset the is-it-slop model is trained and evaluated on."
+authors         = [
+    { name = "SamBroomy", email = "36888606+SamBroomy@users.noreply.github.com" },
+]
+requires-python = ">=3.15"
+readme          = "README.md"
+license         = { text = "MIT" }
+dependencies    = [
+    "huggingface-hub>=2.4.0",
+    "ijson>=3.3",
+    "is-it-slop-preprocessing",
+    "kagglehub>=1.0.3",
+    "loguru>=0.7.3",
+    "polars==2.2.0",  # pinned: hash() (which picks the rows) is only stable within a version
+    "python-dotenv>=1.2.4",
+]
+
+[project.scripts]
+curation = "curation.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=9.2.0"]
+
+[build-system]
+requires      = ["uv_build>=0.14.0,<0.15"]
+build-backend = "uv_build"
+
+[tool.pytest]
+filterwarnings = ["error"]
+strict         = true
+testpaths      = ["tests"]
+
+[tool.uv.sources]
+is-it-slop-preprocessing = { workspace = true }

@@ -1,260 +1,577 @@
 """Internal interface for the `is_it_slop` package.
 
-This module provides thin Python wrappers around Rust bindings to ensure
-excellent IDE support with type hints and documentation.
-All core functionality is implemented in Rust for maximum performance.
+Thin Python wrappers around the Rust bindings, so IDEs get real type hints and
+documentation. All inference runs in Rust (a Burn model embedded in the extension
+module, no runtime dependencies).
 """
 
 from __future__ import annotations
 
-from typing import Final, Literal
+import math
+import struct
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import TYPE_CHECKING, Final
 
-from ._is_it_slop_rust_bindings import CLASSIFICATION_THRESHOLD as _CLASSIFICATION_THRESHOLD
-from ._is_it_slop_rust_bindings import MODEL_VERSION as _MODEL_VERSION
-from ._is_it_slop_rust_bindings import PredictionResult as _PredictionResult
-from ._is_it_slop_rust_bindings import __version__
-from ._is_it_slop_rust_bindings import is_this_slop as _is_this_slop
-from ._is_it_slop_rust_bindings import is_this_slop_batch as _is_this_slop_batch
+from is_it_slop._is_it_slop_rust_bindings import BRANCH_SPLIT_GAP as _BRANCH_SPLIT_GAP
+from is_it_slop._is_it_slop_rust_bindings import DOC_AI_THRESHOLD as _DOC_AI_THRESHOLD
+from is_it_slop._is_it_slop_rust_bindings import DOC_HUMAN_THRESHOLD as _DOC_HUMAN_THRESHOLD
+from is_it_slop._is_it_slop_rust_bindings import MIN_JUDGED_TOKENS as _MIN_JUDGED_TOKENS
+from is_it_slop._is_it_slop_rust_bindings import MIXED_MIN_SHARE as _MIXED_MIN_SHARE
+from is_it_slop._is_it_slop_rust_bindings import MODEL_VERSION as _MODEL_VERSION
+from is_it_slop._is_it_slop_rust_bindings import SHORT_TEXT_WARNING_TOKENS as _SHORT_TEXT_WARNING_TOKENS
+from is_it_slop._is_it_slop_rust_bindings import AnalysisResult as _AnalysisResult
+from is_it_slop._is_it_slop_rust_bindings import Chunk as _Chunk
+from is_it_slop._is_it_slop_rust_bindings import Hotspot as _Hotspot
+from is_it_slop._is_it_slop_rust_bindings import SentenceScore as _SentenceScore
+from is_it_slop._is_it_slop_rust_bindings import Truncation as _Truncation
+from is_it_slop._is_it_slop_rust_bindings import __version__
+from is_it_slop._is_it_slop_rust_bindings import analyze as _analyze
+from is_it_slop._is_it_slop_rust_bindings import analyze_batch as _analyze_batch
+from is_it_slop._is_it_slop_rust_bindings import analyze_each as _analyze_each
+from is_it_slop._is_it_slop_rust_bindings import available_backends as _available_backends
+from is_it_slop._is_it_slop_rust_bindings import backend_info as _backend_info
+from is_it_slop._is_it_slop_rust_bindings import classify as _classify
+from is_it_slop._is_it_slop_rust_bindings import fallback_report as _fallback_report
+from is_it_slop._is_it_slop_rust_bindings import warm_up as _warm_up
 
-CLASSIFICATION_THRESHOLD: Final[float] = _CLASSIFICATION_THRESHOLD
-"""Default classification threshold between 0.0 and 1.0.
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
-If P(AI) >= threshold, the text is classified as AI-generated.
-Lower thresholds are more sensitive (classify more as AI), higher thresholds are more conservative (classify more as Human).
-This threshold is optimized for overall f1 score based on validation data and is used by default in prediction functions.
-"""
+DOC_AI_THRESHOLD: Final[float] = _DOC_AI_THRESHOLD
+"""Calibrated probability at or above which a document reads as AI (fitted at 1% validation FPR)."""
+
+DOC_HUMAN_THRESHOLD: Final[float] = _DOC_HUMAN_THRESHOLD
+"""Calibrated probability at or below which a document reads as Human (fitted at 2% validation FNR)."""
 
 MODEL_VERSION: Final[str] = _MODEL_VERSION
 """Version of the underlying ML model used for predictions."""
 
+SHORT_TEXT_WARNING_TOKENS: Final[int] = _SHORT_TEXT_WARNING_TOKENS
+"""Token count below which `is_short_text` is raised."""
+
+MIN_JUDGED_TOKENS: Final[int] = _MIN_JUDGED_TOKENS
+"""Token count below which the default verdict is `Uncertain` with `Basis.TOO_SHORT`."""
+
+MIXED_MIN_SHARE: Final[float] = _MIXED_MIN_SHARE
+"""Minimum opposing token share required to classify a document as Mixed."""
+
+BRANCH_SPLIT_GAP: Final[float] = _BRANCH_SPLIT_GAP
+"""Minimum gap between syntactic and lexical probabilities that counts as branch disagreement."""
+
 __all__ = [
-    "CLASSIFICATION_THRESHOLD",
+    "BRANCH_SPLIT_GAP",
+    "DOC_AI_THRESHOLD",
+    "DOC_HUMAN_THRESHOLD",
+    "MIN_JUDGED_TOKENS",
+    "MIXED_MIN_SHARE",
     "MODEL_VERSION",
-    "Prediction",
+    "SHORT_TEXT_WARNING_TOKENS",
+    "Analysis",
+    "Backend",
+    "BackendInfo",
+    "Basis",
+    "Chunk",
+    "Classification",
+    "FallbackReport",
+    "Hotspot",
+    "SentenceScore",
+    "Strength",
+    "Truncation",
+    "Verdict",
     "__version__",
-    "is_this_slop",
-    "is_this_slop_batch",
-    "predict",
-    "predict_batch",
+    "analyze",
+    "analyze_batch",
+    "analyze_each",
+    "available_backends",
+    "backend_info",
+    "classify",
+    "fallback_report",
+    "warm_up",
 ]
 
 
-class Prediction:
-    """Result of a prediction containing probabilities and classification.
+class Classification(StrEnum):
+    """Four-way authorship verdict for a text. Values match the CLI's JSON output."""
 
-    This is a thin wrapper around the Rust PredictionResult type, providing
-    full type hints and documentation for an excellent IDE experience.
+    HUMAN = "human"
+    AI = "ai"
+    MIXED = "mixed"
+    UNCERTAIN = "uncertain"
 
-    Attributes:
-        human_probability: Probability that the text is human-written (0.0 to 1.0)
-        ai_probability: Probability that the text is AI-generated (0.0 to 1.0)
-        classification: Classification label ("Human" or "AI")
+    @property
+    def label(self) -> str:
+        """Display label, such as `AI` or `Human`.
 
-    Examples:
-        >>> result = is_this_slop("Some text")
-        >>> print(result.human_probability)
-        0.847
-        >>> print(result.ai_probability)
-        0.153
-        >>> print(result.classification)
-        "Human"
-
-        >>> # Use in conditionals
-        >>> if result.classification == "AI":
-        ...     print(f"Detected slop with {result.ai_probability:.1%} confidence")
-
-        >>> # Check probabilities directly
-        >>> if result.ai_probability > 0.8:
-        ...     print("High confidence AI-generated")
-
-    """
-
-    __slots__ = ("_inner",)
-
-    def __init__(self, inner: _PredictionResult) -> None:
-        """Initialize from Rust PredictionResult.
-
-        Args:
-            inner: The underlying Rust PredictionResult object
+        Returns:
+            str: The label the CLI prints for this verdict.
 
         """
-        self._inner = inner
+        return "AI" if self is Classification.AI else self.value.capitalize()
+
+
+class Basis(StrEnum):
+    """The rule that produced a `Classification`."""
+
+    SCORE = "score"
+    SPANS = "spans"
+    CONTRADICTION = "contradiction"
+    THRESHOLD = "threshold"
+    TOO_SHORT = "too_short"
+
+
+class Strength(StrEnum):
+    """How firmly the evidence supports a `Classification`."""
+
+    CLEAR = "clear"
+    CLOSE = "close"
+
+
+class Verdict(StrEnum):
+    """Three-class token/span provenance verdict from the 3-state CRF decoder."""
+
+    HUMAN = "human"
+    AI_ASSISTED = "ai_assisted"
+    AI = "ai"
+
+
+class Backend(StrEnum):
+    """An inference backend. Values match the CLI's `--backend` names; any of them is also accepted as a plain string."""
+
+    AUTO = "auto"
+    FLEX = "flex"
+    CUDA = "cuda"
+    ROCM = "rocm"
+    METAL = "metal"
+    WGPU = "wgpu"
+    VULKAN = "vulkan"
+
+
+@dataclass(frozen=True, slots=True)
+class BackendInfo:
+    """The backend and device a detector runs on."""
+
+    backend: Backend
+    """The concrete backend, such as `Backend.FLEX` or `Backend.CUDA`; never `Backend.AUTO`."""
+    device: str
+    """Device label, such as `flex` or `cuda:0`."""
+
+
+@dataclass(frozen=True, slots=True)
+class FallbackReport:
+    """What the accelerator fallback did after a runtime device failure."""
+
+    backend: Backend
+    """The accelerator that failed."""
+    failures: int
+    """Failed accelerator forward passes since the process started."""
+    cpu_groups: int
+    """Groups scored on Flex because of a failure or cooldown."""
+    consecutive_failures: int
+    """Consecutive failures still blocking the accelerator; `0` means it recovered."""
+    last_error: str | None
+    """First line of the most recent device error."""
+    retry_in_seconds: float | None
+    """Seconds until the next accelerator probe while cooling down."""
+    summary: str = field(repr=False)
+
+    def __str__(self) -> str:
+        """Return the one-line summary the CLI prints.
+
+        Returns:
+            str: Summary of failures, Flex groups and the last error.
+
+        """
+        return self.summary
+
+
+@dataclass(frozen=True, slots=True)
+class Chunk:
+    """One 256-token chunk the model scored (character offsets into the input text)."""
+
+    start: int
+    end: int
+    ai_probability: float
 
     @property
     def human_probability(self) -> float:
-        """Probability that the text is human-written (0.0 to 1.0)."""
-        return self._inner.human_probability
-
-    @property
-    def ai_probability(self) -> float:
-        """Probability that the text is AI-generated (0.0 to 1.0)."""
-        return self._inner.ai_probability
-
-    @property
-    def classification(self) -> Literal["Human", "AI"]:
-        """Classification label ("Human" or "AI")."""
-        return self._inner.classification  # type: ignore[return-value]
-
-    @property
-    def num_chunks(self) -> int:
-        """Number of text chunks processed (usually 1 for short texts, more for long)."""
-        return self._inner.num_chunks
-
-    @property
-    def chunk_agreement(self) -> float:
-        """Agreement score across chunks (0.5 to 1.0).
-
-        1.0 means all chunks agree on classification.
-        0.5 means chunks are evenly split.
-        For single-chunk texts, this is always 1.0.
-        """
-        return self._inner.chunk_agreement
-
-    def __repr__(self) -> str:
-        """Return a detailed string representation.
+        """Complement `1.0 - ai_probability`.
 
         Returns:
-            str: Detailed representation of the prediction
+            float: Human probability for this chunk.
 
         """
-        return self._inner.__repr__()
+        return 1.0 - self.ai_probability
+
+
+@dataclass(frozen=True, slots=True)
+class Hotspot:
+    """A sentence-aligned stretch of the text with a single provenance verdict (character offsets into the input text)."""
+
+    start: int
+    end: int
+    verdict: Verdict
+    tokens: int
+    ai_probability: float
+
+
+@dataclass(frozen=True, slots=True)
+class SentenceScore:
+    """One sentence scored by the pre-CRF token head (character offsets into the input text)."""
+
+    start: int
+    end: int
+    tokens: int
+    ai_probability: float
+
+
+@dataclass(frozen=True, slots=True)
+class Truncation:
+    """How much of a too-long text the model read, always from its start.
+
+    Characters are Unicode code points, as Python string indices count them.
+    """
+
+    tokens_read: int
+    chars_read: int
+    chars_total: int
+
+
+@dataclass(frozen=True, slots=True)
+class Analysis:
+    """Immutable result of analysing one text."""
+
+    human_probability: float
+    ai_probability: float
+    classification: Classification
+    basis: Basis
+    strength: Strength
+    num_chunks: int
+    chunk_dispersion: float | None
+    token_count: int
+    is_short_text: bool
+    is_mixed_content: bool
+    is_truncated: bool
+    truncation: Truncation | None
+    """The part of the text the model read, or `None` unless `is_truncated`."""
+    ai_share: float
+    ai_assisted_share: float
+    human_share: float
+    syntactic_ai_probability: float
+    lexical_ai_probability: float
+    branch_disagreement: float
+    raw_token_ai_mean: float
+    chunks: tuple[Chunk, ...] = ()
+    hotspots: tuple[Hotspot, ...] | None = None
+    top_ai_sentences: tuple[SentenceScore, ...] = ()
+    threshold: float | None = None
+    """The binary threshold override the analysis was made with, or `None` for the four-way bands."""
+    token_probabilities: tuple[float, ...] = field(default=(), repr=False)
+    """The CRF marginal AI probability of each token the model read, `token_count` long."""
+
+    def is_ai_at(self, threshold: float) -> bool:
+        """Return whether `ai_probability` reaches `threshold`, without running the model again.
+
+        Returns:
+            bool: `True` if `ai_probability >= threshold`.
+
+        Raises:
+            ValueError: If threshold is not in [0, 1].
+
+        """  # ruff: ignore[extraneous-docstring-exception]
+        _validate_options(threshold=threshold)
+        # Compare in f32 as Rust does: `ai_probability` is an exact f32, and the threshold rounds
+        # to one.
+        (threshold_f32,) = struct.unpack("f", struct.pack("f", threshold))
+        return self.ai_probability >= threshold_f32
+
+    def classification_at(self, threshold: float) -> Classification:
+        """Return the binary verdict at `threshold` (`AI` if `ai_probability >= threshold`, else `Human`).
+
+        Returns:
+            Classification: `Classification.AI` or `Classification.HUMAN`.
+
+        Raises:
+            ValueError: If threshold is not in [0, 1].
+
+        """  # ruff: ignore[extraneous-docstring-exception]
+        return Classification.AI if self.is_ai_at(threshold) else Classification.HUMAN
 
     def __str__(self) -> str:
-        """Return a human-readable string representation.
+        """Return a short summary.
 
         Returns:
-            str: Human-readable summary of the prediction
+            str: Summary string such as `AI (AI: 91.3%)`.
 
         """
-        return self._inner.__str__()
+        return f"{self.classification.label} (AI: {self.ai_probability * 100:.1f}%)"
 
 
-def is_this_slop(text: str, threshold: float | None = None) -> Prediction:
-    """Predict whether text is AI-generated (slop) or human-written.
+def _to_chunk(inner: _Chunk) -> Chunk:
+    return Chunk(start=inner.start, end=inner.end, ai_probability=inner.ai_probability)
 
-    This function analyzes the given text using a trained ML model to determine
-    whether it was likely generated by an AI system or written by a human.
 
-    Args:
-        text: Input text to classify. Must be a non-empty string.
-        threshold: Classification threshold between 0.0 and 1.0 (default: built-in
-            threshold optimized for overall f1). If P(AI) >= threshold, the text is classified as AI-generated.
-            Lower thresholds are more sensitive (classify more as AI), higher thresholds
-            are more conservative (classify more as Human).
+def _to_hotspot(inner: _Hotspot) -> Hotspot:
+    return Hotspot(
+        start=inner.start,
+        end=inner.end,
+        verdict=Verdict(inner.verdict),
+        tokens=inner.tokens,
+        ai_probability=inner.ai_probability,
+    )
 
-    Returns:
-        Prediction: A result object containing probabilities and classification.
+
+def _to_truncation(inner: _Truncation) -> Truncation:
+    return Truncation(tokens_read=inner.tokens_read, chars_read=inner.chars_read, chars_total=inner.chars_total)
+
+
+def _to_sentence(inner: _SentenceScore) -> SentenceScore:
+    return SentenceScore(start=inner.start, end=inner.end, tokens=inner.tokens, ai_probability=inner.ai_probability)
+
+
+def _to_analysis(inner: _AnalysisResult) -> Analysis:
+    return Analysis(
+        human_probability=inner.human_probability,
+        ai_probability=inner.ai_probability,
+        classification=Classification(inner.classification),
+        basis=Basis(inner.basis),
+        strength=Strength(inner.strength),
+        num_chunks=inner.num_chunks,
+        chunk_dispersion=inner.chunk_dispersion,
+        token_count=inner.token_count,
+        is_short_text=inner.is_short_text,
+        is_mixed_content=inner.is_mixed_content,
+        is_truncated=inner.is_truncated,
+        truncation=None if inner.truncation is None else _to_truncation(inner.truncation),
+        ai_share=inner.ai_share,
+        ai_assisted_share=inner.ai_assisted_share,
+        human_share=inner.human_share,
+        syntactic_ai_probability=inner.syntactic_ai_probability,
+        lexical_ai_probability=inner.lexical_ai_probability,
+        branch_disagreement=inner.branch_disagreement,
+        raw_token_ai_mean=inner.raw_token_ai_mean,
+        chunks=tuple(_to_chunk(c) for c in inner.chunks),
+        hotspots=None if inner.hotspots is None else tuple(_to_hotspot(h) for h in inner.hotspots),
+        top_ai_sentences=tuple(_to_sentence(s) for s in inner.top_ai_sentences),
+        threshold=inner.threshold,
+        token_probabilities=tuple(inner.token_probabilities),
+    )
+
+
+def _validate_options(*, threshold: float | None, docs_per_forward: int | None = None, top_sentences: int = 0) -> None:
+    if threshold is not None and (not math.isfinite(threshold) or threshold < 0.0 or threshold > 1.0):
+        msg = f"Invalid threshold: expected finite value in [0.0, 1.0], got {threshold}"
+        raise ValueError(msg)
+    if docs_per_forward is not None and docs_per_forward < 1:
+        msg = f"Invalid docs_per_forward: must be at least 1, got {docs_per_forward}"
+        raise ValueError(msg)
+    if top_sentences < 0:
+        msg = f"top_sentences must be >= 0, got {top_sentences}"
+        raise ValueError(msg)
+
+
+def warm_up(*, backend: Backend | str | None = None, cpu_fallback: bool | None = None) -> None:
+    """Prepare the model for a backend so the first real call is fast, blocking until an accelerator is ready.
 
     Raises:
-        ValueError: If text is empty or whitespace-only, or threshold is not in [0, 1].
+        ValueError: If the backend is unknown or unavailable in this build.
+        RuntimeError: If the accelerator fails to initialise.
 
-    Examples:
-        >>> result = is_this_slop("This is some text")
-        >>> print(result.classification)
-        "Human"
-        >>> print(f"AI probability: {result.ai_probability:.2%}")
-        AI probability: 15.23%
+    """  # ruff: ignore[extraneous-docstring-exception]
+    _warm_up(backend=backend, cpu_fallback=cpu_fallback)
 
-        >>> # Use custom threshold
-        >>> result = is_this_slop("Generated content", threshold=0.7)
-        >>> if result.classification == "AI":
-        ...     print(f"Detected slop with {result.ai_probability:.1%} confidence")
 
-        >>> # Access probabilities directly
-        >>> if result.ai_probability > 0.8:
-        ...     print("High confidence AI-generated text")
+def backend_info(*, backend: Backend | str | None = None) -> BackendInfo:
+    """Return the backend and device calls with this `backend` run on.
+
+    Returns:
+        BackendInfo: The concrete backend and its device label.
+
+    Raises:
+        ValueError: If the backend is unknown or unavailable in this build.
+
+    """  # ruff: ignore[extraneous-docstring-exception]
+    info = _backend_info(backend=backend)
+    return BackendInfo(backend=Backend(info.backend), device=info.device)
+
+
+def fallback_report(*, backend: Backend | str | None = None) -> FallbackReport | None:
+    """Return what the accelerator fallback has done in this process for a backend.
+
+    Returns:
+        FallbackReport | None: The report, or `None` if the backend's device has not failed.
+
+    Raises:
+        ValueError: If the backend is unknown or unavailable in this build.
+
+    """  # ruff: ignore[extraneous-docstring-exception]
+    report = _fallback_report(backend=backend)
+    if report is None:
+        return None
+    return FallbackReport(
+        backend=Backend(report.backend),
+        failures=report.failures,
+        cpu_groups=report.cpu_groups,
+        consecutive_failures=report.consecutive_failures,
+        last_error=report.last_error,
+        retry_in_seconds=report.retry_in_seconds,
+        summary=str(report),
+    )
+
+
+def available_backends() -> list[Backend]:
+    """List the inference backends this build can run on this host.
+
+    Returns:
+        list[Backend]: Backends in preference order (always includes `Backend.FLEX`).
 
     """
-    if not text or not text.strip():
-        msg = "Input text must be non-empty"
-        raise ValueError(msg)
-    if threshold is not None and not 0.0 <= threshold <= 1.0:
-        msg = f"threshold must be in [0.0, 1.0], got {threshold}"
-        raise ValueError(msg)
-    return Prediction(_is_this_slop(text, threshold))
+    return [Backend(name) for name in _available_backends()]
 
 
-def is_this_slop_batch(texts: list[str], threshold: float | None = None) -> list[Prediction]:
-    """Predict whether multiple texts are AI-generated (slop) or human-written.
+def analyze(
+    text: str,
+    *,
+    threshold: float | None = None,
+    docs_per_forward: int | None = None,
+    concurrent: bool | None = None,
+    backend: Backend | str | None = None,
+    cpu_fallback: bool | None = None,
+    spans: bool = False,
+    top_sentences: int = 0,
+) -> Analysis:
+    """Analyse one text and return its calibrated scores, verdict, and diagnostics.
 
-    Efficiently processes multiple texts in a single batch, which is faster than
-    calling is_this_slop() individually for each text.
-
-    Args:
-        texts: List of input texts to classify. Must be a non-empty list of strings.
-        threshold: Classification threshold between 0.0 and 1.0 (default: built-in
-            threshold optimized for overall f1). Applied uniformly to all texts in the batch.
-
-    Returns:
-        list[Prediction]: List of prediction results, one for each input text,
-            in the same order as the input.
-
-    Raises:
-        ValueError: If texts is empty or threshold is not in [0, 1].
-
-    Examples:
-        >>> texts = ["First text", "Second text", "Third text"]
-        >>> results = is_this_slop_batch(texts)
-        >>> for text, result in zip(texts, results):
-        ...     print(f"{text}: {result.classification}")
-        First text: Human
-        Second text: AI
-        Third text: Human
-
-        >>> # Count AI-generated texts
-        >>> ai_count = sum(1 for r in results if r.classification == "AI")
-        >>> print(f"Found {ai_count} slop texts out of {len(texts)}")
-        Found 1 slop texts out of 3
-
-        >>> # Filter high-confidence AI texts
-        >>> slop = [(text, result) for text, result in zip(texts, results) if result.ai_probability > 0.8]
-
-        >>> # Use custom threshold for entire batch
-        >>> conservative_results = is_this_slop_batch(texts, threshold=0.9)
-
-    """
-    if not texts:
-        msg = "Input texts must be a non-empty list"
-        raise ValueError(msg)
-    if threshold is not None and not 0.0 <= threshold <= 1.0:
-        msg = f"threshold must be in [0.0, 1.0], got {threshold}"
-        raise ValueError(msg)
-    return [Prediction(r) for r in _is_this_slop_batch(texts, threshold)]
-
-
-def predict(text: str, threshold: float | None = None) -> Prediction:
-    """Alias for [`is_this_slop`].
-
-    Predict whether text is AI-generated (slop) or human-written.
-
-    Args:
-        text: Input text to classify. Must be a non-empty string.
-        threshold: Classification threshold between 0.0 and 1.0.
+    `docs_per_forward` (at least 1) and `concurrent` tune batch scheduling: they change speed, never results.
+    `cpu_fallback=False` disables falling back to Flex after an accelerator failure. Left as `None`,
+    `backend` and `cpu_fallback` read `IS_IT_SLOP_BACKEND` and `IS_IT_SLOP_CPU_FALLBACK`, then fall
+    back to `auto` and `True`. `auto` scores each call on Flex or the device, whichever it predicts
+    is faster; naming the device always uses it.
 
     Returns:
-        Prediction: A result object containing probabilities and classification.
+        Analysis: Calibrated probabilities, verdict, branches, shares, chunks, and optional spans.
 
     Raises:
-        ValueError: If text is empty or whitespace-only, or threshold is not in [0, 1].
+        ValueError: If text is blank, threshold is not in [0, 1], docs_per_forward is below 1, top_sentences is
+            negative, or the backend is unknown or unavailable.
+        RuntimeError: If the accelerator fails and the failure cannot fall back to Flex.
 
-    """  # noqa: DOC502
-    return is_this_slop(text, threshold)
+    """  # ruff: ignore[extraneous-docstring-exception]
+    _validate_options(threshold=threshold, docs_per_forward=docs_per_forward, top_sentences=top_sentences)
+    return _to_analysis(
+        _analyze(
+            text,
+            threshold=threshold,
+            docs_per_forward=docs_per_forward,
+            concurrent=concurrent,
+            backend=backend,
+            cpu_fallback=cpu_fallback,
+            spans=spans,
+            top_sentences=top_sentences,
+        )
+    )
 
 
-def predict_batch(texts: list[str], threshold: float | None = None) -> list[Prediction]:
-    """Alias for [`is_this_slop_batch`].
-
-    Predict whether multiple texts are AI-generated (slop) or human-written.
-
-    Args:
-        texts: List of input texts to classify. Must be a non-empty list.
-        threshold: Classification threshold between 0.0 and 1.0.
+def classify(
+    text: str,
+    *,
+    threshold: float | None = None,
+    docs_per_forward: int | None = None,
+    concurrent: bool | None = None,
+    backend: Backend | str | None = None,
+    cpu_fallback: bool | None = None,
+) -> Classification:
+    """Classify one text and return its `Classification`.
 
     Returns:
-        list[Prediction]: List of prediction results, one for each input text.
+        Classification: Verdict for the text.
 
     Raises:
-        ValueError: If texts is empty or threshold is not in [0, 1].
+        ValueError: If text is blank, threshold is not in [0, 1], docs_per_forward is below 1, or the backend is
+            unknown or unavailable.
+        RuntimeError: If the accelerator fails and the failure cannot fall back to Flex.
 
-    """  # noqa: DOC502
-    return is_this_slop_batch(texts, threshold)
+    """  # ruff: ignore[extraneous-docstring-exception]
+    _validate_options(threshold=threshold, docs_per_forward=docs_per_forward)
+    return Classification(
+        _classify(
+            text,
+            threshold=threshold,
+            docs_per_forward=docs_per_forward,
+            concurrent=concurrent,
+            backend=backend,
+            cpu_fallback=cpu_fallback,
+        )
+    )
+
+
+def analyze_batch(
+    texts: Iterable[str],
+    *,
+    threshold: float | None = None,
+    docs_per_forward: int | None = None,
+    concurrent: bool | None = None,
+    backend: Backend | str | None = None,
+    cpu_fallback: bool | None = None,
+    spans: bool = False,
+    top_sentences: int = 0,
+) -> list[Analysis]:
+    """Analyse many texts at once; all or nothing.
+
+    Returns:
+        list[Analysis]: One analysis per input text, in input order.
+
+    Raises:
+        ValueError: If texts is empty, any text is blank, threshold is not in [0, 1], docs_per_forward is below 1,
+            top_sentences is negative, or the backend is unknown or unavailable.
+        RuntimeError: If the accelerator fails and the failure cannot fall back to Flex.
+
+    """  # ruff: ignore[extraneous-docstring-exception]
+    _validate_options(threshold=threshold, docs_per_forward=docs_per_forward, top_sentences=top_sentences)
+    results = _analyze_batch(
+        texts,
+        threshold=threshold,
+        docs_per_forward=docs_per_forward,
+        concurrent=concurrent,
+        backend=backend,
+        cpu_fallback=cpu_fallback,
+        spans=spans,
+        top_sentences=top_sentences,
+    )
+    return [_to_analysis(r) for r in results]
+
+
+def analyze_each(
+    texts: Iterable[str],
+    *,
+    threshold: float | None = None,
+    docs_per_forward: int | None = None,
+    concurrent: bool | None = None,
+    backend: Backend | str | None = None,
+    cpu_fallback: bool | None = None,
+    spans: bool = False,
+    top_sentences: int = 0,
+) -> list[Analysis | None]:
+    """Analyse many texts at once; blank texts yield `None` in place instead of raising.
+
+    Returns:
+        list[Analysis | None]: One entry per input text, in input order.
+
+    Raises:
+        ValueError: If threshold is not in [0, 1], docs_per_forward is below 1, top_sentences is negative, or the
+            backend is unknown or unavailable.
+        RuntimeError: If the accelerator fails and the failure cannot fall back to Flex.
+
+    """  # ruff: ignore[extraneous-docstring-exception]
+    _validate_options(threshold=threshold, docs_per_forward=docs_per_forward, top_sentences=top_sentences)
+    results = _analyze_each(
+        texts,
+        threshold=threshold,
+        docs_per_forward=docs_per_forward,
+        concurrent=concurrent,
+        backend=backend,
+        cpu_fallback=cpu_fallback,
+        spans=spans,
+        top_sentences=top_sentences,
+    )
+    return [None if r is None else _to_analysis(r) for r in results]

@@ -1,0 +1,41 @@
+{
+  "name": "is-it-slop-wasm",
+  "version": "0.7.0-rc.1",
+  "description": "WebAssembly bindings for is-it-slop (browser, Node.js, Bun, Deno).",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SamBroomy/is-it-slop.git",
+    "directory": "js/wasm"
+  },
+  "files": [
+    "dist/",
+    "pkg/",
+    "README.md"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "node": {
+        "types": "./dist/node.d.ts",
+        "default": "./dist/node.js"
+      },
+      "default": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    },
+    "./web": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test tests/test.mjs"
+  }
+}

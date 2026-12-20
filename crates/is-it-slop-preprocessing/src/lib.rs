@@ -1,38 +1,22 @@
-//! Fast TF-IDF text vectorization using token-level n-grams.
+//! Text preprocessing for the is-it-slop classifier.
 //!
-//! This crate provides high-performance text preprocessing for machine learning,
-//! using tiktoken BPE tokenization and sparse matrix operations. Designed for both
-//! training (via Python bindings) and inference (native Rust).
+//! Turns raw text into the token-level representation the model consumes:
 //!
-//! # Architecture
+//! 1. **Cleaning** — HTML entities, encoding artifacts, typographic punctuation, markdown,
+//!    whitespace
+//! 2. **Tokenization** — text → BPE token IDs using the embedded `joint-32k` BPE
+//! 3. **Chunking** — token IDs → fixed-size segments for long documents
 //!
-//! The pipeline consists of:
-//! 1. **Tokenization** - Text → BPE token IDs using tiktoken `o200k_base`
-//! 2. **N-gram extraction** - Token IDs → token n-grams (sequences of consecutive tokens)
-//! 3. **Counting** (`CountVectorizer`) - N-grams → sparse term-frequency matrix
-//! 4. **TF-IDF weighting** ([`TfidfVectorizer`]) - TF matrix → normalized TF-IDF features
-//!
-//! # Key Features
-//!
-//! - **Token n-grams**: Uses sequences of BPE tokens (not characters or words)
-//! - **Parallel processing**: Automatic parallelization via rayon for large datasets
-//! - **Sparse matrices**: Memory-efficient `sprs::CsMat` representation
-//! - **sklearn-compatible**: Python API matches sklearn's `TfidfVectorizer`
-//!
-//! # Example (Rust)
-//!
-//! ```rust
-//! use is_it_slop_preprocessing::pre_processor::{TfidfVectorizer, VectorizerParams};
-//!
-//! let texts = vec!["example text 1", "example text 2"];
-//! let params = VectorizerParams::new(10.0, 0.8, true); // min_df, max_df, sublinear_tf
-//! let (vectorizer, tfidf_matrix) = TfidfVectorizer::fit_transform(&texts, params);
-//! // N-gram range is fixed at 2-4 (bigrams through 4-grams)
-//! ```
-//!
-//! [`TfidfVectorizer`]: pre_processor::TfidfVectorizer
+//! Used from both training and inference so text becomes the same token grid
+//! everywhere. Large batches parallelize automatically via rayon.
 
-#[cfg(feature = "python")]
-mod python;
-
+pub mod encoder;
 pub mod pre_processor;
+
+/// Borrow any string slice as `&str`s.
+///
+/// Public batch functions accept `impl AsRef<str>` for ergonomics but do their work on `&[&str]`,
+/// so only this shell is monomorphised per caller type and the bodies compile once.
+pub(crate) fn as_strs<T: AsRef<str>>(texts: &[T]) -> Vec<&str> {
+    texts.iter().map(AsRef::as_ref).collect()
+}
