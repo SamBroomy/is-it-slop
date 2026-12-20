@@ -573,7 +573,7 @@ fn run_shape(args: &Args, writer: &mut CsvWriter) -> Result<()> {
 
 fn main() -> Result<()> {
     let mut argv: Vec<String> = std::env::args().collect();
-    let bench_mode = argv.iter().any(|arg| arg == "--bench");
+    let bench_mode = argv.iter().any(|arg| arg == "--bench" || arg == "--child");
     if !bench_mode {
         eprintln!(
             "bench_matrix: run with `cargo bench -p is-it-slop --bench matrix -- <args>` or `just inference::bench-matrix`"
