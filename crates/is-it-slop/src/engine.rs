@@ -212,8 +212,8 @@ pub(crate) fn route(
 const fn start_budget(backend: Backend) -> Duration {
     match backend {
         Backend::Cuda | Backend::Rocm => Duration::from_millis(2500),
-        Backend::Vulkan => Duration::from_millis(1200),
-        Backend::Wgpu | Backend::Metal => Duration::from_millis(600),
+        Backend::Metal | Backend::Vulkan => Duration::from_millis(1200),
+        Backend::Wgpu => Duration::from_millis(600),
         Backend::Auto | Backend::Flex => Duration::ZERO,
     }
 }

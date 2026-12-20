@@ -87,8 +87,7 @@ impl Strategy {
     pub(crate) const fn for_backend(backend: Backend) -> Self {
         match backend {
             Backend::Flex => Self::new(docs(1), Concurrency::Concurrent),
-            Backend::Metal => Self::new(docs(64), Concurrency::Sequential),
-            Backend::Cuda | Backend::Rocm | Backend::Wgpu | Backend::Vulkan => {
+            Backend::Metal | Backend::Cuda | Backend::Rocm | Backend::Wgpu | Backend::Vulkan => {
                 Self::new(docs(8), Concurrency::Sequential)
             }
             Backend::Auto => panic!("resolve the backend before selecting its strategy"),

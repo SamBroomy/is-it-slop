@@ -573,11 +573,13 @@ mod tests {
             Strategy::for_backend(Backend::Flex),
             Strategy::new(docs(1), Concurrency::Concurrent)
         );
-        assert_eq!(
-            Strategy::for_backend(Backend::Metal),
-            Strategy::new(docs(64), Concurrency::Sequential)
-        );
-        for backend in [Backend::Cuda, Backend::Rocm, Backend::Wgpu, Backend::Vulkan] {
+        for backend in [
+            Backend::Metal,
+            Backend::Cuda,
+            Backend::Rocm,
+            Backend::Wgpu,
+            Backend::Vulkan,
+        ] {
             assert_eq!(
                 Strategy::for_backend(backend),
                 Strategy::new(docs(8), Concurrency::Sequential),

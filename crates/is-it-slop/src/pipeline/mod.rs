@@ -47,14 +47,12 @@ pub(crate) struct Scored {
 /// Calls of [`Backend::Auto`] below this many documents route to Flex on a ready accelerator; a
 /// named accelerator scores every call.
 ///
-/// Metal's launch overhead is large enough that small warm calls are still faster on Flex; on
-/// CUDA/WGPU warm device calls win from one document. This threshold only applies once the device
-/// is ready.
+/// Warm device calls win from one document on every measured accelerator (CUDA, WGPU, Metal). This
+/// threshold only applies once the device is ready.
 #[cfg(accelerated)]
 pub(crate) const fn cpu_route_limit(backend: Backend) -> usize {
     match backend {
-        Backend::Metal => 8,
-        Backend::Cuda | Backend::Rocm | Backend::Wgpu | Backend::Vulkan => 1,
+        Backend::Metal | Backend::Cuda | Backend::Rocm | Backend::Wgpu | Backend::Vulkan => 1,
         Backend::Auto | Backend::Flex => 0,
     }
 }
