@@ -39,8 +39,8 @@ jobs:
           # Linux glibc is built natively on Ubuntu 22.04 (glibc 2.35 + GCC libstdc++, matching
           # tracel-llvm-bundler's prebuilt LLVM).
           - {platform: linux-x86_64, runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu, features: "cuda,rocm,wgpu"}
-          - {platform: linux-aarch64, runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, features: "cuda,wgpu"}
-          - {platform: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin, features: "metal"}
+          - {platform: linux-aarch64, runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, features: "cuda,wgpu", lld: true}
+          - {platform: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin, features: "wgpu"}
           - {platform: macos-aarch64, runner: macos-latest, target: aarch64-apple-darwin, features: "metal"}
           - {platform: windows-x86_64, runner: windows-latest, target: x86_64-pc-windows-msvc, features: "cuda,wgpu"}
           - {platform: windows-aarch64, runner: windows-11-arm, target: aarch64-pc-windows-msvc, features: "wgpu"}
@@ -52,7 +52,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
         with:
           targets: ${{ matrix.target }}
+      # aarch64 Linux still defaults to GNU ld, whose single-pass archive scan drops pliron-llvm
+      # symbols from cubecl-llvm's static LLVM archives; lld matches x86_64's rust-lld behaviour.
+      - name: Install lld
+        if: ${{ matrix.lld }}
+        run: sudo apt-get update && sudo apt-get install -y lld
       - name: Build
+        env:
+          RUSTFLAGS: ${{ matrix.lld && '-C link-arg=-fuse-ld=lld' || '' }}
         run: cargo build --profile dist --locked -p is-it-slop-kotlin --target ${{ matrix.target }} --features ${{ matrix.features }}
       - name: Stage native library
         shell: bash

@@ -37,10 +37,10 @@ jobs:
           # Linux glibc is built natively on Ubuntu 22.04 (glibc 2.35 + GCC libstdc++, matching
           # tracel-llvm-bundler's prebuilt LLVM); musl uses zig and omits glibc-only CUDA/ROCm.
           - {target: x86_64-unknown-linux-gnu, runner: ubuntu-22.04, features: "cuda,rocm,wgpu", smoke: true}
-          - {target: aarch64-unknown-linux-gnu, runner: ubuntu-22.04-arm, features: "cuda,wgpu", smoke: true}
+          - {target: aarch64-unknown-linux-gnu, runner: ubuntu-22.04-arm, features: "cuda,wgpu", lld: true, smoke: true}
           - {target: x86_64-unknown-linux-musl, runner: ubuntu-24.04, features: "wgpu", smoke: false}
           - {target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm, features: "wgpu", smoke: false}
-          - {target: x86_64-apple-darwin, runner: macos-15-intel, features: "metal", smoke: true}
+          - {target: x86_64-apple-darwin, runner: macos-15-intel, features: "wgpu", smoke: true}
           - {target: aarch64-apple-darwin, runner: macos-latest, features: "metal", smoke: true}
           - {target: x86_64-pc-windows-msvc, runner: windows-latest, features: "cuda,wgpu", smoke: false}
           - {target: aarch64-pc-windows-msvc, runner: windows-11-arm, features: "wgpu", smoke: false}
@@ -71,8 +71,15 @@ jobs:
           # musl links libc statically by default, which a cdylib cannot do.
           export RUSTFLAGS="-C target-feature=-crt-static"
           cargo zigbuild --profile dist --locked -p is-it-slop-c --target "$TARGET" --features "$FEATURES"
+      # aarch64 Linux still defaults to GNU ld, whose single-pass archive scan drops pliron-llvm
+      # symbols from cubecl-llvm's static LLVM archives; lld matches x86_64's rust-lld behaviour.
+      - name: Install lld
+        if: ${{ matrix.lld }}
+        run: sudo apt-get update && sudo apt-get install -y lld
       - name: Build
         if: ${{ !contains(matrix.target, 'musl') }}
+        env:
+          RUSTFLAGS: ${{ matrix.lld && '-C link-arg=-fuse-ld=lld' || '' }}
         run: cargo build --profile dist --locked -p is-it-slop-c --target ${{ matrix.target }} --features ${{ matrix.features }}
       - name: Package
         shell: bash
@@ -82,13 +89,18 @@ jobs:
           version=${TAG#v}
           test -n "$version" || version=$(cargo pkgid -p is-it-slop-c | sed 's/.*[#@]//')
           c/scripts/package.sh "$TARGET" "$version" "target/$TARGET/dist" "$RUNNER_TEMP/archives"
-      # Compile the test suite against the packaged header and shared library.
+      # Compile the test suite against the packaged header and shared library. GitHub macOS VMs
+      # expose paravirtualized Metal without full Metal 3 compute support, so macOS CI pins Flex.
       - name: Test the package
         if: ${{ matrix.smoke }}
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          RUNNER_OS_NAME: ${{ runner.os }}
         run: |
+          if [ "$RUNNER_OS_NAME" = "macOS" ]; then
+            export IS_IT_SLOP_BACKEND=flex
+          fi
           pkg=$(echo "$RUNNER_TEMP"/archives/is-it-slop-c-*-"$TARGET")
           cc -std=c99 -Wall -Wextra -Werror -I "$pkg/include" c/tests/test_c_api.c \
             -L "$pkg/lib" -lis_it_slop_c -lm -o "$RUNNER_TEMP/test_c_api"

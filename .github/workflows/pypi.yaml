@@ -45,6 +45,7 @@ jobs:
             target: aarch64-unknown-linux-gnu
             manylinux: manylinux_2_34
             features: cuda,wgpu
+            rustflags: "-C link-arg=-fuse-ld=lld"
             smoke-test: true
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
@@ -65,7 +66,7 @@ jobs:
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             manylinux: null
-            features: metal
+            features: wgpu
             smoke-test: true
           - runner: macos-latest
             target: aarch64-apple-darwin
@@ -92,16 +93,19 @@ jobs:
             3.15
       - name: Build wheels
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        env:
+          RUSTFLAGS: ${{ matrix.platform.rustflags }}
         with:
           target: ${{ matrix.platform.target }}
-          args: --profile dist --features ${{ matrix.platform.features }} --out dist --interpreter 3.11 3.12 3.13 3.14 3.15
+          args: --profile dist --locked --features ${{ matrix.platform.features }} --out dist --interpreter 3.11 3.12 3.13 3.14 3.15
           rust-toolchain: 1.100.1
           manylinux: ${{ matrix.platform.manylinux }}
+          docker-options: ${{ matrix.platform.rustflags && '-e RUSTFLAGS' || '' }}
           working-directory: ${{ matrix.python-crate.path }}
           before-script-linux: |
             if command -v dnf &> /dev/null; then
-              # manylinux_2_34 (AlmaLinux 9)
-              dnf install -y pkgconfig gcc-c++
+              # manylinux_2_34 (AlmaLinux 9); lld resolves cubecl-llvm static archives on aarch64.
+              dnf install -y pkgconfig gcc-c++ lld
             elif command -v apk &> /dev/null; then
               # musllinux (Alpine)
               apk add --no-cache pkgconfig g++
@@ -114,14 +118,23 @@ jobs:
           require-checksums: true
           enable-cache: false
       # Wheels built for the runner's own platform run the binding tests against the release build,
-      # on the oldest and newest supported Python.
+      # on the oldest and newest supported Python. GitHub macOS VMs expose paravirtualized Metal
+      # without full Metal 3 compute support, so macOS CI smoke tests pin Flex.
       - name: Smoke test the wheels
         if: matrix.platform.smoke-test
         shell: bash
         working-directory: ${{ matrix.python-crate.path }}
+        env:
+          RUNNER_OS_NAME: ${{ runner.os }}
         run: |
+          if [ "$RUNNER_OS_NAME" = "macOS" ]; then
+            export IS_IT_SLOP_BACKEND=flex
+          fi
           for py in 3.11 3.15; do
             wheel=$(ls dist/*-cp${py/./}-*.whl)
+            if [ "$RUNNER_OS_NAME" = "Linux" ]; then
+              uv run --isolated --no-project --python "$py" --with "$wheel" python -c 'import os, sys; sys.setdlopenflags(os.RTLD_NOW); import is_it_slop'
+            fi
             uv run --isolated --no-project --python "$py" --with pytest --with "$wheel" pytest tests/ -q
           done
       - name: Upload wheels
