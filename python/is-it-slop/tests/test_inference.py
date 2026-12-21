@@ -237,8 +237,14 @@ class TestBatchInference:
         assert all(isinstance(backend, Backend) for backend in available_backends())
         assert "auto" not in available_backends()
         text = "Backend selection keeps the score."
-        assert analyze(text, backend="flex") == analyze(text) == analyze(text, backend=Backend.FLEX)
-        assert analyze_batch([text], backend="flex")[0] == analyze(text)
+        flex = analyze(text, backend="flex")
+        assert flex == analyze(text, backend=Backend.FLEX)
+        auto = analyze(text)
+        assert auto.classification == flex.classification
+        assert auto.ai_probability == pytest.approx(flex.ai_probability, abs=1e-4)
+        batch_flex = analyze_batch([text], backend="flex")[0]
+        assert batch_flex.classification == auto.classification
+        assert batch_flex.ai_probability == pytest.approx(auto.ai_probability, abs=1e-4)
         with pytest.raises(ValueError, match="unknown backend"):
             analyze(text, backend="tpu")
         for backend in Backend:

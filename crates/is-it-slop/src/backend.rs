@@ -15,6 +15,8 @@ use std::sync::LazyLock;
 use std::{fmt, str::FromStr};
 
 use burn::tensor::Device;
+#[cfg(any(feature = "metal", feature = "wgpu", feature = "vulkan"))]
+use burn::tensor::DeviceKind;
 #[cfg(any(
     feature = "cuda",
     feature = "rocm",
@@ -228,13 +230,23 @@ const fn rocm_device() -> Option<Device> {
     None
 }
 
+/// Pick the first hardware GPU (`DiscreteGpu(0)` then `IntegratedGpu(0)`), ignoring software
+/// rasterizers (`Cpu`: WARP, llvmpipe, lavapipe) and paravirtualized VM adapters (`VirtualGpu`:
+/// Apple Paravirtualized Graphics). Software adapters are far slower than Flex SIMD, and VM
+/// virtual GPUs fail or abort on compute shaders.
+#[cfg(any(feature = "metal", feature = "wgpu", feature = "vulkan"))]
+fn hardware_device(enumerated: &[Device], make: fn(DeviceKind) -> Device) -> Option<Device> {
+    [DeviceKind::DiscreteGpu(0), DeviceKind::IntegratedGpu(0)]
+        .into_iter()
+        .map(make)
+        .find(|candidate| enumerated.contains(candidate))
+}
+
 #[cfg(feature = "metal")]
 fn metal_device() -> Option<Device> {
     static DEVICE: LazyLock<Option<Device>> = LazyLock::new(|| {
-        Device::enumerate(DeviceType::Metal)
-            .into_vec()
-            .into_iter()
-            .next()
+        let devices = Device::enumerate(DeviceType::Metal).into_vec();
+        hardware_device(&devices, Device::metal)
     });
     DEVICE.clone()
 }
@@ -247,10 +259,8 @@ const fn metal_device() -> Option<Device> {
 #[cfg(feature = "wgpu")]
 fn wgpu_device() -> Option<Device> {
     static DEVICE: LazyLock<Option<Device>> = LazyLock::new(|| {
-        Device::enumerate(DeviceType::Wgpu)
-            .into_vec()
-            .into_iter()
-            .next()
+        let devices = Device::enumerate(DeviceType::Wgpu).into_vec();
+        hardware_device(&devices, Device::wgpu)
     });
     DEVICE.clone()
 }
@@ -263,10 +273,8 @@ const fn wgpu_device() -> Option<Device> {
 #[cfg(feature = "vulkan")]
 fn vulkan_device() -> Option<Device> {
     static DEVICE: LazyLock<Option<Device>> = LazyLock::new(|| {
-        Device::enumerate(DeviceType::Vulkan)
-            .into_vec()
-            .into_iter()
-            .next()
+        let devices = Device::enumerate(DeviceType::Vulkan).into_vec();
+        hardware_device(&devices, Device::vulkan)
     });
     DEVICE.clone()
 }
@@ -306,5 +314,40 @@ mod tests {
         assert_eq!(available.last(), Some(&Backend::Flex));
         assert!(!available.contains(&Backend::Auto));
         assert!(available.iter().all(|backend| compiled(*backend)));
+    }
+
+    #[cfg(feature = "wgpu")]
+    #[test]
+    fn hardware_device_skips_software_and_virtual_adapters() {
+        assert_eq!(
+            hardware_device(
+                &[
+                    Device::wgpu(DeviceKind::VirtualGpu(0)),
+                    Device::wgpu(DeviceKind::Cpu)
+                ],
+                Device::wgpu
+            ),
+            None
+        );
+        assert_eq!(
+            hardware_device(
+                &[
+                    Device::wgpu(DeviceKind::IntegratedGpu(0)),
+                    Device::wgpu(DeviceKind::DiscreteGpu(0)),
+                ],
+                Device::wgpu
+            ),
+            Some(Device::wgpu(DeviceKind::DiscreteGpu(0)))
+        );
+        assert_eq!(
+            hardware_device(
+                &[
+                    Device::wgpu(DeviceKind::VirtualGpu(0)),
+                    Device::wgpu(DeviceKind::IntegratedGpu(0)),
+                ],
+                Device::wgpu
+            ),
+            Some(Device::wgpu(DeviceKind::IntegratedGpu(0)))
+        );
     }
 }
