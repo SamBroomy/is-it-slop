@@ -30,6 +30,7 @@ test "$copied" -ge 2 || { echo "no libraries found in $built" >&2; exit 1; }
 
 # The archive unpacks anywhere, so the prefix is relative to the .pc file.
 case "$target" in
+  *linux-gnu*) private="Libs.private: -lstdc++ -lm -ldl -lpthread" ;;
   *linux*) private="Libs.private: -lm -ldl -lpthread" ;;
   *) private="" ;;
 esac

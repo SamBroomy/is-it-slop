@@ -614,8 +614,10 @@ fn write_c_str(text: &str, out: &mut [c_char]) {
     while !text.is_char_boundary(len) {
         len -= 1;
     }
-    for (slot, &byte) in out.iter_mut().zip(&text.as_bytes()[..len]) {
-        *slot = byte.cast_signed();
+    // SAFETY: `text` and `out` are disjoint, `len < out.len()`, and `c_char` is 1 byte on every
+    // platform regardless of signedness.
+    unsafe {
+        ptr::copy_nonoverlapping(text.as_ptr(), out.as_mut_ptr().cast::<u8>(), len);
     }
     out[len] = 0;
 }
@@ -1342,15 +1344,10 @@ mod tests {
     fn c_strings_truncate_on_a_char_boundary() {
         let mut out = [1; 4];
         write_c_str("aé€", &mut out);
-        assert_eq!(
-            out,
-            [
-                b'a'.cast_signed(),
-                0xC3_u8.cast_signed(),
-                0xA9_u8.cast_signed(),
-                0
-            ]
-        );
+        // SAFETY: `write_c_str` always NUL-terminates within `out`.
+        let written = unsafe { core::ffi::CStr::from_ptr(out.as_ptr()) };
+        assert_eq!(written.to_bytes(), "aé".as_bytes());
+        assert_eq!(out[3], 0);
     }
 
     #[test]
