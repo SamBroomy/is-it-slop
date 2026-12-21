@@ -10,18 +10,21 @@ The binding crates expose `cuda`, `metal`, `rocm`, `wgpu` and `vulkan` passthrou
 
 | Binding | Platform targets | Features compiled in |
 | --- | --- | --- |
-| Python wheel | Linux x86_64, glibc and musl | `cuda,rocm,wgpu` |
-| Python wheel | Linux aarch64, glibc and musl | `cuda,wgpu` |
+| Python wheel | Linux x86_64 glibc (`manylinux_2_34`) | `cuda,rocm,wgpu` |
+| Python wheel | Linux aarch64 glibc (`manylinux_2_34`) | `cuda,wgpu` |
+| Python wheel | Linux x86_64/aarch64 musl (`musllinux_1_2`) | `wgpu` |
 | Python wheel | Windows x86_64 | `cuda,wgpu` |
 | Python wheel | Windows arm64 | `wgpu` |
 | Python wheel | macOS x86_64/arm64 | `metal` |
-| Node addon | Linux x64, glibc and musl | `cuda,rocm,wgpu` |
-| Node addon | Linux arm64, glibc and musl | `cuda,wgpu` |
+| Node addon | Linux x64 glibc | `cuda,rocm,wgpu` |
+| Node addon | Linux arm64 glibc | `cuda,wgpu` |
+| Node addon | Linux x64/arm64 musl | `wgpu` |
 | Node addon | Windows x64 | `cuda,wgpu` |
 | Node addon | Windows arm64 | `wgpu` |
 | Node addon | macOS x64/arm64 | `metal` |
-| C archive | Linux x86_64, glibc and musl | `cuda,rocm,wgpu` |
-| C archive | Linux aarch64, glibc and musl | `cuda,wgpu` |
+| C archive | Linux x86_64 glibc | `cuda,rocm,wgpu` |
+| C archive | Linux aarch64 glibc | `cuda,wgpu` |
+| C archive | Linux x86_64/aarch64 musl | `wgpu` |
 | C archive | Windows x86_64 | `cuda,wgpu` |
 | C archive | Windows arm64 | `wgpu` |
 | C archive | macOS x86_64/arm64 | `metal` |
@@ -29,7 +32,7 @@ The binding crates expose `cuda`, `metal`, `rocm`, `wgpu` and `vulkan` passthrou
 | Kotlin/JVM `:core` JAR | Linux x86_64/aarch64, macOS x86_64/arm64, Windows x86_64/arm64 | Same platform features as Node/C; bundles native libraries in the JAR |
 | WASM | wasm32-unknown-unknown | `flex` + SIMD128 |
 
-CUDA and ROCm are Linux/Windows builds only; ROCm is not enabled on Windows, and on Linux arm64 ROCm is omitted because cubecl-hip fails to compile there (`c_char` is unsigned on aarch64). On Linux x86_64, `cuda,rocm,wgpu` covers NVIDIA (CUDA preferred), AMD (ROCm preferred) and other Vulkan/DX12 GPUs via wgpu; any machine without a usable driver falls back to Flex. Linux arm64 gets CUDA and wgpu. On macOS, Metal is the accelerator and wgpu is unnecessary. On Windows arm64, wgpu is the only accelerator. WASM remains synchronous Flex; Vulkan/wgpu are not compiled there.
+CUDA and ROCm are Linux glibc and Windows builds only: ROCm is not enabled on Windows, on Linux arm64 ROCm is omitted because `cubecl-hip` fails to compile there (`c_char` is unsigned on aarch64), and on Linux musl both CUDA and ROCm are omitted because NVIDIA and AMD GPU drivers require glibc (`musl` builds ship `wgpu` with Flex fallback). On Linux x86_64 glibc, `cuda,rocm,wgpu` covers NVIDIA (CUDA preferred), AMD (ROCm preferred) and other Vulkan/DX12 GPUs via wgpu; any machine without a usable hardware GPU driver falls back to Flex (software rasterizers and paravirtualized VM GPUs are excluded from automatic probing). Linux arm64 glibc gets CUDA and wgpu. On macOS, Metal is the accelerator and wgpu is unnecessary. On Windows arm64, wgpu is the only accelerator. WASM remains synchronous Flex; Vulkan/wgpu are not compiled there.
 
 ## Android and WASM research
 
