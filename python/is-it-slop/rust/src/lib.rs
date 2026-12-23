@@ -27,11 +27,11 @@ struct AnalysisResult {
     #[pyo3(get)]
     ai_probability: f32,
     #[pyo3(get)]
-    syntactic_ai_probability: f32,
+    structure_ai_probability: f32,
     #[pyo3(get)]
-    lexical_ai_probability: f32,
+    word_choice_ai_probability: f32,
     #[pyo3(get)]
-    branch_disagreement: f32,
+    branch_gap: f32,
     #[pyo3(get)]
     classification: &'static str,
     #[pyo3(get)]
@@ -39,7 +39,7 @@ struct AnalysisResult {
     #[pyo3(get)]
     strength: &'static str,
     #[pyo3(get)]
-    num_chunks: usize,
+    chunk_count: usize,
     #[pyo3(get)]
     chunk_dispersion: Option<f32>,
     #[pyo3(get)]
@@ -63,7 +63,7 @@ struct AnalysisResult {
     #[pyo3(get)]
     chunks: Vec<Chunk>,
     #[pyo3(get)]
-    hotspots: Option<Vec<Hotspot>>,
+    spans: Option<Vec<Span>>,
     #[pyo3(get)]
     top_ai_sentences: Vec<SentenceScore>,
     #[pyo3(get)]
@@ -119,13 +119,13 @@ impl Chunk {
 /// A sentence-aligned stretch of the text decoded as AI-written, AI-assisted, or human-written.
 #[pyclass(from_py_object)]
 #[derive(Debug, Clone)]
-struct Hotspot {
+struct Span {
     #[pyo3(get)]
     start: usize,
     #[pyo3(get)]
     end: usize,
     #[pyo3(get)]
-    verdict: &'static str,
+    label: &'static str,
     #[pyo3(get)]
     tokens: usize,
     #[pyo3(get)]
@@ -133,11 +133,11 @@ struct Hotspot {
 }
 
 #[pymethods]
-impl Hotspot {
+impl Span {
     fn __repr__(&self) -> String {
         format!(
-            "Hotspot({}..{}, {}, ai={:.3})",
-            self.start, self.end, self.verdict, self.ai_probability
+            "Span({}..{}, {}, ai={:.3})",
+            self.start, self.end, self.label, self.ai_probability
         )
     }
 }
@@ -206,18 +206,18 @@ impl AnalysisResult {
                 }
             })
             .collect();
-        let hotspots = spans.then(|| {
+        let spans = spans.then(|| {
             analysis
-                .hotspots()
+                .spans()
                 .iter()
-                .map(|spot| {
-                    let Range { start, end } = cursor.range(spot.range());
-                    Hotspot {
+                .map(|span| {
+                    let Range { start, end } = cursor.range(span.range());
+                    Span {
                         start: start.char,
                         end: end.char,
-                        verdict: spot.verdict().as_str(),
-                        tokens: spot.tokens(),
-                        ai_probability: spot.probability(),
+                        label: span.label().as_str(),
+                        tokens: span.tokens(),
+                        ai_probability: span.ai_probability(),
                     }
                 })
                 .collect()
@@ -238,13 +238,13 @@ impl AnalysisResult {
         Self {
             human_probability: analysis.human_probability(),
             ai_probability: analysis.ai_probability(),
-            syntactic_ai_probability: branches.syntactic_ai_probability(),
-            lexical_ai_probability: branches.lexical_ai_probability(),
-            branch_disagreement: branches.disagreement(),
+            structure_ai_probability: branches.structure_ai_probability(),
+            word_choice_ai_probability: branches.word_choice_ai_probability(),
+            branch_gap: branches.gap(),
             classification: analysis.classification().as_str(),
             basis: analysis.basis().as_str(),
             strength: analysis.strength().as_str(),
-            num_chunks: analysis.num_chunks(),
+            chunk_count: analysis.chunk_count(),
             chunk_dispersion: analysis.chunk_dispersion(),
             token_count: analysis.token_count(),
             is_short_text: warnings.short_text,
@@ -260,7 +260,7 @@ impl AnalysisResult {
             human_share: shares.human(),
             raw_token_ai_mean: analysis.raw_token_ai_mean(),
             chunks,
-            hotspots,
+            spans,
             top_ai_sentences,
             // Shortest decimal form, so `threshold=0.3` reads back as 0.3 rather than the f32's
             // exact 0.30000001192092896.
@@ -307,7 +307,7 @@ struct FallbackReport {
     #[pyo3(get)]
     last_error: Option<String>,
     #[pyo3(get)]
-    retry_in_seconds: Option<f64>,
+    retry_in_ms: Option<f64>,
     summary: String,
 }
 
@@ -427,7 +427,7 @@ fn fallback_report(py: Python<'_>, backend: Option<&str>) -> PyResult<Option<Fal
         cpu_groups: report.cpu_groups,
         consecutive_failures: report.consecutive_failures,
         last_error: report.last_error,
-        retry_in_seconds: report.retry_in.map(|retry| retry.as_secs_f64()),
+        retry_in_ms: report.retry_in.map(|retry| retry.as_secs_f64() * 1000.0),
     }))
 }
 
@@ -646,7 +646,7 @@ fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     m.add_class::<AnalysisResult>()?;
     m.add_class::<Chunk>()?;
-    m.add_class::<Hotspot>()?;
+    m.add_class::<Span>()?;
     m.add_class::<SentenceScore>()?;
     m.add_class::<Truncation>()?;
     m.add_class::<BackendInfo>()?;

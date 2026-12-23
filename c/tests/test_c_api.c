@@ -128,16 +128,15 @@ static void test_single_and_options(void) {
   assert(fabsf(a->ai_probability + a->human_probability - 1.0f) < 1e-5f);
   assert(a->classification == IS_IT_SLOP_CLASS_HUMAN);
   assert(a->basis == IS_IT_SLOP_BASIS_SCORE);
-  assert(fabsf(a->branch_disagreement -
-               fabsf(a->syntactic_ai_probability - a->lexical_ai_probability)) <
-         1e-5f);
+  assert(fabsf(a->branch_gap - fabsf(a->structure_ai_probability -
+                                     a->word_choice_ai_probability)) < 1e-5f);
   assert(fabsf(a->ai_share + a->ai_assisted_share + a->human_share - 1.0f) <
          1e-5f);
-  assert(a->chunks_len == a->num_chunks && a->chunks_len == 1);
+  assert(a->chunks_len == a->chunk_count && a->chunks_len == 1);
   assert(a->chunks[0].start == 0 && a->chunks[0].end == len);
   assert(fabsf(a->chunks[0].ai_probability + a->chunks[0].human_probability -
                1.0f) < 1e-5f);
-  assert(a->has_hotspots && a->hotspots_len >= 1);
+  assert(a->has_spans && a->spans_len >= 1);
   assert(a->top_ai_sentences_len >= 1 && a->top_ai_sentences_len <= 2);
   for (size_t i = 0; i < a->top_ai_sentences_len; ++i) {
     assert(a->top_ai_sentences[i].start < a->top_ai_sentences[i].end);

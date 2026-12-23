@@ -71,11 +71,11 @@ typedef enum IsItSlopStrength {
   IS_IT_SLOP_STRENGTH_CLOSE = 1
 } IsItSlopStrength;
 
-typedef enum IsItSlopVerdict {
-  IS_IT_SLOP_VERDICT_HUMAN = 0,
-  IS_IT_SLOP_VERDICT_AI_ASSISTED = 1,
-  IS_IT_SLOP_VERDICT_AI = 2
-} IsItSlopVerdict;
+typedef enum IsItSlopSpanLabel {
+  IS_IT_SLOP_SPAN_LABEL_HUMAN = 0,
+  IS_IT_SLOP_SPAN_LABEL_AI_ASSISTED = 1,
+  IS_IT_SLOP_SPAN_LABEL_AI = 2
+} IsItSlopSpanLabel;
 
 /* Start from is_it_slop_options_default(), which sets struct_size. */
 typedef struct IsItSlopOptions {
@@ -120,13 +120,13 @@ typedef struct IsItSlopChunk {
   float human_probability;
 } IsItSlopChunk;
 
-typedef struct IsItSlopHotspot {
+typedef struct IsItSlopSpan {
   size_t start;
   size_t end;
-  IsItSlopVerdict verdict;
+  IsItSlopSpanLabel label;
   size_t tokens;
   float ai_probability;
-} IsItSlopHotspot;
+} IsItSlopSpan;
 
 typedef struct IsItSlopSentenceScore {
   size_t start;
@@ -146,13 +146,13 @@ typedef struct IsItSlopTruncation {
 typedef struct IsItSlopAnalysis {
   float ai_probability;
   float human_probability;
-  float syntactic_ai_probability;
-  float lexical_ai_probability;
-  float branch_disagreement;
+  float structure_ai_probability;
+  float word_choice_ai_probability;
+  float branch_gap;
   IsItSlopClassification classification;
   IsItSlopBasis basis;
   IsItSlopStrength strength;
-  size_t num_chunks;
+  size_t chunk_count;
   bool has_chunk_dispersion;
   float chunk_dispersion;
   size_t token_count;
@@ -168,9 +168,9 @@ typedef struct IsItSlopAnalysis {
   IsItSlopTruncation truncation;
   const IsItSlopChunk *chunks;
   size_t chunks_len;
-  bool has_hotspots;
-  const IsItSlopHotspot *hotspots;
-  size_t hotspots_len;
+  bool has_spans;
+  const IsItSlopSpan *spans;
+  size_t spans_len;
   const IsItSlopSentenceScore *top_ai_sentences;
   size_t top_ai_sentences_len;
   bool has_threshold;
@@ -214,7 +214,7 @@ IsItSlopStatus is_it_slop_fallback_report(const IsItSlopOptions *options,
                                           IsItSlopFallbackReport *out,
                                           bool *has_report);
 
-/* Inference (byte offsets in Chunk / Hotspot / SentenceScore are UTF-8 offsets
+/* Inference (byte offsets in Chunk / Span / SentenceScore are UTF-8 offsets
  * into `text`) */
 IsItSlopStatus is_it_slop_analyze(const char *text, size_t len,
                                   const IsItSlopOptions *options,

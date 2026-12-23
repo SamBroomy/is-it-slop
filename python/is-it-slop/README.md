@@ -48,9 +48,9 @@ print(result.basis)  # the rule behind it: score, spans, contradiction, threshol
 print(result.strength)  # clear, or close to the line that decided it
 print(f"AI probability: {result.ai_probability:.2%}")
 
-# Custom binary threshold or verdict-only helper
+# Custom binary threshold or classification-only helper
 result = analyze("Your text here", threshold=0.7)
-verdict = classify("Your text here")
+classification = classify("Your text here")
 
 # Batch processing
 texts = ["First text", "Second text", "Third text"]
@@ -122,8 +122,8 @@ is-it-slop --help
 
 Analyse a single text. Raises `ValueError` if the text is blank, `threshold` is outside `[0.0, 1.0]`, or `backend` is unknown or unavailable, and `RuntimeError` if the accelerator fails with no Flex fallback.
 
-- `threshold`: Optional binary override threshold in `[0.0, 1.0]`. When omitted, returns a calibrated four-way verdict (`human`, `ai`, `mixed`, or `uncertain`) using `DOC_HUMAN_THRESHOLD` and `DOC_AI_THRESHOLD`; a text under `MIN_JUDGED_TOKENS` tokens is `uncertain`. A `threshold` forces `human` or `ai` even for short texts.
-- `spans`: When `True`, populates `hotspots` with sentence-aligned stretches decoded as `ai`, `ai_assisted`, or `human`.
+- `threshold`: Optional binary override threshold in `[0.0, 1.0]`. When omitted, returns a calibrated four-way classification (`human`, `ai`, `mixed`, or `uncertain`) using `DOC_HUMAN_THRESHOLD` and `DOC_AI_THRESHOLD`; a text under `MIN_JUDGED_TOKENS` tokens is `uncertain`. A `threshold` forces `human` or `ai` even for short texts.
+- `spans`: When `True`, populates `spans` with sentence-aligned stretches decoded as `ai`, `ai_assisted`, or `human`.
 - `top_sentences`: When `> 0`, populates `top_ai_sentences` with up to that many highest AI-scoring sentences from the pre-CRF token head.
 - `docs_per_forward`, `concurrent`: Batch scheduling: texts per forward pass (at least `1`) and whether passes run on a thread pool. Unset ones keep the library default. They change speed, never results.
 - `backend`: Inference backend, a `Backend` member or its name (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or `"vulkan"`). `None` reads `IS_IT_SLOP_BACKEND`, else uses `"auto"`, which scores each call on Flex or the device, whichever it predicts is faster; naming a device always uses it. `available_backends()` lists the backends this build can run on this host. Default source builds are Flex-only; release wheels compile the platform backend set into the same package and keep the same API (see [`docs/gpu-wheels.md`](https://github.com/SamBroomy/is-it-slop/blob/main/docs/gpu-wheels.md)).
@@ -131,7 +131,7 @@ Analyse a single text. Raises `ValueError` if the text is blank, `threshold` is 
 
 **`classify(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None) -> Classification`**
 
-Return only the `Classification` verdict for one text.
+Return only the `Classification` for one text.
 
 **`analyze_batch(texts, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None, spans=False, top_sentences=0) -> list[Analysis]`**
 
@@ -155,7 +155,7 @@ Return the concrete backend and device label (`BackendInfo(backend=Backend.CUDA,
 
 **`fallback_report(*, backend=None) -> FallbackReport | None`**
 
-Return what the accelerator fallback has done in this process (failures, groups scored on Flex, the last device error, time to the next retry), or `None` if the device has not failed. `str(report)` is the summary the CLI prints.
+Return what the accelerator fallback has done in this process (failures, groups scored on Flex, the last device error, `retry_in_ms` to the next retry), or `None` if the device has not failed. `str(report)` is the summary the CLI prints.
 
 ### `Analysis` and `Classification`
 
@@ -165,8 +165,8 @@ Return what the accelerator fallback has done in this process (failures, groups 
 - `basis` (`Basis`, a `StrEnum`): the rule that produced `classification` (`SCORE`, `SPANS`, `CONTRADICTION`, `THRESHOLD`, or `TOO_SHORT` for a text under `MIN_JUDGED_TOKENS` tokens, which is `UNCERTAIN` whatever its score)
 - `strength` (`Strength`, a `StrEnum`): `CLEAR` or `CLOSE`
 - `human_probability`, `ai_probability` (float): Calibrated probabilities summing to `1.0`
-- `syntactic_ai_probability`, `lexical_ai_probability`, `branch_disagreement` (float): Separate calibrated AI probabilities from the syntactic (structure) and lexical (word-choice) document branches, and their absolute gap
-- `num_chunks` (int) and `chunk_dispersion` (float | None): Per-chunk count and std dev (`None` for single-chunk texts)
+- `structure_ai_probability`, `word_choice_ai_probability`, `branch_gap` (float): Separate calibrated AI probabilities from the structure and word-choice document branches, and their absolute gap
+- `chunk_count` (int) and `chunk_dispersion` (float | None): Per-chunk count and std dev (`None` for single-chunk texts)
 - `token_count` (int): Number of tokens the model read
 - `is_short_text`, `is_mixed_content`, `is_truncated` (bool): Reliability warnings
 - `truncation` (`Truncation` | None): For a text past the model's 256-chunk cap (`is_truncated`), the `tokens_read`, `chars_read` (Unicode code points, as Python slices count them) and `chars_total`; `None` otherwise
@@ -174,13 +174,13 @@ Return what the accelerator fallback has done in this process (failures, groups 
 - `raw_token_ai_mean` (float): Mean pre-CRF per-token AI probability
 - `threshold` (float | None): The `threshold` the analysis was made with
 - `chunks` (tuple[`Chunk`, ...]): Per-chunk character ranges and calibrated AI and human probabilities (`text[c.start:c.end]` is the chunk)
-- `hotspots` (tuple[`Hotspot`, ...] | None): With `spans=True`, stretches decoded as `ai`, `ai_assisted`, or `human`
+- `spans` (tuple[`Span`, ...] | None): With `spans=True`, stretches decoded as `ai`, `ai_assisted`, or `human`
 - `top_ai_sentences` (tuple[`SentenceScore`, ...]): With `top_sentences=N`, up to `N` highest AI-scoring sentences (`text[s.start:s.end]`)
 - `token_probabilities` (tuple[float, ...]): Per-token CRF AI probability, `token_count` long
 
 and methods:
 
-- `classification_at(threshold)`, `is_ai_at(threshold)`: Binary verdict at another threshold, without running the model again (raises `ValueError` outside `[0.0, 1.0]`)
+- `classification_at(threshold)`, `is_ai_at(threshold)`: Binary classification at another threshold, without running the model again (raises `ValueError` outside `[0.0, 1.0]`)
 
 ```python
 >>> result = analyze("Some text")
@@ -193,9 +193,9 @@ Uncertain (AI: 94.0%)
 - `MODEL_VERSION` (`str`): Version of the embedded model.
 - `DOC_AI_THRESHOLD`, `DOC_HUMAN_THRESHOLD` (`float`): Calibrated document cutoffs (`1%` val FPR / `2%` val FNR).
 - `SHORT_TEXT_WARNING_TOKENS` (`int`): Token count below which `is_short_text` is raised (`64`).
-- `MIN_JUDGED_TOKENS` (`int`): Token count below which the default verdict is `UNCERTAIN` with basis `TOO_SHORT` (`16`).
+- `MIN_JUDGED_TOKENS` (`int`): Token count below which the default classification is `UNCERTAIN` with basis `TOO_SHORT` (`16`).
 - `MIXED_MIN_SHARE` (`float`): Minimum opposing token share for `Mixed` (`0.20`).
-- `BRANCH_SPLIT_GAP` (`float`): Minimum branch gap that counts as branch disagreement (`0.25`).
+- `BRANCH_SPLIT_GAP` (`float`): Minimum branch gap that counts as a split (`0.25`).
 
 ```python
 from is_it_slop import MODEL_VERSION

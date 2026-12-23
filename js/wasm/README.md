@@ -11,8 +11,8 @@ import { analyze, analyzeBatch, analyzeEach, classify } from "is-it-slop-wasm";
 
 const res = analyze(text, { spans: true, topSentences: 3 });
 console.log(res.classification, res.aiProbability, res.basis, res.strength);
-for (const spot of res.hotspots ?? []) {
-  console.log(spot.verdict, text.slice(spot.start, spot.end));
+for (const span of res.spans ?? []) {
+  console.log(span.label, text.slice(span.start, span.end));
 }
 ```
 
@@ -31,7 +31,7 @@ For a text past the model's 256-chunk cap, `isTruncated` is set and `truncation`
 
 Each `Analysis` also has `threshold` (the option it was made with, or `null`), `tokenProbabilities` (per-token CRF AI probabilities, `tokenCount` long), and `classificationAt(threshold)` / `isAiAt(threshold)` to reclassify it at another threshold without running the model again.
 
-The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` options tune batch scheduling; unset ones keep the library default. They change speed, never results. This build is single-threaded, so `concurrent` has no effect here. String fields use machine names matching the CLI's JSON: `classification` is `"human"`, `"ai"`, `"mixed"` or `"uncertain"`, `basis` is `"score"`, `"spans"`, `"contradiction"`, `"threshold"` or `"too_short"` (a text under `MIN_JUDGED_TOKENS` tokens is `"uncertain"` unless a `threshold` forces a verdict), and a hotspot `verdict` is `"human"`, `"ai_assisted"` or `"ai"`.
+The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` options tune batch scheduling; unset ones keep the library default. They change speed, never results. This build is single-threaded, so `concurrent` has no effect here. String fields use machine names matching the CLI's JSON: `classification` is `"human"`, `"ai"`, `"mixed"` or `"uncertain"`, `basis` is `"score"`, `"spans"`, `"contradiction"`, `"threshold"` or `"too_short"` (a text under `MIN_JUDGED_TOKENS` tokens is `"uncertain"` unless a `threshold` forces a result), and a span `label` is `"human"`, `"ai_assisted"` or `"ai"`.
 
 ## Building and testing
 

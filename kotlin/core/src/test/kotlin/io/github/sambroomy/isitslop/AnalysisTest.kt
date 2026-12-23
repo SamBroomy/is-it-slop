@@ -15,13 +15,13 @@ class AnalysisTest {
         val analysis =
             Analysis(
                 aiProbability = 0.8f,
-                syntacticAiProbability = 0.85f,
-                lexicalAiProbability = 0.75f,
-                branchDisagreement = 0.10f,
+                structureAiProbability = 0.85f,
+                wordChoiceAiProbability = 0.75f,
+                branchGap = 0.10f,
                 classification = Classification.Ai,
                 basis = Basis.Score,
                 strength = Strength.Clear,
-                numChunks = 1,
+                chunkCount = 1,
                 chunkDispersion = null,
                 tokenCount = 120,
                 aiShare = 0.9f,
@@ -33,7 +33,7 @@ class AnalysisTest {
                 isTruncated = false,
                 truncation = null,
                 chunks = listOf(Chunk(0, 500, 0.8f)),
-                hotspots = null,
+                spans = null,
                 topAiSentences = emptyList(),
                 threshold = null,
                 tokenProbabilities = listOf(0.9f, 0.7f),
@@ -56,14 +56,14 @@ class AnalysisTest {
         // Entry 0: present
         buf.put(1)
         buf.putFloat(0.75f) // aiProbability
-        buf.putFloat(0.80f) // syntactic
-        buf.putFloat(0.70f) // lexical
-        buf.putFloat(0.10f) // disagreement
+        buf.putFloat(0.80f) // structure
+        buf.putFloat(0.70f) // word choice
+        buf.putFloat(0.10f) // gap
         buf.put(2) // Mixed
         buf.put(1) // Spans
         buf.put(1) // Close
         buf.put(7) // short_text | mixed_content | truncated
-        buf.putInt(1) // numChunks
+        buf.putInt(1) // chunkCount
         buf.putFloat(Float.NaN) // chunkDispersion -> null
         buf.putInt(42) // tokenCount
         buf.putFloat(0.4f) // aiShare
@@ -78,8 +78,8 @@ class AnalysisTest {
         buf.putInt(0)
         buf.putInt(12)
         buf.putFloat(0.75f)
-        buf.put(1) // hasHotspots
-        buf.putInt(1) // hotspotsLen
+        buf.put(1) // hasSpans
+        buf.putInt(1) // spansLen
         buf.putInt(0)
         buf.putInt(12)
         buf.put(1)
@@ -114,7 +114,7 @@ class AnalysisTest {
         assertEquals(Truncation(tokensRead = 90, charsRead = 300, charsTotal = 500), first.truncation)
         assertNull(first.chunkDispersion)
         assertEquals(1, first.chunks.size)
-        assertEquals(Verdict.AiAssisted, first.hotspots?.single()?.verdict)
+        assertEquals(SpanLabel.AiAssisted, first.spans?.single()?.label)
         assertEquals(1, first.topAiSentences.size)
         assertEquals(0.6f, first.threshold)
         assertEquals(listOf(0.25f, 0.5f), first.tokenProbabilities)

@@ -19,11 +19,11 @@ from is_it_slop import (
     Basis,
     Chunk,
     Classification,
-    Hotspot,
     SentenceScore,
+    Span,
+    SpanLabel,
     Strength,
     Truncation,
-    Verdict,
     analyze,
     analyze_batch,
     analyze_each,
@@ -64,12 +64,9 @@ class TestAnalysis:
         assert abs(result.human_probability + result.ai_probability - 1.0) < 1e-6
         assert 0.0 <= result.human_probability <= 1.0
         assert 0.0 <= result.ai_probability <= 1.0
-        assert 0.0 <= result.syntactic_ai_probability <= 1.0
-        assert 0.0 <= result.lexical_ai_probability <= 1.0
-        assert (
-            abs(result.branch_disagreement - abs(result.syntactic_ai_probability - result.lexical_ai_probability))
-            < 1e-6
-        )
+        assert 0.0 <= result.structure_ai_probability <= 1.0
+        assert 0.0 <= result.word_choice_ai_probability <= 1.0
+        assert abs(result.branch_gap - abs(result.structure_ai_probability - result.word_choice_ai_probability)) < 1e-6
         assert 0.0 <= result.raw_token_ai_mean <= 1.0
         assert result.classification in {"human", "ai", "mixed", "uncertain"}
         assert repr(result)
@@ -78,7 +75,7 @@ class TestAnalysis:
     def test_analysis_chunks_match_text(self) -> None:
         text = "héllo wörld ✓ some sample text for chunk slicing."
         result = analyze(text)
-        assert len(result.chunks) == result.num_chunks == 1
+        assert len(result.chunks) == result.chunk_count == 1
         chunk = result.chunks[0]
         assert isinstance(chunk, Chunk)
         assert text[chunk.start : chunk.end] == text
@@ -120,7 +117,7 @@ class TestSingleInference:
         long_text = "word example test sample " * 125
         result = analyze(long_text)
         assert isinstance(result, Analysis)
-        assert result.num_chunks >= 2
+        assert result.chunk_count >= 2
 
     def test_truncation_reports_what_the_model_read(self) -> None:
         short = analyze("A short text.")
@@ -292,7 +289,7 @@ class TestBatchInference:
         assert Classification.AI == "ai"
         assert Classification.AI.label == "AI"
         assert Classification.UNCERTAIN.label == "Uncertain"
-        assert Verdict.AI_ASSISTED == "ai_assisted"
+        assert SpanLabel.AI_ASSISTED == "ai_assisted"
         assert str(analyze("Some text.", threshold=0.0)).startswith("AI (AI: ")
 
     def test_cpu_fallback_option_keeps_results(self) -> None:
@@ -366,24 +363,24 @@ class TestApiShapeAndTokens:
         with pytest.raises(AttributeError):
             result.ai_probability = 0.0  # ty: ignore[invalid-assignment]  # pyright: ignore[reportAttributeAccessIssue]
 
-    def test_shares_and_hotspots(self) -> None:
+    def test_shares_and_spans(self) -> None:
         result = analyze(self.TEXT)
         assert result.token_count > 0
         assert abs(result.ai_share + result.ai_assisted_share + result.human_share - 1.0) < 1e-5
-        assert result.hotspots is None
+        assert result.spans is None
 
         text = "Ünïcödé ✓ " * 80
-        spots = analyze(text, spans=True).hotspots
-        assert spots is not None
+        spans = analyze(text, spans=True).spans
+        assert spans is not None
         previous_end = 0
-        for spot in spots:
-            assert isinstance(spot, Hotspot)
-            assert previous_end <= spot.start < spot.end <= len(text)
-            assert spot.verdict in {Verdict.AI, Verdict.AI_ASSISTED, Verdict.HUMAN}
-            previous_end = spot.end
+        for span in spans:
+            assert isinstance(span, Span)
+            assert previous_end <= span.start < span.end <= len(text)
+            assert span.label in {SpanLabel.AI, SpanLabel.AI_ASSISTED, SpanLabel.HUMAN}
+            previous_end = span.end
 
         texts = [self.TEXT, text]
-        expected = [analyze(t, spans=True).hotspots for t in texts]
-        assert [r.hotspots for r in analyze_batch(texts, spans=True)] == expected
-        assert [r.hotspots for r in analyze_each([*texts, ""], spans=True) if r] == expected
+        expected = [analyze(t, spans=True).spans for t in texts]
+        assert [r.spans for r in analyze_batch(texts, spans=True)] == expected
+        assert [r.spans for r in analyze_each([*texts, ""], spans=True) if r] == expected
         assert not analyze(self.TEXT).is_short_text

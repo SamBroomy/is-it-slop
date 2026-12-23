@@ -1,7 +1,7 @@
 //! WebAssembly (`wasm-bindgen`) bindings for `is-it-slop`.
 //!
 //! Targets `wasm32-unknown-unknown` using `is-it-slop`'s single-threaded pure-Rust `burn-flex`
-//! backend (`default-features = false`). Offsets in serialized `Chunk`, `Hotspot`, and
+//! backend (`default-features = false`). Offsets in serialized `Chunk`, `Span`, and
 //! `SentenceScore` objects are UTF-16 code units matching JavaScript's `String.prototype.slice`.
 
 #![expect(
@@ -31,7 +31,7 @@ pub struct AnalyzeOptions {
     /// Whether forward passes run concurrently; `None` keeps the library default. Without
     /// threads in this build, passes run one after another either way.
     pub concurrent: Option<bool>,
-    /// Whether to include CRF sentence-aligned hotspots.
+    /// Whether to include CRF sentence-aligned spans.
     pub spans: bool,
     /// Maximum number of top AI-leaning sentences to include (`0` omits them).
     pub top_sentences: usize,
@@ -48,10 +48,10 @@ struct ChunkDto {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct HotspotDto {
+struct SpanDto {
     start: usize,
     end: usize,
-    verdict: &'static str,
+    label: &'static str,
     tokens: usize,
     ai_probability: f32,
 }
@@ -78,13 +78,13 @@ struct TruncationDto {
 struct AnalysisDto<'a> {
     ai_probability: f32,
     human_probability: f32,
-    syntactic_ai_probability: f32,
-    lexical_ai_probability: f32,
-    branch_disagreement: f32,
+    structure_ai_probability: f32,
+    word_choice_ai_probability: f32,
+    branch_gap: f32,
     classification: &'static str,
     basis: &'static str,
     strength: &'static str,
-    num_chunks: usize,
+    chunk_count: usize,
     chunk_dispersion: Option<f32>,
     token_count: usize,
     ai_share: f32,
@@ -96,7 +96,7 @@ struct AnalysisDto<'a> {
     is_truncated: bool,
     truncation: Option<TruncationDto>,
     chunks: Vec<ChunkDto>,
-    hotspots: Option<Vec<HotspotDto>>,
+    spans: Option<Vec<SpanDto>>,
     top_ai_sentences: Vec<SentenceScoreDto>,
     threshold: Option<f32>,
     token_probabilities: &'a [f32],
@@ -123,18 +123,18 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
         })
         .collect();
 
-    let hotspots = options.spans.then(|| {
+    let spans = options.spans.then(|| {
         analysis
-            .hotspots()
+            .spans()
             .iter()
-            .map(|spot| {
-                let Range { start, end } = cursor.range(spot.range());
-                HotspotDto {
+            .map(|span| {
+                let Range { start, end } = cursor.range(span.range());
+                SpanDto {
                     start: start.utf16,
                     end: end.utf16,
-                    verdict: spot.verdict().as_str(),
-                    tokens: spot.tokens(),
-                    ai_probability: spot.probability(),
+                    label: span.label().as_str(),
+                    tokens: span.tokens(),
+                    ai_probability: span.ai_probability(),
                 }
             })
             .collect()
@@ -158,13 +158,13 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
     AnalysisDto {
         ai_probability,
         human_probability: 1.0 - ai_probability,
-        syntactic_ai_probability: branches.syntactic_ai_probability(),
-        lexical_ai_probability: branches.lexical_ai_probability(),
-        branch_disagreement: branches.disagreement(),
+        structure_ai_probability: branches.structure_ai_probability(),
+        word_choice_ai_probability: branches.word_choice_ai_probability(),
+        branch_gap: branches.gap(),
         classification: analysis.classification().as_str(),
         basis: analysis.basis().as_str(),
         strength: analysis.strength().as_str(),
-        num_chunks: analysis.num_chunks(),
+        chunk_count: analysis.chunk_count(),
         chunk_dispersion: analysis.chunk_dispersion(),
         token_count: analysis.token_count(),
         ai_share: shares.ai(),
@@ -180,7 +180,7 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
             chars_total: cut.chars_total,
         }),
         chunks,
-        hotspots,
+        spans,
         top_ai_sentences,
         threshold: analysis.threshold().map(Threshold::value),
         token_probabilities: analysis.token_probabilities(),
@@ -264,7 +264,7 @@ pub fn short_text_warning_tokens() -> u32 {
     u32::try_from(SHORT_TEXT_WARNING_TOKENS).expect("SHORT_TEXT_WARNING_TOKENS fits u32")
 }
 
-/// Return the token count below which the default verdict is `"uncertain"` with basis
+/// Return the token count below which the default classification is `"uncertain"` with basis
 /// `"too_short"`.
 #[must_use]
 #[wasm_bindgen]
@@ -279,7 +279,7 @@ pub fn mixed_min_share() -> f32 {
     MIXED_MIN_SHARE
 }
 
-/// Return the branch-disagreement threshold that flags `Uncertain` via contradiction.
+/// Return the branch-gap threshold that flags `Uncertain` via contradiction.
 #[must_use]
 #[wasm_bindgen]
 pub fn branch_split_gap() -> f32 {
@@ -298,7 +298,7 @@ pub fn warm_up() -> Result<(), JsError> {
 
 /// Analyze a JSON-encoded `string[]` and return a JSON-encoded `(Analysis | null)[]`.
 ///
-/// `flags` bit 0 enables CRF hotspots (`spans`).
+/// `flags` bit 0 enables CRF spans (`spans`).
 #[wasm_bindgen]
 pub fn analyze_each_raw(
     texts_json: &str,
@@ -345,10 +345,7 @@ mod tests {
             arr[0]["aiProbability"].is_f64(),
             "camelCase aiProbability present"
         );
-        assert!(
-            arr[0]["hotspots"].is_array(),
-            "hotspots present when spans=true"
-        );
+        assert!(arr[0]["spans"].is_array(), "spans present when spans=true");
         let chunk = &arr[0]["chunks"][0];
         let end = usize::try_from(chunk["end"].as_u64().expect("end is u64")).expect("fits usize");
         assert!(

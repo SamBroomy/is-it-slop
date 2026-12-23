@@ -8,7 +8,7 @@ export type Basis =
   | "threshold"
   | "too_short";
 export type Strength = "clear" | "close";
-export type Verdict = "human" | "ai_assisted" | "ai";
+export type SpanLabel = "human" | "ai_assisted" | "ai";
 /** Every backend name, `"auto"` first; `availableBackends()` lists the ones this host can run. */
 export const BACKENDS = [
   "auto",
@@ -34,7 +34,7 @@ export interface AnalyzeOptions {
   backend?: Backend | undefined;
   /** Allow Flex fallback after a runtime accelerator failure. Defaults to `IS_IT_SLOP_CPU_FALLBACK`, else `true`. */
   cpuFallback?: boolean | undefined;
-  /** Include sentence-aligned CRF hotspots (`Analysis.hotspots`). Defaults to `false`. */
+  /** Include sentence-aligned CRF spans (`Analysis.spans`). Defaults to `false`. */
   spans?: boolean | undefined;
   /** Number of highest-scoring AI-leaning sentences to return. Defaults to `0`. */
   topSentences?: number | undefined;
@@ -84,10 +84,10 @@ export interface Chunk {
 }
 
 /** Sentence-aligned CRF span covering `text.slice(start, end)` (UTF-16 code units). */
-export interface Hotspot {
+export interface Span {
   start: number;
   end: number;
-  verdict: Verdict;
+  label: SpanLabel;
   tokens: number;
   aiProbability: number;
 }
@@ -113,13 +113,13 @@ export interface Truncation {
 export interface Analysis {
   aiProbability: number;
   humanProbability: number;
-  syntacticAiProbability: number;
-  lexicalAiProbability: number;
-  branchDisagreement: number;
+  structureAiProbability: number;
+  wordChoiceAiProbability: number;
+  branchGap: number;
   classification: Classification;
   basis: Basis;
   strength: Strength;
-  numChunks: number;
+  chunkCount: number;
   chunkDispersion: number | null;
   tokenCount: number;
   aiShare: number;
@@ -132,13 +132,13 @@ export interface Analysis {
   /** The part of the text the model read, or `null` unless `isTruncated`. */
   truncation: Truncation | null;
   chunks: Chunk[];
-  hotspots: Hotspot[] | null;
+  spans: Span[] | null;
   topAiSentences: SentenceScore[];
   /** The `threshold` option the analysis was made with, or `null`. */
   threshold: number | null;
   /** Per-token CRF AI probabilities, `tokenCount` long. */
   tokenProbabilities: number[];
-  /** Binary verdict at `threshold` without running the model again; throws `RangeError` outside `[0.0, 1.0]`. */
+  /** Binary classification at `threshold` without running the model again; throws `RangeError` outside `[0.0, 1.0]`. */
   classificationAt(threshold: number): Classification;
   /** Whether `aiProbability` reaches `threshold`; throws `RangeError` outside `[0.0, 1.0]`. */
   isAiAt(threshold: number): boolean;
@@ -148,10 +148,10 @@ type AnalysisData = Omit<Analysis, "classificationAt" | "isAiAt">;
 
 interface RawNativeAnalysis extends Omit<
   AnalysisData,
-  "chunkDispersion" | "hotspots" | "threshold" | "truncation"
+  "chunkDispersion" | "spans" | "threshold" | "truncation"
 > {
   chunkDispersion?: number | null;
-  hotspots?: Hotspot[] | null;
+  spans?: Span[] | null;
   threshold?: number | null;
   truncation?: Truncation | null;
 }
@@ -350,7 +350,7 @@ function normalizeAnalysis(
   const data: AnalysisData = {
     ...item,
     chunkDispersion: item.chunkDispersion ?? null,
-    hotspots: item.hotspots ?? null,
+    spans: item.spans ?? null,
     threshold: item.threshold ?? null,
     truncation: item.truncation ?? null,
   };

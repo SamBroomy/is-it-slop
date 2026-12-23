@@ -22,8 +22,8 @@ from is_it_slop._is_it_slop_rust_bindings import MODEL_VERSION as _MODEL_VERSION
 from is_it_slop._is_it_slop_rust_bindings import SHORT_TEXT_WARNING_TOKENS as _SHORT_TEXT_WARNING_TOKENS
 from is_it_slop._is_it_slop_rust_bindings import AnalysisResult as _AnalysisResult
 from is_it_slop._is_it_slop_rust_bindings import Chunk as _Chunk
-from is_it_slop._is_it_slop_rust_bindings import Hotspot as _Hotspot
 from is_it_slop._is_it_slop_rust_bindings import SentenceScore as _SentenceScore
+from is_it_slop._is_it_slop_rust_bindings import Span as _Span
 from is_it_slop._is_it_slop_rust_bindings import Truncation as _Truncation
 from is_it_slop._is_it_slop_rust_bindings import __version__
 from is_it_slop._is_it_slop_rust_bindings import analyze as _analyze
@@ -51,13 +51,13 @@ SHORT_TEXT_WARNING_TOKENS: Final[int] = _SHORT_TEXT_WARNING_TOKENS
 """Token count below which `is_short_text` is raised."""
 
 MIN_JUDGED_TOKENS: Final[int] = _MIN_JUDGED_TOKENS
-"""Token count below which the default verdict is `Uncertain` with `Basis.TOO_SHORT`."""
+"""Token count below which the default classification is `Uncertain` with `Basis.TOO_SHORT`."""
 
 MIXED_MIN_SHARE: Final[float] = _MIXED_MIN_SHARE
 """Minimum opposing token share required to classify a document as Mixed."""
 
 BRANCH_SPLIT_GAP: Final[float] = _BRANCH_SPLIT_GAP
-"""Minimum gap between syntactic and lexical probabilities that counts as branch disagreement."""
+"""Minimum gap between `structure_ai_probability` and `word_choice_ai_probability` that counts as a split."""
 
 __all__ = [
     "BRANCH_SPLIT_GAP",
@@ -74,11 +74,11 @@ __all__ = [
     "Chunk",
     "Classification",
     "FallbackReport",
-    "Hotspot",
     "SentenceScore",
+    "Span",
+    "SpanLabel",
     "Strength",
     "Truncation",
-    "Verdict",
     "__version__",
     "analyze",
     "analyze_batch",
@@ -92,7 +92,7 @@ __all__ = [
 
 
 class Classification(StrEnum):
-    """Four-way authorship verdict for a text. Values match the CLI's JSON output."""
+    """Four-way authorship classification of a text. Values match the CLI's JSON output."""
 
     HUMAN = "human"
     AI = "ai"
@@ -104,7 +104,7 @@ class Classification(StrEnum):
         """Display label, such as `AI` or `Human`.
 
         Returns:
-            str: The label the CLI prints for this verdict.
+            str: The label the CLI prints for this classification.
 
         """
         return "AI" if self is Classification.AI else self.value.capitalize()
@@ -127,8 +127,8 @@ class Strength(StrEnum):
     CLOSE = "close"
 
 
-class Verdict(StrEnum):
-    """Three-class token/span provenance verdict from the 3-state CRF decoder."""
+class SpanLabel(StrEnum):
+    """What a `Span` reads as."""
 
     HUMAN = "human"
     AI_ASSISTED = "ai_assisted"
@@ -171,8 +171,8 @@ class FallbackReport:
     """Consecutive failures still blocking the accelerator; `0` means it recovered."""
     last_error: str | None
     """First line of the most recent device error."""
-    retry_in_seconds: float | None
-    """Seconds until the next accelerator probe while cooling down."""
+    retry_in_ms: float | None
+    """Milliseconds until the next accelerator probe while cooling down."""
     summary: str = field(repr=False)
 
     def __str__(self) -> str:
@@ -205,12 +205,12 @@ class Chunk:
 
 
 @dataclass(frozen=True, slots=True)
-class Hotspot:
-    """A sentence-aligned stretch of the text with a single provenance verdict (character offsets into the input text)."""
+class Span:
+    """A sentence-aligned stretch of the text with a single `SpanLabel` (character offsets into the input text)."""
 
     start: int
     end: int
-    verdict: Verdict
+    label: SpanLabel
     tokens: int
     ai_probability: float
 
@@ -246,7 +246,7 @@ class Analysis:
     classification: Classification
     basis: Basis
     strength: Strength
-    num_chunks: int
+    chunk_count: int
     chunk_dispersion: float | None
     token_count: int
     is_short_text: bool
@@ -257,12 +257,12 @@ class Analysis:
     ai_share: float
     ai_assisted_share: float
     human_share: float
-    syntactic_ai_probability: float
-    lexical_ai_probability: float
-    branch_disagreement: float
+    structure_ai_probability: float
+    word_choice_ai_probability: float
+    branch_gap: float
     raw_token_ai_mean: float
     chunks: tuple[Chunk, ...] = ()
-    hotspots: tuple[Hotspot, ...] | None = None
+    spans: tuple[Span, ...] | None = None
     top_ai_sentences: tuple[SentenceScore, ...] = ()
     threshold: float | None = None
     """The binary threshold override the analysis was made with, or `None` for the four-way bands."""
@@ -286,7 +286,7 @@ class Analysis:
         return self.ai_probability >= threshold_f32
 
     def classification_at(self, threshold: float) -> Classification:
-        """Return the binary verdict at `threshold` (`AI` if `ai_probability >= threshold`, else `Human`).
+        """Return the binary classification at `threshold` (`AI` if `ai_probability >= threshold`, else `Human`).
 
         Returns:
             Classification: `Classification.AI` or `Classification.HUMAN`.
@@ -311,11 +311,11 @@ def _to_chunk(inner: _Chunk) -> Chunk:
     return Chunk(start=inner.start, end=inner.end, ai_probability=inner.ai_probability)
 
 
-def _to_hotspot(inner: _Hotspot) -> Hotspot:
-    return Hotspot(
+def _to_span(inner: _Span) -> Span:
+    return Span(
         start=inner.start,
         end=inner.end,
-        verdict=Verdict(inner.verdict),
+        label=SpanLabel(inner.label),
         tokens=inner.tokens,
         ai_probability=inner.ai_probability,
     )
@@ -336,7 +336,7 @@ def _to_analysis(inner: _AnalysisResult) -> Analysis:
         classification=Classification(inner.classification),
         basis=Basis(inner.basis),
         strength=Strength(inner.strength),
-        num_chunks=inner.num_chunks,
+        chunk_count=inner.chunk_count,
         chunk_dispersion=inner.chunk_dispersion,
         token_count=inner.token_count,
         is_short_text=inner.is_short_text,
@@ -346,12 +346,12 @@ def _to_analysis(inner: _AnalysisResult) -> Analysis:
         ai_share=inner.ai_share,
         ai_assisted_share=inner.ai_assisted_share,
         human_share=inner.human_share,
-        syntactic_ai_probability=inner.syntactic_ai_probability,
-        lexical_ai_probability=inner.lexical_ai_probability,
-        branch_disagreement=inner.branch_disagreement,
+        structure_ai_probability=inner.structure_ai_probability,
+        word_choice_ai_probability=inner.word_choice_ai_probability,
+        branch_gap=inner.branch_gap,
         raw_token_ai_mean=inner.raw_token_ai_mean,
         chunks=tuple(_to_chunk(c) for c in inner.chunks),
-        hotspots=None if inner.hotspots is None else tuple(_to_hotspot(h) for h in inner.hotspots),
+        spans=None if inner.spans is None else tuple(_to_span(h) for h in inner.spans),
         top_ai_sentences=tuple(_to_sentence(s) for s in inner.top_ai_sentences),
         threshold=inner.threshold,
         token_probabilities=tuple(inner.token_probabilities),
@@ -414,7 +414,7 @@ def fallback_report(*, backend: Backend | str | None = None) -> FallbackReport |
         cpu_groups=report.cpu_groups,
         consecutive_failures=report.consecutive_failures,
         last_error=report.last_error,
-        retry_in_seconds=report.retry_in_seconds,
+        retry_in_ms=report.retry_in_ms,
         summary=str(report),
     )
 
@@ -440,7 +440,7 @@ def analyze(
     spans: bool = False,
     top_sentences: int = 0,
 ) -> Analysis:
-    """Analyse one text and return its calibrated scores, verdict, and diagnostics.
+    """Analyse one text and return its calibrated scores, classification, and diagnostics.
 
     `docs_per_forward` (at least 1) and `concurrent` tune batch scheduling: they change speed, never results.
     `cpu_fallback=False` disables falling back to Flex after an accelerator failure. Left as `None`,
@@ -449,7 +449,7 @@ def analyze(
     is faster; naming the device always uses it.
 
     Returns:
-        Analysis: Calibrated probabilities, verdict, branches, shares, chunks, and optional spans.
+        Analysis: Calibrated probabilities, classification, branches, shares, chunks, and optional spans.
 
     Raises:
         ValueError: If text is blank, threshold is not in [0, 1], docs_per_forward is below 1, top_sentences is
@@ -484,7 +484,7 @@ def classify(
     """Classify one text and return its `Classification`.
 
     Returns:
-        Classification: Verdict for the text.
+        Classification: Classification of the text.
 
     Raises:
         ValueError: If text is blank, threshold is not in [0, 1], docs_per_forward is below 1, or the backend is

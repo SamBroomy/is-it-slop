@@ -12,14 +12,14 @@
 //! - Repeated `count` times:
 //!   - `present: u8` (`0` = blank text -> `null`, `1` = analysis follows)
 //!   - `ai_probability: f32`
-//!   - `syntactic_ai_probability: f32`
-//!   - `lexical_ai_probability: f32`
-//!   - `branch_disagreement: f32`
+//!   - `structure_ai_probability: f32`
+//!   - `word_choice_ai_probability: f32`
+//!   - `branch_gap: f32`
 //!   - `classification: u8` (`0=Human, 1=AI, 2=Mixed, 3=Uncertain`)
 //!   - `basis: u8` (`0=Score, 1=Spans, 2=Contradiction, 3=Threshold, 4=TooShort`)
 //!   - `strength: u8` (`0=Clear, 1=Close`)
 //!   - `warning_flags: u8` (`1=short_text, 2=mixed_content, 4=truncated`)
-//!   - `num_chunks: u32`
+//!   - `chunk_count: u32`
 //!   - `chunk_dispersion: f32` (`NaN` for single-chunk texts)
 //!   - `token_count: u32`
 //!   - `ai_share: f32`, `ai_assisted_share: f32`, `human_share: f32`
@@ -28,8 +28,8 @@
 //!   - when the `truncated` flag is set: `tokens_read: u32`, `chars_read: u32`, `chars_total: u32`
 //!     (Unicode scalar values, not UTF-16 units)
 //!   - `chunks_len: u32`, then `chunks_len` × `(start_utf16: u32, end_utf16: u32, ai_prob: f32)`
-//!   - `has_hotspots: u8`, `hotspots_len: u32`, then `hotspots_len` × `(start_utf16: u32,
-//!     end_utf16: u32, verdict: u8, tokens: u32, ai_prob: f32)`
+//!   - `has_spans: u8`, `spans_len: u32`, then `spans_len` × `(start_utf16: u32, end_utf16: u32,
+//!     label: u8, tokens: u32, ai_prob: f32)`
 //!   - `top_sentences_len: u32`, then `top_sentences_len` × `(start_utf16: u32, end_utf16: u32,
 //!     tokens: u32, ai_prob: f32)`
 //!   - `token_probabilities_len: u32` (equal to `token_count`), then that many `ai_prob: f32`
@@ -48,7 +48,7 @@ use std::{
 use is_it_slop::{
     Analysis, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
     Detector, EnvError, Error, FallbackReport, MIN_JUDGED_TOKENS, MODEL_VERSION, ParseError,
-    SHORT_TEXT_WARNING_TOKENS, Strength, Threshold, ThresholdError, Verdict,
+    SHORT_TEXT_WARNING_TOKENS, SpanLabel, Strength, Threshold, ThresholdError,
     available_backends as slop_available,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
     offsets::Cursor,
@@ -77,7 +77,7 @@ pub struct AnalyzeOptions {
     pub backend: Backend,
     /// Whether a runtime accelerator failure falls back to Flex; defaults to enabled.
     pub cpu_fallback: CpuFallback,
-    /// Whether to encode CRF sentence-aligned hotspots.
+    /// Whether to encode CRF sentence-aligned spans.
     pub spans: bool,
     /// Maximum number of top AI-leaning sentences to encode (`0` omits them).
     pub top_sentences: usize,
@@ -123,12 +123,12 @@ const fn strength_code(s: Strength) -> u8 {
     }
 }
 
-const fn verdict_code(v: Verdict) -> u8 {
+const fn span_label_code(v: SpanLabel) -> u8 {
     match v {
-        Verdict::Human => 0,
-        Verdict::AiAssisted => 1,
-        Verdict::Ai => 2,
-        _ => panic!("unmapped core Verdict variant: add it to the Kotlin binding"),
+        SpanLabel::Human => 0,
+        SpanLabel::AiAssisted => 1,
+        SpanLabel::Ai => 2,
+        _ => panic!("unmapped core SpanLabel variant: add it to the Kotlin binding"),
     }
 }
 
@@ -140,9 +140,9 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
 
     buf.push(1); // present
     push_f32(buf, analysis.ai_probability());
-    push_f32(buf, branches.syntactic_ai_probability());
-    push_f32(buf, branches.lexical_ai_probability());
-    push_f32(buf, branches.disagreement());
+    push_f32(buf, branches.structure_ai_probability());
+    push_f32(buf, branches.word_choice_ai_probability());
+    push_f32(buf, branches.gap());
     buf.push(classification_code(analysis.classification()));
     buf.push(basis_code(analysis.basis()));
     buf.push(strength_code(analysis.strength()));
@@ -151,7 +151,7 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
         | (u8::from(warnings.truncated) << 2);
     buf.push(flags);
 
-    push_u32(buf, analysis.num_chunks());
+    push_u32(buf, analysis.chunk_count());
     push_f32(buf, analysis.chunk_dispersion().unwrap_or(f32::NAN));
     push_u32(buf, analysis.token_count());
     push_f32(buf, shares.ai());
@@ -176,16 +176,16 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
     }
 
     if options.spans {
-        let spots = analysis.hotspots();
+        let spans = analysis.spans();
         buf.push(1);
-        push_u32(buf, spots.len());
-        for spot in &spots {
-            let Range { start, end } = cursor.range(spot.range());
+        push_u32(buf, spans.len());
+        for span in &spans {
+            let Range { start, end } = cursor.range(span.range());
             push_u32(buf, start.utf16);
             push_u32(buf, end.utf16);
-            buf.push(verdict_code(spot.verdict()));
-            push_u32(buf, spot.tokens());
-            push_f32(buf, spot.probability());
+            buf.push(span_label_code(span.label()));
+            push_u32(buf, span.tokens());
+            push_f32(buf, span.ai_probability());
         }
     } else {
         buf.push(0);
@@ -598,9 +598,9 @@ mod tests {
             strength_code(Strength::Close),
         ]);
         assert_dense(&[
-            verdict_code(Verdict::Human),
-            verdict_code(Verdict::AiAssisted),
-            verdict_code(Verdict::Ai),
+            span_label_code(SpanLabel::Human),
+            span_label_code(SpanLabel::AiAssisted),
+            span_label_code(SpanLabel::Ai),
         ]);
     }
 

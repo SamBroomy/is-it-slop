@@ -20,11 +20,11 @@ export type {
   Chunk,
   Classification,
   ClassifyOptions,
-  Hotspot,
+  Span,
   SentenceScore,
   Strength,
   Truncation,
-  Verdict,
+  SpanLabel,
 } from "./shared.js";
 
 const wasmBytes = readFileSync(

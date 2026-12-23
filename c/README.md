@@ -50,7 +50,7 @@ int main(void) {
 ## Beyond the example
 
 - Every function is safe to call from several threads at once. Each call builds its own detector over process-wide model caches, so there is nothing to create or shut down.
-- `is_it_slop_classify`, `is_it_slop_analyze_batch`, and `is_it_slop_analyze_each` provide verdict-only and multi-document scoring (free batches with `is_it_slop_analysis_batch_free`, never item by item). `is_it_slop_status_message` formats any `IsItSlopStatus`, and `is_it_slop_model_version` plus the threshold/constant accessors in `c/include/is_it_slop.h` expose the embedded model metadata.
+- `is_it_slop_classify`, `is_it_slop_analyze_batch`, and `is_it_slop_analyze_each` provide classification-only and multi-document scoring (free batches with `is_it_slop_analysis_batch_free`, never item by item). `is_it_slop_status_message` formats any `IsItSlopStatus`, and `is_it_slop_model_version` plus the threshold/constant accessors in `c/include/is_it_slop.h` expose the embedded model metadata.
 - `IsItSlopAnalysis` also carries `has_threshold`/`threshold` (the override it was made with) and `token_probabilities` (`token_probabilities_len == token_count` per-token CRF AI probabilities, freed with the analysis).
 - For a text past the model's 256-chunk cap, `is_truncated` and `has_truncation` are set and `truncation` holds `tokens_read`, `chars_read` and `chars_total` (all zero otherwise). The character counts are Unicode scalar values, not the UTF-8 bytes that every other offset uses.
 - A text under `is_it_slop_min_judged_tokens()` tokens is `IS_IT_SLOP_CLASS_UNCERTAIN` with `IS_IT_SLOP_BASIS_TOO_SHORT`, though `ai_probability` is still set; a threshold in the options forces Human or AI instead.

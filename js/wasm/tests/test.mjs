@@ -56,12 +56,12 @@ test("analyzes human and AI text and matches classify", () => {
       1e-4,
   );
   assert.ok(human.tokenCount > 0);
-  assert.equal(human.chunks.length, human.numChunks);
-  assert.ok(Array.isArray(human.hotspots) && human.hotspots.length > 0);
+  assert.equal(human.chunks.length, human.chunkCount);
+  assert.ok(Array.isArray(human.spans) && human.spans.length > 0);
   assert.ok(ai.topAiSentences.length > 0 && ai.topAiSentences.length <= 2);
 
   const minimal = analyze(AI_TEXT);
-  assert.equal(minimal.hotspots, null);
+  assert.equal(minimal.spans, null);
   assert.deepEqual(minimal.topAiSentences, []);
 });
 
@@ -112,11 +112,11 @@ test("UTF-16 offsets slice surrogate pairs accurately", () => {
     );
     text.slice(chunk.start, chunk.end);
   }
-  for (const spot of result.hotspots) {
+  for (const span of result.spans) {
     assert.ok(
-      spot.start >= 0 && spot.start <= spot.end && spot.end <= text.length,
+      span.start >= 0 && span.start <= span.end && span.end <= text.length,
     );
-    assert.ok(text.slice(spot.start, spot.end).length > 0);
+    assert.ok(text.slice(span.start, span.end).length > 0);
   }
   for (const sent of result.topAiSentences) {
     assert.ok(
