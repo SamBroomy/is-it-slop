@@ -8,7 +8,7 @@ just curation::sources           # every source and whether it can be read (cred
 just curation::test              # offline tests
 ```
 
-`just curation::build 5.0.0 --only raid --limit-per-source 5000` is a quick trial run. Output goes to `<data-dir>/<version>` (`--data-dir`, default `./data`).
+`just curation::build 7.0.0 --only raid --limit-per-source 5000` is a quick trial run. Output goes to `<data-dir>/<version>` (`--data-dir`, default `./data`).
 
 ## Credentials
 

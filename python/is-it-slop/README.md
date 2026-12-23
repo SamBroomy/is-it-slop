@@ -68,26 +68,26 @@ The package includes a CLI that can be used after installation:
 is-it-slop "Your text here"
 
 # Classification label only
-is-it-slop "Text" -o label
+is-it-slop "Four score and seven years ago our fathers brought forth on this continent, a new nation, conceived in Liberty, and dedicated to the proposition that all men are created equal." -o label
 # Output: Human
 
 # Bare AI probability for scripting
-is-it-slop "Text" -o score
-# Output: 0.2340
+is-it-slop "Four score and seven years ago our fathers brought forth on this continent, a new nation, conceived in Liberty, and dedicated to the proposition that all men are created equal." -o score
+# Output: 0.1219
 
 # 1 for AI, 0 for Human, at --threshold (0.5 without it)
-is-it-slop "Text" -o binary
+is-it-slop "Four score and seven years ago our fathers brought forth on this continent, a new nation, conceived in Liberty, and dedicated to the proposition that all men are created equal." -o binary
 # Output: 0
 
 # Tab-separated, with a header row: id, classification, basis, strength, ai_probability
-is-it-slop "Text" -o tsv
+is-it-slop "Your text here" -o tsv
 
 # Exit status: 0 = AI, 1 = Human only, 2 = error, 3 = Mixed, 4 = Uncertain
-is-it-slop "Text" -e -o label
+is-it-slop "Your text here" -e -o label
 
 # JSON array of results, or one JSON object per line
-is-it-slop "Text" -o json
-is-it-slop "Text" -o jsonl
+is-it-slop "Your text here" -o json
+is-it-slop "Your text here" -o jsonl
 
 # One document per file
 is-it-slop -f essay.txt -f draft.txt -o score
@@ -96,13 +96,13 @@ is-it-slop -f essay.txt -f draft.txt -o score
 is-it-slop -f texts.txt --input lines
 
 # Custom threshold
-is-it-slop "Text" --threshold 0.7
+is-it-slop "Your text here" --threshold 0.7
 
 # Verbose: explain each row and add diagnostics
-is-it-slop "Text" --verbose
+is-it-slop "Your text here" --verbose
 
 # Quiet: verdict, overall score and warnings only
-is-it-slop "Text" --quiet
+is-it-slop "Your text here" --quiet
 
 # Chunks: every 256-token chunk with its own score and text
 is-it-slop -f essay.txt --chunks
@@ -126,7 +126,7 @@ Analyse a single text. Raises `ValueError` if the text is blank, `threshold` is 
 - `spans`: When `True`, populates `hotspots` with sentence-aligned stretches decoded as `ai`, `ai_assisted`, or `human`.
 - `top_sentences`: When `> 0`, populates `top_ai_sentences` with up to that many highest AI-scoring sentences from the pre-CRF token head.
 - `docs_per_forward`, `concurrent`: Batch scheduling: texts per forward pass (at least `1`) and whether passes run on a thread pool. Unset ones keep the library default. They change speed, never results.
-- `backend`: Inference backend, a `Backend` member or its name (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or `"vulkan"`). `None` reads `IS_IT_SLOP_BACKEND`, else uses `"auto"`, which scores each call on Flex or the device, whichever it predicts is faster; naming a device always uses it. `available_backends()` lists the backends this build can run on this host. Default source builds are Flex-only; release wheels compile the platform backend set into the same package and keep the same API (see [`docs/gpu-wheels.md`](../../docs/gpu-wheels.md)).
+- `backend`: Inference backend, a `Backend` member or its name (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or `"vulkan"`). `None` reads `IS_IT_SLOP_BACKEND`, else uses `"auto"`, which scores each call on Flex or the device, whichever it predicts is faster; naming a device always uses it. `available_backends()` lists the backends this build can run on this host. Default source builds are Flex-only; release wheels compile the platform backend set into the same package and keep the same API (see [`docs/gpu-wheels.md`](https://github.com/SamBroomy/is-it-slop/blob/main/docs/gpu-wheels.md)).
 - `cpu_fallback`: When `False`, a runtime accelerator failure raises `RuntimeError` instead of scoring on Flex with cooldown retry. `None` reads `IS_IT_SLOP_CPU_FALLBACK`, else `True`.
 
 **`classify(text, *, threshold=None, docs_per_forward=None, concurrent=None, backend=None, cpu_fallback=None) -> Classification`**
@@ -185,7 +185,7 @@ and methods:
 ```python
 >>> result = analyze("Some text")
 >>> print(result)
-Uncertain (AI: 12.3%)
+Uncertain (AI: 94.0%)
 ```
 
 ### Constants
@@ -229,9 +229,9 @@ The standalone Rust binary has slightly faster startup but requires the Rust too
 
 Pre-built wheels available for:
 
-- **Linux**: x86_64, aarch64 (manylinux_2_28 and musllinux_1_2)
+- **Linux**: x86_64, aarch64 (manylinux_2_34 and musllinux_1_2)
 - **macOS**: Apple Silicon (ARM64), Intel (x86_64)
-- **Windows**: x86_64
+- **Windows**: x86_64, ARM64
 
 ## License
 
