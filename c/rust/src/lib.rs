@@ -55,11 +55,11 @@ pub enum IsItSlopStatus {
     /// `cpu_fallback` is not a known [`IsItSlopCpuFallback`] value.
     InvalidCpuFallback = 10,
     /// `struct_size` is too small to hold it; start from [`is_it_slop_options_default`].
-    InvalidOptions = 12,
+    InvalidOptions = 11,
     /// The accelerator failed to initialise or failed with no Flex fallback.
-    Device = 13,
+    Device = 12,
     /// An `IS_IT_SLOP_*` environment variable read for a `FROM_ENV` option has an unknown value.
-    InvalidEnv = 14,
+    InvalidEnv = 13,
 }
 
 /// Whether a runtime accelerator failure falls back to Flex.
@@ -715,6 +715,12 @@ pub unsafe extern "C" fn is_it_slop_available_backends(
     .unwrap_or(0)
 }
 
+/// Return a NUL-terminated static string with this library's version. Do not free.
+#[unsafe(no_mangle)]
+pub extern "C" fn is_it_slop_version() -> *const c_char {
+    concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
+}
+
 /// Return a NUL-terminated static string with the embedded model version. Do not free.
 #[unsafe(no_mangle)]
 pub extern "C" fn is_it_slop_model_version() -> *const c_char {
@@ -1205,9 +1211,9 @@ pub extern "C" fn is_it_slop_status_message(status: c_int) -> *const c_char {
         5 => c"internal panic".as_ptr(),
         6 => c"unknown error".as_ptr(),
         10 => c"invalid cpu_fallback".as_ptr(),
-        12 => c"invalid options struct_size".as_ptr(),
-        13 => c"device failure".as_ptr(),
-        14 => c"invalid IS_IT_SLOP_* environment variable".as_ptr(),
+        11 => c"invalid options struct_size".as_ptr(),
+        12 => c"device failure".as_ptr(),
+        13 => c"invalid IS_IT_SLOP_* environment variable".as_ptr(),
         _ => c"unknown status".as_ptr(),
     }
 }
@@ -1251,6 +1257,93 @@ mod tests {
 
     /// Core has no variant list, so a new variant must be added here too. The C names must
     /// match the core machine names.
+    /// The C header is hand-written; `c/tests/test_c_api.c` asserts the same numbers against it.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn layout_matches_the_header() {
+        use std::mem::{offset_of, size_of};
+
+        assert_eq!(size_of::<IsItSlopOptions>(), 56);
+        assert_eq!(offset_of!(IsItSlopOptions, struct_size), 0);
+        assert_eq!(offset_of!(IsItSlopOptions, has_threshold), 8);
+        assert_eq!(offset_of!(IsItSlopOptions, threshold), 12);
+        assert_eq!(offset_of!(IsItSlopOptions, has_docs_per_forward), 16);
+        assert_eq!(offset_of!(IsItSlopOptions, docs_per_forward), 24);
+        assert_eq!(offset_of!(IsItSlopOptions, has_concurrent), 32);
+        assert_eq!(offset_of!(IsItSlopOptions, concurrent), 33);
+        assert_eq!(offset_of!(IsItSlopOptions, spans), 34);
+        assert_eq!(offset_of!(IsItSlopOptions, top_sentences), 40);
+        assert_eq!(offset_of!(IsItSlopOptions, backend), 48);
+        assert_eq!(offset_of!(IsItSlopOptions, cpu_fallback), 52);
+        assert_eq!(size_of::<IsItSlopBackendInfo>(), 36);
+        assert_eq!(offset_of!(IsItSlopBackendInfo, backend), 0);
+        assert_eq!(offset_of!(IsItSlopBackendInfo, device), 4);
+        assert_eq!(size_of::<IsItSlopFallbackReport>(), 296);
+        assert_eq!(offset_of!(IsItSlopFallbackReport, backend), 0);
+        assert_eq!(offset_of!(IsItSlopFallbackReport, failures), 8);
+        assert_eq!(offset_of!(IsItSlopFallbackReport, cpu_groups), 16);
+        assert_eq!(offset_of!(IsItSlopFallbackReport, consecutive_failures), 24);
+        assert_eq!(offset_of!(IsItSlopFallbackReport, has_retry_in), 28);
+        assert_eq!(offset_of!(IsItSlopFallbackReport, retry_in_ms), 32);
+        assert_eq!(offset_of!(IsItSlopFallbackReport, last_error), 40);
+        assert_eq!(size_of::<IsItSlopChunk>(), 24);
+        assert_eq!(offset_of!(IsItSlopChunk, start), 0);
+        assert_eq!(offset_of!(IsItSlopChunk, end), 8);
+        assert_eq!(offset_of!(IsItSlopChunk, ai_probability), 16);
+        assert_eq!(offset_of!(IsItSlopChunk, human_probability), 20);
+        assert_eq!(size_of::<IsItSlopSpan>(), 40);
+        assert_eq!(offset_of!(IsItSlopSpan, start), 0);
+        assert_eq!(offset_of!(IsItSlopSpan, end), 8);
+        assert_eq!(offset_of!(IsItSlopSpan, label), 16);
+        assert_eq!(offset_of!(IsItSlopSpan, tokens), 24);
+        assert_eq!(offset_of!(IsItSlopSpan, ai_probability), 32);
+        assert_eq!(size_of::<IsItSlopSentenceScore>(), 32);
+        assert_eq!(offset_of!(IsItSlopSentenceScore, start), 0);
+        assert_eq!(offset_of!(IsItSlopSentenceScore, end), 8);
+        assert_eq!(offset_of!(IsItSlopSentenceScore, tokens), 16);
+        assert_eq!(offset_of!(IsItSlopSentenceScore, ai_probability), 24);
+        assert_eq!(size_of::<IsItSlopTruncation>(), 24);
+        assert_eq!(offset_of!(IsItSlopTruncation, tokens_read), 0);
+        assert_eq!(offset_of!(IsItSlopTruncation, chars_read), 8);
+        assert_eq!(offset_of!(IsItSlopTruncation, chars_total), 16);
+        assert_eq!(size_of::<IsItSlopAnalysis>(), 184);
+        assert_eq!(offset_of!(IsItSlopAnalysis, ai_probability), 0);
+        assert_eq!(offset_of!(IsItSlopAnalysis, human_probability), 4);
+        assert_eq!(offset_of!(IsItSlopAnalysis, structure_ai_probability), 8);
+        assert_eq!(offset_of!(IsItSlopAnalysis, word_choice_ai_probability), 12);
+        assert_eq!(offset_of!(IsItSlopAnalysis, branch_gap), 16);
+        assert_eq!(offset_of!(IsItSlopAnalysis, classification), 20);
+        assert_eq!(offset_of!(IsItSlopAnalysis, basis), 24);
+        assert_eq!(offset_of!(IsItSlopAnalysis, strength), 28);
+        assert_eq!(offset_of!(IsItSlopAnalysis, chunk_count), 32);
+        assert_eq!(offset_of!(IsItSlopAnalysis, has_chunk_dispersion), 40);
+        assert_eq!(offset_of!(IsItSlopAnalysis, chunk_dispersion), 44);
+        assert_eq!(offset_of!(IsItSlopAnalysis, token_count), 48);
+        assert_eq!(offset_of!(IsItSlopAnalysis, ai_share), 56);
+        assert_eq!(offset_of!(IsItSlopAnalysis, ai_assisted_share), 60);
+        assert_eq!(offset_of!(IsItSlopAnalysis, human_share), 64);
+        assert_eq!(offset_of!(IsItSlopAnalysis, raw_token_ai_mean), 68);
+        assert_eq!(offset_of!(IsItSlopAnalysis, is_short_text), 72);
+        assert_eq!(offset_of!(IsItSlopAnalysis, is_mixed_content), 73);
+        assert_eq!(offset_of!(IsItSlopAnalysis, is_truncated), 74);
+        assert_eq!(offset_of!(IsItSlopAnalysis, has_truncation), 75);
+        assert_eq!(offset_of!(IsItSlopAnalysis, truncation), 80);
+        assert_eq!(offset_of!(IsItSlopAnalysis, chunks), 104);
+        assert_eq!(offset_of!(IsItSlopAnalysis, chunks_len), 112);
+        assert_eq!(offset_of!(IsItSlopAnalysis, has_spans), 120);
+        assert_eq!(offset_of!(IsItSlopAnalysis, spans), 128);
+        assert_eq!(offset_of!(IsItSlopAnalysis, spans_len), 136);
+        assert_eq!(offset_of!(IsItSlopAnalysis, top_ai_sentences), 144);
+        assert_eq!(offset_of!(IsItSlopAnalysis, top_ai_sentences_len), 152);
+        assert_eq!(offset_of!(IsItSlopAnalysis, has_threshold), 160);
+        assert_eq!(offset_of!(IsItSlopAnalysis, threshold), 164);
+        assert_eq!(offset_of!(IsItSlopAnalysis, token_probabilities), 168);
+        assert_eq!(offset_of!(IsItSlopAnalysis, token_probabilities_len), 176);
+        assert_eq!(size_of::<IsItSlopAnalysisBatch>(), 16);
+        assert_eq!(offset_of!(IsItSlopAnalysisBatch, items), 0);
+        assert_eq!(offset_of!(IsItSlopAnalysisBatch, len), 8);
+    }
+
     #[test]
     fn enum_maps_are_distinct_and_named_like_core() {
         let classifications = [

@@ -2,13 +2,110 @@
 
 #include <assert.h>
 #include <math.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+/* The header is hand-written, so these literals pin its layout. The Rust
+ * `layout_matches_the_header` test asserts the same numbers against the Rust
+ * structs: a change to either side fails one of the two. Sizes assume a 64-bit
+ * `size_t`, as on every shipped target. C99 has no _Static_assert, so a
+ * negative array size fails the build instead. */
+#define LAYOUT_CHECK(id, cond) typedef char layout_##id[(cond) ? 1 : -1]
+#define LAYOUT_SIZE(type, size)                                                \
+  LAYOUT_CHECK(type##_size, sizeof(type) == (size))
+#define LAYOUT_OFFSET(type, field, offset)                                     \
+  LAYOUT_CHECK(type##_##field, offsetof(type, field) == (offset))
+
+#if SIZE_MAX == UINT64_MAX
+LAYOUT_SIZE(IsItSlopOptions, 56);
+LAYOUT_OFFSET(IsItSlopOptions, struct_size, 0);
+LAYOUT_OFFSET(IsItSlopOptions, has_threshold, 8);
+LAYOUT_OFFSET(IsItSlopOptions, threshold, 12);
+LAYOUT_OFFSET(IsItSlopOptions, has_docs_per_forward, 16);
+LAYOUT_OFFSET(IsItSlopOptions, docs_per_forward, 24);
+LAYOUT_OFFSET(IsItSlopOptions, has_concurrent, 32);
+LAYOUT_OFFSET(IsItSlopOptions, concurrent, 33);
+LAYOUT_OFFSET(IsItSlopOptions, spans, 34);
+LAYOUT_OFFSET(IsItSlopOptions, top_sentences, 40);
+LAYOUT_OFFSET(IsItSlopOptions, backend, 48);
+LAYOUT_OFFSET(IsItSlopOptions, cpu_fallback, 52);
+LAYOUT_SIZE(IsItSlopBackendInfo, 36);
+LAYOUT_OFFSET(IsItSlopBackendInfo, backend, 0);
+LAYOUT_OFFSET(IsItSlopBackendInfo, device, 4);
+LAYOUT_SIZE(IsItSlopFallbackReport, 296);
+LAYOUT_OFFSET(IsItSlopFallbackReport, backend, 0);
+LAYOUT_OFFSET(IsItSlopFallbackReport, failures, 8);
+LAYOUT_OFFSET(IsItSlopFallbackReport, cpu_groups, 16);
+LAYOUT_OFFSET(IsItSlopFallbackReport, consecutive_failures, 24);
+LAYOUT_OFFSET(IsItSlopFallbackReport, has_retry_in, 28);
+LAYOUT_OFFSET(IsItSlopFallbackReport, retry_in_ms, 32);
+LAYOUT_OFFSET(IsItSlopFallbackReport, last_error, 40);
+LAYOUT_SIZE(IsItSlopChunk, 24);
+LAYOUT_OFFSET(IsItSlopChunk, start, 0);
+LAYOUT_OFFSET(IsItSlopChunk, end, 8);
+LAYOUT_OFFSET(IsItSlopChunk, ai_probability, 16);
+LAYOUT_OFFSET(IsItSlopChunk, human_probability, 20);
+LAYOUT_SIZE(IsItSlopSpan, 40);
+LAYOUT_OFFSET(IsItSlopSpan, start, 0);
+LAYOUT_OFFSET(IsItSlopSpan, end, 8);
+LAYOUT_OFFSET(IsItSlopSpan, label, 16);
+LAYOUT_OFFSET(IsItSlopSpan, tokens, 24);
+LAYOUT_OFFSET(IsItSlopSpan, ai_probability, 32);
+LAYOUT_SIZE(IsItSlopSentenceScore, 32);
+LAYOUT_OFFSET(IsItSlopSentenceScore, start, 0);
+LAYOUT_OFFSET(IsItSlopSentenceScore, end, 8);
+LAYOUT_OFFSET(IsItSlopSentenceScore, tokens, 16);
+LAYOUT_OFFSET(IsItSlopSentenceScore, ai_probability, 24);
+LAYOUT_SIZE(IsItSlopTruncation, 24);
+LAYOUT_OFFSET(IsItSlopTruncation, tokens_read, 0);
+LAYOUT_OFFSET(IsItSlopTruncation, chars_read, 8);
+LAYOUT_OFFSET(IsItSlopTruncation, chars_total, 16);
+LAYOUT_SIZE(IsItSlopAnalysis, 184);
+LAYOUT_OFFSET(IsItSlopAnalysis, ai_probability, 0);
+LAYOUT_OFFSET(IsItSlopAnalysis, human_probability, 4);
+LAYOUT_OFFSET(IsItSlopAnalysis, structure_ai_probability, 8);
+LAYOUT_OFFSET(IsItSlopAnalysis, word_choice_ai_probability, 12);
+LAYOUT_OFFSET(IsItSlopAnalysis, branch_gap, 16);
+LAYOUT_OFFSET(IsItSlopAnalysis, classification, 20);
+LAYOUT_OFFSET(IsItSlopAnalysis, basis, 24);
+LAYOUT_OFFSET(IsItSlopAnalysis, strength, 28);
+LAYOUT_OFFSET(IsItSlopAnalysis, chunk_count, 32);
+LAYOUT_OFFSET(IsItSlopAnalysis, has_chunk_dispersion, 40);
+LAYOUT_OFFSET(IsItSlopAnalysis, chunk_dispersion, 44);
+LAYOUT_OFFSET(IsItSlopAnalysis, token_count, 48);
+LAYOUT_OFFSET(IsItSlopAnalysis, ai_share, 56);
+LAYOUT_OFFSET(IsItSlopAnalysis, ai_assisted_share, 60);
+LAYOUT_OFFSET(IsItSlopAnalysis, human_share, 64);
+LAYOUT_OFFSET(IsItSlopAnalysis, raw_token_ai_mean, 68);
+LAYOUT_OFFSET(IsItSlopAnalysis, is_short_text, 72);
+LAYOUT_OFFSET(IsItSlopAnalysis, is_mixed_content, 73);
+LAYOUT_OFFSET(IsItSlopAnalysis, is_truncated, 74);
+LAYOUT_OFFSET(IsItSlopAnalysis, has_truncation, 75);
+LAYOUT_OFFSET(IsItSlopAnalysis, truncation, 80);
+LAYOUT_OFFSET(IsItSlopAnalysis, chunks, 104);
+LAYOUT_OFFSET(IsItSlopAnalysis, chunks_len, 112);
+LAYOUT_OFFSET(IsItSlopAnalysis, has_spans, 120);
+LAYOUT_OFFSET(IsItSlopAnalysis, spans, 128);
+LAYOUT_OFFSET(IsItSlopAnalysis, spans_len, 136);
+LAYOUT_OFFSET(IsItSlopAnalysis, top_ai_sentences, 144);
+LAYOUT_OFFSET(IsItSlopAnalysis, top_ai_sentences_len, 152);
+LAYOUT_OFFSET(IsItSlopAnalysis, has_threshold, 160);
+LAYOUT_OFFSET(IsItSlopAnalysis, threshold, 164);
+LAYOUT_OFFSET(IsItSlopAnalysis, token_probabilities, 168);
+LAYOUT_OFFSET(IsItSlopAnalysis, token_probabilities_len, 176);
+LAYOUT_SIZE(IsItSlopAnalysisBatch, 16);
+LAYOUT_OFFSET(IsItSlopAnalysisBatch, items, 0);
+LAYOUT_OFFSET(IsItSlopAnalysisBatch, len, 8);
+#endif
+
 static void test_constants(void) {
   const char *ver = is_it_slop_model_version();
   assert(ver != NULL && strlen(ver) >= 3);
+  const char *version = is_it_slop_version();
+  assert(version != NULL && strlen(version) >= 5);
   float hu = is_it_slop_doc_human_threshold();
   float ai = is_it_slop_doc_ai_threshold();
   assert(hu > 0.0f && hu < ai && ai < 1.0f);

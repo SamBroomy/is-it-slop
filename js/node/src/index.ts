@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 
 export type Classification = "human" | "ai" | "mixed" | "uncertain";
@@ -23,6 +24,10 @@ export type Backend = (typeof BACKENDS)[number];
 /** A backend a call runs on: never `"auto"`, which resolves to one of these. */
 export type ConcreteBackend = Exclude<Backend, "auto">;
 
+/**
+ * Options for one call. There is no detector object: pass them on each call. `backend` and
+ * `cpuFallback` read `IS_IT_SLOP_BACKEND` and `IS_IT_SLOP_CPU_FALLBACK` on every call they are unset.
+ */
 export interface AnalyzeOptions {
   /** Override the four-way calibration with a binary AI threshold in `[0.0, 1.0]`. */
   threshold?: number | undefined;
@@ -30,7 +35,7 @@ export interface AnalyzeOptions {
   docsPerForward?: number | undefined;
   /** Run forward passes on a thread pool. Scheduling changes speed, never results. */
   concurrent?: boolean | undefined;
-  /** Inference backend (`"auto"`, `"flex"`, `"cuda"`, ...). Defaults to `IS_IT_SLOP_BACKEND`, else `"auto"`. */
+  /** Inference backend (`"auto"`, `"flex"`, `"cuda"`, ...); an unknown name throws `RangeError`. Defaults to `IS_IT_SLOP_BACKEND`, else `"auto"`. */
   backend?: Backend | undefined;
   /** Allow Flex fallback after a runtime accelerator failure. Defaults to `IS_IT_SLOP_CPU_FALLBACK`, else `true`. */
   cpuFallback?: boolean | undefined;
@@ -51,7 +56,7 @@ export type BackendOptions = Pick<AnalyzeOptions, "backend" | "cpuFallback">;
 /** The option that selects a backend. */
 export type BackendSelection = Pick<AnalyzeOptions, "backend">;
 
-/** The backend and device a detector runs on. */
+/** The backend and device a call with the given options runs on. */
 export interface BackendInfo {
   /** The concrete backend, e.g. `"flex"` or `"cuda"`; never `"auto"`. */
   backend: ConcreteBackend;
@@ -181,6 +186,7 @@ interface NativeAddon {
   ): RawFallbackReport | null | undefined | Error;
   warmUp(options: NativeOptions): undefined | Error;
   cliMain(argv: string[]): number;
+  firstBlankText(texts: string[]): number | null | undefined;
   analyzeEachNative(
     texts: string[],
     options: NativeOptions,
@@ -201,15 +207,45 @@ interface RawFallbackReport extends Omit<
 
 const require = createRequire(import.meta.url);
 
+/** Node reports the glibc version it runs on; there is none on musl. Without `process.report`, look for musl's loader. */
+function isMusl(): boolean {
+  const report = process.report?.getReport();
+  if (report !== undefined) {
+    return !report.header.glibcVersionRuntime;
+  }
+  try {
+    return readdirSync("/lib").some((name) => name.startsWith("ld-musl-"));
+  } catch {
+    return false;
+  }
+}
+
 /** The npm package holding the prebuilt addon for this platform, e.g. `is-it-slop-linux-x64-gnu`. */
 function platformPackage(): string {
   const { platform, arch } = process;
   if (platform === "linux") {
-    // Node reports the glibc version it runs on; there is none on musl.
-    const glibc = process.report?.getReport()?.header?.glibcVersionRuntime;
-    return `is-it-slop-linux-${arch}-${glibc ? "gnu" : "musl"}`;
+    return `is-it-slop-linux-${arch}-${isMusl() ? "musl" : "gnu"}`;
   }
   return `is-it-slop-${platform}-${arch}`;
+}
+
+/** The platform packages this version lists as optional dependencies. */
+function supportedPlatforms(): string[] {
+  const manifest = require("../package.json") as {
+    optionalDependencies?: Record<string, string>;
+  };
+  return Object.keys(manifest.optionalDependencies ?? {}).map((name: string) =>
+    name.slice("is-it-slop-".length),
+  );
+}
+
+function missingBinaryError(name: string, cause: unknown): Error {
+  const platform = name.slice("is-it-slop-".length);
+  const supported = supportedPlatforms();
+  const message = supported.includes(platform)
+    ? `is-it-slop could not find its binary for ${platform}: the optional dependency ${name} is not installed. Reinstall without --omit=optional.`
+    : `is-it-slop has no prebuilt binary for ${platform}. Supported: ${supported.join(", ")}.`;
+  return new Error(message, { cause });
 }
 
 /** A build next to the package (`just js::build-node`), else the platform package npm installed. */
@@ -228,16 +264,17 @@ function loadNative(): NativeAddon {
     if ((error as { code?: string }).code !== "MODULE_NOT_FOUND") {
       throw error;
     }
-    throw new Error(
-      `is-it-slop has no prebuilt binary for ${process.platform}-${process.arch}: ` +
-        `the optional dependency ${name} is not installed (was it installed with --no-optional?)`,
-      { cause: error },
-    );
+    throw missingBinaryError(name, error);
   }
 }
 
 const native = loadNative();
 
+/** Version of this npm package. */
+export const VERSION: string = (
+  require("../package.json") as { version: string }
+).version;
+/** Version of the embedded model, which changes less often than the package. */
 export const MODEL_VERSION: string = native.modelVersion();
 export const DOC_AI_THRESHOLD: number = native.docAiThreshold();
 export const DOC_HUMAN_THRESHOLD: number = native.docHumanThreshold();
@@ -257,7 +294,7 @@ function validateThreshold(threshold: unknown): asserts threshold is number {
     threshold > 1
   ) {
     throw new RangeError(
-      `threshold must be a finite number in [0.0, 1.0], got ${String(threshold)}`,
+      `threshold must be in [0.0, 1.0], got ${String(threshold)}`,
     );
   }
 }
@@ -286,7 +323,7 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
       docsPerForward > MAX_U32)
   ) {
     throw new RangeError(
-      `docsPerForward must be an integer in [1, ${MAX_U32}], got ${String(docsPerForward)}`,
+      `docsPerForward must be an integer of at least 1, got ${String(docsPerForward)}`,
     );
   }
   const hasConcurrent = concurrent !== undefined && concurrent !== null;
@@ -298,6 +335,11 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
   const hasBackend = backend !== undefined && backend !== null;
   if (hasBackend && typeof backend !== "string") {
     throw new TypeError(`backend must be a string, got ${typeof backend}`);
+  }
+  if (hasBackend && !(BACKENDS as readonly string[]).includes(backend)) {
+    throw new RangeError(
+      `backend must be one of ${BACKENDS.join(", ")}, got ${backend}`,
+    );
   }
   const hasCpuFallback = cpuFallback !== undefined && cpuFallback !== null;
   if (hasCpuFallback && typeof cpuFallback !== "boolean") {
@@ -378,7 +420,7 @@ function unwrap<T>(value: T | Error): T {
   return value;
 }
 
-/** Return the backend and device a detector with these options runs on. */
+/** Return the backend and device a call with these options runs on. */
 export function backendInfo(options?: BackendSelection): BackendInfo {
   return unwrap(native.backendInfo(validateOptions(options)));
 }
@@ -417,28 +459,46 @@ function validateTexts(texts: readonly string[]): void {
   }
 }
 
+const BLANK_TEXT = "must be a non-empty, non-blank string";
+
+/** Blankness is the core's call, so an entry the addon returns as `null` is the blank one. */
+function requireText(
+  result: Analysis | null | undefined,
+  name: string,
+): Analysis {
+  if (result === null || result === undefined) {
+    throw new RangeError(`${name} ${BLANK_TEXT}`);
+  }
+  return result;
+}
+
+function requireTexts(results: (Analysis | null)[]): Analysis[] {
+  return results.map((result, i) => requireText(result, `texts[${i}]`));
+}
+
+function validateText(text: string): void {
+  if (typeof text !== "string") {
+    throw new TypeError("text must be a string");
+  }
+}
+
+/** Refuse a batch with a blank text before any text is scored; the core's rule says which is blank. */
 function validateBatch(texts: readonly string[]): void {
   validateTexts(texts);
   if (texts.length === 0) {
     throw new RangeError("texts must be a non-empty array of strings");
   }
-  for (let i = 0; i < texts.length; i += 1) {
-    const text = texts[i];
-    if (text === undefined || text.trim().length === 0) {
-      throw new RangeError(`texts[${i}] must be a non-empty, non-blank string`);
-    }
-  }
-}
-
-function validateText(text: string): void {
-  if (typeof text !== "string" || text.trim().length === 0) {
-    throw new RangeError("text must be a non-empty, non-blank string");
+  const blank = native.firstBlankText([...texts]);
+  if (blank !== null && blank !== undefined) {
+    throw new RangeError(
+      `texts[${blank}] is blank; use analyzeEach to keep blank texts as null`,
+    );
   }
 }
 
 /**
  * Analyze each document in parallel, returning `null` for blank entries and `[]` for empty input.
- * A device error (with `cpuFallback: false`) fails the whole call.
+ * A device error (with `cpuFallback: false`) fails the whole call and discards the texts already scored.
  */
 export function analyzeEach(
   texts: readonly string[],
@@ -450,7 +510,11 @@ export function analyzeEach(
   return result.map(normalizeAnalysis);
 }
 
-/** {@link analyzeEach} on a worker thread, so the event loop keeps running. */
+/**
+ * {@link analyzeEach} on libuv's thread pool, so the event loop keeps running. The call holds one
+ * of the pool's threads (4 by default, shared with `fs`, `dns` and `crypto`) until it finishes
+ * and cannot be cancelled.
+ */
 export async function analyzeEachAsync(
   texts: readonly string[],
   options?: AnalyzeOptions,
@@ -461,41 +525,41 @@ export async function analyzeEachAsync(
   return result.map(normalizeAnalysis);
 }
 
-/** Analyze a single non-blank document. */
+/** Analyze a single non-blank document; throws `RangeError` for a blank one. */
 export function analyze(text: string, options?: AnalyzeOptions): Analysis {
   validateOptions(options);
   validateText(text);
-  return analyzeEach([text], options)[0] as Analysis;
+  return requireText(analyzeEach([text], options)[0], "text");
 }
 
-/** {@link analyze} on a worker thread, so the event loop keeps running. */
+/** {@link analyze} on libuv's thread pool; see {@link analyzeEachAsync} for its limits. */
 export async function analyzeAsync(
   text: string,
   options?: AnalyzeOptions,
 ): Promise<Analysis> {
   validateOptions(options);
   validateText(text);
-  return (await analyzeEachAsync([text], options))[0] as Analysis;
+  return requireText((await analyzeEachAsync([text], options))[0], "text");
 }
 
-/** Analyze a non-empty list of non-blank documents in parallel. */
+/** Analyze a non-empty list of non-blank documents in parallel; one blank text throws `RangeError`. */
 export function analyzeBatch(
   texts: readonly string[],
   options?: AnalyzeOptions,
 ): Analysis[] {
   validateOptions(options);
   validateBatch(texts);
-  return analyzeEach(texts, options) as Analysis[];
+  return requireTexts(analyzeEach(texts, options));
 }
 
-/** {@link analyzeBatch} on a worker thread, so the event loop keeps running. */
+/** {@link analyzeBatch} on libuv's thread pool; see {@link analyzeEachAsync} for its limits. */
 export async function analyzeBatchAsync(
   texts: readonly string[],
   options?: AnalyzeOptions,
 ): Promise<Analysis[]> {
   validateOptions(options);
   validateBatch(texts);
-  return (await analyzeEachAsync(texts, options)) as Analysis[];
+  return requireTexts(await analyzeEachAsync(texts, options));
 }
 
 /** Return only the top-level classification for a single non-blank document. */

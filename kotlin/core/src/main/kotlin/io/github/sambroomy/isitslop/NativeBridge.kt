@@ -85,6 +85,10 @@ internal object NativeBridge {
         cpuFallback: Int,
     ): ByteArray
 
+    /** The index of the first blank text by the core's rule, or `-1`. */
+    @JvmStatic
+    external fun firstBlank(texts: Array<String>): Int
+
     @JvmStatic
     external fun warmUp(
         backend: String?,
