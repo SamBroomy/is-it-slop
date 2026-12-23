@@ -70,7 +70,7 @@ fn select_texts(predictor: &Detector) -> Vec<(String, String)> {
                 .text
         })
         .collect();
-    let chunks_of = |text: &str| predictor.analyze(text).map_or(0, |a| a.num_chunks());
+    let chunks_of = |text: &str| predictor.analyze(text).map_or(0, |a| a.chunk_count());
     // How many chunk scores of `text` sit away from 0 and 1, i.e. could register a regression.
     let live_chunks = |text: &str| {
         predictor

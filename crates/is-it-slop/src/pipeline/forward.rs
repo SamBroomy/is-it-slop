@@ -179,8 +179,8 @@ fn run_with(
     let output = model.forward(ids);
 
     let doc_logits = read(output.doc_logits, "document logits")?;
-    let syn_logits = read(output.syn_logits, "syntactic logits")?;
-    let lex_logits = read(output.lex_logits, "lexical logits")?;
+    let syn_logits = read(output.syn_logits, "structure logits")?;
+    let lex_logits = read(output.lex_logits, "word-choice logits")?;
     let [_, _, n_buckets] = output.chunk_bucket_logits.dims();
     debug_assert_eq!(
         n_buckets, BUCKETS,

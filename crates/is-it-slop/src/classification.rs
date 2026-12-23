@@ -1,16 +1,19 @@
 use core::fmt;
 
-/// Four-way authorship verdict for a text.
+/// Four-way authorship classification of a text.
+///
+/// `Display` prints the reader-facing label (`Human`, `AI`, `Mixed`, `Uncertain`), as it does for
+/// [`SpanLabel`](crate::SpanLabel); [`as_str`](Self::as_str) is the machine name.
 ///
 /// Separates composition (`Human` <-> `Mixed` <-> `AI`) from confidence (`Uncertain`):
 ///
 /// - [`Classification::Human`]: confident the text is human-written.
 /// - [`Classification::Ai`]: confident the text is AI-generated.
 /// - [`Classification::Mixed`]: active evidence of both human and AI passages.
-/// - [`Classification::Uncertain`]: insufficient or conflicting evidence for a confident verdict.
+/// - [`Classification::Uncertain`]: insufficient or conflicting evidence for a confident result.
 ///
 /// When a detector is configured with an explicit custom [`Threshold`](crate::Threshold), the
-/// verdict collapses to binary `Human` or `AI`.
+/// classification collapses to binary `Human` or `AI`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -22,7 +25,7 @@ pub enum Classification {
     Ai,
     /// Active evidence of both human-written and AI-generated passages.
     Mixed,
-    /// Insufficient or conflicting evidence to assign a confident verdict.
+    /// Insufficient or conflicting evidence to assign a confident classification.
     Uncertain,
 }
 
@@ -51,7 +54,7 @@ impl Classification {
         matches!(self, Self::Uncertain)
     }
 
-    /// Returns `true` if the verdict indicates AI content ([`Classification::Ai`] or
+    /// Returns `true` if the classification indicates AI content ([`Classification::Ai`] or
     /// [`Classification::Mixed`]).
     #[must_use]
     pub const fn contains_ai(self) -> bool {
@@ -59,7 +62,7 @@ impl Classification {
     }
 }
 
-/// Which rule produced a [`Classification`], so callers can explain a verdict without
+/// Which rule produced a [`Classification`], so callers can explain a classification without
 /// re-deriving the decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

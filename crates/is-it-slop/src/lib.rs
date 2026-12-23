@@ -21,7 +21,7 @@
 //! ```
 //!
 //! An [`Analysis`] borrows the text and carries everything the model found: the probability, the
-//! share of tokens that read as AI or human, the stretches behind them ([`Analysis::hotspots`],
+//! share of tokens that read as AI or human, the stretches behind them ([`Analysis::spans`],
 //! [`Analysis::chunks`]) and [`Warnings`] on how far to trust it. Asking for those views costs
 //! nothing extra and never tokenizes again.
 //!
@@ -30,9 +30,9 @@
 //! ```rust
 //! use is_it_slop::{Detector, Threshold};
 //!
-//! // By default `Detector::new()` returns a four-way verdict (`Human`, `AI`, `Mixed`,
+//! // By default `Detector::new()` returns a four-way classification (`Human`, `AI`, `Mixed`,
 //! // `Uncertain`) using [`DOC_HUMAN_THRESHOLD`] and [`DOC_AI_THRESHOLD`]. Passing a custom
-//! // threshold collapses the verdict to binary `Human` or `AI`:
+//! // threshold collapses it to binary `Human` or `AI`:
 //! let detector = Detector::new().with_threshold(Threshold::new(0.7));
 //! let class = detector.classify("Some text")?;
 //! # Ok::<(), is_it_slop::Error>(())
@@ -91,7 +91,7 @@ pub use is_it_slop_model::pretrained::{
 use resolved::Resolved;
 pub use settings::{BACKEND_ENV, CPU_FALLBACK_ENV, CpuFallback, EnvError, ParseError};
 pub use threshold::{Threshold, ThresholdError};
-pub use tokens::{Hotspot, SentenceScore, TokenShares, Verdict};
+pub use tokens::{SentenceScore, Span, SpanLabel, TokenShares};
 use tuning::{Concurrency, Strategy};
 
 /// The constants behind [`Analysis::classification`] and [`Analysis::strength`], beyond the
@@ -212,7 +212,7 @@ impl Detector {
         Ok(self)
     }
 
-    /// Override the calibrated four-way verdict with a binary threshold (`AI` if
+    /// Override the calibrated four-way classification with a binary threshold (`AI` if
     /// `ai_probability >= threshold`, else `Human`); see [`Threshold`].
     #[must_use]
     pub const fn with_threshold(mut self, threshold: Threshold) -> Self {
@@ -220,7 +220,7 @@ impl Detector {
         self
     }
 
-    /// The explicit binary threshold override, or `None` for calibrated four-way verdicts.
+    /// The explicit binary threshold override, or `None` for calibrated four-way classifications.
     #[must_use]
     pub const fn threshold(&self) -> Option<Threshold> {
         self.threshold
@@ -470,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn default_detector_uses_calibrated_four_way_verdict() {
+    fn default_detector_uses_calibrated_four_way_classification() {
         assert!(Detector::new().threshold().is_none());
         assert_eq!(
             Detector::new()
@@ -536,7 +536,7 @@ mod tests {
         for (text, from_batch) in texts.iter().zip(&batched) {
             let alone = detector.analyze(text).unwrap();
             assert!((alone.ai_probability() - from_batch.ai_probability()).abs() < 1e-5);
-            assert_eq!(alone.num_chunks(), from_batch.num_chunks());
+            assert_eq!(alone.chunk_count(), from_batch.chunk_count());
         }
     }
 
@@ -658,7 +658,11 @@ mod tests {
                             want.ai_probability(),
                             got.ai_probability()
                         );
-                        assert_eq!(want.num_chunks(), got.num_chunks(), "{strategy:?} text {i}");
+                        assert_eq!(
+                            want.chunk_count(),
+                            got.chunk_count(),
+                            "{strategy:?} text {i}"
+                        );
                         for (k, (w, g)) in want.chunks().iter().zip(got.chunks()).enumerate() {
                             assert!(
                                 approx::abs_diff_eq!(
@@ -686,7 +690,7 @@ mod tests {
                     the nature of statistical language models and their outputs. "
             .repeat(150);
         let analysis = analyze(&long).unwrap();
-        assert!(analysis.num_chunks() > 8, "got {}", analysis.num_chunks());
+        assert!(analysis.chunk_count() > 8, "got {}", analysis.chunk_count());
         assert!(analysis.chunk_dispersion().is_some());
         assert!(!analysis.warnings().truncated);
         assert_eq!(analysis.truncation(), None);
@@ -707,20 +711,20 @@ mod tests {
     }
 
     #[test]
-    fn chunks_and_hotspots_are_slices_of_the_input() {
+    fn chunks_and_spans_are_slices_of_the_input() {
         let text =
             "Each sentence here adds a handful of tokens to the running document. ".repeat(300);
         let analysis = analyze(&text).unwrap();
         let chunks = analysis.chunks();
-        assert_eq!(chunks.len(), analysis.num_chunks());
+        assert_eq!(chunks.len(), analysis.chunk_count());
         let mut previous_end = 0;
         for chunk in &chunks {
             assert_eq!(chunk.text(), &text[chunk.range().clone()]);
             assert!(chunk.range().start >= previous_end);
             previous_end = chunk.range().end;
         }
-        for spot in analysis.hotspots() {
-            assert_eq!(spot.text(), &text[spot.range().clone()]);
+        for span in analysis.spans() {
+            assert_eq!(span.text(), &text[span.range().clone()]);
         }
         // Chunks tile the text apart from at most the whitespace the cleaner trimmed.
         assert!(chunks[0].range().start < 2 && text.len() - previous_end < 2);
@@ -731,7 +735,7 @@ mod tests {
         // `""` (two quote characters) is non-blank but cleans to nothing: the model's slot-0 rule
         // still yields one chunk score, so one (empty) chunk must match it.
         let analysis = analyze("\"\"").unwrap();
-        assert_eq!(analysis.num_chunks(), 1);
+        assert_eq!(analysis.chunk_count(), 1);
         assert_eq!(analysis.chunks().len(), 1);
     }
 
@@ -753,11 +757,11 @@ mod tests {
                 end = range.end;
             }
             let mut end = 0;
-            for spot in analysis.hotspots() {
-                let range = spot.range().clone();
+            for span in analysis.spans() {
+                let range = span.range().clone();
                 assert!(text.is_char_boundary(range.start) && text.is_char_boundary(range.end));
-                assert!(range.start >= end, "hotspots overlap");
-                assert_eq!(spot.text(), &text[range.clone()]);
+                assert!(range.start >= end, "spans overlap");
+                assert_eq!(span.text(), &text[range.clone()]);
                 end = range.end;
             }
         }

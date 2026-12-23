@@ -3,7 +3,7 @@
 //! An [`Analysis`](crate::Analysis) reports ranges in UTF-8 bytes. Python slices strings by
 //! character (Unicode scalar value); JavaScript, Kotlin and Java by UTF-16 code unit. [`Cursor`]
 //! converts a sequence of byte offsets into all three units in one pass when the offsets mostly
-//! move forward, as chunk and hotspot ranges do.
+//! move forward, as chunk and span ranges do.
 
 use std::ops::Range;
 

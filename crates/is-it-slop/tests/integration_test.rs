@@ -38,7 +38,7 @@ fn test_predict_single_text() {
         "Probabilities should sum to 1.0, got {total}"
     );
 
-    // Verify classification is one of the valid four-way verdicts
+    // Verify classification is one of the valid four-way classifications
     let classification = predictor.classify(text).unwrap();
     assert!(
         matches!(
@@ -48,12 +48,12 @@ fn test_predict_single_text() {
                 | Classification::Mixed
                 | Classification::Uncertain
         ),
-        "Classification should be a valid verdict, got {classification}"
+        "Classification should be a valid classification, got {classification}"
     );
 
     // Verify chunk predictions exist
     assert!(
-        prediction.num_chunks() > 0,
+        prediction.chunk_count() > 0,
         "Should have at least one chunk prediction"
     );
 }
@@ -70,7 +70,7 @@ fn test_predict_short_text() {
 
     // Short text should produce single chunk
     assert_eq!(
-        prediction.num_chunks(),
+        prediction.chunk_count(),
         1,
         "Short text should produce exactly one chunk"
     );
@@ -94,9 +94,9 @@ fn test_predict_long_text() {
 
     // Long text should produce multiple chunks
     assert!(
-        prediction.num_chunks() > 1,
+        prediction.chunk_count() > 1,
         "Long text should produce multiple chunks, got {}",
-        prediction.num_chunks()
+        prediction.chunk_count()
     );
 
     // Verify all chunk predictions are valid
@@ -142,7 +142,7 @@ fn test_predict_batch() {
             "Prediction {i} has invalid probability"
         );
         assert!(
-            prediction.num_chunks() > 0,
+            prediction.chunk_count() > 0,
             "Prediction {i} should have chunk predictions"
         );
     }
@@ -183,8 +183,8 @@ fn test_predict_deterministic() {
         "Classifications should be deterministic"
     );
     assert_eq!(
-        result1.num_chunks(),
-        result2.num_chunks(),
+        result1.chunk_count(),
+        result2.chunk_count(),
         "Chunk counts should be deterministic"
     );
 }
@@ -315,7 +315,7 @@ fn test_classify_method() {
                 | Classification::Mixed
                 | Classification::Uncertain
         ),
-        "Classification should be a valid four-way verdict, got {classification}"
+        "Classification should be a valid four-way classification, got {classification}"
     );
 }
 
@@ -349,7 +349,7 @@ fn test_chunking_boundaries() {
     let prediction = result.unwrap();
 
     // Should produce at least one chunk
-    assert_ne!(prediction.num_chunks(), 0);
+    assert_ne!(prediction.chunk_count(), 0);
 }
 
 /// Test empty text handling
@@ -384,8 +384,8 @@ fn test_predict_batch_mixed_lengths() {
     assert_eq!(predictions.len(), 3, "Should predict all three texts");
 
     // Verify chunk counts vary with text length
-    let short_chunks = predictions[0].num_chunks();
-    let long_chunks = predictions[2].num_chunks();
+    let short_chunks = predictions[0].chunk_count();
+    let long_chunks = predictions[2].chunk_count();
 
     // Long text should have more chunks than short text
     assert!(
