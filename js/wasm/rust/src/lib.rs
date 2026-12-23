@@ -10,6 +10,7 @@ use is_it_slop::{
     Analysis, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error, MIN_JUDGED_TOKENS,
     MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, ThresholdError,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
+    first_blank,
     offsets::Cursor,
     tuning::Concurrency,
 };
@@ -300,6 +301,23 @@ pub fn warm_up() -> Result<(), JsError> {
     Ok(Detector::new().warm_up()?)
 }
 
+/// The index of the first blank text in a JSON-encoded `string[]`, by the core's rule, so a batch
+/// can be refused before any text is scored.
+///
+/// # Errors
+///
+/// If `texts_json` is not a JSON string array.
+#[wasm_bindgen]
+pub fn first_blank_text(texts_json: &str) -> Result<Option<u32>, JsError> {
+    let texts = parse_texts(texts_json)?;
+    Ok(first_blank(&texts).map(|index| u32::try_from(index).unwrap_or(u32::MAX)))
+}
+
+fn parse_texts(texts_json: &str) -> Result<Vec<String>, JsError> {
+    serde_json::from_str(texts_json)
+        .map_err(|e| JsError::new(&format!("invalid texts payload: {e}")))
+}
+
 /// Analyze a JSON-encoded `string[]` and return a JSON-encoded `(Analysis | null)[]`.
 ///
 /// `flags` bit 0 enables CRF spans (`spans`).
@@ -312,8 +330,7 @@ pub fn analyze_each_raw(
     flags: u32,
     top_sentences: u32,
 ) -> Result<String, JsError> {
-    let texts: Vec<String> = serde_json::from_str(texts_json)
-        .map_err(|e| JsError::new(&format!("invalid texts payload: {e}")))?;
+    let texts = parse_texts(texts_json)?;
     let opts = AnalyzeOptions {
         threshold,
         docs_per_forward: docs_per_forward.map(|n| usize::try_from(n).unwrap_or(usize::MAX)),

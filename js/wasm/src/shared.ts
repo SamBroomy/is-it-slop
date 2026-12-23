@@ -103,6 +103,7 @@ type AnalysisData = Omit<Analysis, "classificationAt" | "isAiAt">;
 
 export interface WasmBindings {
   warm_up(): void;
+  first_blank_text(textsJson: string): number | undefined;
   analyze_each_raw(
     textsJson: string,
     threshold: number | undefined,
@@ -262,8 +263,15 @@ export function createApi(wasm: WasmBindings): SlopApi {
     if (texts.length === 0) {
       return [];
     }
+    return runJson(JSON.stringify(texts.map(wellFormed)), opts);
+  }
+
+  function runJson(
+    textsJson: string,
+    opts: ReturnType<typeof validateOptions>,
+  ): (Analysis | null)[] {
     const raw = wasm.analyze_each_raw(
-      JSON.stringify(texts.map(wellFormed)),
+      textsJson,
       opts.threshold,
       opts.docsPerForward,
       opts.concurrent,
@@ -290,7 +298,15 @@ export function createApi(wasm: WasmBindings): SlopApi {
     if (texts.length === 0) {
       throw new RangeError("texts must be a non-empty array of strings");
     }
-    return runEach(texts, options).map((result, i) =>
+    // Refuse a blank text before any text is scored; the core's rule says which is blank.
+    const json = JSON.stringify(texts.map(wellFormed));
+    const blank = wasm.first_blank_text(json);
+    if (blank !== undefined) {
+      throw new RangeError(
+        `texts[${blank}] is blank; use analyzeEach to keep blank texts as null`,
+      );
+    }
+    return runJson(json, validateOptions(options)).map((result, i) =>
       requireText(result, `texts[${i}]`),
     );
   }

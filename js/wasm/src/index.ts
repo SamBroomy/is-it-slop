@@ -1,6 +1,7 @@
 import initWasm, {
   analyze_each_raw,
   branch_split_gap,
+  first_blank_text,
   doc_ai_threshold,
   doc_human_threshold,
   initSync as initWasmSync,
@@ -98,6 +99,10 @@ const api = createApi({
   analyze_each_raw(...args) {
     requireInit();
     return analyze_each_raw(...args);
+  },
+  first_blank_text(...args) {
+    requireInit();
+    return first_blank_text(...args);
   },
   warm_up() {
     requireInit();

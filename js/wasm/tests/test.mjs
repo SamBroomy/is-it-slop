@@ -163,6 +163,15 @@ test("the core decides what is blank", () => {
   assert.ok(analyze("\uFEFF").aiProbability >= 0);
 });
 
+test("a batch with a blank text is refused, naming it", () => {
+  assert.throws(
+    () => analyzeBatch([HUMAN_TEXT, AI_TEXT, "\u0085"]),
+    new RangeError(
+      "texts[2] is blank; use analyzeEach to keep blank texts as null",
+    ),
+  );
+});
+
 test("a lone surrogate is replaced, not rejected", () => {
   assert.ok(analyze(`${HUMAN_TEXT} \ud800 end`).aiProbability >= 0);
 });

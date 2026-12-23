@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import {
   analyze_each_raw,
   branch_split_gap,
+  first_blank_text,
   doc_ai_threshold,
   doc_human_threshold,
   initSync,
@@ -40,7 +41,7 @@ export const MIN_JUDGED_TOKENS: number = min_judged_tokens();
 export const MIXED_MIN_SHARE: number = mixed_min_share();
 export const BRANCH_SPLIT_GAP: number = branch_split_gap();
 
-const api = createApi({ analyze_each_raw, warm_up });
+const api = createApi({ analyze_each_raw, first_blank_text, warm_up });
 
 export const warmUp = api.warmUp;
 export const analyze = api.analyze;
