@@ -1,44 +1,59 @@
-# WebAssembly bindings (`is-it-slop-wasm`)
+# is-it-slop-wasm
 
-Single-threaded pure-Rust `burn-flex` WASM build (compiled with `flex-simd` and WASM SIMD128) of `is-it-slop` that runs synchronously in modern browsers, Node.js, Bun, Deno, and edge runtimes with zero native addon dependencies.
+Detect AI-generated text in browsers, Node.js, Bun and Deno.
 
-## Usage
+WebAssembly build of the Rust library, with the model embedded. It is single-threaded, runs synchronously and needs no native addon. It always runs on the CPU (Burn's Flex backend with WASM SIMD128); there are no backend options. For Node.js with a native addon and the `is-it-slop` command, use [`is-it-slop`](https://www.npmjs.com/package/is-it-slop).
 
-In Node.js / Bun (synchronous auto-init via conditional package exports):
+## Install
+
+```shell
+npm install is-it-slop-wasm
+```
+
+The `.wasm` file is 16.7 MB (11.3 MB gzipped). The model is 8.7 MB of it and the prebuilt tokenizer 4.95 MB.
+
+## Example
+
+In Node.js and Bun, the module initializes itself on import:
 
 ```js
-import { analyze, analyzeBatch, analyzeEach, classify } from "is-it-slop-wasm";
+import { analyze } from "is-it-slop-wasm";
 
-const res = analyze(text, { spans: true, topSentences: 3 });
-console.log(res.classification, res.aiProbability, res.basis, res.strength);
-for (const span of res.spans ?? []) {
+const result = analyze(text, { spans: true, topSentences: 3 });
+console.log(
+  result.classification,
+  result.aiProbability,
+  result.basis,
+  result.strength,
+);
+for (const span of result.spans ?? []) {
   console.log(span.label, text.slice(span.start, span.end));
 }
 ```
 
-In browsers / edge runtimes:
+In browsers and edge runtimes, initialize it first:
 
 ```js
 import init, { analyze } from "is-it-slop-wasm";
 
 await init();
-const res = analyze(text);
+const result = analyze(text);
 ```
 
-All `start`/`end` offsets are UTF-16 code units matching `String.prototype.slice`.
+The verdicts and their cutoffs are defined in the [main README](https://github.com/SamBroomy/is-it-slop#verdicts).
 
-For a text past the model's 256-chunk cap, `isTruncated` is set and `truncation` (`null` otherwise) gives `tokensRead`, `charsRead` and `charsTotal`. These characters are Unicode code points, not UTF-16 code units, so they differ from `text.length` for astral characters like emoji.
+## API
 
-Each `Analysis` also has `threshold` (the option it was made with, or `null`), `tokenProbabilities` (per-token CRF AI probabilities, `tokenCount` long), and `classificationAt(threshold)` / `isAiAt(threshold)` to reclassify it at another threshold without running the model again.
+- `analyze`, `analyzeBatch`, `analyzeEach` and `classify` have the same API as the Node.js package, without the async variants and backend options. `analyze` and `analyzeBatch` throw `RangeError` for a blank text; `analyzeEach` returns `null` in its place.
+- Scoring blocks the calling thread. In a browser, run it in a Web Worker.
+- Pass a URL, `Response` or `WebAssembly.Module` to `init(...)` where the default `.wasm` path does not resolve, such as Cloudflare Workers or a bundler that does not rewrite the URL. `initSync` takes bytes or a compiled module. The `is-it-slop-wasm/web` and `is-it-slop-wasm/node` subpaths pick an entry explicitly. Bundlers that target Node should externalize `is-it-slop-wasm`.
+- `MODEL_VERSION` and the other constants are empty or `0` until `init()` resolves.
+- `start`/`end` offsets are UTF-16 code units, so `text.slice(start, end)` works. Probabilities are 32-bit floats; compare them with a tolerance.
+- A `threshold` option replaces the four verdicts with a binary Human or AI decision at that score, even for short texts. `classificationAt(threshold)` and `isAiAt(threshold)` reclassify an `Analysis` without running the model again.
+- Past the model's 256-chunk cap (65,536 tokens), `isTruncated` is set and `truncation` gives `tokensRead`, `charsRead` and `charsTotal`. Those counts are Unicode code points.
+- `docsPerForward` tunes batch scheduling and never changes results; `concurrent` has no effect in this build.
+- `classification` is `"human"`, `"ai"`, `"mixed"` or `"uncertain"`, and `basis` is `"score"`, `"spans"`, `"contradiction"`, `"threshold"` or `"too_short"` (a text under `MIN_JUDGED_TOKENS` tokens is `"uncertain"`, unless a `threshold` forces a result). A span `label` is `"human"`, `"ai_assisted"` or `"ai"`.
 
-The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` options tune batch scheduling; unset ones keep the library default. They change speed, never results. This build is single-threaded, so `concurrent` has no effect here. String fields use machine names matching the CLI's JSON: `classification` is `"human"`, `"ai"`, `"mixed"` or `"uncertain"`, `basis` is `"score"`, `"spans"`, `"contradiction"`, `"threshold"` or `"too_short"` (a text under `MIN_JUDGED_TOKENS` tokens is `"uncertain"` unless a `threshold` forces a result), and a span `label` is `"human"`, `"ai_assisted"` or `"ai"`.
+## License
 
-## Building and testing
-
-```bash
-# Build wasm32-unknown-unknown + generate pkg/ via wasm-bindgen
-just js::build-wasm
-
-# Run Node.js test suite against the compiled WASM module
-just js::test-wasm
-```
+MIT. [Repository](https://github.com/SamBroomy/is-it-slop)
