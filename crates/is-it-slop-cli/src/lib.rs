@@ -133,7 +133,7 @@ const AFTER_LONG_HELP_REST: &str = "  --threshold replaces this with a binary AI
   4 = Uncertain. (Priority across multiple documents: error > AI > Mixed > Uncertain > Human.)
 ";
 
-fn output_welcome(render: config::Render) {
+fn output_welcome(out: &mut impl Write, render: config::Render) -> io::Result<()> {
     let color = matches!(render, config::Render::Pretty { color: true, .. });
     let version = env!("CARGO_PKG_VERSION");
     let bold = |text: &str| {
@@ -143,22 +143,42 @@ fn output_welcome(render: config::Render) {
             text.to_owned()
         }
     };
-    println!(
+    writeln!(
+        out,
         "{} v{version} — {}",
         bold("is-it-slop"),
         bold("Detect AI-generated text")
-    );
-    println!();
-    println!("{}", bold("Usage:"));
-    println!("  is-it-slop [OPTIONS] [TEXT]");
-    println!();
-    println!("{}", bold("Examples:"));
-    println!("  is-it-slop \"Hello world\"              Classify text directly");
-    println!("  is-it-slop -f essay.txt               Classify a file");
-    println!("  is-it-slop -f texts.txt -i lines      One document per line");
-    println!("  echo \"text\" | is-it-slop              Pipe text on stdin");
-    println!("  is-it-slop -o jsonl -f texts.jsonl    Machine-readable output");
-    println!("  is-it-slop --help                     See all options & metric glossary");
+    )?;
+    writeln!(out)?;
+    writeln!(out, "{}", bold("Usage:"))?;
+    writeln!(out, "  is-it-slop [OPTIONS] [TEXT]")?;
+    writeln!(out)?;
+    writeln!(out, "{}", bold("Examples:"))?;
+    writeln!(
+        out,
+        "  is-it-slop \"Hello world\"              Classify text directly"
+    )?;
+    writeln!(
+        out,
+        "  is-it-slop -f essay.txt               Classify a file"
+    )?;
+    writeln!(
+        out,
+        "  is-it-slop -f texts.txt -i lines      One document per line"
+    )?;
+    writeln!(
+        out,
+        "  echo \"text\" | is-it-slop              Pipe text on stdin"
+    )?;
+    writeln!(
+        out,
+        "  is-it-slop -o jsonl -f texts.jsonl    Machine-readable output"
+    )?;
+    writeln!(
+        out,
+        "  is-it-slop --help                     See all options & metric glossary"
+    )?;
+    out.flush()
 }
 
 /// Top-level commands for is-it-slop
@@ -427,10 +447,17 @@ fn execute(cli: &Cli) -> Result<u8, Failure> {
             )
             .into());
         }
-        print!("{}", backend_info_text(cli)?);
+        write_backend_info(&mut io::stdout().lock(), cli)?;
         return Ok(0);
     }
     run(&Config::from_cli(cli, Environment::detect()?)?)
+}
+
+fn write_backend_info(out: &mut impl Write, cli: &Cli) -> Result<(), Failure> {
+    let info = backend_info_text(cli)?;
+    write!(out, "{info}")?;
+    out.flush()?;
+    Ok(())
 }
 
 /// The backend the command line resolves to; a backend this host cannot run is a usage error, as
@@ -453,7 +480,7 @@ fn backend_info_text(cli: &Cli) -> Result<String, clap::Error> {
 /// input and output failures come back as `Err`.
 fn run(config: &Config) -> Result<u8, Failure> {
     let Some(input) = &config.input else {
-        output_welcome(config.render);
+        output_welcome(&mut io::stdout().lock(), config.render)?;
         return Ok(0);
     };
     let (format, options) = config.render.sink_options(input);
@@ -1230,5 +1257,33 @@ mod tests {
     #[should_panic(expected = "scoring failed")]
     fn a_worker_panic_reaches_the_caller_with_several_workers() {
         drive_with_a_panicking_worker(3);
+    }
+
+    #[test]
+    fn broken_pipe_in_welcome_and_backend_info_exits_zero() {
+        struct BrokenPipeWriter;
+
+        impl Write for BrokenPipeWriter {
+            fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let welcome_err =
+            Failure::from(output_welcome(&mut BrokenPipeWriter, Render::Label).unwrap_err());
+        assert_eq!(welcome_err.report(ExitPolicy::Standard), 0);
+
+        let cli =
+            Cli::try_parse_from(["is-it-slop", "--backend-info", "--backend", "flex"]).unwrap();
+        let info_err = write_backend_info(&mut BrokenPipeWriter, &cli).unwrap_err();
+        assert!(matches!(
+            info_err,
+            Failure::Output(ref err) if err.kind() == io::ErrorKind::BrokenPipe
+        ));
+        assert_eq!(info_err.report(ExitPolicy::Standard), 0);
     }
 }
