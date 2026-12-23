@@ -343,14 +343,23 @@ struct Options {
     cpu_fallback: Option<bool>,
 }
 
+fn resolve_backend(backend: Option<&str>) -> PyResult<Backend> {
+    match backend {
+        Some(name) => name.parse::<Backend>().map_err(value_error),
+        None => Ok(Backend::from_env()
+            .map_err(value_error)?
+            .unwrap_or_default()),
+    }
+}
+
+fn detector_for_backend(backend: Option<&str>) -> PyResult<Detector> {
+    Detector::new()
+        .with_backend(resolve_backend(backend)?)
+        .map_err(|e| analysis_error(&e))
+}
+
 impl Options {
     fn detector(&self) -> PyResult<Detector> {
-        let backend = match self.backend.as_deref() {
-            Some(name) => name.parse::<Backend>().map_err(value_error)?,
-            None => Backend::from_env()
-                .map_err(value_error)?
-                .unwrap_or_default(),
-        };
         let cpu_fallback = match self.cpu_fallback {
             Some(true) => CpuFallback::Enabled,
             Some(false) => CpuFallback::Disabled,
@@ -358,10 +367,8 @@ impl Options {
                 .map_err(value_error)?
                 .unwrap_or_default(),
         };
-        let mut detector = Detector::new()
-            .with_backend(backend)
-            .map_err(|e| analysis_error(&e))?
-            .with_cpu_fallback(cpu_fallback);
+        let mut detector =
+            detector_for_backend(self.backend.as_deref())?.with_cpu_fallback(cpu_fallback);
         if let Some(threshold) = self.threshold {
             let threshold = Threshold::try_from(threshold)
                 .map_err(|e| PyValueError::new_err(format!("invalid threshold: {e}")))?;
@@ -399,12 +406,8 @@ fn collect_texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
 
 #[pyfunction]
 #[pyo3(signature = (*, backend=None))]
-fn backend_info(py: Python<'_>, backend: Option<String>) -> PyResult<BackendInfo> {
-    let options = Options {
-        backend,
-        ..Options::default()
-    };
-    let info = py.detach(|| options.detector())?.backend_info();
+fn backend_info(py: Python<'_>, backend: Option<&str>) -> PyResult<BackendInfo> {
+    let info = py.detach(|| detector_for_backend(backend))?.backend_info();
     Ok(BackendInfo {
         backend: info.backend.as_str(),
         device: info.device,
@@ -413,12 +416,10 @@ fn backend_info(py: Python<'_>, backend: Option<String>) -> PyResult<BackendInfo
 
 #[pyfunction]
 #[pyo3(signature = (*, backend=None))]
-fn fallback_report(py: Python<'_>, backend: Option<String>) -> PyResult<Option<FallbackReport>> {
-    let options = Options {
-        backend,
-        ..Options::default()
-    };
-    let report = py.detach(|| options.detector())?.fallback_report();
+fn fallback_report(py: Python<'_>, backend: Option<&str>) -> PyResult<Option<FallbackReport>> {
+    let report = py
+        .detach(|| detector_for_backend(backend))?
+        .fallback_report();
     Ok(report.map(|report| FallbackReport {
         summary: report.to_string(),
         backend: report.backend.as_str(),
@@ -580,12 +581,12 @@ fn analyze_each(
         cpu_fallback,
     };
     let texts = collect_texts(texts)?;
-    if texts.is_empty() {
-        return Ok(Vec::new());
-    }
     py.detach(|| {
-        options
-            .detector()?
+        let detector = options.detector()?;
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
+        detector
             .analyze_each(&texts)
             .into_iter()
             .map(|result| match result {
