@@ -10,8 +10,9 @@
 """Render the 6-panel held-out evaluation summary (`assets/holdout.png`).
 
 Reads either a pre-scored parquet (`--scores`, columns `dataset`, `label`, `ai_prob`,
-`classification`) or scores a curated `holdout.parquet` directly with the installed
-`is_it_slop` Rust/Burn bindings (`--holdout`).
+`classification`) or scores a curated `holdout.parquet` directly with `is_it_slop` (`--holdout`).
+`--scores` runs standalone with `uv run --script`; `--holdout` requires `--with is-it-slop`
+(or `uv run` in the workspace where `is_it_slop` is installed).
 """
 
 from __future__ import annotations
