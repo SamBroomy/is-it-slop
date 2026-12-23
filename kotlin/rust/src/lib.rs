@@ -211,9 +211,9 @@ fn encode_analysis(buf: &mut Vec<u8>, analysis: &Analysis<'_>, options: AnalyzeO
 
 #[derive(Debug, thiserror::Error)]
 enum BindingError {
-    #[error("invalid threshold: {0}")]
+    #[error(transparent)]
     Threshold(#[from] ThresholdError),
-    #[error("invalid docsPerForward: must be at least 1, got 0")]
+    #[error("docsPerForward must be an integer of at least 1, got 0")]
     ZeroDocsPerForward,
     #[error(transparent)]
     BackendParse(#[from] ParseError),
