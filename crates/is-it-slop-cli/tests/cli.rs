@@ -199,7 +199,7 @@ fn agent_env_auto_switches_and_no_agent_overrides() {
     assert!(auto.status.success());
     let auto_out = String::from_utf8_lossy(&auto.stdout);
     assert!(
-        auto_out.contains("verdict:") && auto_out.contains("branches:"),
+        auto_out.contains("classification:") && auto_out.contains("branches:"),
         "{auto_out}"
     );
 
@@ -210,7 +210,7 @@ fn agent_env_auto_switches_and_no_agent_overrides() {
     );
     let quiet_out = String::from_utf8_lossy(&quiet.stdout);
     assert!(
-        quiet_out.starts_with("verdict="),
+        quiet_out.starts_with("classification="),
         "--quiet keeps agent mode: {quiet_out}"
     );
 

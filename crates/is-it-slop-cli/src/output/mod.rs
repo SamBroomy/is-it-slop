@@ -287,7 +287,8 @@ impl RunSummary {
 pub(crate) const SCHEMA_VERSION: u32 = 1;
 
 /// The JSON row for one scored document. Offsets are in characters (Unicode scalar values), so
-/// `text[start..end]` slices the input in languages that index strings by character.
+/// `text[start..end]` slices the input in languages that index strings by character. The analysis
+/// fields carry the names of the language bindings' `Analysis`.
 #[derive(Serialize)]
 pub(super) struct OkRow {
     schema_version: u32,
@@ -300,13 +301,23 @@ pub(super) struct OkRow {
     summary: String,
     reasons: Vec<String>,
     warning_messages: Vec<String>,
-    ai_probability: f32,
     decision: DecisionRow,
-    branches: BranchesRow,
-    shares: SharesRow,
-    tokens: TokensRow,
-    chunks: ChunksRow,
-    warnings: WarningsRow,
+    ai_probability: f32,
+    human_probability: f32,
+    structure_ai_probability: f32,
+    word_choice_ai_probability: f32,
+    branch_gap: f32,
+    ai_share: f32,
+    ai_assisted_share: f32,
+    human_share: f32,
+    token_count: usize,
+    raw_token_ai_mean: f32,
+    chunk_count: usize,
+    chunk_dispersion: Option<f32>,
+    chunks: Vec<ChunkRow>,
+    is_short_text: bool,
+    is_mixed_content: bool,
+    is_truncated: bool,
     /// What the model read of a text past its cap; `null` otherwise.
     truncation: Option<TruncationRow>,
     /// Present only with `--spans`.
@@ -322,44 +333,10 @@ enum DecisionRow {
 }
 
 #[derive(Serialize)]
-struct BranchesRow {
-    structure: f32,
-    word_choice: f32,
-    gap: f32,
-}
-
-#[derive(Serialize)]
-struct SharesRow {
-    human: f32,
-    ai_assisted: f32,
-    ai: f32,
-}
-
-#[derive(Serialize)]
-struct TokensRow {
-    count: usize,
-    raw_ai_mean: f32,
-}
-
-#[derive(Serialize)]
-struct ChunksRow {
-    count: usize,
-    dispersion: Option<f32>,
-    items: Vec<ChunkRow>,
-}
-
-#[derive(Serialize)]
 struct ChunkRow {
     start: usize,
     end: usize,
     ai_probability: f32,
-}
-
-#[derive(Serialize)]
-struct WarningsRow {
-    short_text: bool,
-    truncated: bool,
-    mixed_content: bool,
 }
 
 #[derive(Serialize)]
@@ -371,7 +348,7 @@ struct TruncationRow {
 
 #[derive(Serialize)]
 struct SpanRow {
-    class: &'static str,
+    label: &'static str,
     start: usize,
     end: usize,
     tokens: usize,
@@ -413,16 +390,16 @@ fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> OkRow {
     let spans = spans.then(|| {
         let mut cursor = Cursor::new(text);
         analysis
-            .hotspots()
+            .spans()
             .iter()
-            .map(|spot| {
-                let Range { start, end } = cursor.range(spot.range());
+            .map(|span| {
+                let Range { start, end } = cursor.range(span.range());
                 SpanRow {
-                    class: spot.verdict().as_str(),
+                    label: span.label().as_str(),
                     start: start.char,
                     end: end.char,
-                    tokens: spot.tokens(),
-                    ai_probability: spot.probability(),
+                    tokens: span.tokens(),
+                    ai_probability: span.ai_probability(),
                 }
             })
             .collect()
@@ -438,35 +415,26 @@ fn ok_row(id: &DocumentId, analysis: &Analysis<'_>, spans: bool) -> OkRow {
         summary: explain::summary(analysis),
         reasons: explain::reasons(analysis),
         warning_messages: explain::warnings(analysis),
-        ai_probability: analysis.ai_probability(),
         decision: match Decision::of(analysis) {
             Decision::Bands { human_max, ai_min } => DecisionRow::Bands { human_max, ai_min },
             Decision::Threshold { ai_min } => DecisionRow::Threshold { ai_min },
         },
-        branches: BranchesRow {
-            structure: branches.syntactic_ai_probability(),
-            word_choice: branches.lexical_ai_probability(),
-            gap: branches.disagreement(),
-        },
-        shares: SharesRow {
-            human: shares.human(),
-            ai_assisted: shares.ai_assisted(),
-            ai: shares.ai(),
-        },
-        tokens: TokensRow {
-            count: analysis.token_count(),
-            raw_ai_mean: analysis.raw_token_ai_mean(),
-        },
-        chunks: ChunksRow {
-            count: analysis.num_chunks(),
-            dispersion: analysis.chunk_dispersion(),
-            items: chunks,
-        },
-        warnings: WarningsRow {
-            short_text: warnings.short_text,
-            truncated: warnings.truncated,
-            mixed_content: warnings.mixed_content,
-        },
+        ai_probability: analysis.ai_probability(),
+        human_probability: analysis.human_probability(),
+        structure_ai_probability: branches.structure_ai_probability(),
+        word_choice_ai_probability: branches.word_choice_ai_probability(),
+        branch_gap: branches.gap(),
+        ai_share: shares.ai(),
+        ai_assisted_share: shares.ai_assisted(),
+        human_share: shares.human(),
+        token_count: analysis.token_count(),
+        raw_token_ai_mean: analysis.raw_token_ai_mean(),
+        chunk_count: analysis.chunk_count(),
+        chunk_dispersion: analysis.chunk_dispersion(),
+        chunks,
+        is_short_text: warnings.short_text,
+        is_mixed_content: warnings.mixed_content,
+        is_truncated: warnings.truncated,
         truncation: analysis.truncation().map(|cut| TruncationRow {
             tokens_read: cut.tokens_read,
             chars_read: cut.chars_read,

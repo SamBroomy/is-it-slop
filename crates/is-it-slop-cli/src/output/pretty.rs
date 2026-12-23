@@ -6,7 +6,7 @@
 
 use std::io::{self, Write};
 
-use is_it_slop::{Analysis, Basis, Chunk, Classification, TokenShares, Verdict};
+use is_it_slop::{Analysis, Basis, Chunk, Classification, SpanLabel, TokenShares};
 use owo_colors::Style;
 
 use super::{
@@ -139,7 +139,8 @@ impl Pretty {
             return self.write_bullets(out, &[], &explain::warnings(analysis));
         }
 
-        if analysis.token_count() > 0 {
+        // Under the floor the shares are too few tokens to mean anything.
+        if analysis.token_count() > 0 && analysis.basis() != Basis::TooShort {
             let shares = analysis.shares();
             let bar = format!(
                 "{INDENT}{:<LABEL$} {}",
@@ -165,8 +166,8 @@ impl Pretty {
         writeln!(out)?;
 
         let branches = analysis.branch_scores();
-        let structure = branches.syntactic_ai_probability();
-        let word_choice = branches.lexical_ai_probability();
+        let structure = branches.structure_ai_probability();
+        let word_choice = branches.word_choice_ai_probability();
         writeln!(
             out,
             "{}",
@@ -182,7 +183,7 @@ impl Pretty {
         }
         let split = if branches.is_split() {
             self.paint(
-                &format!("{:.0} pts apart", branches.disagreement() * 100.0),
+                &format!("{:.0} pts apart", branches.gap() * 100.0),
                 STYLE_WARN,
             )
         } else {
@@ -459,6 +460,9 @@ impl Pretty {
 
     /// The sentences that read most like AI, so a reader can see where the score comes from.
     fn write_top_sentences(&self, out: &mut dyn Write, analysis: &Analysis<'_>) -> io::Result<()> {
+        if analysis.basis() == Basis::TooShort {
+            return Ok(());
+        }
         let top: Vec<_> = analysis
             .top_ai_sentences(TOP_SENTENCES)
             .into_iter()
@@ -507,21 +511,21 @@ impl Pretty {
                 self.paint("human", STYLE_HUMAN)
             )?;
         }
-        // The text cut into stretches, each with the verdict of the span it falls in.
-        let mut stretches: Vec<(&str, Option<Verdict>)> = Vec::new();
+        // The text cut into stretches, each with the label of the span it falls in.
+        let mut stretches: Vec<(&str, Option<SpanLabel>)> = Vec::new();
         let mut at = 0;
-        for spot in analysis.hotspots() {
-            let start = spot.range().start.max(at);
-            let end = spot.range().end.max(start);
+        for span in analysis.spans() {
+            let start = span.range().start.max(at);
+            let end = span.range().end.max(start);
             stretches.push((&text[at..start], None));
-            stretches.push((&text[start..end], Some(spot.verdict())));
+            stretches.push((&text[start..end], Some(span.label())));
             at = end;
         }
         stretches.push((&text[at..], None));
 
         let mut wrap = Wrap::new(WIDTH);
-        for (stretch, verdict) in stretches {
-            let mark = verdict.and_then(mark_style);
+        for (stretch, label) in stretches {
+            let mark = label.and_then(mark_style);
             if let (Some((_, name)), false) = (mark, self.color) {
                 let open = format!("[[{name}:");
                 wrap.word(&open, &open);
@@ -575,7 +579,7 @@ fn write_chunk_spread(out: &mut dyn Write, analysis: &Analysis<'_>) -> io::Resul
             out,
             "{INDENT}{:<LABEL$} {} chunks of up to 256 tokens, spread {spread:.2}",
             "Chunks",
-            analysis.num_chunks()
+            analysis.chunk_count()
         )?;
     }
     Ok(())
@@ -619,12 +623,12 @@ fn share_list_width(shares: TokenShares) -> usize {
     text + SHARE_SEPARATOR.chars().count() * parts.len().saturating_sub(1)
 }
 
-/// The colour and plain-text marker name for a span's verdict.
-const fn mark_style(verdict: Verdict) -> Option<(Style, &'static str)> {
-    match verdict {
-        Verdict::Ai => Some((STYLE_AI, "ai")),
-        Verdict::AiAssisted => Some((STYLE_MIXED, "ai-assisted")),
-        Verdict::Human => Some((STYLE_HUMAN, "human")),
+/// The colour and plain-text marker name for a span's label.
+const fn mark_style(label: SpanLabel) -> Option<(Style, &'static str)> {
+    match label {
+        SpanLabel::Ai => Some((STYLE_AI, "ai")),
+        SpanLabel::AiAssisted => Some((STYLE_MIXED, "ai-assisted")),
+        SpanLabel::Human => Some((STYLE_HUMAN, "human")),
         _ => None,
     }
 }
@@ -852,7 +856,11 @@ mod tests {
 
     #[test]
     fn block_rows_share_one_axis_column() {
-        let analysis = analyzed("Some text with a few tokens in it.");
+        let analysis = analyzed(
+            "This is a sample sentence with enough words to score properly. Here is another \
+             sentence.",
+        );
+        assert_ne!(analysis.basis(), Basis::TooShort);
         let out = render(&mut Pretty::new(options(false)), &one(analysis));
         let starts: Vec<usize> = ["Overall", "Sentences", "Structure", "Word choice"]
             .iter()
@@ -915,8 +923,8 @@ mod tests {
     fn spans_mark_the_stretches_that_read_as_ai_or_human() {
         let text = LONG.repeat(60);
         let analysis = Detector::new().analyze(&text).unwrap();
-        let hotspots = analysis.hotspots();
-        assert!(!hotspots.is_empty(), "a long text has at least one hotspot");
+        let spans = analysis.spans();
+        assert!(!spans.is_empty(), "a long text has at least one span");
 
         let mut sink = Pretty::new(SinkOptions {
             spans: true,
@@ -930,13 +938,13 @@ mod tests {
         // Wrapping turns spaces into line breaks, so compare with whitespace collapsed.
         let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
         let flat_out = flat(&out);
-        for spot in &hotspots {
-            let name = match spot.verdict() {
-                Verdict::Ai => "ai",
-                Verdict::AiAssisted => "ai-assisted",
+        for span in &spans {
+            let name = match span.label() {
+                SpanLabel::Ai => "ai",
+                SpanLabel::AiAssisted => "ai-assisted",
                 _ => "human",
             };
-            let marked = format!("[[{name}: {}]]", flat(spot.text()));
+            let marked = format!("[[{name}: {}]]", flat(span.text()));
             assert!(flat_out.contains(&marked), "missing {marked:?} in {out}");
         }
         assert!(
@@ -1061,13 +1069,22 @@ mod tests {
 
     #[test]
     fn short_texts_are_warned_about_even_when_quiet() {
+        let analysis = analyzed(
+            "This is a sample sentence with enough words to score properly. Here is another \
+             sentence.",
+        );
+        assert!(
+            analysis.warnings().short_text,
+            "needs the short-text warning"
+        );
+        assert_ne!(analysis.basis(), Basis::TooShort);
         for detail in [Detail::Normal, Detail::Quiet] {
             let short = render(
                 &mut Pretty::new(SinkOptions {
                     detail,
                     ..options(false)
                 }),
-                &one(analyzed("Hi there.")),
+                &one(analysis.clone()),
             );
             assert!(short.contains("! Short text"), "{short}");
         }
@@ -1077,6 +1094,23 @@ mod tests {
             &one(Detector::new().analyze(&text).unwrap()),
         );
         assert!(!long.contains("Short text"), "{long}");
+    }
+
+    #[test]
+    fn too_short_texts_show_no_shares_or_top_sentences() {
+        let analysis = analyzed("Hi there.");
+        assert_eq!(analysis.basis(), Basis::TooShort);
+        let out = render(
+            &mut Pretty::new(SinkOptions {
+                detail: Detail::Verbose,
+                ..options(false)
+            }),
+            &one(analysis),
+        );
+        assert!(out.contains("Too short to judge"), "{out}");
+        for absent in ["Sentences", "Most AI-like sentences", "Short text"] {
+            assert!(!out.contains(absent), "{absent} in:\n{out}");
+        }
     }
 
     #[test]

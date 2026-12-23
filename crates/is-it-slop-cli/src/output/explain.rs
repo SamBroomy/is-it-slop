@@ -1,5 +1,6 @@
 //! Plain-language wording of an [`Analysis`], shared by every output format so they all say the
-//! same thing: a one-line summary of the verdict, the reasons behind it, and reliability warnings.
+//! same thing: a one-line summary of the classification, the reasons behind it, and reliability
+//! warnings.
 
 use is_it_slop::{
     Analysis, Basis, Classification, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MIN_JUDGED_TOKENS,
@@ -20,7 +21,7 @@ fn pct1(value: f32) -> String {
     format!("{:.1}%", value * 100.0)
 }
 
-/// How the verdict was decided: the calibrated bands, or a custom binary threshold.
+/// How the classification was decided: the calibrated bands, or a custom binary threshold.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Decision {
     /// Human at or below `human_max`, AI at or above `ai_min`, Uncertain between.
@@ -49,7 +50,7 @@ impl Decision {
     }
 }
 
-/// One sentence summing up the verdict, naming the rule that produced it.
+/// One sentence summing up the classification, naming the rule that produced it.
 pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
     let ai = analysis.ai_probability();
     let branches = analysis.branch_scores();
@@ -183,13 +184,13 @@ fn mixed_reason(analysis: &Analysis<'_>) -> String {
     }
 }
 
-/// The evidence behind the verdict, beyond what [`summary`] says.
+/// The evidence behind the classification, beyond what [`summary`] says.
 pub(crate) fn reasons(analysis: &Analysis<'_>) -> Vec<String> {
     let mut out = Vec::new();
     let shares = analysis.shares();
     let branches = analysis.branch_scores();
-    let structure = branches.syntactic_ai_probability();
-    let word_choice = branches.lexical_ai_probability();
+    let structure = branches.structure_ai_probability();
+    let word_choice = branches.word_choice_ai_probability();
     let raw = analysis.raw_token_ai_mean();
 
     match (analysis.classification(), analysis.basis()) {
@@ -285,7 +286,8 @@ pub(crate) fn reasons(analysis: &Analysis<'_>) -> Vec<String> {
 pub(crate) fn warnings(analysis: &Analysis<'_>) -> Vec<String> {
     let flags = analysis.warnings();
     let mut out = Vec::new();
-    if flags.short_text {
+    // Under the floor the summary already says the text is too short to judge.
+    if flags.short_text && analysis.basis() != Basis::TooShort {
         out.push(format!(
             "Short text ({} tokens): under {SHORT_TEXT_WARNING_TOKENS}, scores are less reliable.",
             analysis.token_count()
@@ -300,7 +302,7 @@ pub(crate) fn warnings(analysis: &Analysis<'_>) -> Vec<String> {
             percent(cut.chars_read, cut.chars_total),
         ));
     }
-    // Without a threshold, mixed content is the Mixed verdict itself.
+    // Without a threshold, mixed content is the Mixed classification itself.
     if flags.mixed_content && analysis.basis() == Basis::Threshold {
         out.push("The sentences suggest mixed authorship, which --threshold ignores.".to_owned());
     }
@@ -311,9 +313,9 @@ pub(crate) fn warnings(analysis: &Analysis<'_>) -> Vec<String> {
 pub(crate) fn warning_flags(analysis: &Analysis<'_>) -> Vec<&'static str> {
     let flags = analysis.warnings();
     [
-        (flags.short_text, "short_text"),
-        (flags.truncated, "truncated"),
-        (flags.mixed_content, "mixed_content"),
+        (flags.short_text, "is_short_text"),
+        (flags.truncated, "is_truncated"),
+        (flags.mixed_content, "is_mixed_content"),
     ]
     .into_iter()
     .filter_map(|(raised, name)| raised.then_some(name))
@@ -384,10 +386,21 @@ mod tests {
         );
 
         // A short text is close, but its warning already says why.
-        let short = Detector::new().analyze("A short note.").unwrap();
+        let short = Detector::new()
+            .analyze(
+                "This is a sample sentence with enough words to score properly. Here is \
+                 another sentence.",
+            )
+            .unwrap();
+        assert_ne!(short.basis(), Basis::TooShort);
         assert_eq!(short.strength(), Strength::Close);
         assert_eq!(close_call_lines(&short), Vec::<String>::new());
         assert!(warnings(&short)[0].starts_with("Short text"));
+
+        // Under the floor the summary says it, so no short-text warning repeats it.
+        let too_short = Detector::new().analyze("A short note.").unwrap();
+        assert_eq!(too_short.basis(), Basis::TooShort);
+        assert_eq!(warnings(&too_short), Vec::<String>::new());
     }
 
     #[test]

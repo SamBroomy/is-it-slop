@@ -97,19 +97,23 @@ const AFTER_LONG_HELP_REST: &str = "  --threshold replaces this with a binary AI
   JSON and TSV output): a close call is near its cutoff, has split signals, or is a short text.
   Under 16 tokens the summary says 'Too short to judge'; from 16 to 63 tokens an undecided score
   says 'Short text, inconclusive'.
-  Below the reasons come the most AI-like sentences. --verbose adds explanations under each row,
+  Below the reasons come the most AI-like sentences. Texts under 16 tokens show neither them nor
+  the Sentences row. --verbose adds explanations under each row,
   the word-level score and chunk spread. With several documents, pretty and agent output give
   one line each; --verbose gives each a full block.
 
 \u{1b}[1;33mOutput formats and the options each accepts:\u{1b}[0m
     pretty   rich terminal view for people     --verbose --quiet --chunks --spans --color
     agent    dense ANSI-free text for agents   --verbose --quiet --chunks --spans
-    json     one JSON array                    --spans
-    jsonl    one JSON object per line          --spans
+    json     one JSON array of rows            --spans
+    jsonl    one JSON row per line             --spans
     tsv      id, classification, basis, strength, ai_probability, with a header
     label    the verdict: Human, AI, Mixed or Uncertain
     score    the AI probability, 0.0 to 1.0
     binary   1 for AI, 0 for Human, at --threshold (0.5 without it)
+  JSON rows use the field names of the library bindings' `Analysis` (classification, basis,
+  strength, ai_probability, structure_ai_probability, word_choice_ai_probability, branch_gap,
+  ai_share, chunks, spans[].label, ...), plus status, id, summary and reasons.
   Any other combination is rejected. --quiet excludes --chunks and --spans. --color only
   affects pretty.
 
