@@ -329,6 +329,18 @@ fn analysis_error(error: &Error) -> PyErr {
     }
 }
 
+/// The core rejects a batch with a blank text before scoring anything, so point at the first one.
+fn batch_error(error: &Error, texts: &[String]) -> PyErr {
+    if matches!(error, Error::EmptyInput)
+        && let Some(index) = texts.iter().position(|text| text.trim().is_empty())
+    {
+        return PyValueError::new_err(format!(
+            "text {index} is blank; use analyze_each to keep blank texts as None"
+        ));
+    }
+    analysis_error(error)
+}
+
 fn value_error(error: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(error.to_string())
 }
@@ -550,19 +562,10 @@ fn analyze_batch(
         ));
     }
     py.detach(|| {
-        let analyses = options.detector()?.analyze_batch(&texts).map_err(|error| {
-            // The core rejects the batch before scoring anything, so a blank text is the
-            // cause; point at the first.
-            let blank = matches!(error, Error::EmptyInput)
-                .then(|| texts.iter().position(|text| text.trim().is_empty()))
-                .flatten();
-            match blank {
-                Some(index) => PyValueError::new_err(format!(
-                    "text {index} is blank; use analyze_each to keep blank texts as None"
-                )),
-                None => analysis_error(&error),
-            }
-        })?;
+        let analyses = options
+            .detector()?
+            .analyze_batch(&texts)
+            .map_err(|error| batch_error(&error, &texts))?;
         Ok(analyses
             .iter()
             .map(|analysis| AnalysisResult::from_analysis(analysis, spans, top_sentences))
