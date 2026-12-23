@@ -1,4 +1,4 @@
-"""Internal interface for the `is_it_slop` package.
+"""Implementation of the API that `is_it_slop` re-exports.
 
 Thin Python wrappers around the Rust bindings, so IDEs get real type hints and
 documentation. All inference runs in Rust (a Burn model embedded in the extension
@@ -25,7 +25,6 @@ from is_it_slop._is_it_slop_rust_bindings import Chunk as _Chunk
 from is_it_slop._is_it_slop_rust_bindings import SentenceScore as _SentenceScore
 from is_it_slop._is_it_slop_rust_bindings import Span as _Span
 from is_it_slop._is_it_slop_rust_bindings import Truncation as _Truncation
-from is_it_slop._is_it_slop_rust_bindings import __version__
 from is_it_slop._is_it_slop_rust_bindings import analyze as _analyze
 from is_it_slop._is_it_slop_rust_bindings import analyze_batch as _analyze_batch
 from is_it_slop._is_it_slop_rust_bindings import analyze_each as _analyze_each
@@ -58,37 +57,6 @@ MIXED_MIN_SHARE: Final[float] = _MIXED_MIN_SHARE
 
 BRANCH_SPLIT_GAP: Final[float] = _BRANCH_SPLIT_GAP
 """Minimum gap between `structure_ai_probability` and `word_choice_ai_probability` that counts as a split."""
-
-__all__ = [
-    "BRANCH_SPLIT_GAP",
-    "DOC_AI_THRESHOLD",
-    "DOC_HUMAN_THRESHOLD",
-    "MIN_JUDGED_TOKENS",
-    "MIXED_MIN_SHARE",
-    "MODEL_VERSION",
-    "SHORT_TEXT_WARNING_TOKENS",
-    "Analysis",
-    "Backend",
-    "BackendInfo",
-    "Basis",
-    "Chunk",
-    "Classification",
-    "FallbackReport",
-    "SentenceScore",
-    "Span",
-    "SpanLabel",
-    "Strength",
-    "Truncation",
-    "__version__",
-    "analyze",
-    "analyze_batch",
-    "analyze_each",
-    "available_backends",
-    "backend_info",
-    "classify",
-    "fallback_report",
-    "warm_up",
-]
 
 
 class Classification(StrEnum):
@@ -149,7 +117,7 @@ class Backend(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class BackendInfo:
-    """The backend and device a detector runs on."""
+    """The backend and device a call with the given options runs on."""
 
     backend: Backend
     """The concrete backend, such as `Backend.FLEX` or `Backend.CUDA`; never `Backend.AUTO`."""
@@ -360,10 +328,10 @@ def _to_analysis(inner: _AnalysisResult) -> Analysis:
 
 def _validate_options(*, threshold: float | None, docs_per_forward: int | None = None, top_sentences: int = 0) -> None:
     if threshold is not None and (not math.isfinite(threshold) or threshold < 0.0 or threshold > 1.0):
-        msg = f"Invalid threshold: expected finite value in [0.0, 1.0], got {threshold}"
+        msg = f"threshold must be in [0.0, 1.0], got {threshold}"
         raise ValueError(msg)
     if docs_per_forward is not None and docs_per_forward < 1:
-        msg = f"Invalid docs_per_forward: must be at least 1, got {docs_per_forward}"
+        msg = f"docs_per_forward must be an integer of at least 1, got {docs_per_forward}"
         raise ValueError(msg)
     if top_sentences < 0:
         msg = f"top_sentences must be >= 0, got {top_sentences}"
@@ -444,9 +412,10 @@ def analyze(
 
     `docs_per_forward` (at least 1) and `concurrent` tune batch scheduling: they change speed, never results.
     `cpu_fallback=False` disables falling back to Flex after an accelerator failure. Left as `None`,
-    `backend` and `cpu_fallback` read `IS_IT_SLOP_BACKEND` and `IS_IT_SLOP_CPU_FALLBACK`, then fall
-    back to `auto` and `True`. `auto` scores each call on Flex or the device, whichever it predicts
-    is faster; naming the device always uses it.
+    `backend` and `cpu_fallback` read `IS_IT_SLOP_BACKEND` and `IS_IT_SLOP_CPU_FALLBACK` on every call,
+    then fall back to `auto` and `True`. `auto` scores each call on Flex or the device, whichever it
+    predicts is faster; naming the device always uses it. There is no detector object: pass the options
+    on each call.
 
     Returns:
         Analysis: Calibrated probabilities, classification, branches, shares, chunks, and optional spans.
@@ -518,10 +487,14 @@ def analyze_batch(
 ) -> list[Analysis]:
     """Analyse many texts at once; all or nothing.
 
+    `texts` is any iterable of strings; a single `str` is rejected. One blank text fails the whole call: use
+    `analyze_each` to keep blank texts as `None`.
+
     Returns:
         list[Analysis]: One analysis per input text, in input order.
 
     Raises:
+        TypeError: If texts is a single `str` or `bytes` rather than an iterable of strings.
         ValueError: If texts is empty, any text is blank, threshold is not in [0, 1], docs_per_forward is below 1,
             top_sentences is negative, or the backend is unknown or unavailable.
         RuntimeError: If the accelerator fails and the failure cannot fall back to Flex.
@@ -554,10 +527,13 @@ def analyze_each(
 ) -> list[Analysis | None]:
     """Analyse many texts at once; blank texts yield `None` in place instead of raising.
 
+    An accelerator failure with `cpu_fallback=False` raises for the whole call; texts already scored are discarded.
+
     Returns:
         list[Analysis | None]: One entry per input text, in input order.
 
     Raises:
+        TypeError: If texts is a single `str` or `bytes` rather than an iterable of strings.
         ValueError: If threshold is not in [0, 1], docs_per_forward is below 1, top_sentences is negative, or the
             backend is unknown or unavailable.
         RuntimeError: If the accelerator fails and the failure cannot fall back to Flex.

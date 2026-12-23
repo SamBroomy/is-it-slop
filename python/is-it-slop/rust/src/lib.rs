@@ -14,12 +14,13 @@ use is_it_slop::{
     tuning::Concurrency,
 };
 use pyo3::{
-    exceptions::{PyRuntimeError, PyValueError},
+    exceptions::{PyRuntimeError, PyTypeError, PyValueError},
     prelude::*,
+    types::{PyBytes, PyString},
 };
 
 /// Raw Rust-backed analysis result wrapped by the Python `Analysis` dataclass.
-#[pyclass(from_py_object)]
+#[pyclass(frozen)]
 #[derive(Debug, Clone)]
 struct AnalysisResult {
     #[pyo3(get)]
@@ -73,7 +74,7 @@ struct AnalysisResult {
 }
 
 /// How much of a too-long text the model read.
-#[pyclass(from_py_object)]
+#[pyclass(frozen)]
 #[derive(Debug, Clone)]
 struct Truncation {
     #[pyo3(get)]
@@ -95,7 +96,7 @@ impl Truncation {
 }
 
 /// One 256-token chunk the model scored.
-#[pyclass(from_py_object)]
+#[pyclass(frozen)]
 #[derive(Debug, Clone)]
 struct Chunk {
     #[pyo3(get)]
@@ -117,7 +118,7 @@ impl Chunk {
 }
 
 /// A sentence-aligned stretch of the text decoded as AI-written, AI-assisted, or human-written.
-#[pyclass(from_py_object)]
+#[pyclass(frozen)]
 #[derive(Debug, Clone)]
 struct Span {
     #[pyo3(get)]
@@ -143,7 +144,7 @@ impl Span {
 }
 
 /// One sentence scored by the pre-CRF token head.
-#[pyclass(from_py_object)]
+#[pyclass(frozen)]
 #[derive(Debug, Clone)]
 struct SentenceScore {
     #[pyo3(get)]
@@ -275,7 +276,7 @@ impl AnalysisResult {
     }
 }
 
-/// The backend and device a detector runs on.
+/// The backend and device a call with the given options runs on.
 #[pyclass(frozen, from_py_object)]
 #[derive(Debug, Clone)]
 struct BackendInfo {
@@ -370,13 +371,12 @@ impl Options {
         let mut detector =
             detector_for_backend(self.backend.as_deref())?.with_cpu_fallback(cpu_fallback);
         if let Some(threshold) = self.threshold {
-            let threshold = Threshold::try_from(threshold)
-                .map_err(|e| PyValueError::new_err(format!("invalid threshold: {e}")))?;
+            let threshold = Threshold::try_from(threshold).map_err(value_error)?;
             detector = detector.with_threshold(threshold);
         }
         if let Some(docs) = self.docs_per_forward {
             let docs = NonZeroUsize::new(docs).ok_or_else(|| {
-                PyValueError::new_err("invalid docs_per_forward: must be at least 1, got 0")
+                PyValueError::new_err("docs_per_forward must be an integer of at least 1, got 0")
             })?;
             detector = detector.with_docs_per_forward(docs);
         }
@@ -400,7 +400,13 @@ fn available_backends_py(py: Python<'_>) -> Vec<&'static str> {
     })
 }
 
+/// A bare `str` or `bytes` is an iterable too, and would silently score one text per character.
 fn collect_texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+    if iterable.is_instance_of::<PyString>() || iterable.is_instance_of::<PyBytes>() {
+        return Err(PyTypeError::new_err(
+            "texts must be an iterable of str, not a single str or bytes; use analyze() for one text",
+        ));
+    }
     iterable.try_iter()?.map(|item| item?.extract()).collect()
 }
 
@@ -540,14 +546,23 @@ fn analyze_batch(
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
         return Err(PyValueError::new_err(
-            "Input texts must be a non-empty list",
+            "texts must contain at least one text",
         ));
     }
     py.detach(|| {
-        let analyses = options
-            .detector()?
-            .analyze_batch(&texts)
-            .map_err(|e| analysis_error(&e))?;
+        let analyses = options.detector()?.analyze_batch(&texts).map_err(|error| {
+            // The core rejects the batch before scoring anything, so a blank text is the
+            // cause; point at the first.
+            let blank = matches!(error, Error::EmptyInput)
+                .then(|| texts.iter().position(|text| text.trim().is_empty()))
+                .flatten();
+            match blank {
+                Some(index) => PyValueError::new_err(format!(
+                    "text {index} is blank; use analyze_each to keep blank texts as None"
+                )),
+                None => analysis_error(&error),
+            }
+        })?;
         Ok(analyses
             .iter()
             .map(|analysis| AnalysisResult::from_analysis(analysis, spans, top_sentences))

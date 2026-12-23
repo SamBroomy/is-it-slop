@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import doctest
+from typing import TYPE_CHECKING
 
 import is_it_slop_preprocessing
+import pytest
 from is_it_slop_preprocessing import (
     __version__,
     clean_for_inference,
@@ -13,6 +15,9 @@ from is_it_slop_preprocessing import (
     tokenize,
     trim_edges,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def test_module_docstring_examples() -> None:
@@ -62,3 +67,11 @@ def test_training_matches_inference_and_handles_markdown_and_hex_entities() -> N
 
 def test_version_is_exposed() -> None:
     assert __version__
+
+
+@pytest.mark.parametrize("function", [clean_for_inference, clean_for_training, count_tokens, tokenize, trim_edges])
+def test_a_single_str_is_not_a_batch(function: Callable[..., object]) -> None:
+    with pytest.raises(TypeError, match="iterable of str"):
+        function("some text")
+    with pytest.raises(TypeError, match="iterable of str"):
+        function(b"some text")

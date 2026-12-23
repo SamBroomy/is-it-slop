@@ -3,7 +3,10 @@
 import copy
 import dataclasses
 import pickle
+import subprocess  # ruff: ignore[suspicious-subprocess-import]
+import sys
 
+import is_it_slop
 import pytest
 from is_it_slop import (
     BRANCH_SPLIT_GAP,
@@ -185,8 +188,19 @@ class TestBatchInference:
             assert batch.classification == single.classification
 
     def test_batch_empty_list(self) -> None:
-        with pytest.raises(ValueError, match="non-empty list"):
+        with pytest.raises(ValueError, match="at least one text"):
             analyze_batch([])
+
+    def test_batch_blank_error_names_the_first_blank_text(self) -> None:
+        with pytest.raises(ValueError, match=r"text 1 is blank.*analyze_each"):
+            analyze_batch(["Fine text.", "   ", ""])
+
+    def test_bare_str_or_bytes_is_not_a_batch(self) -> None:
+        for texts in ("Some text.", b"Some text."):
+            with pytest.raises(TypeError, match="iterable of str"):
+                analyze_batch(texts)  # ty: ignore[invalid-argument-type]  # pyright: ignore[reportArgumentType]
+            with pytest.raises(TypeError, match="iterable of str"):
+                analyze_each(texts)  # ty: ignore[invalid-argument-type]  # pyright: ignore[reportArgumentType]
 
     def test_batch_with_custom_threshold_and_mixed_lengths(self) -> None:
         texts = ["Short", "Medium length text here", "Very long text " * 50]
@@ -198,7 +212,7 @@ class TestBatchInference:
 
     def test_batch_accepts_any_iterable_and_fails_on_blank(self) -> None:
         assert len(analyze_batch(t for t in ("One text.", "Two text."))) == 2
-        with pytest.raises(ValueError, match="empty"):
+        with pytest.raises(ValueError, match="blank"):
             analyze_batch(["Fine text.", ""])
 
     def test_each_blank_and_empty_and_consistency(self) -> None:
@@ -301,6 +315,22 @@ class TestBatchInference:
         each = analyze_each([text], cpu_fallback=False)[0]
         assert each is not None
         assert each.ai_probability == base.ai_probability
+
+
+class TestPublicModule:
+    """The public names report `is_it_slop`, not the private implementation module."""
+
+    def test_public_objects_report_the_package(self) -> None:
+        for name in is_it_slop.__all__:
+            module = getattr(getattr(is_it_slop, name), "__module__", "is_it_slop")
+            assert module == "is_it_slop", name
+
+    def test_module_entry_point_runs_the_cli(self) -> None:
+        result = subprocess.run(
+            [sys.executable, "-m", "is_it_slop", "--version"], capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 0
+        assert result.stdout.startswith("is-it-slop ")
 
 
 class TestEdgeCases:
