@@ -269,6 +269,11 @@ function loadNative(): NativeAddon {
 
 const native = loadNative();
 
+/** Version of this npm package. */
+export const VERSION: string = (
+  require("../package.json") as { version: string }
+).version;
+/** Version of the embedded model, which changes less often than the package. */
 export const MODEL_VERSION: string = native.modelVersion();
 export const DOC_AI_THRESHOLD: number = native.docAiThreshold();
 export const DOC_HUMAN_THRESHOLD: number = native.docHumanThreshold();

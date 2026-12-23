@@ -25,6 +25,7 @@ import {
   MIXED_MIN_SHARE,
   MODEL_VERSION,
   SHORT_TEXT_WARNING_TOKENS,
+  VERSION,
   warmUp,
 } from "../dist/index.js";
 
@@ -59,6 +60,7 @@ const AI_TEXT =
 test("constants are exposed", () => {
   assert.equal(typeof MODEL_VERSION, "string");
   assert.ok(MODEL_VERSION.length > 0);
+  assert.match(VERSION, /^\d+\.\d+\.\d+/);
   assert.ok(DOC_AI_THRESHOLD > 0 && DOC_AI_THRESHOLD < 1);
   assert.ok(DOC_HUMAN_THRESHOLD > 0 && DOC_HUMAN_THRESHOLD < DOC_AI_THRESHOLD);
   assert.ok(SHORT_TEXT_WARNING_TOKENS > 0);
