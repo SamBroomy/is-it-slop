@@ -174,6 +174,16 @@ lint-shell:
     [ ${#files[@]} -gt 0 ] || exit 0
     shellcheck -e SC3043 "${files[@]}"
 
+# Check that each package's LICENSE copy matches the root LICENSE (copies, not symlinks: Windows checkouts turn symlinks into text files)
+[group('lint')]
+[script]
+lint-license:
+    status=0
+    for f in $(git ls-files -- '*/LICENSE'); do
+        cmp -s LICENSE "$f" || { echo "$f differs from LICENSE; copy it again: cp LICENSE $f" >&2; status=1; }
+    done
+    exit $status
+
 # Check spelling across the repo (configured in typos.toml)
 [group('lint')]
 lint-typos:
