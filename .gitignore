@@ -65,6 +65,7 @@
 !.zed/settings.json
 !assets/*.svg
 !assets/*.png
+!/assets/gettysburg.txt
 !data/.gitkeep
 # Embedded tokenizer dictionary
 !/crates/is-it-slop-preprocessing/assets/*.gz

@@ -2,7 +2,7 @@
 
 Detect AI-generated text in browsers, Node.js, Bun and Deno.
 
-WebAssembly build of the Rust library, with the model embedded. It is single-threaded, runs synchronously and needs no native addon. It always runs on the CPU (Burn's Flex backend with WASM SIMD128); there are no backend options. For Node.js with a native addon and the `is-it-slop` command, use [`is-it-slop`](https://www.npmjs.com/package/is-it-slop).
+WebAssembly build of the Rust library, with the model embedded. Works from JavaScript and TypeScript; the package ships its type declarations, so the whole API is typed. It is single-threaded, runs synchronously and needs no native addon. It always runs on the CPU (Burn's Flex backend with WASM SIMD128); there are no backend options. For Node.js with a native addon and the `is-it-slop` command, use [`is-it-slop`](https://www.npmjs.com/package/is-it-slop).
 
 ## Install
 

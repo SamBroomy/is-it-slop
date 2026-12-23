@@ -7,9 +7,10 @@ Python bindings for the Rust library. The model is embedded in the wheel and run
 ## Install
 
 ```shell
-pip install is-it-slop
-uv add is-it-slop
-uvx is-it-slop "Your text here"   # run the command without installing
+uv add is-it-slop                 # as a library in your project (also installs the is-it-slop command)
+uv tool install is-it-slop        # only the is-it-slop command
+uvx is-it-slop "Your text here"   # run the command once, without installing
+pip install is-it-slop            # pip works too
 ```
 
 Python 3.11 to 3.15 (CPython). Wheels: Linux x86_64 and aarch64 (`manylinux_2_34`, `musllinux_1_2`), macOS arm64 and x86_64, Windows x86_64 and arm64. Release wheels include GPU backends, see [docs/gpu-wheels.md](https://github.com/SamBroomy/is-it-slop/blob/main/docs/gpu-wheels.md). A build from the source distribution is CPU only.

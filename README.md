@@ -30,7 +30,9 @@ New in 0.7: an 8.7 MB model (half precision) in an 18.6 MB CLI binary (Linux x86
 
 ## Installation
 
-### Command line
+is-it-slop is two things: a command line tool, and a library for your own code. Install the one you need.
+
+### Command line tool
 
 Prebuilt binaries for every platform above are attached to each [GitHub Release](https://github.com/SamBroomy/is-it-slop/releases), along with a Windows `.msi` and Debian/Ubuntu `.deb` packages.
 
@@ -52,29 +54,30 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/SamBroomy/is-it-sl
 | Arch Linux (AUR) | `yay -S is-it-slop-bin` |
 | Debian 12+ / Ubuntu 22.04+ | download the `.deb` from the release and `sudo apt install ./is-it-slop_*.deb`; on older releases use the shell installer (static musl build) |
 | Nix | `nix run github:SamBroomy/is-it-slop -- "Your text here"` or `nix profile install github:SamBroomy/is-it-slop` |
+| uv (the Python package) | `uv tool install is-it-slop`, or run once with `uvx is-it-slop "Your text here"` |
 | cargo-binstall | `cargo binstall is-it-slop-cli` |
 | From source | `cargo install is-it-slop-cli --locked` |
 | From source (GPU) | `cargo install is-it-slop-cli --locked --features cuda` (or `rocm`, `metal`, `wgpu`) |
 
 The prebuilt binaries run on the CPU only (Burn's Flex backend). A GPU needs a source build with the matching feature.
 
-### Libraries
+### Library
 
 ```shell
-pip install is-it-slop           # Python (also installs the is-it-slop command)
+uv add is-it-slop                # Python (also installs the is-it-slop command)
 cargo add is-it-slop             # Rust
-npm install is-it-slop           # Node.js (native addon)
-npm install is-it-slop-wasm      # browsers, Bun, Deno and edge runtimes
+npm install is-it-slop           # JavaScript / TypeScript on Node.js (native addon)
+npm install is-it-slop-wasm      # JavaScript / TypeScript in browsers, Bun, Deno and edge runtimes
 ```
 
-Python also runs without installing: `uvx is-it-slop "Your text here"`. Kotlin/JVM (`io.github.sambroomy:is-it-slop`), Android (`io.github.sambroomy:is-it-slop-android`) and C (`is-it-slop-c`) are covered [below](#other-languages).
+`pip install is-it-slop` works too. Kotlin/JVM (`io.github.sambroomy:is-it-slop`), Android (`io.github.sambroomy:is-it-slop-android`) and C (`is-it-slop-c`) are covered [below](#other-languages).
 
 ## Usage
 
-The sample is for a public-domain speech; use any text file.
+The sample file is [`assets/gettysburg.txt`](assets/gettysburg.txt), a public-domain speech; use any text file.
 
 ```text
-$ is-it-slop -f speech.txt
+$ is-it-slop -f assets/gettysburg.txt
 
   Human       Clearly reads as human-written.
 
@@ -108,7 +111,7 @@ is-it-slop -f essay.txt                          # a file ("-" reads stdin)
 echo "Your text" | is-it-slop
 is-it-slop -f essay.txt --spans                  # mark the stretches that read as AI, AI-assisted or human
 is-it-slop -f essay.txt -o label                 # Human, AI, Mixed or Uncertain
-is-it-slop -f essay.txt -o score                 # the AI probability, 0.0039 for the sample above
+is-it-slop -f essay.txt -o score                 # the AI probability, for example 0.0039
 is-it-slop -f essay.txt -t 0.7                   # a binary verdict at 70% AI
 is-it-slop -f essay.txt -e -o label              # exit status: 0 AI, 1 Human, 3 Mixed, 4 Uncertain, 2 error
 is-it-slop -f a.txt -f b.txt                     # one row per document; add -v for full blocks
@@ -172,7 +175,7 @@ if (is_it_slop_analyze(text, strlen(text), &opts, &analysis) == IS_IT_SLOP_OK) {
 
 Every [GitHub Release](https://github.com/SamBroomy/is-it-slop/releases) attaches per-target C archives with the header, shared and static libraries and a `pkg-config` file. See [`c/README.md`](c/README.md).
 
-### JavaScript
+### JavaScript / TypeScript
 
 ```js
 import { analyze } from "is-it-slop"; // or "is-it-slop-wasm"
@@ -181,7 +184,7 @@ const result = analyze(text);
 console.log(result.classification, result.aiProbability);
 ```
 
-The Node.js and WASM packages share one TypeScript API. On Linux, the Node.js addon, the C library and the JVM library need glibc 2.35 or newer (Python wheels need 2.34). Node.js and C also have musl builds.
+Both packages ship TypeScript declarations, so the whole API is typed, and they share one API. On Linux, the Node.js addon, the C library and the JVM library need glibc 2.35 or newer (Python wheels need 2.34). Node.js and C also have musl builds.
 
 ## Upgrading
 

@@ -2,7 +2,7 @@
 
 Detect AI-generated text in Node.js, with the `is-it-slop` command.
 
-Native Node-API addon over the Rust library, with SIMD and multi-threaded batch scoring. The model is embedded in the package. The same TypeScript API is available as [`is-it-slop-wasm`](https://www.npmjs.com/package/is-it-slop-wasm) for browsers and other runtimes.
+Native Node-API addon over the Rust library, with SIMD and multi-threaded batch scoring. The model is embedded in the package. Works from JavaScript and TypeScript; the package ships its type declarations, so the whole API is typed. The same TypeScript API is available as [`is-it-slop-wasm`](https://www.npmjs.com/package/is-it-slop-wasm) for browsers and other runtimes.
 
 ## Install
 
