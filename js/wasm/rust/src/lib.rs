@@ -187,11 +187,20 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
     }
 }
 
+/// An `f32` as the `f64` of its shortest decimal form, so a constant reads `0.3` rather than the
+/// widened `0.30000001192092896`, as the analyses (serialized as shortest `f32` text) do.
+fn shortest(value: f32) -> f64 {
+    value
+        .to_string()
+        .parse()
+        .expect("an f32's decimal form parses as an f64")
+}
+
 #[derive(Debug, thiserror::Error)]
 enum WasmError {
-    #[error("invalid threshold: {0}")]
+    #[error(transparent)]
     Threshold(#[from] ThresholdError),
-    #[error("invalid docsPerForward: must be at least 1, got 0")]
+    #[error("docsPerForward must be an integer of at least 1, got 0")]
     ZeroDocsPerForward,
     #[error(transparent)]
     Analysis(#[from] Error),
@@ -246,15 +255,15 @@ pub fn model_version() -> String {
 /// Return the calibrated document AI threshold.
 #[must_use]
 #[wasm_bindgen]
-pub fn doc_ai_threshold() -> f32 {
-    DOC_AI_THRESHOLD
+pub fn doc_ai_threshold() -> f64 {
+    shortest(DOC_AI_THRESHOLD)
 }
 
 /// Return the calibrated document human threshold.
 #[must_use]
 #[wasm_bindgen]
-pub fn doc_human_threshold() -> f32 {
-    DOC_HUMAN_THRESHOLD
+pub fn doc_human_threshold() -> f64 {
+    shortest(DOC_HUMAN_THRESHOLD)
 }
 
 /// Return the token-count threshold below which `isShortText` is set.
@@ -272,18 +281,18 @@ pub fn min_judged_tokens() -> u32 {
     u32::try_from(MIN_JUDGED_TOKENS).expect("MIN_JUDGED_TOKENS fits u32")
 }
 
-/// Return the minimum span share required for `Mixed`.
+/// Return the minimum token share of human and of AI text for a `mixed` classification.
 #[must_use]
 #[wasm_bindgen]
-pub fn mixed_min_share() -> f32 {
-    MIXED_MIN_SHARE
+pub fn mixed_min_share() -> f64 {
+    shortest(MIXED_MIN_SHARE)
 }
 
-/// Return the branch-gap threshold that flags `Uncertain` via contradiction.
+/// Return the gap between the branch scores at which they count as split.
 #[must_use]
 #[wasm_bindgen]
-pub fn branch_split_gap() -> f32 {
-    BRANCH_SPLIT_GAP
+pub fn branch_split_gap() -> f64 {
+    shortest(BRANCH_SPLIT_GAP)
 }
 
 /// Eagerly initialize the embedded model and tokenizer.

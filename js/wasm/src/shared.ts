@@ -8,6 +8,10 @@ export type Basis =
 export type Strength = "clear" | "close";
 export type SpanLabel = "human" | "ai_assisted" | "ai";
 
+/**
+ * Options for one call. This build always runs on the single-threaded Flex backend, so there are
+ * no `backend` or `cpuFallback` options and no environment variables are read.
+ */
 export interface AnalyzeOptions {
   /** Override the four-way calibration with a binary AI threshold in `[0.0, 1.0]`. */
   threshold?: number | undefined;
@@ -127,7 +131,7 @@ function validateThreshold(threshold: unknown): asserts threshold is number {
     threshold > 1
   ) {
     throw new RangeError(
-      `threshold must be a finite number in [0.0, 1.0], got ${String(threshold)}`,
+      `threshold must be in [0.0, 1.0], got ${String(threshold)}`,
     );
   }
 }
@@ -154,7 +158,7 @@ export function validateOptions(options?: AnalyzeOptions): NormalizedOptions {
       docsPerForward > MAX_U32)
   ) {
     throw new RangeError(
-      `docsPerForward must be an integer in [1, ${MAX_U32}], got ${String(docsPerForward)}`,
+      `docsPerForward must be an integer of at least 1, got ${String(docsPerForward)}`,
     );
   }
   const hasConcurrent = concurrent !== undefined && concurrent !== null;
@@ -204,14 +208,48 @@ function withMethods(data: AnalysisData | null): Analysis | null {
 }
 
 export interface SlopApi {
+  /** Load the model and tokenizer now, so the first analysis is not slower. */
   warmUp(): void;
+  /** Analyze one document; throws `RangeError` for a blank one. */
   analyze(text: string, options?: AnalyzeOptions): Analysis;
+  /** Analyze a non-empty array of documents; one blank text throws `RangeError`. */
   analyzeBatch(texts: readonly string[], options?: AnalyzeOptions): Analysis[];
+  /** Analyze each document, returning `null` for blank entries and `[]` for an empty array. */
   analyzeEach(
     texts: readonly string[],
     options?: AnalyzeOptions,
   ): (Analysis | null)[];
+  /** Return only the classification of one non-blank document. */
   classify(text: string, options?: ClassifyOptions): Classification;
+}
+
+const BLANK_TEXT = "must be a non-empty, non-blank string";
+
+/** `JSON.stringify` writes a lone surrogate as an escape that the Rust side rejects; replace it with U+FFFD, as the native addon does. */
+function wellFormed(text: string): string {
+  return text.replace(/\p{Surrogate}/gu, "\uFFFD");
+}
+
+/** Blankness is the core's call, so an entry returned as `null` is the blank one. */
+function requireText(
+  result: Analysis | null | undefined,
+  name: string,
+): Analysis {
+  if (result === null || result === undefined) {
+    throw new RangeError(`${name} ${BLANK_TEXT}`);
+  }
+  return result;
+}
+
+function validateTexts(texts: readonly string[]): void {
+  if (!Array.isArray(texts)) {
+    throw new TypeError("texts must be an array of strings");
+  }
+  for (let i = 0; i < texts.length; i += 1) {
+    if (typeof texts[i] !== "string") {
+      throw new TypeError(`texts[${i}] must be a string`);
+    }
+  }
 }
 
 export function createApi(wasm: WasmBindings): SlopApi {
@@ -220,19 +258,12 @@ export function createApi(wasm: WasmBindings): SlopApi {
     options?: AnalyzeOptions,
   ): (Analysis | null)[] {
     const opts = validateOptions(options);
-    if (!Array.isArray(texts)) {
-      throw new TypeError("texts must be an array of strings");
-    }
+    validateTexts(texts);
     if (texts.length === 0) {
       return [];
     }
-    for (let i = 0; i < texts.length; i += 1) {
-      if (typeof texts[i] !== "string") {
-        throw new TypeError(`texts[${i}] must be a string`);
-      }
-    }
     const raw = wasm.analyze_each_raw(
-      JSON.stringify(texts),
+      JSON.stringify(texts.map(wellFormed)),
       opts.threshold,
       opts.docsPerForward,
       opts.concurrent,
@@ -244,14 +275,10 @@ export function createApi(wasm: WasmBindings): SlopApi {
 
   function analyze(text: string, options?: AnalyzeOptions): Analysis {
     validateOptions(options);
-    if (typeof text !== "string" || text.trim().length === 0) {
-      throw new RangeError("text must be a non-empty, non-blank string");
+    if (typeof text !== "string") {
+      throw new TypeError("text must be a string");
     }
-    const [result] = runEach([text], options);
-    if (result === null || result === undefined) {
-      throw new RangeError("text must be a non-empty, non-blank string");
-    }
-    return result;
+    return requireText(runEach([text], options)[0], "text");
   }
 
   function analyzeBatch(
@@ -259,23 +286,13 @@ export function createApi(wasm: WasmBindings): SlopApi {
     options?: AnalyzeOptions,
   ): Analysis[] {
     validateOptions(options);
-    if (!Array.isArray(texts)) {
-      throw new TypeError("texts must be an array of strings");
-    }
+    validateTexts(texts);
     if (texts.length === 0) {
       throw new RangeError("texts must be a non-empty array of strings");
     }
-    for (let i = 0; i < texts.length; i += 1) {
-      if (typeof texts[i] !== "string") {
-        throw new TypeError(`texts[${i}] must be a string`);
-      }
-      if (texts[i].trim().length === 0) {
-        throw new RangeError(
-          `texts[${i}] must be a non-empty, non-blank string`,
-        );
-      }
-    }
-    return runEach(texts, options) as Analysis[];
+    return runEach(texts, options).map((result, i) =>
+      requireText(result, `texts[${i}]`),
+    );
   }
 
   function analyzeEach(
