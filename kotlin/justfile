@@ -30,6 +30,10 @@ test-rust:
 test-jvm:
     ./gradlew :core:test
 
+# Run all Kotlin tests (Rust JNI glue and pure-JVM suite)
+[group('test')]
+test: test-rust test-jvm
+
 # Build the Android release AAR (runs cargo-ndk for all 4 ABIs)
 [group('build')]
 build-aar:

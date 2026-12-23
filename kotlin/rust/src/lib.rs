@@ -237,6 +237,7 @@ impl BindingError {
                 | Self::BackendParse(_)
                 | Self::Env(_)
                 | Self::Analysis(Error::EmptyInput | Error::BackendUnavailable { .. })
+                | Self::Jni(jni::errors::Error::NullPtr(_))
         )
     }
 }
@@ -247,6 +248,16 @@ fn tri_state(value: jint) -> Option<bool> {
 }
 
 impl AnalyzeOptions {
+    /// Backend from the request, else `IS_IT_SLOP_BACKEND`.
+    fn with_backend(mut self, env: &Env<'_>, backend: &JString<'_>) -> Result<Self, BindingError> {
+        self.backend = if backend.is_null() {
+            Backend::from_env()?.unwrap_or_default()
+        } else {
+            backend.try_to_string(env)?.parse()?
+        };
+        Ok(self)
+    }
+
     /// Backend and fallback from the request, else their `IS_IT_SLOP_*` variables.
     fn with_backend_options(
         mut self,
@@ -254,11 +265,7 @@ impl AnalyzeOptions {
         backend: &JString<'_>,
         cpu_fallback: jint,
     ) -> Result<Self, BindingError> {
-        self.backend = if backend.is_null() {
-            Backend::from_env()?.unwrap_or_default()
-        } else {
-            backend.try_to_string(env)?.parse()?
-        };
+        self = self.with_backend(env, backend)?;
         self.cpu_fallback = match tri_state(cpu_fallback) {
             Some(true) => CpuFallback::Enabled,
             Some(false) => CpuFallback::Disabled,
@@ -445,7 +452,7 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_backendInf
 ) -> jstring {
     env.with_env(|env| -> jni::errors::Result<jstring> {
         Ok(guarded(env, std::ptr::null_mut(), |env| {
-            let opts = AnalyzeOptions::default().with_backend_options(&*env, &backend, -1)?;
+            let opts = AnalyzeOptions::default().with_backend(&*env, &backend)?;
             let info = detector(opts)?.backend_info();
             let text = format!("{}\n{}", info.backend.as_str(), info.device);
             Ok(env.new_string(text).map(JString::into_raw)?)
@@ -463,7 +470,7 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_fallbackRe
 ) -> jbyteArray {
     env.with_env(|env| -> jni::errors::Result<jbyteArray> {
         Ok(guarded(env, std::ptr::null_mut(), |env| {
-            let opts = AnalyzeOptions::default().with_backend_options(&*env, &backend, -1)?;
+            let opts = AnalyzeOptions::default().with_backend(&*env, &backend)?;
             let report = detector(opts)?.fallback_report();
             let bytes = encode_fallback_report(report.as_ref());
             Ok(env.byte_array_from_slice(&bytes)?.into_raw())

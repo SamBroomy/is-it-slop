@@ -417,9 +417,6 @@ public object IsItSlop {
         cpuFallback: Boolean? = null,
     ): List<Analysis?> {
         validateOptions(threshold, docsPerForward, topSentences)
-        if (texts.isEmpty()) {
-            return emptyList()
-        }
         return invokeAnalyzeEach(
             texts.toTypedArray(),
             threshold,
