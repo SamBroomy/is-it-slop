@@ -67,10 +67,11 @@ jobs:
         if: ${{ contains(matrix.target, 'musl') }}
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: cargo-zigbuild
+          tool: cargo-zigbuild@0.25.0
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         if: ${{ contains(matrix.target, 'musl') }}
         with:
+          version: 0.17.1
           use-cache: false
       - name: Build (musl)
         if: ${{ contains(matrix.target, 'musl') }}
@@ -97,8 +98,10 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
+          workspace=$(cargo pkgid -p is-it-slop-c | sed 's/.*[#@]//')
           version=${TAG#v}
-          test -n "$version" || version=$(cargo pkgid -p is-it-slop-c | sed 's/.*[#@]//')
+          test -n "$version" || version=$workspace
+          test "$version" = "$workspace" || { echo "tag $TAG does not match Cargo.toml version $workspace" >&2; exit 1; }
           c/scripts/package.sh "$TARGET" "$version" "target/$TARGET/dist" "$RUNNER_TEMP/archives"
       # Compile the test suite against the packaged header and shared library. GitHub macOS VMs
       # expose paravirtualized Metal without full Metal 3 compute support, so macOS CI pins Flex.

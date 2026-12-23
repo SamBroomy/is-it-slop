@@ -1,11 +1,10 @@
 name: Kotlin Release
 
 # Builds the bundled JVM JAR and Android AAR for a published release, attaches both (with .sha256
-# checksums) to the release, and publishes to Maven Central on stable releases when the signing
-# and Central Portal secrets are configured:
+# checksums) to the release, and publishes to Maven Central on stable releases. Prereleases are
+# attached but not published. A stable release fails after attaching if these secrets are missing:
 #   MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD  (Central Portal user token)
 #   SIGNING_KEY (ASCII-armored GPG private key), SIGNING_KEY_PASSWORD
-# Without them the JAR and AAR are still built and attached.
 
 on:
   release:
@@ -129,8 +128,9 @@ jobs:
         with:
           cache-disabled: true
 
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-ndk@4.1.2
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -170,10 +170,10 @@ jobs:
       - name: Stage release artifacts
         shell: bash
         run: |
+          workspace=$(cargo pkgid -p is-it-slop-kotlin | sed 's/.*[#@]//')
           version="${TAG#v}"
-          if [ -z "$version" ]; then
-            version=$(cargo pkgid -p is-it-slop-kotlin | sed 's/.*[#@]//')
-          fi
+          if [ -z "$version" ]; then version=$workspace; fi
+          test "$version" = "$workspace" || { echo "tag $TAG does not match Cargo.toml version $workspace" >&2; exit 1; }
           mkdir -p release-assets
           cp kotlin/core/build/libs/core.jar "release-assets/is-it-slop-${version}.jar"
           cp kotlin/android/build/outputs/aar/android-release.aar "release-assets/is-it-slop-android-${version}.aar"
@@ -185,6 +185,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$TAG" release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Require the Maven Central secrets on a stable release
+        if: github.event_name == 'release' && github.event.release.prerelease != true && !contains(env.TAG, '-') && env.HAVE_SIGNING != 'true'
+        run: |
+          echo "MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD and SIGNING_KEY are required to publish a stable release" >&2
+          exit 1
 
       - name: Publish to Maven Central
         if: (github.event_name == 'release' || inputs.publish) && env.HAVE_SIGNING == 'true' && github.event.release.prerelease != true && !contains(env.TAG, '-')
