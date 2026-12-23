@@ -12,7 +12,7 @@ pull request
          ├─ js      (_js.yaml)      WASM and Node.js
          ├─ c       (_c.yaml)       C ABI
          ├─ kotlin  (_kotlin.yaml)  JVM tests and the Android AAR
-         └─ ci-ok ─ the one required status: no job failed or was cancelled
+         └─ ci-ok ─ the one required status: every non-skipped job succeeded
   └─ Release (release.yml)  `dist plan` only, which checks the dist config
 
 push to main

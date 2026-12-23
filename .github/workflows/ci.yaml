@@ -111,12 +111,10 @@ jobs:
     needs: [changes, lint, rust, python, js, c, kotlin]
     runs-on: ubuntu-latest
     steps:
-      # A skipped area is fine; a failed or cancelled job is not.
+      # Only `success` and `skipped` pass; `failure`, `cancelled` and `abandoned` all fail.
       - name: Check every job
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
           echo "$RESULTS"
-          case "$RESULTS" in
-            *failure*|*cancelled*) exit 1 ;;
-          esac
+          printf '%s\n' "$RESULTS" | jq -e 'length > 0 and all(.[]; . == "success" or . == "skipped")' >/dev/null
