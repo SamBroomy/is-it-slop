@@ -344,7 +344,7 @@ just lint
 # Test Rust and every binding (recipes enter the Nix shell they need, see below)
 just test
 
-# Full local CI (lint, pre-push hooks, Python tests)
+# Full local CI (lint, pre-push hooks, bindings, curation and training tests)
 just check
 
 # Evaluate the embedded model on a dataset
