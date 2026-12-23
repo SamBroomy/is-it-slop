@@ -265,6 +265,40 @@ fn missing_file_fails_naming_the_path() {
 }
 
 #[test]
+fn a_failed_file_is_named_once() {
+    let single = stderr(&run(&["-f", "/nonexistent/for-sure.txt"], ""));
+    assert_eq!(single.matches("for-sure.txt").count(), 1, "{single}");
+
+    let several = stderr(&run(
+        &["-f", "/nonexistent/a.txt", "-f", "/nonexistent/b.txt"],
+        "",
+    ));
+    assert_eq!(several.matches("a.txt").count(), 1, "{several}");
+
+    let rows = run(&["-f", "/nonexistent/a.txt", "-o", "jsonl"], "");
+    let row: serde_json::Value = serde_json::from_slice(&rows.stdout).unwrap();
+    assert_eq!(row["id"], "/nonexistent/a.txt");
+    assert!(!row["error"].as_str().unwrap().contains("a.txt"), "{row}");
+}
+
+#[test]
+fn invalid_environment_values_name_the_variable_and_the_value() {
+    for (name, value) in [
+        ("IS_IT_SLOP_AGENT", "yes"),
+        ("IS_IT_SLOP_BACKEND", "bogus"),
+        ("IS_IT_SLOP_CPU_FALLBACK", "maybe"),
+    ] {
+        let output = run_with_env(&["text"], "", &[(name, value)]);
+        assert_eq!(output.status.code(), Some(2), "{name}");
+        let message = stderr(&output);
+        assert!(
+            message.contains(&format!("{name}: unknown ")) && message.contains(value),
+            "{message}"
+        );
+    }
+}
+
+#[test]
 fn exit_status_reports_whether_any_document_is_ai() {
     // Uniform generated-sounding prose the model reliably calls AI.
     let ai = "Strong scientific evidence supports the assertion that the study of history \

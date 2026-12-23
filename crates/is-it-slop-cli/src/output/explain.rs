@@ -70,12 +70,7 @@ pub(crate) fn summary(analysis: &Analysis<'_>) -> String {
         (Classification::Uncertain, Basis::Score) if branches.is_split() => {
             "Too close to call: structure and word choice disagree.".to_owned()
         }
-        (Classification::Uncertain, Basis::Score) => {
-            format!(
-                "Too close to call: {} AI is between the Human and AI cutoffs.",
-                pct(ai)
-            )
-        }
+        (Classification::Uncertain, Basis::Score) => "Too close to call.".to_owned(),
         (_, Basis::Contradiction) => format!(
             "Scores AI overall ({}), but the sentences read human.",
             pct(ai)
@@ -167,7 +162,7 @@ fn mixed_reason(analysis: &Analysis<'_>) -> String {
         )
     } else if ai_prob >= DOC_AI_THRESHOLD {
         format!(
-            "Overall ({}) is AI-presence likelihood; clear {ai_kind} parts push it high.",
+            "Overall ({}) is the chance that some of the text is AI, so clear {ai_kind} passages push it high.",
             pct(ai_prob)
         )
     } else if ai_prob <= DOC_HUMAN_THRESHOLD {
@@ -205,7 +200,7 @@ pub(crate) fn reasons(analysis: &Analysis<'_>) -> Vec<String> {
             pct1(DOC_AI_THRESHOLD)
         )),
         (_, Basis::Score) => out.push(format!(
-            "Scores between {} and {} AI are too close to call.",
+            "The score is between the Human ({}) and AI ({}) cutoffs.",
             pct(DOC_HUMAN_THRESHOLD),
             pct(DOC_AI_THRESHOLD)
         )),
@@ -445,7 +440,10 @@ mod tests {
         assert!(line.starts_with("Mix of human ("), "{line}");
         assert!(!line.contains("but"), "{line}");
         let why = reasons(&analysis);
-        assert!(why[0].contains("AI-presence likelihood"), "{why:?}");
+        assert!(
+            why[0].contains("the chance that some of the text is AI"),
+            "{why:?}"
+        );
     }
 
     #[test]
