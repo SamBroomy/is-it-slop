@@ -10,7 +10,7 @@ repository.workspace   = true
 license.workspace      = true
 keywords.workspace     = true
 categories.workspace   = true
-exclude                = ["benches/**", "tests/fixtures/**"]
+exclude                = ["benches/**", "tests/**", "justfile"]
 
 [package.metadata.cargo-shear]
 ignored = ["llvm-sys"]

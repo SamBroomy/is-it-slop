@@ -2,6 +2,12 @@
 
 Single-threaded pure-Rust `burn-flex` WASM build (compiled with `flex-simd` and WASM SIMD128) of `is-it-slop` that runs synchronously in modern browsers, Node.js, Bun, Deno, and edge runtimes with zero native addon dependencies.
 
+## Install
+
+```bash
+npm install is-it-slop-wasm
+```
+
 ## Usage
 
 In Node.js / Bun (synchronous auto-init via conditional package exports):

@@ -11,6 +11,7 @@ repository.workspace   = true
 license.workspace      = true
 keywords.workspace     = true
 categories.workspace   = true
+exclude                = ["examples.just", "justfile"]
 
 # Matches the archives `dist` uploads (see dist-workspace.toml): tarballs nest the binary in a
 # `{ name }-{ target }/` folder, Windows zips do not.

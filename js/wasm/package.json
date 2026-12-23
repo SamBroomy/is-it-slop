@@ -2,6 +2,13 @@
   "name": "is-it-slop-wasm",
   "version": "0.7.0-rc.1",
   "description": "WebAssembly bindings for is-it-slop (browser, Node.js, Bun, Deno).",
+  "keywords": [
+    "ai-detection",
+    "ai-text-detector",
+    "slop",
+    "wasm",
+    "webassembly"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",

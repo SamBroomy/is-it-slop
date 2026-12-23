@@ -14,7 +14,8 @@ default:
 build-wasm:
     RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" cargo build --profile dist --config 'profile.dist.strip=false' --locked --target wasm32-unknown-unknown -p is-it-slop-wasm
     wasm-bindgen --target web --out-dir wasm/pkg ../target/wasm32-unknown-unknown/dist/is_it_slop_wasm.wasm
-    sh -c 'if command -v wasm-tools >/dev/null 2>&1; then wasm-tools validate --features all wasm/pkg/is_it_slop_wasm_bg.wasm; fi'
+    wasm-tools strip -a wasm/pkg/is_it_slop_wasm_bg.wasm -o wasm/pkg/is_it_slop_wasm_bg.wasm
+    wasm-tools validate --features all wasm/pkg/is_it_slop_wasm_bg.wasm
     tsc -p wasm/tsconfig.json
 
 # Run Rust unit tests and Node.js integration tests for the WASM bindings
