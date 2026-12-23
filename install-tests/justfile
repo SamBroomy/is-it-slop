@@ -44,7 +44,7 @@ alpine-wheel:
     uv python install 3.13
     cd python/is-it-slop && uvx --from maturin --with ziglang maturin build --profile dist --zig \
         --target x86_64-unknown-linux-musl --compatibility musllinux_1_2 --interpreter "$(uv python find --no-project 3.13)" \
-        --out "{{ justfile_directory() }}/../{{ out }}/wheels"
+        --out "{{ source_directory() }}/../{{ out }}/wheels"
     podman run --rm -v "$PWD/{{ out }}/wheels:/wheels:ro,Z" docker.io/library/python:3.13-alpine sh -c \
         'pip install -q --root-user-action=ignore /wheels/*.whl && is-it-slop -o score "{{ text }}" && python -c "import is_it_slop; print(is_it_slop.analyze(\"{{ text }}\"))"'
 

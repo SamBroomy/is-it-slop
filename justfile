@@ -67,9 +67,8 @@ fmt:
 [group('format')]
 [script]
 fmt-just:
-    mapfile -t raw < <(git ls-files --cached --others --exclude-standard --deduplicate -- 'justfile' '*/justfile' '*.just')
     files=()
-    for f in "${raw[@]}"; do if [ -f "$f" ]; then files+=("$f"); fi; done
+    while IFS= read -r f; do [ -f "$f" ] && files+=("$f"); done < <(git ls-files --cached --others --exclude-standard --deduplicate -- 'justfile' '*/justfile' '*.just')
     [ ${#files[@]} -gt 0 ] || exit 0
     for f in "${files[@]}"; do just --unstable --fmt --justfile "$f"; done
 
@@ -77,9 +76,8 @@ fmt-just:
 [group('lint')]
 [script]
 fmt-check-just:
-    mapfile -t raw < <(git ls-files --cached --others --exclude-standard --deduplicate -- 'justfile' '*/justfile' '*.just')
     files=()
-    for f in "${raw[@]}"; do if [ -f "$f" ]; then files+=("$f"); fi; done
+    while IFS= read -r f; do [ -f "$f" ] && files+=("$f"); done < <(git ls-files --cached --others --exclude-standard --deduplicate -- 'justfile' '*/justfile' '*.just')
     [ ${#files[@]} -gt 0 ] || exit 0
     status=0
     for f in "${files[@]}"; do just --unstable --fmt --check --justfile "$f" || status=1; done
@@ -94,9 +92,8 @@ fmt-nix:
 [group('lint')]
 [script]
 fmt-check-nix:
-    mapfile -t raw < <(git ls-files --cached --others --exclude-standard --deduplicate -- '*.nix')
     files=()
-    for f in "${raw[@]}"; do if [ -f "$f" ]; then files+=("$f"); fi; done
+    while IFS= read -r f; do [ -f "$f" ] && files+=("$f"); done < <(git ls-files --cached --others --exclude-standard --deduplicate -- '*.nix')
     [ ${#files[@]} -gt 0 ] || exit 0
     nixfmt --check "${files[@]}"
 
@@ -104,9 +101,8 @@ fmt-check-nix:
 [group('lint')]
 [script]
 lint-nix: fmt-check-nix
-    mapfile -t raw < <(git ls-files --cached --others --exclude-standard --deduplicate -- '*.nix')
     files=()
-    for f in "${raw[@]}"; do if [ -f "$f" ]; then files+=("$f"); fi; done
+    while IFS= read -r f; do [ -f "$f" ] && files+=("$f"); done < <(git ls-files --cached --others --exclude-standard --deduplicate -- '*.nix')
     [ ${#files[@]} -gt 0 ] || exit 0
     statix check
     deadnix --fail "${files[@]}"
@@ -143,15 +139,14 @@ fmt-yaml:
 [group('lint')]
 [script]
 lint-yaml:
-    mapfile -t raw < <(git ls-files --cached --others --exclude-standard --deduplicate -- '*.yaml' '*.yml')
     files=()
     workflows=()
-    for f in "${raw[@]}"; do
+    while IFS= read -r f; do
         if [ -f "$f" ] && [ "$f" != ".github/workflows/release.yml" ]; then
             files+=("$f")
             case "$f" in .github/workflows/*) workflows+=("$f") ;; esac
         fi
-    done
+    done < <(git ls-files --cached --others --exclude-standard --deduplicate -- '*.yaml' '*.yml')
     [ ${#files[@]} -gt 0 ] || exit 0
     yamllint --strict -c .config/yamllint.yaml "${files[@]}"
     yamlfmt -conf .config/yamlfmt.yaml -lint
@@ -174,9 +169,8 @@ lint-markdown:
 [group('lint')]
 [script]
 lint-shell:
-    mapfile -t raw < <(git ls-files --cached --others --exclude-standard --deduplicate -- '*.sh')
     files=()
-    for f in "${raw[@]}"; do if [ -f "$f" ]; then files+=("$f"); fi; done
+    while IFS= read -r f; do [ -f "$f" ] && files+=("$f"); done < <(git ls-files --cached --others --exclude-standard --deduplicate -- '*.sh')
     [ ${#files[@]} -gt 0 ] || exit 0
     shellcheck -e SC3043 "${files[@]}"
 

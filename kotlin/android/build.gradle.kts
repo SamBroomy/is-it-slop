@@ -62,6 +62,7 @@ fun registerCargoNdk(
     inputs.files(repoRoot.resolve("Cargo.toml"), repoRoot.resolve("Cargo.lock"))
     inputs.files(fileTree(repoRoot.resolve("crates")) { include("**/*.rs", "**/Cargo.toml") })
     inputs.files(fileTree(repoRoot.resolve("crates/is-it-slop-model")))
+    inputs.files(fileTree(repoRoot.resolve("crates/is-it-slop-preprocessing/assets")))
     inputs.files(fileTree(rootDir.resolve("rust")) { include("**/*.rs", "Cargo.toml") })
     abis.forEach { abi -> outputs.dir(rustJniLibs.map { it.dir(abi) }) }
 }

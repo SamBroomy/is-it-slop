@@ -12,7 +12,7 @@ default:
 # Build the WebAssembly package (`js/wasm/pkg/` + compiled `js/wasm/dist/`) with WASM SIMD128
 [group('wasm')]
 build-wasm:
-    RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" cargo build --profile dist --locked --target wasm32-unknown-unknown -p is-it-slop-wasm
+    RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" cargo build --profile dist --config 'profile.dist.strip=false' --locked --target wasm32-unknown-unknown -p is-it-slop-wasm
     wasm-bindgen --target web --out-dir wasm/pkg ../target/wasm32-unknown-unknown/dist/is_it_slop_wasm.wasm
     sh -c 'if command -v wasm-tools >/dev/null 2>&1; then wasm-tools validate --features all wasm/pkg/is_it_slop_wasm_bg.wasm; fi'
     tsc -p wasm/tsconfig.json

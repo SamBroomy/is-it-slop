@@ -259,11 +259,17 @@ export function createApi(wasm: WasmBindings): SlopApi {
     options?: AnalyzeOptions,
   ): Analysis[] {
     validateOptions(options);
-    if (!Array.isArray(texts) || texts.length === 0) {
+    if (!Array.isArray(texts)) {
+      throw new TypeError("texts must be an array of strings");
+    }
+    if (texts.length === 0) {
       throw new RangeError("texts must be a non-empty array of strings");
     }
     for (let i = 0; i < texts.length; i += 1) {
-      if (typeof texts[i] !== "string" || texts[i].trim().length === 0) {
+      if (typeof texts[i] !== "string") {
+        throw new TypeError(`texts[${i}] must be a string`);
+      }
+      if (texts[i].trim().length === 0) {
         throw new RangeError(
           `texts[${i}] must be a non-empty, non-blank string`,
         );

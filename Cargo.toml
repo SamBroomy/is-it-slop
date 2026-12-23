@@ -250,7 +250,7 @@ unused_lifetimes              = "warn"
 unused_macro_rules            = "warn"
 unused_qualifications         = "warn"
 
-# `cargo doc` denies warnings in CI (`just cargo-docs`).
+# `cargo doc` denies warnings in CI (`just rust::docs`).
 [workspace.lints.rustdoc]
 missing_crate_level_docs = "warn"
 private_doc_tests        = "warn"  # put examples on the public item a reader sees
