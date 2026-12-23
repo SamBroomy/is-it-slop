@@ -693,16 +693,26 @@ pub unsafe extern "C" fn is_it_slop_available_backends(
     out: *mut IsItSlopBackend,
     capacity: usize,
 ) -> usize {
-    let available = available_backends();
-    if !out.is_null() {
-        for (i, &backend) in available.iter().take(capacity).enumerate() {
-            // SAFETY: caller guarantees `out` is writable for `capacity` elements.
-            let slot = unsafe { out.add(i) };
-            // SAFETY: `slot` points at the i-th element, in bounds by the contract above.
-            unsafe { slot.write(map_backend_out(backend)) };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "C FFI boundary must not unwind; returns 0 without writing on panic"
+    )]
+    catch_unwind(AssertUnwindSafe(|| {
+        let available: Vec<IsItSlopBackend> = available_backends()
+            .into_iter()
+            .map(map_backend_out)
+            .collect();
+        if !out.is_null() {
+            for (i, &backend) in available.iter().take(capacity).enumerate() {
+                // SAFETY: caller guarantees `out` is writable for `capacity` elements.
+                let slot = unsafe { out.add(i) };
+                // SAFETY: `slot` points at the i-th element, in bounds by the contract above.
+                unsafe { slot.write(backend) };
+            }
         }
-    }
-    available.len()
+        available.len()
+    }))
+    .unwrap_or(0)
 }
 
 /// Return a NUL-terminated static string with the embedded model version. Do not free.
@@ -1206,6 +1216,39 @@ pub extern "C" fn is_it_slop_status_message(status: c_int) -> *const c_char {
 mod tests {
     use super::*;
 
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct EnvGuard {
+        name: &'static str,
+        prev: Option<std::ffi::OsString>,
+    }
+
+    impl EnvGuard {
+        fn set(name: &'static str, value: &str) -> Self {
+            let prev = std::env::var_os(name);
+            // SAFETY: callers hold `ENV_LOCK`, serializing env access across tests in this module.
+            unsafe { std::env::set_var(name, value) };
+            Self { name, prev }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match self.prev.as_deref() {
+                Some(prev) => {
+                    // SAFETY: callers hold `ENV_LOCK`, serializing env access across tests in this
+                    // module.
+                    unsafe { std::env::set_var(self.name, prev) };
+                }
+                None => {
+                    // SAFETY: callers hold `ENV_LOCK`, serializing env access across tests in this
+                    // module.
+                    unsafe { std::env::remove_var(self.name) };
+                }
+            }
+        }
+    }
+
     /// Core has no variant list, so a new variant must be added here too. The C names must
     /// match the core machine names.
     #[test]
@@ -1256,6 +1299,7 @@ mod tests {
 
     #[test]
     fn single_and_batch_round_trip() {
+        let _lock = ENV_LOCK.lock().unwrap();
         let text = "Four score and seven years ago our fathers brought forth on this continent.";
         let opts = IsItSlopOptions {
             spans: true,
@@ -1292,6 +1336,7 @@ mod tests {
 
     #[test]
     fn options_struct_size_guards_the_layout() {
+        let _lock = ENV_LOCK.lock().unwrap();
         let text = "Some text to score.";
         let analyze = |opts: &IsItSlopOptions| {
             let mut out: *mut IsItSlopAnalysis = ptr::null_mut();
@@ -1352,6 +1397,7 @@ mod tests {
 
     #[test]
     fn each_handles_blanks_and_null_guards() {
+        let _lock = ENV_LOCK.lock().unwrap();
         let a = "First valid text.";
         let b = "   ";
         let ptrs = [a.as_ptr().cast::<c_char>(), b.as_ptr().cast::<c_char>()];
@@ -1371,5 +1417,62 @@ mod tests {
         assert!(items[1].is_null(), "blank item is null");
         // SAFETY: allocated by `is_it_slop_analyze_each`.
         unsafe { is_it_slop_analysis_batch_free(batch) };
+    }
+
+    #[test]
+    fn env_vars_control_from_env_options() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let text = "Environment variable validation sample.";
+        let analyze = |opts: &IsItSlopOptions| {
+            let mut out: *mut IsItSlopAnalysis = ptr::null_mut();
+            // SAFETY: valid UTF-8 pointer/len, valid options, writable `out`.
+            let status =
+                unsafe { is_it_slop_analyze(text.as_ptr().cast(), text.len(), opts, &raw mut out) };
+            // SAFETY: null or allocated by `is_it_slop_analyze`.
+            unsafe { is_it_slop_analysis_free(out) };
+            status
+        };
+
+        {
+            let _guard = EnvGuard::set("IS_IT_SLOP_BACKEND", "bogus");
+            assert_eq!(
+                analyze(&IsItSlopOptions::default()),
+                IsItSlopStatus::InvalidEnv
+            );
+            let explicit_backend = IsItSlopOptions {
+                backend: IsItSlopBackend::Flex as c_int,
+                ..IsItSlopOptions::default()
+            };
+            assert_eq!(analyze(&explicit_backend), IsItSlopStatus::Ok);
+        }
+
+        {
+            let _guard = EnvGuard::set("IS_IT_SLOP_BACKEND", "flex");
+            let default_opts = IsItSlopOptions::default();
+            let mut info = IsItSlopBackendInfo {
+                backend: IsItSlopBackend::Auto,
+                device: [0; 32],
+            };
+            // SAFETY: valid default options and writable `info`.
+            let status = unsafe { is_it_slop_backend_info(&raw const default_opts, &raw mut info) };
+            assert_eq!(status, IsItSlopStatus::Ok);
+            assert_eq!(info.backend, IsItSlopBackend::Flex);
+        }
+
+        {
+            let _guard = EnvGuard::set("IS_IT_SLOP_CPU_FALLBACK", "maybe");
+            assert_eq!(
+                analyze(&IsItSlopOptions::default()),
+                IsItSlopStatus::InvalidEnv
+            );
+            let explicit_fallback = IsItSlopOptions {
+                cpu_fallback: IsItSlopCpuFallback::Disabled as c_int,
+                ..IsItSlopOptions::default()
+            };
+            assert_eq!(analyze(&explicit_fallback), IsItSlopStatus::Ok);
+        }
+
+        let _zero_fallback = EnvGuard::set("IS_IT_SLOP_CPU_FALLBACK", "0");
+        assert_eq!(analyze(&IsItSlopOptions::default()), IsItSlopStatus::Ok);
     }
 }

@@ -73,6 +73,8 @@ static void test_backends(void) {
                 "backend unavailable") == 0);
   assert(strcmp(is_it_slop_status_message(IS_IT_SLOP_ERR_INVALID_CPU_FALLBACK),
                 "invalid cpu_fallback") == 0);
+  assert(strcmp(is_it_slop_status_message(IS_IT_SLOP_ERR_INVALID_ENV),
+                "invalid IS_IT_SLOP_* environment variable") == 0);
   assert(strcmp(is_it_slop_status_message(99), "unknown status") == 0);
 
   opts.backend = IS_IT_SLOP_BACKEND_FLEX;
