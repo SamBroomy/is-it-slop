@@ -4,13 +4,13 @@ version.workspace      = true
 authors.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true
-description.workspace  = true
+description            = "Detect AI-generated text with a small model embedded in the package."
 readme.workspace       = true
 repository.workspace   = true
 license.workspace      = true
-keywords.workspace     = true
-categories.workspace   = true
-exclude                = ["benches/**", "tests/fixtures/**"]
+keywords               = ["ai-detection", "burn", "machine-learning", "nlp", "text-classification"]
+categories             = ["algorithms", "science", "text-processing"]
+exclude                = ["justfile"]
 
 [package.metadata.cargo-shear]
 ignored = ["llvm-sys"]

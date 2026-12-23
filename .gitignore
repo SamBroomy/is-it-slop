@@ -11,6 +11,7 @@
 !.gitattributes
 !/crates/**/*.rs
 !/crates/**/README.md
+!/crates/**/LICENSE
 !/crates/**/Cargo.toml
 !/crates/**/justfile
 !/crates/**/*.just
@@ -50,6 +51,7 @@
 !/.github/workflows/**/*.yml
 !/.github/workflows/**/*.md
 !/.github/zizmor.yml
+!/.github/dependabot.yml
 !release-plz.toml
 !/.config/tombi.toml
 !/.config/nextest.toml

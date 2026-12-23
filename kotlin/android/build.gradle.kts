@@ -23,6 +23,13 @@ val gpuAbis = listOf("arm64-v8a", "x86_64")
 val flexAbis = listOf("armeabi-v7a", "x86")
 val rustJniLibs = layout.buildDirectory.dir("rustJniLibs")
 
+// The MIT notice travels with the artifact as META-INF/LICENSE.
+val licenseDir = layout.buildDirectory.dir("license")
+val stageLicense by tasks.registering(Copy::class) {
+    from(repoRoot.resolve("LICENSE"))
+    into(licenseDir.map { it.dir("META-INF") })
+}
+
 android {
     namespace = "io.github.sambroomy.isitslop.android"
     compileSdk = 35
@@ -39,6 +46,7 @@ android {
 
     sourceSets["main"].java.srcDir("../core/src/main/kotlin")
     sourceSets["main"].jniLibs.srcDir(rustJniLibs)
+    sourceSets["main"].resources.srcDir(licenseDir)
 }
 
 kotlin {
@@ -71,6 +79,10 @@ val cargoNdkGpu = registerCargoNdk("cargoNdkGpu", gpuAbis, listOf("wgpu"))
 val cargoNdkFlex = registerCargoNdk("cargoNdkFlex", flexAbis, emptyList())
 
 tasks
+    .matching { it.name.startsWith("process") && it.name.endsWith("JavaRes") }
+    .configureEach { dependsOn(stageLicense) }
+
+tasks
     .matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
     .configureEach { dependsOn(cargoNdkGpu, cargoNdkFlex) }
 
@@ -94,7 +106,7 @@ mavenPublishing {
     }
     pom {
         name.set("is-it-slop-android")
-        description.set("Android AAR bundling native libraries for is-it-slop.")
+        description.set("Detect AI-generated text on Android.")
         url.set("https://github.com/SamBroomy/is-it-slop")
         licenses {
             license {

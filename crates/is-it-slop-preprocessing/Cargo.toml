@@ -4,18 +4,19 @@ version.workspace      = true
 authors.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true
-description            = "Preprocessing for is-it-slop: text cleaning, BPE tokenization, and chunking."
+description            = "Text cleaning, BPE tokenization and chunking for is-it-slop."
 readme                 = "README.md"
 repository.workspace   = true
 license.workspace      = true
-keywords.workspace     = true
-categories.workspace   = true
+keywords               = ["bpe", "nlp", "text-cleaning", "tokenization"]
+categories             = ["text-processing"]
 # Explicit, because the build fails without these files: assets/ holds the embedded tokenizer dictionary that build.rs compiles.
 include                = [
     "src/**",
     "build.rs",
     "tests/**",
     "README.md",
+    "LICENSE",
     "assets/**",
 ]
 

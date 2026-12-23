@@ -8,8 +8,6 @@ description            = "Evaluation and calibration checks for the is-it-slop m
 readme.workspace       = true
 repository.workspace   = true
 license.workspace      = true
-keywords.workspace     = true
-categories.workspace   = true
 publish                = false
 
 [dependencies]

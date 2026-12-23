@@ -33,7 +33,7 @@ jobs:
           pkgname=is-it-slop-bin
           pkgver=${tag#v}
           pkgrel=1
-          pkgdesc="Detect AI-generated text"
+          pkgdesc="Detect AI-generated text from the command line."
           arch=('x86_64' 'aarch64' 'armv7h' 'riscv64')
           url="https://github.com/SamBroomy/is-it-slop"
           license=('MIT')

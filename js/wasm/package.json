@@ -1,7 +1,14 @@
 {
   "name": "is-it-slop-wasm",
   "version": "0.7.0-rc.1",
-  "description": "WebAssembly bindings for is-it-slop (browser, Node.js, Bun, Deno).",
+  "description": "Detect AI-generated text in browsers, Node.js, Bun and Deno.",
+  "keywords": [
+    "ai-detection",
+    "text-classification",
+    "wasm",
+    "webassembly"
+  ],
+  "homepage": "https://github.com/SamBroomy/is-it-slop",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -14,6 +21,7 @@
     "README.md"
   ],
   "type": "module",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "node": {

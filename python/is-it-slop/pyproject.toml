@@ -1,20 +1,19 @@
 [project]
 name            = "is-it-slop"
-dynamic         = ["version"]
-description     = "Detect AI-generated slop text using machine learning."
+description     = "Detect AI-generated text with a small model embedded in the package."
+readme          = { file = "./README.md", content-type = "text/markdown" }
+requires-python = ">=3.11"
+license         = "MIT"
+license-files   = ["LICENSE"]
 authors         = [
     { name = "SamBroomy", email = "36888606+SamBroomy@users.noreply.github.com" },
 ]
-requires-python = ">=3.11"
 keywords        = [
-    "AI-text-detector",
-    "Burn",
-    "ML",
-    "Tokenization",
     "ai-detection",
     "ai-slop-detector",
+    "ai-text-detector",
+    "burn",
     "machine-learning",
-    "pyo3",
     "rust",
     "text-classification",
 ]
@@ -24,10 +23,9 @@ classifiers     = [
     "Intended Audience :: Developers",
     "Intended Audience :: Education",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: MacOS",
     "Operating System :: Microsoft :: Windows",
-    "Operating System :: Unix",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",
@@ -43,14 +41,13 @@ classifiers     = [
     "Topic :: Text Processing",
     "Typing :: Typed",
 ]
-license         = { text = "MIT" }
-readme          = { file = "./README.md", content-type = "text/markdown" }
+dynamic         = ["version"]
 
 dependencies = []
 
 [project.urls]
 Documentation = "https://github.com/SamBroomy/is-it-slop/blob/main/README.md"
-Homepage      = "https://github.com/SamBroomy/is-it-slop/blob/main/python/is-it-slop/README.md"
+Homepage      = "https://github.com/SamBroomy/is-it-slop"
 Issues        = "https://github.com/SamBroomy/is-it-slop/issues"
 Repository    = "https://github.com/SamBroomy/is-it-slop"
 

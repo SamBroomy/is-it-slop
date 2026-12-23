@@ -1,14 +1,16 @@
 {
   "name": "is-it-slop",
   "version": "0.7.0-rc.1",
-  "description": "is-it-slop for Node.js: native bindings and the is-it-slop command line tool.",
+  "description": "Detect AI-generated text in Node.js, with the is-it-slop command.",
   "keywords": [
     "ai-detection",
     "ai-text-detector",
     "cli",
     "napi",
-    "slop"
+    "slop",
+    "text-classification"
   ],
+  "homepage": "https://github.com/SamBroomy/is-it-slop",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -24,6 +26,7 @@
     "README.md"
   ],
   "type": "module",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
