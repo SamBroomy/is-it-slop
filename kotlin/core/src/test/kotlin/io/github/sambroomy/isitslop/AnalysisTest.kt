@@ -130,6 +130,8 @@ class AnalysisTest {
         assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeBlocking("hello", topSentences = -1) }
         assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeBatchBlocking(emptyList()) }
         assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeBatchBlocking(listOf("ok", " ")) }
+        val error = assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeBatchBlocking(listOf("ok", "fine", "\u0085")) }
+        assertEquals("texts[2] is blank; use analyzeEach to keep blank texts as null", error.message)
         assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeEachBlocking(emptyList(), threshold = 2.0f) }
         assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeBlocking("hello", docsPerForward = 0) }
         assertFailsWith<IllegalArgumentException> { IsItSlop.classifyBlocking("hello", docsPerForward = -1) }

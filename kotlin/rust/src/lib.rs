@@ -51,6 +51,7 @@ use is_it_slop::{
     SHORT_TEXT_WARNING_TOKENS, SpanLabel, Strength, Threshold, ThresholdError,
     available_backends as slop_available,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
+    first_blank,
     offsets::Cursor,
     tuning::Concurrency,
 };
@@ -424,6 +425,28 @@ pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_analyzeEac
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// The index of the first blank text by the core's rule, or `-1`; `jint` is as far as an array
+/// index goes.
+fn first_blank_index(texts: &[String]) -> jint {
+    first_blank(texts).map_or(-1, |index| jint::try_from(index).unwrap_or(jint::MAX))
+}
+
+/// `NativeBridge.firstBlank(texts): Int`, the index of the first blank text or `-1`, so a batch can
+/// be refused before any text is scored.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_firstBlank<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    texts: JObjectArray<'local, JString<'local>>,
+) -> jint {
+    env.with_env(|env| -> jni::errors::Result<jint> {
+        Ok(guarded(env, -1, |env| {
+            Ok(first_blank_index(&read_texts(env, &texts)?))
+        }))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// `NativeBridge.warmUp(backend, cpuFallback): Unit`
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_sambroomy_isitslop_NativeBridge_warmUp<'local>(
@@ -619,6 +642,13 @@ mod tests {
         assert_eq!(u32::from_le_bytes(bytes[0..4].try_into().unwrap()), 2);
         assert_eq!(bytes[4], 1, "first entry present");
         assert_eq!(*bytes.last().unwrap(), 0, "second entry blank");
+    }
+
+    #[test]
+    fn first_blank_index_is_minus_one_without_a_blank() {
+        let texts = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(first_blank_index(&texts(&["a", " \n", ""])), 1);
+        assert_eq!(first_blank_index(&texts(&["a", "b"])), -1);
     }
 
     #[test]
