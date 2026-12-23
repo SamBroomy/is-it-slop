@@ -206,7 +206,7 @@ function platformPackage(): string {
   const { platform, arch } = process;
   if (platform === "linux") {
     // Node reports the glibc version it runs on; there is none on musl.
-    const glibc = process.report?.getReport().header.glibcVersionRuntime;
+    const glibc = process.report?.getReport()?.header?.glibcVersionRuntime;
     return `is-it-slop-linux-${arch}-${glibc ? "gnu" : "musl"}`;
   }
   return `is-it-slop-${platform}-${arch}`;
@@ -418,11 +418,13 @@ function validateTexts(texts: readonly string[]): void {
 }
 
 function validateBatch(texts: readonly string[]): void {
-  if (!Array.isArray(texts) || texts.length === 0) {
+  validateTexts(texts);
+  if (texts.length === 0) {
     throw new RangeError("texts must be a non-empty array of strings");
   }
   for (let i = 0; i < texts.length; i += 1) {
-    if (typeof texts[i] !== "string" || texts[i].trim().length === 0) {
+    const text = texts[i];
+    if (text === undefined || text.trim().length === 0) {
       throw new RangeError(`texts[${i}] must be a non-empty, non-blank string`);
     }
   }
@@ -444,13 +446,7 @@ export function analyzeEach(
 ): (Analysis | null)[] {
   const opts = validateOptions(options);
   validateTexts(texts);
-  if (texts.length === 0) {
-    return [];
-  }
-  const result = native.analyzeEachNative([...texts], opts);
-  if (result instanceof Error) {
-    throw result;
-  }
+  const result = unwrap(native.analyzeEachNative([...texts], opts));
   return result.map(normalizeAnalysis);
 }
 
@@ -461,9 +457,6 @@ export async function analyzeEachAsync(
 ): Promise<(Analysis | null)[]> {
   const opts = validateOptions(options);
   validateTexts(texts);
-  if (texts.length === 0) {
-    return [];
-  }
   const result = await native.analyzeEachNativeAsync([...texts], opts);
   return result.map(normalizeAnalysis);
 }

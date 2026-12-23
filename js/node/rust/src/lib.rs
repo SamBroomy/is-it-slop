@@ -266,22 +266,29 @@ fn reason(error: impl std::fmt::Display) -> napi::Error {
     napi::Error::from_reason(error.to_string())
 }
 
+fn resolve_backend(backend: Option<&str>) -> NapiResult<Backend> {
+    match backend {
+        Some(name) => name.parse::<Backend>().map_err(reason),
+        None => Ok(Backend::from_env().map_err(reason)?.unwrap_or_default()),
+    }
+}
+
+fn detector_for_backend(backend: Option<&str>) -> NapiResult<Detector> {
+    Detector::new()
+        .with_backend(resolve_backend(backend)?)
+        .map_err(reason)
+}
+
 /// The backend and fallback options, each from `opts` or else its `IS_IT_SLOP_*`
 /// environment variable.
 fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
-    let backend = match opts.backend.as_deref() {
-        Some(name) => name.parse::<Backend>().map_err(reason)?,
-        None => Backend::from_env().map_err(reason)?.unwrap_or_default(),
-    };
     let cpu_fallback = match opts.cpu_fallback {
         Some(true) => CpuFallback::Enabled,
         Some(false) => CpuFallback::Disabled,
         None => CpuFallback::from_env().map_err(reason)?.unwrap_or_default(),
     };
-    let mut detector = Detector::new()
-        .with_backend(backend)
-        .map_err(reason)?
-        .with_cpu_fallback(cpu_fallback);
+    let mut detector =
+        detector_for_backend(opts.backend.as_deref())?.with_cpu_fallback(cpu_fallback);
     if let Some(threshold) = opts.threshold {
         let threshold = Threshold::try_from(threshold)
             .map_err(|e| napi::Error::from_reason(format!("invalid threshold: {e}")))?;
@@ -341,7 +348,8 @@ pub struct NativeFallbackReport {
 /// Return the backend and device a detector with `options` runs on.
 #[napi]
 pub fn backend_info(options: Option<NativeAnalyzeOptions>) -> NapiResult<NativeBackendInfo> {
-    let info = detector(&options.unwrap_or_default())?.backend_info();
+    let backend = options.as_ref().and_then(|o| o.backend.as_deref());
+    let info = detector_for_backend(backend)?.backend_info();
     Ok(NativeBackendInfo {
         backend: info.backend.as_str().to_owned(),
         device: info.device,
@@ -354,11 +362,12 @@ pub fn backend_info(options: Option<NativeAnalyzeOptions>) -> NapiResult<NativeB
 pub fn fallback_report(
     options: Option<NativeAnalyzeOptions>,
 ) -> NapiResult<Option<NativeFallbackReport>> {
+    let backend = options.as_ref().and_then(|o| o.backend.as_deref());
     #[expect(
         clippy::cast_precision_loss,
         reason = "event counts stay far below 2^53"
     )]
-    let report = detector(&options.unwrap_or_default())?
+    let report = detector_for_backend(backend)?
         .fallback_report()
         .map(|report| NativeFallbackReport {
             backend: report.backend.as_str().to_owned(),
