@@ -1,6 +1,6 @@
 # Publishing and package registries
 
-Each ecosystem has a standard distribution channel. This table records what we publish, what users install, and what account or signing setup the release workflow needs.
+What we publish, what users install, and the account or signing setup each release workflow needs. The workflows and secrets are described in [`.github/workflows/README.md`](../.github/workflows/README.md).
 
 | Ecosystem | Registry | What we publish | User install | Registry account / signing |
 | --- | --- | --- | --- | --- |
@@ -13,34 +13,10 @@ Each ecosystem has a standard distribution channel. This table records what we p
 | Android | Maven Central, GitHub Releases | `io.github.sambroomy:is-it-slop-android` AAR (`is-it-slop-android-<version>.aar` + `.sha256` on every GitHub Release; Maven Central on stable releases) with native `.so` files | Gradle Android dependency or AAR download | same Central Portal token and GPG key |
 | C/C++ | GitHub Releases (no central registry) | Per-target archives (`is-it-slop-c-<version>-<target>.tar.gz`, `.zip` on Windows) for 8 targets with `include/is_it_slop.h`, shared/static libs, `pkg-config` file, `.sha256` checksums | Extract and link with `pkg-config` | none |
 
-## Rust
+## Notes
 
-`cargo` packages carry their own source and build scripts, so crates.io hosts source releases and users compile locally. The workspace publishes the internal crates plus `is-it-slop` and `is-it-slop-cli`; release-plz decides versions and tags from the workspace manifest. The standalone binaries are a separate release asset channel because crates.io does not distribute prebuilt executables.
-
-## Python
-
-PyPI hosts source and prebuilt wheels. Unlike cargo, users expect a wheel for their interpreter and platform, with a source distribution as the fallback for anything not covered. The Python extension is built for each CPython version (it is not abi3), so the wheel matrix covers the supported Python versions and platforms; `uv` and `pip` both consume the same PyPI packages, and the console script in the wheel provides the CLI. Release wheels compile the platform GPU backends and fall back to Flex on machines without drivers.
-
-## JavaScript, TypeScript and WebAssembly
-
-npm is effectively the single JavaScript/TypeScript registry: npm, pnpm, yarn and bun all read packages from it, and Deno can import `npm:` packages. There is no separate packaging system per client. A native Node addon cannot be one portable package, so the standard pattern is a small main package plus optional platform packages; npm installs only the matching platform package. WASM is also published on npm as a normal JavaScript package that loads the `.wasm` module; browsers consume it through a bundler or module script, and Node/Bun/Deno can import the same package. Raw `.wasm` files can also be attached to a release, but no mainstream registry is used instead of npm for them. The npm account/token covers both `is-it-slop` and `is-it-slop-wasm`.
-
-## Java, Kotlin and Android
-
-Maven Central is the central registry for JVM and Android libraries; Gradle and Maven both resolve from it. JVM libraries are JARs of bytecode with Maven metadata declaring transitive dependencies (Kotlin stdlib and coroutines); Android libraries are AARs with Android resources and native `.so` files. Publishing requires a Central Portal user token and a GPG signing key. The Kotlin API is usable from Java, though it is idiomatic Kotlin and brings the Kotlin runtime/coroutines transitively; keep the published artifact as Kotlin rather than maintaining a separate Java API. Android and JVM use the same registry but different coordinates and artifact formats (`is-it-slop-android` AAR versus `is-it-slop` JAR). The JVM JAR bundles native libraries for the desktop platforms and extracts the matching one at runtime; the Android AAR bundles its own `.so` files and includes wgpu with Flex fallback. Every GitHub Release (including prereleases) attaches `is-it-slop-<version>.jar` and `is-it-slop-android-<version>.aar` with `.sha256` checksums, while Maven Central publishing runs on stable releases only.
-
-## C and C ABI
-
-There is no single standard package registry for C libraries. Releasing per-target header/library archives (`is-it-slop-c-<version>-<target>.tar.gz`, `.zip` on Windows, with `.sha256` checksums, `pkg-config` metadata, and a clear ABI across 8 desktop/server targets) is a normal approach; distro packages, Homebrew, Conan and vcpkg are separate optional fronts. C++ and other languages that can call C can wrap this ABI, but each has its own registry if it wants native packages. Keep the GitHub Release archives as the source of truth and add a Conan/vcpkg recipe only if there is demand.
-
-## Other possible bindings
-
-The C ABI makes additional bindings relatively cheap. Go modules (through `proxy.golang.org`), Swift Package Manager (through the C library or an XCFramework), .NET/NuGet (P/Invoke over the C ABI), RubyGems and CRAN are possible if users ask. Prioritise based on demand; they would reuse the existing C archives rather than needing new model packaging.
-
-## Release workflow setup
-
-- crates.io: trusted publisher for workflow `release-plz.yaml`, environment `crates`; `RELEASE_PLZ_TOKEN` lets the tag and release it creates trigger the other workflows.
-- PyPI: trusted publisher for workflow `pypi.yaml`, environment `pypi`.
-- npm: account/names for the platform packages and `is-it-slop-wasm`, `NPM_TOKEN` in environment `npm`.
-- Maven Central: account with Central Portal token and GPG key in `MAVEN_CENTRAL_*`/`SIGNING_KEY*`; `kotlin-release.yaml` builds the JVM native libraries and the Android AAR, attaches `is-it-slop-<version>.jar` and `is-it-slop-android-<version>.aar` (with `.sha256` checksums) to every GitHub Release, and publishes to Maven Central on stable releases only.
-- GitHub Releases are used for CLI, C, JVM JAR and Android AAR artifacts; no extra registry account is needed beyond repository write permission.
+- Rust: crates.io hosts source, so users compile locally. Prebuilt CLI binaries are a separate dist channel.
+- Python: the extension is built per CPython version (not abi3), so the wheel matrix covers each supported version and platform. The sdist is the fallback. Wheels compile the platform GPU backends and fall back to Flex without drivers.
+- JavaScript: npm serves npm, pnpm, yarn and bun, and Deno imports `npm:` packages. A native addon cannot be one portable package, so `is-it-slop` has optional per-platform packages and npm installs the matching one. `is-it-slop-wasm` is a plain package that loads the `.wasm` module.
+- JVM and Android: Maven Central resolves both. The JAR bundles the desktop native libraries and extracts the matching one at run time; the AAR bundles its own `.so` files. The API is Kotlin, usable from Java. Every GitHub Release, including prereleases, carries the JAR and AAR with `.sha256` files; Maven Central gets stable releases only.
+- C: there is no standard registry, so the per-target archives on GitHub Releases are the source of truth. Distro packages, Conan and vcpkg can come later if there is demand.
