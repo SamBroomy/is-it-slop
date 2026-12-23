@@ -16,6 +16,7 @@ use is_it_slop::{
     MIN_JUDGED_TOKENS, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold,
     available_backends as slop_available,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
+    first_blank,
     offsets::Cursor,
     tuning::Concurrency,
 };
@@ -453,6 +454,14 @@ fn analyze_each_with(
             Err(other) => Err(reason(other)),
         })
         .collect()
+}
+
+/// The index of the first blank text, by the core's rule, so a batch can be refused before any
+/// text is scored.
+#[must_use]
+#[napi]
+pub fn first_blank_text(texts: Vec<String>) -> Option<u32> {
+    first_blank(&texts).map(to_u32)
 }
 
 /// Analyze each text in parallel using rayon, returning `None` for blank entries.

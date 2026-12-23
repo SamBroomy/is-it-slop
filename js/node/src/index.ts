@@ -186,6 +186,7 @@ interface NativeAddon {
   ): RawFallbackReport | null | undefined | Error;
   warmUp(options: NativeOptions): undefined | Error;
   cliMain(argv: string[]): number;
+  firstBlankText(texts: string[]): number | null | undefined;
   analyzeEachNative(
     texts: string[],
     options: NativeOptions,
@@ -481,10 +482,17 @@ function validateText(text: string): void {
   }
 }
 
+/** Refuse a batch with a blank text before any text is scored; the core's rule says which is blank. */
 function validateBatch(texts: readonly string[]): void {
   validateTexts(texts);
   if (texts.length === 0) {
     throw new RangeError("texts must be a non-empty array of strings");
+  }
+  const blank = native.firstBlankText([...texts]);
+  if (blank !== null && blank !== undefined) {
+    throw new RangeError(
+      `texts[${blank}] is blank; use analyzeEach to keep blank texts as null`,
+    );
   }
 }
 

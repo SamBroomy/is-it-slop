@@ -330,6 +330,14 @@ test("the core decides what is blank", () => {
   assert.ok(analyze("\uFEFF").aiProbability >= 0);
 });
 
+test("a batch with a blank text is refused, naming it", async () => {
+  const texts = [HUMAN_TEXT, AI_TEXT, "\u0085"];
+  const message =
+    "texts[2] is blank; use analyzeEach to keep blank texts as null";
+  assert.throws(() => analyzeBatch(texts), new RangeError(message));
+  await assert.rejects(analyzeBatchAsync(texts), new RangeError(message));
+});
+
 test("a lone surrogate is replaced, not rejected", () => {
   assert.ok(analyze(`${HUMAN_TEXT} \ud800 end`).aiProbability >= 0);
 });
