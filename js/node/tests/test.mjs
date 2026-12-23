@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -30,6 +34,20 @@ const HUMAN_TEXT =
   "are created equal. Now we are engaged in a great civil war, testing whether that " +
   "nation, or any nation so conceived and so dedicated, can long endure.";
 
+const SOURCE = readFileSync(
+  new URL("../src/index.ts", import.meta.url),
+  "utf8",
+);
+
+/** The names declared inside `interface <name> { ... }` that match `pattern`. */
+function declared(name, pattern) {
+  const body = SOURCE.split(`interface ${name} `)[1].split("\n}")[0];
+  return [...body.matchAll(pattern)].map((match) => match[1]).toSorted();
+}
+
+/** A float32 widened to a double prints 17 digits; its shortest decimal form has at most 9. */
+const isShortF32 = (x) => Number(x.toPrecision(9)) === x;
+
 const AI_TEXT =
   "Artificial intelligence has fundamentally transformed the landscape of modern technology, " +
   "revolutionizing industries ranging from healthcare to finance. By leveraging sophisticated " +
@@ -47,6 +65,19 @@ test("constants are exposed", () => {
   assert.equal(MIN_JUDGED_TOKENS, 16);
   assert.ok(MIXED_MIN_SHARE > 0 && MIXED_MIN_SHARE < 1);
   assert.ok(BRANCH_SPLIT_GAP > 0 && BRANCH_SPLIT_GAP < 1);
+});
+
+test("the addon exports exactly what the NativeAddon interface declares", () => {
+  const addon = createRequire(import.meta.url)("../is_it_slop_node.node");
+  assert.deepEqual(
+    Object.keys(addon).toSorted(),
+    declared("NativeAddon", /^ {2}(\w+)\(/gm),
+  );
+});
+
+test("an analysis has exactly the fields the Analysis interface declares", () => {
+  const keys = Object.keys(analyze(HUMAN_TEXT)).toSorted();
+  assert.deepEqual(keys, declared("Analysis", /^ {2}(\w+)\??:/gm));
 });
 
 test("analyzes human and AI text and matches classify", () => {
@@ -158,6 +189,8 @@ test("validates invalid inputs", () => {
   assert.throws(() => analyzeBatch([]), RangeError);
   assert.throws(() => analyzeBatch(["ok", " "]), RangeError);
   assert.throws(() => analyzeBatch([123]), TypeError);
+  assert.throws(() => analyze(123), TypeError);
+  assert.throws(() => analyze("hello", { backend: "tpu" }), RangeError);
   assert.throws(() => analyzeEach([], { threshold: 2.0 }), RangeError);
 });
 
@@ -214,7 +247,10 @@ test("backend selection keeps results and exposes available backends", async () 
   assert.equal(flex.classification, base.classification);
   const each = analyzeEach([HUMAN_TEXT, AI_TEXT], { backend: "flex" });
   assert.ok(each[0] !== null && each[1] !== null);
-  assert.throws(() => analyze("hello", { backend: "tpu" }), /unknown backend/);
+  assert.throws(
+    () => analyze("hello", { backend: "tpu" }),
+    /backend must be one of/,
+  );
   // Every name is one Rust knows: it runs, or this build or host lacks it.
   for (const backend of BACKENDS) {
     if (backend === "auto" || available.includes(backend)) {
@@ -234,11 +270,8 @@ test("backend selection keeps results and exposes available backends", async () 
   });
   assert.equal(fallbackReport({ backend: "flex" }), null);
   warmUp({ backend: "flex" });
-  assert.throws(() => analyzeEach([], { backend: "tpu" }), /unknown backend/);
-  await assert.rejects(
-    analyzeEachAsync([], { backend: "tpu" }),
-    /unknown backend/,
-  );
+  assert.throws(() => analyzeEach([], { backend: "tpu" }), RangeError);
+  await assert.rejects(analyzeEachAsync([], { backend: "tpu" }), RangeError);
 });
 
 test("backend and cpuFallback read the environment", async () => {
@@ -287,6 +320,27 @@ test("async variants match the sync ones", async () => {
   await assert.rejects(analyzeAsync("   "), RangeError);
 });
 
+test("the core decides what is blank", () => {
+  // U+0085 is whitespace to the core but not to JavaScript's trim(); U+FEFF is the reverse.
+  assert.throws(() => analyze("\u0085"), RangeError);
+  assert.throws(() => analyzeBatch([HUMAN_TEXT, "\u0085"]), RangeError);
+  assert.equal(analyzeEach(["\u0085"])[0], null);
+  assert.ok(analyze("\uFEFF").aiProbability >= 0);
+});
+
+test("a lone surrogate is replaced, not rejected", () => {
+  assert.ok(analyze(`${HUMAN_TEXT} \ud800 end`).aiProbability >= 0);
+});
+
+test("probabilities print as their shortest f32 decimal", () => {
+  const result = analyze(AI_TEXT, { threshold: 0.3 });
+  assert.equal(result.threshold, 0.3);
+  assert.ok(
+    isShortF32(result.aiProbability) && isShortF32(result.humanProbability),
+  );
+  assert.ok(result.tokenProbabilities.every(isShortF32));
+});
+
 const BIN = fileURLToPath(new URL("../bin/is-it-slop.js", import.meta.url));
 
 test("the is-it-slop executable scores text", () => {
@@ -310,4 +364,34 @@ test("self update points npm installs at npm", () => {
   });
   assert.equal(run.status, 1);
   assert.match(run.stderr, /npm update --global is-it-slop/);
+});
+
+test("a missing binary is reported as one line", (t) => {
+  // A copy of the package without the addon or its platform package.
+  const dir = mkdtempSync(join(tmpdir(), "is-it-slop-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  for (const name of ["bin", "dist", "package.json"]) {
+    cpSync(join(root, name), join(dir, name), { recursive: true });
+  }
+  const run = (...flags) =>
+    spawnSync(process.execPath, [...flags, join(dir, "bin", "is-it-slop.js")], {
+      encoding: "utf8",
+    });
+
+  const installed = run();
+  assert.equal(installed.status, 1);
+  assert.match(installed.stderr, /^is-it-slop: .*optional dependency/);
+  assert.equal(installed.stderr.trim().split("\n").length, 1);
+
+  const unsupported = run(
+    "--import",
+    "data:text/javascript,Object.defineProperty(process,'platform',{value:'freebsd'})",
+  );
+  assert.equal(unsupported.status, 1);
+  assert.match(
+    unsupported.stderr,
+    /no prebuilt binary for freebsd-.*Supported: /,
+  );
+  assert.equal(unsupported.stderr.trim().split("\n").length, 1);
 });
