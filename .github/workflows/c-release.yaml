@@ -27,8 +27,19 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
+  validate:
+    name: Validate inputs
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require tag when publishing manually
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && inputs.tag == ''
+        run: |
+          echo "publish requires an explicit tag (e.g. v0.7.0)" >&2
+          exit 1
+
   build:
     name: C library for ${{ matrix.target }}
+    needs: validate
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false

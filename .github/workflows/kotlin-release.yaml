@@ -1,10 +1,11 @@
 name: Kotlin Release
 
-# Builds the AAR for a published release, attaches it to the release, and publishes the Kotlin
-# packages to Maven Central when the signing and Central Portal secrets are configured:
+# Builds the bundled JVM JAR and Android AAR for a published release, attaches both (with .sha256
+# checksums) to the release, and publishes to Maven Central on stable releases when the signing
+# and Central Portal secrets are configured:
 #   MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD  (Central Portal user token)
 #   SIGNING_KEY (ASCII-armored GPG private key), SIGNING_KEY_PASSWORD
-# Without them the AAR is still built and attached.
+# Without them the JAR and AAR are still built and attached.
 
 on:
   release:
@@ -16,7 +17,7 @@ on:
         required: false
         type: string
       publish:
-        description: "Attach the AAR and publish to Maven Central; leave off for a dry run that only builds"
+        description: "Attach the JAR and AAR and publish to Maven Central; leave off for a dry run that only builds"
         required: false
         default: false
         type: boolean
@@ -29,8 +30,19 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
+  validate:
+    name: Validate inputs
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require tag when publishing manually
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && inputs.tag == ''
+        run: |
+          echo "publish requires an explicit tag (e.g. v0.7.0)" >&2
+          exit 1
+
   native:
     name: JVM native library (${{ matrix.platform }})
+    needs: validate
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -93,7 +105,7 @@ jobs:
     permissions:
       contents: write
     env:
-      HAVE_SIGNING: ${{ secrets.SIGNING_KEY != '' && secrets.MAVEN_CENTRAL_USERNAME != '' }}
+      HAVE_SIGNING: ${{ secrets.SIGNING_KEY != '' && secrets.MAVEN_CENTRAL_USERNAME != '' && secrets.MAVEN_CENTRAL_PASSWORD != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -155,14 +167,27 @@ jobs:
             unzip -l "$jar" "native/$platform/*" | grep -q "native/$platform/" || { echo "missing $platform in $jar"; exit 1; }
           done
 
-      - name: Attach AAR to the release
+      - name: Stage release artifacts
+        shell: bash
+        run: |
+          version="${TAG#v}"
+          if [ -z "$version" ]; then
+            version=$(cargo pkgid -p is-it-slop-kotlin | sed 's/.*[#@]//')
+          fi
+          mkdir -p release-assets
+          cp kotlin/core/build/libs/core.jar "release-assets/is-it-slop-${version}.jar"
+          cp kotlin/android/build/outputs/aar/android-release.aar "release-assets/is-it-slop-android-${version}.aar"
+          (cd release-assets && for f in *.jar *.aar; do sha256sum "$f" > "${f}.sha256"; done)
+          ls -la release-assets
+
+      - name: Attach JAR and AAR to the release
         if: github.event_name == 'release' || inputs.publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$TAG" kotlin/android/build/outputs/aar/android-release.aar#is-it-slop-android.aar --clobber
+        run: gh release upload "$TAG" release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Publish to Maven Central
-        if: (github.event_name == 'release' || inputs.publish) && env.HAVE_SIGNING == 'true'
+        if: (github.event_name == 'release' || inputs.publish) && env.HAVE_SIGNING == 'true' && github.event.release.prerelease != true && !contains(env.TAG, '-')
         working-directory: kotlin
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973

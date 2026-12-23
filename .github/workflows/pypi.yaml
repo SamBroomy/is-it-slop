@@ -187,6 +187,7 @@ jobs:
     environment:
       name: pypi
     permissions:
+      contents: read
       id-token: write
       attestations: write
     steps:
@@ -215,4 +216,4 @@ jobs:
           require-checksums: true
           enable-cache: false
       - name: Publish to PyPI
-        run: uv publish
+        run: uv publish --check-url https://pypi.org/simple
