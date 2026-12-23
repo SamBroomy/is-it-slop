@@ -60,8 +60,8 @@ const MIXED_ASSISTED_MAX_AI: f32 = 0.50;
 /// How far, in log-odds, a `Human` or `AI` score must sit past its cut-off to be
 /// [`Strength::Clear`].
 ///
-/// At the shipped cut-offs, one unit takes the AI band's edge from about 87%
-/// to about 95%, and the Human band's edge from about 18% to about 7%.
+/// At the shipped cut-offs, one unit takes the AI band's edge from about 85% to about 94%, and
+/// the Human band's edge from about 27% to about 12%.
 pub const STRENGTH_LOGIT_MARGIN: f32 = 1.0;
 
 /// How far past their minimum the shares behind a `Mixed` verdict must be for it to be

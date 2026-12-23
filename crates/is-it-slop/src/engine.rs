@@ -27,6 +27,9 @@ use crate::{
 /// Why accelerator preparation failed.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum InitError {
+    /// Loading the embedded weights onto the accelerator failed.
+    #[error("loading the model on the accelerator failed: {0}")]
+    Load(#[from] is_it_slop_model::ConvLexLoadError),
     /// Preparing the default pass shape failed while reading model outputs.
     #[error("preparing the accelerator failed: {0}")]
     Forward(#[from] ForwardError),
@@ -77,8 +80,11 @@ impl BackendState {
             backend: self,
             completed: false,
         };
-        let model = crate::model::model_for(backend);
-        let result = crate::pipeline::prewarm(backend, device, model).map_err(InitError::from);
+        let result = crate::model::try_model_for(backend)
+            .map_err(InitError::from)
+            .and_then(|model| {
+                crate::pipeline::prewarm(backend, device, model).map_err(InitError::from)
+            });
         guard.completed = true;
         self.finish(result);
     }
@@ -395,5 +401,32 @@ mod tests {
     fn time_spent_on_earlier_calls_counts() {
         let record = record(TIMED_DOCS, 1_000, 550);
         assert!(record.worth_starting(Backend::Wgpu, Duration::ZERO, 50));
+    }
+
+    #[test]
+    fn failed_model_load_records_device_init_error() {
+        let state = BackendState::new();
+        let error = InitError::Load(is_it_slop_model::ConvLexLoadError::Missing(vec![
+            "weights".to_owned(),
+        ]));
+        state.finish(Err(error));
+        let guard = state.lock();
+        let State::Failed(recorded) = &*guard else {
+            panic!("expected State::Failed");
+        };
+        let recorded = Arc::clone(recorded);
+        drop(guard);
+        let err = init_error(Backend::Wgpu, &recorded);
+        assert!(matches!(
+            err,
+            Error::DeviceInit {
+                backend: Backend::Wgpu,
+                ..
+            }
+        ));
+        assert!(
+            err.to_string()
+                .contains("loading the model on the accelerator failed")
+        );
     }
 }

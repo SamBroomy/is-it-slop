@@ -61,6 +61,25 @@ const MODEL_CONFIG: &str = include_str!("../model/model_config.json");
 /// The embedded encoder configuration JSON, for `DocumentEncoder::from_bundle`.
 pub const ENCODER_CONFIG: &str = include_str!("../model/encoder_config.json");
 
+fn model_config() -> ConvLexConfig {
+    serde_json::from_str(MODEL_CONFIG).expect("embedded model_config.json parses")
+}
+
+/// Load the trained network onto `device`.
+///
+/// # Errors
+///
+/// Returns [`ConvLexLoadError`](crate::ConvLexLoadError) if the embedded weights cannot be loaded
+/// onto `device` (for example, a device error while uploading tensors), or if the embedded weights
+/// are corrupt.
+///
+/// # Panics
+///
+/// Panics if the embedded `model_config.json` fails to parse, which this crate's tests rule out.
+pub fn try_load(device: &Device) -> Result<ConvLex, crate::ConvLexLoadError> {
+    model_config().load_pytorch(WEIGHTS, device)
+}
+
 /// The trained network on `device`.
 ///
 /// # Panics
@@ -68,11 +87,7 @@ pub const ENCODER_CONFIG: &str = include_str!("../model/encoder_config.json");
 /// Panics if the embedded files are corrupt, which the tests of this crate rule out.
 #[must_use]
 pub fn load(device: &Device) -> ConvLex {
-    let config: ConvLexConfig =
-        serde_json::from_str(MODEL_CONFIG).expect("embedded model_config.json parses");
-    config
-        .load_pytorch(WEIGHTS, device)
-        .expect("embedded weights load into the configured model")
+    try_load(device).expect("embedded weights load into the configured model")
 }
 
 #[cfg(test)]

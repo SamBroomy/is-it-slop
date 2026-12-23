@@ -85,7 +85,9 @@ pub use backend::{Backend, BackendInfo, available_backends};
 pub use calibration::BranchScores;
 pub use classification::{Basis, Classification, Strength};
 pub use error::{Error, Result};
-pub use model::{DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS};
+pub use is_it_slop_model::pretrained::{
+    DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS,
+};
 use resolved::Resolved;
 pub use settings::{BACKEND_ENV, CPU_FALLBACK_ENV, CpuFallback, EnvError, ParseError};
 pub use threshold::{Threshold, ThresholdError};
@@ -110,6 +112,7 @@ pub mod tuning {
 
 /// What a process's accelerator fallback did after a runtime device failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct FallbackReport {
     /// The accelerator that failed.
