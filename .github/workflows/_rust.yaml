@@ -26,15 +26,15 @@ jobs:
         with:
           tool: just,cargo-nextest,cargo-hack
       - name: Clippy
-        run: just clippy
+        run: just rust::clippy
       - name: Feature checks
-        run: just feature-checks
+        run: just rust::feature-checks
       - name: Tests
-        run: just test-rust
+        run: just rust::test
       - name: Docs
-        run: just cargo-docs
+        run: just rust::docs
       - name: Published crates stay under crates.io's size limit
-        run: just package-size
+        run: just rust::package-size
 
   cli-os:
     name: CLI on ${{ matrix.os }}

@@ -16,17 +16,12 @@ wheels:
 # Format Python sources with Ruff (imports and formatter)
 [no-cd]
 fmt:
-    uv run --no-sync ruff check --fix --unsafe-fixes .
-    uv run --no-sync ruff format .
+    uv run --no-sync ruff check --fix --unsafe-fixes --force-exclude .
+    uv run --no-sync ruff format --force-exclude .
 
-# Check Python formatting
-[no-cd]
-fmt-check:
-    uv run --no-sync ruff check --select I .
-    uv run --no-sync ruff format --check .
+# Not `uv check`: it enables every extra, and training's `cpu` and `cu135` torch extras are exclusive.
 
-# Type-check the whole Python workspace with ty, in the synced environment. Not `uv check`: it
-# enables every extra, and training's `cpu` and `cu135` torch extras are exclusive.
+# Type-check the whole Python workspace with ty, in the synced environment
 [no-cd]
 typecheck:
     uv run --no-sync ty check --python .venv
