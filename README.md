@@ -228,7 +228,7 @@ Text → Clean → Tokenize (joint-32k BPE) → 256-token chunks → ConvLexV2 �
 - Tokenizer: a byte-level BPE with 32,768 tokens (`joint-32k`), trained on the cleaned training split and embedded in `is-it-slop-preprocessing`. Every byte is representable, so there are no unknown tokens.
 - Chunks: a document is cut into 256-token chunks and the network reads all of them, up to 256 chunks (about 65k tokens). A document's result does not depend on what it is batched with.
 - ConvLexV2: two branches over the same token embeddings, structure (four dilated depthwise convolutions, 61 tokens of context) and word choice (a width-2 convolution over token pairs). Each pools its chunks into a document logit. About 4.3M parameters, 8.7 MB in half precision.
-- Calibration: length-aware temperature scaling fitted on the validation split, with the verdict cutoffs chosen by false-positive and false-negative budgets. Texts under 16 tokens are Uncertain: on holdout documents cut that short, AUC is 0.66 or below.
+- Calibration: length-aware temperature scaling fitted on the validation split, with the verdict cutoffs chosen by false-positive and false-negative budgets. Texts under 16 tokens are Uncertain: on holdout documents cut that short, AUC is 0.74 or below.
 - Token scores: a 3-class token head (`human`, `ai_assisted`, `ai`) and a 15-bucket chunk head are decoded with a pure-Rust 3-state CRF, snapped to sentence boundaries. Runs of tokens in one class become the spans `--spans` shows.
 
 ### Held-out results

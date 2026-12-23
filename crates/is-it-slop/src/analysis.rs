@@ -37,8 +37,8 @@ use crate::{
 /// The fewest tokens a text needs to be classified.
 ///
 /// Shorter texts are [`Classification::Uncertain`] with [`Basis::TooShort`] unless a
-/// [`Threshold`] forces a binary result. On holdout documents cut short, the score barely
-/// separates AI from human (AUC 0.49 at 1 token, 0.66 at 8-15, 0.72 at 16-23).
+/// [`Threshold`] forces a binary result. On holdout documents cut short, the score separates
+/// AI from human poorly (AUC 0.57 at 1 token, 0.74 at 8-15, 0.81 at 16-23).
 pub const MIN_JUDGED_TOKENS: usize = 16;
 
 /// Documents at least this long, with at least [`MIXED_MIN_SHARE`] of tokens in both the AI and
