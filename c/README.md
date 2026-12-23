@@ -6,17 +6,19 @@ C99-compatible ABI (`c/include/is_it_slop.h`) backed by `is-it-slop-c` (`cdylib`
 
 Each release attaches one archive per target (`is-it-slop-c-<version>-<target>.tar.gz`, `.zip` on Windows) with a `.sha256` checksum on the [releases page](https://github.com/SamBroomy/is-it-slop/releases). Targets: Linux `x86_64` and `aarch64` (`gnu` and `musl`), macOS `x86_64` and `arm64`, Windows `x86_64` and `arm64` (MSVC).
 
-An archive contains `include/is_it_slop.h`, the shared and static libraries in `lib/` (`libis_it_slop_c.{so,dylib,a}` on Unix; `is_it_slop_c.dll`, `is_it_slop_c.dll.lib`, and `is_it_slop_c.lib` on Windows), and `lib/pkgconfig/is-it-slop.pc`:
+An archive contains `include/is_it_slop.h`, the shared and static libraries in `lib/` (`libis_it_slop_c.{so,dylib,a}` on Unix; `is_it_slop_c.dll`, `is_it_slop_c.dll.lib`, and `is_it_slop_c.lib` on Windows), and `lib/pkgconfig/is-it-slop.pc` (not in the Windows archives):
 
 ```bash
 sha256sum -c is-it-slop-c-0.7.0-x86_64-unknown-linux-gnu.tar.gz.sha256
 tar xzf is-it-slop-c-0.7.0-x86_64-unknown-linux-gnu.tar.gz
 export PKG_CONFIG_PATH=$PWD/is-it-slop-c-0.7.0-x86_64-unknown-linux-gnu/lib/pkgconfig
-cc example.c $(pkg-config --cflags --libs is-it-slop) -Wl,-rpath,$PWD/is-it-slop-c-0.7.0-x86_64-unknown-linux-gnu/lib -o example
+cc example.c $(pkg-config --cflags --libs is-it-slop) -o example
 ./example
 ```
 
-Without `-Wl,-rpath`, set `LD_LIBRARY_PATH` (Linux) or `DYLD_LIBRARY_PATH` (macOS) to the extracted `lib/` directory before running `./example` (and use `shasum -a 256 -c` on macOS). On Windows, extract the `.zip` archive and link against `lib/is_it_slop_c.dll.lib` with `lib/is_it_slop_c.dll` on `PATH` or next to the executable (or link `lib/is_it_slop_c.lib` statically).
+The `.pc` file puts the extracted `lib/` directory on the program's runtime search path; if you move the library, set `LD_LIBRARY_PATH` (Linux) or `DYLD_LIBRARY_PATH` (macOS). On macOS use `shasum -a 256 -c` for the checksum. To link statically on Linux or macOS, pass `lib/libis_it_slop_c.a` and the `Libs.private` entries of the `.pc` instead of `-lis_it_slop_c`.
+
+On Windows, extract the `.zip` archive and link against `lib/is_it_slop_c.dll.lib` with `lib/is_it_slop_c.dll` on `PATH` or next to the executable. Linking `lib/is_it_slop_c.lib` statically also needs the system libraries that `cargo rustc -p is-it-slop-c --release -- --print native-static-libs` lists.
 
 ## Building & Testing
 
@@ -50,7 +52,7 @@ int main(void) {
 ## Beyond the example
 
 - Every function is safe to call from several threads at once. Each call builds its own detector over process-wide model caches, so there is nothing to create or shut down.
-- `is_it_slop_classify`, `is_it_slop_analyze_batch`, and `is_it_slop_analyze_each` provide classification-only and multi-document scoring (free batches with `is_it_slop_analysis_batch_free`, never item by item). `is_it_slop_status_message` formats any `IsItSlopStatus`, and `is_it_slop_model_version` plus the threshold/constant accessors in `c/include/is_it_slop.h` expose the embedded model metadata.
+- `is_it_slop_classify`, `is_it_slop_analyze_batch`, and `is_it_slop_analyze_each` provide classification-only and multi-document scoring (free batches with `is_it_slop_analysis_batch_free`, never item by item). `is_it_slop_status_message` formats any `IsItSlopStatus`, and `is_it_slop_version` (the library) and `is_it_slop_model_version` plus the threshold/constant accessors in `c/include/is_it_slop.h` expose the embedded model metadata.
 - `IsItSlopAnalysis` also carries `has_threshold`/`threshold` (the override it was made with) and `token_probabilities` (`token_probabilities_len == token_count` per-token CRF AI probabilities, freed with the analysis).
 - For a text past the model's 256-chunk cap, `is_truncated` and `has_truncation` are set and `truncation` holds `tokens_read`, `chars_read` and `chars_total` (all zero otherwise). The character counts are Unicode scalar values, not the UTF-8 bytes that every other offset uses.
 - A text under `is_it_slop_min_judged_tokens()` tokens is `IS_IT_SLOP_CLASS_UNCERTAIN` with `IS_IT_SLOP_BASIS_TOO_SHORT`, though `ai_probability` is still set; a threshold in the options forces Human or AI instead.
