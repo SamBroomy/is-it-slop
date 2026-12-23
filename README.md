@@ -83,7 +83,7 @@ npm install is-it-slop           # Node.js (native addon)
 npm install is-it-slop-wasm      # browsers, Bun, Deno and edge runtimes
 ```
 
-Kotlin/JVM, Android and C are covered under [Usage](#kotlin--jvm--android). The model (~8.7 MB) is embedded in every binary and package, so nothing is downloaded at build or run time.
+Kotlin/JVM (`io.github.sambroomy:is-it-slop`), Android (`io.github.sambroomy:is-it-slop-android`) and C (`is-it-slop-c`) are covered under [Kotlin / JVM & Android](#kotlin--jvm--android) and [C](#c). The model (~8.7 MB) is embedded in every binary and package, so nothing is downloaded at build or run time.
 
 ## Usage
 
@@ -92,15 +92,15 @@ $ is-it-slop -f gettysburg.txt
 
   Human       Clearly reads as human-written.
 
-  Overall      ─◆━━━━━━━━━━━━━━━━━············─────    3% AI
-                    18%                     87%
+  Overall      ◆━━━━━━━━━━━━━━━━━━············─────    1% AI
+                       27%                  85%
   Sentences    ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  100% human
 
-  Structure    ─●──────────────────────────────────    5% AI
-  Word choice  ●───────────────────────────────────    2% AI
+  Structure    ─●──────────────────────────────────    3% AI
+  Word choice  ●───────────────────────────────────    1% AI
                Human                             AI
 
-  • The score (3.3% AI) is at or below the Human cutoff (17.8%).
+  • The score (1.3% AI) is at or below the Human cutoff (26.6%).
   • Structure and word choice both read human.
 ```
 
@@ -117,7 +117,7 @@ Human
 
 # Bare AI probability for shell scripting
 $ is-it-slop -f gettysburg.txt -o score
-0.0325
+0.0134
 
 # 1 for AI, 0 for Human, at --threshold (0.5 without it)
 $ is-it-slop -f gettysburg.txt -o binary
@@ -126,7 +126,7 @@ $ is-it-slop -f gettysburg.txt -o binary
 # Tab-separated, with a header row
 $ is-it-slop -f gettysburg.txt -o tsv
 id	classification	basis	strength	ai_probability
-gettysburg.txt	human	score	clear	0.0325
+gettysburg.txt	human	score	clear	0.0134
 
 # JSON array of results, or one JSON object per line; rows carry a schema_version
 $ is-it-slop -f gettysburg.txt -o json
@@ -251,11 +251,11 @@ Inference runs on Burn's pure-Rust Flex CPU backend by default. The `cuda`, `roc
 
 ### Kotlin / JVM & Android
 
-A multi-module Kotlin/JVM library (`:core`) and Android AAR (`:android`) with the same `analyze`/`analyzeBatch`/`analyzeEach`/`classify` API live in [`kotlin/`](kotlin/README.md).
+A multi-module Kotlin/JVM library (`io.github.sambroomy:is-it-slop`) and Android AAR (`io.github.sambroomy:is-it-slop-android`) with the same `analyze`/`analyzeBatch`/`analyzeEach`/`classify` API live in [`kotlin/`](kotlin/README.md). Stable releases publish to Maven Central, and every [GitHub Release](https://github.com/SamBroomy/is-it-slop/releases) (including prereleases) attaches `is-it-slop-<version>.jar` and `is-it-slop-android-<version>.aar` with `.sha256` checksums.
 
 ### C
 
-A C99 ABI (`is-it-slop-c`, header [`c/include/is_it_slop.h`](c/include/is_it_slop.h)) lives in [`c/`](c/README.md).
+A C99 ABI (`is-it-slop-c`, header [`c/include/is_it_slop.h`](c/include/is_it_slop.h)) lives in [`c/`](c/README.md). Every [GitHub Release](https://github.com/SamBroomy/is-it-slop/releases) attaches per-target archives (`is-it-slop-c-<version>-<target>.tar.gz`, `.zip` on Windows, with `.sha256` checksums) holding the header, shared and static libraries, and `pkg-config` metadata.
 
 ### JavaScript / TypeScript
 

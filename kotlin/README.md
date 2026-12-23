@@ -6,6 +6,20 @@ Multi-module Gradle build exposing the embedded Rust `is-it-slop` detector to bo
 - `:android` (`io.github.sambroomy:is-it-slop-android`) — self-contained Android AAR bundling the full Kotlin API and `libis_it_slop_kotlin.so` for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`.
 - `rust/` (`is-it-slop-kotlin`) — shared JNI bridge crate built for host JVM tests or cross-compiled via `cargo-ndk` for Android.
 
+## Install
+
+Stable releases are published to Maven Central:
+
+```kotlin
+// Kotlin / JVM
+implementation("io.github.sambroomy:is-it-slop:<version>")
+
+// Android
+implementation("io.github.sambroomy:is-it-slop-android:<version>")
+```
+
+Every [GitHub Release](https://github.com/SamBroomy/is-it-slop/releases) (both prereleases and stable releases) also attaches `is-it-slop-<version>.jar` and `is-it-slop-android-<version>.aar` with `.sha256` checksums for direct download.
+
 ## Usage
 
 ```kotlin
@@ -36,6 +50,9 @@ The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` (ru
 ## Building and testing
 
 ```bash
+# Run all Kotlin tests (Rust JNI glue + pure-JVM Kotlin)
+just kotlin::test
+
 # Rust JNI glue unit tests (no JVM required)
 just kotlin::test-rust
 
