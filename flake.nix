@@ -80,7 +80,7 @@
             # CI runs the tests; the full workspace suite is slow.
             doCheck = false;
             meta = {
-              inherit (workspace) description;
+              description = "Detect AI-generated text from the command line.";
               homepage = workspace.repository;
               license = pkgs.lib.licenses.mit;
               mainProgram = "is-it-slop";

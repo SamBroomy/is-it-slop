@@ -16,10 +16,21 @@
     reason = "PyO3 signatures mirror Python keyword arguments at the language boundary"
 )]
 
-use pyo3::prelude::*;
+use pyo3::{
+    exceptions::PyTypeError,
+    prelude::*,
+    types::{PyBytes, PyString},
+};
 
 /// Collect any Python iterable of strings into a Rust `Vec` in a single pass.
+///
+/// A bare `str` or `bytes` is an iterable too, and would silently be read one character at a time.
 fn texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+    if iterable.is_instance_of::<PyString>() || iterable.is_instance_of::<PyBytes>() {
+        return Err(PyTypeError::new_err(
+            "texts must be an iterable of str, not a single str or bytes",
+        ));
+    }
     iterable.try_iter()?.map(|item| item?.extract()).collect()
 }
 
@@ -57,13 +68,10 @@ fn clean_for_inference(py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<
 /// Strip whitespace and straight quotes from both ends of each text, as every cleaner does last.
 #[pyfunction]
 fn trim_edges(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
-    iterable
-        .try_iter()?
-        .map(|item| {
-            let text: String = item?.extract()?;
-            Ok(is_it_slop_preprocessing::pre_processor::trim_edges(&text).to_owned())
-        })
-        .collect()
+    Ok(texts(iterable)?
+        .iter()
+        .map(|text| is_it_slop_preprocessing::pre_processor::trim_edges(text).to_owned())
+        .collect())
 }
 
 /// Number of `joint-32k` tokens in each text.

@@ -47,16 +47,16 @@ class IsItSlopNativeTest {
             assertEquals(1f, human.aiProbability + human.humanProbability, 1e-5f)
             assertEquals(1f, human.aiShare + human.aiAssistedShare + human.humanShare, 1e-4f)
             assertTrue(human.tokenCount > 0)
-            assertTrue(human.numChunks >= 1)
-            assertEquals(human.numChunks, human.chunks.size)
-            assertNotNull(human.hotspots)
-            assertTrue(human.hotspots!!.isNotEmpty())
+            assertTrue(human.chunkCount >= 1)
+            assertEquals(human.chunkCount, human.chunks.size)
+            assertNotNull(human.spans)
+            assertTrue(human.spans!!.isNotEmpty())
             assertTrue(ai.topAiSentences.size <= 2)
             assertTrue(ai.topAiSentences.isNotEmpty())
 
-            // Without spans/topSentences, hotspots is null and topAiSentences is empty.
+            // Without spans/topSentences, spans is null and topAiSentences is empty.
             val minimal = IsItSlop.analyze(aiText)
-            assertNull(minimal.hotspots)
+            assertNull(minimal.spans)
             assertTrue(minimal.topAiSentences.isEmpty())
         }
 
@@ -180,7 +180,7 @@ class IsItSlopNativeTest {
     fun enumWireNamesMatchTheCli() {
         assertEquals("ai", Classification.Ai.wire)
         assertEquals("AI", Classification.Ai.label)
-        assertEquals("ai_assisted", Verdict.AiAssisted.wire)
+        assertEquals("ai_assisted", SpanLabel.AiAssisted.wire)
     }
 
     @Test
@@ -221,10 +221,10 @@ class IsItSlopNativeTest {
             assertTrue(chunk.end <= text.length)
             text.substring(chunk.start, chunk.end)
         }
-        for (spot in result.hotspots!!) {
-            assertTrue(spot.start in 0..spot.end)
-            assertTrue(spot.end <= text.length)
-            assertTrue(text.substring(spot.start, spot.end).isNotEmpty())
+        for (span in result.spans!!) {
+            assertTrue(span.start in 0..span.end)
+            assertTrue(span.end <= text.length)
+            assertTrue(text.substring(span.start, span.end).isNotEmpty())
         }
         for (sent in result.topAiSentences) {
             assertTrue(sent.start in 0..sent.end)

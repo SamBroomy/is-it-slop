@@ -38,8 +38,8 @@ public enum class Strength(
     Close("close"),
 }
 
-/** Span-level classification for a sentence-aligned [Hotspot]. */
-public enum class Verdict(
+/** What a sentence-aligned [Span] reads as. */
+public enum class SpanLabel(
     public val wire: String,
     /** Display label, such as `AI-assisted`. */
     public val label: String,
@@ -49,7 +49,7 @@ public enum class Verdict(
     Ai("ai", "AI"),
 }
 
-/** The backend and device a detector runs on. */
+/** The backend and device a call with the given options runs on. */
 public data class BackendInfo(
     /** The concrete backend; never [Backend.Auto]. */
     val backend: Backend,
@@ -83,11 +83,11 @@ public data class Chunk(
         get() = 1f - aiProbability
 }
 
-/** Contiguous sentence-aligned span carrying a [Verdict] (`text.substring(start, end)`). */
-public data class Hotspot(
+/** Contiguous sentence-aligned span carrying a [SpanLabel] (`text.substring(start, end)`). */
+public data class Span(
     val start: Int,
     val end: Int,
-    val verdict: Verdict,
+    val label: SpanLabel,
     val tokens: Int,
     val aiProbability: Float,
 )
@@ -141,13 +141,13 @@ public data class Truncation(
 /** Full result of analyzing a document with [IsItSlop]. */
 public data class Analysis(
     val aiProbability: Float,
-    val syntacticAiProbability: Float,
-    val lexicalAiProbability: Float,
-    val branchDisagreement: Float,
+    val structureAiProbability: Float,
+    val wordChoiceAiProbability: Float,
+    val branchGap: Float,
     val classification: Classification,
     val basis: Basis,
     val strength: Strength,
-    val numChunks: Int,
+    val chunkCount: Int,
     val chunkDispersion: Float?,
     val tokenCount: Int,
     val aiShare: Float,
@@ -160,7 +160,7 @@ public data class Analysis(
     /** The part of the text the model read, or `null` unless [isTruncated]. */
     val truncation: Truncation?,
     val chunks: List<Chunk>,
-    val hotspots: List<Hotspot>?,
+    val spans: List<Span>?,
     val topAiSentences: List<SentenceScore>,
     /** The `threshold` the analysis was made with, or `null` for the four-way bands. */
     val threshold: Float?,
@@ -171,7 +171,7 @@ public data class Analysis(
         get() = 1f - aiProbability
 
     /**
-     * Binary verdict at [threshold] (`Ai` if `aiProbability >= threshold`, else `Human`), without running the model again.
+     * Binary classification at [threshold] (`Ai` if `aiProbability >= threshold`, else `Human`), without running the model again.
      *
      * @throws IllegalArgumentException if [threshold] is outside `[0.0, 1.0]`.
      */
@@ -190,7 +190,7 @@ public data class Analysis(
 
 internal fun requireValidThreshold(threshold: Float) {
     require(threshold.isFinite() && threshold in 0f..1f) {
-        "threshold must be finite and within [0.0, 1.0], got $threshold"
+        "threshold must be in [0.0, 1.0], got $threshold"
     }
 }
 
@@ -204,7 +204,9 @@ public class IsItSlopException(
  * On-device AI text detector backed by an embedded Rust/Burn model.
  *
  * The native model loads lazily on first inference (or ahead of time via [warmUp]) and is safe
- * to call from multiple threads concurrently. All string offsets in [Chunk], [Hotspot], and
+ * to call from multiple threads concurrently. There is no detector instance: options are passed
+ * on each call, and `IS_IT_SLOP_BACKEND` and `IS_IT_SLOP_CPU_FALLBACK` are read on each call where
+ * `backend` and `cpuFallback` are `null`. All string offsets in [Chunk], [Span], and
  * [SentenceScore] are UTF-16 code units, matching [String.substring].
  */
 public object IsItSlop {
@@ -216,7 +218,7 @@ public object IsItSlop {
 
     @JvmStatic public val SHORT_TEXT_WARNING_TOKENS: Int by lazy { runNative { NativeBridge.shortTextWarningTokens() } }
 
-    /** Below this many tokens the default verdict is [Classification.Uncertain] with [Basis.TooShort]. */
+    /** Below this many tokens the default classification is [Classification.Uncertain] with [Basis.TooShort]. */
     @JvmStatic public val MIN_JUDGED_TOKENS: Int by lazy { runNative { NativeBridge.minJudgedTokens() } }
 
     @JvmStatic public val MIXED_MIN_SHARE: Float by lazy { runNative { NativeBridge.mixedMinShare() } }
@@ -293,13 +295,13 @@ public object IsItSlop {
         threshold: Float? = null,
         docsPerForward: Int? = null,
         concurrent: Boolean? = null,
-        spans: Boolean = false,
-        topSentences: Int = 0,
         backend: Backend? = null,
         cpuFallback: Boolean? = null,
+        spans: Boolean = false,
+        topSentences: Int = 0,
     ): Analysis =
         withContext(Dispatchers.Default) {
-            analyzeBlocking(text, threshold, docsPerForward, concurrent, spans, topSentences, backend, cpuFallback)
+            analyzeBlocking(text, threshold, docsPerForward, concurrent, backend, cpuFallback, spans, topSentences)
         }
 
     /** Blocking variant of [analyze] for non-coroutine and Java callers. */
@@ -310,44 +312,43 @@ public object IsItSlop {
         threshold: Float? = null,
         docsPerForward: Int? = null,
         concurrent: Boolean? = null,
-        spans: Boolean = false,
-        topSentences: Int = 0,
         backend: Backend? = null,
         cpuFallback: Boolean? = null,
+        spans: Boolean = false,
+        topSentences: Int = 0,
     ): Analysis {
         validateOptions(threshold, docsPerForward, topSentences)
-        require(text.isNotBlank()) { "text must not be empty or whitespace-only" }
         val results =
             invokeAnalyzeEach(
                 arrayOf(text),
                 threshold,
                 docsPerForward,
                 concurrent,
-                spans,
-                topSentences,
                 backend,
                 cpuFallback,
+                spans,
+                topSentences,
             )
-        return results.single()
-            ?: throw IsItSlopException("unexpected empty result for non-blank text")
+        // The core decides what is blank, so a `null` result is the blank text.
+        return requireNotNull(results.single()) { "text must not be empty or whitespace-only" }
     }
 
     /**
-     * Analyze a non-empty batch of texts on [Dispatchers.Default]. Fails if [texts] is empty or
-     * contains any blank entry.
+     * Analyze a non-empty batch of texts on [Dispatchers.Default]. Fails with [IllegalArgumentException]
+     * if [texts] is empty or contains any blank entry.
      */
     public suspend fun analyzeBatch(
         texts: List<String>,
         threshold: Float? = null,
         docsPerForward: Int? = null,
         concurrent: Boolean? = null,
-        spans: Boolean = false,
-        topSentences: Int = 0,
         backend: Backend? = null,
         cpuFallback: Boolean? = null,
+        spans: Boolean = false,
+        topSentences: Int = 0,
     ): List<Analysis> =
         withContext(Dispatchers.Default) {
-            analyzeBatchBlocking(texts, threshold, docsPerForward, concurrent, spans, topSentences, backend, cpuFallback)
+            analyzeBatchBlocking(texts, threshold, docsPerForward, concurrent, backend, cpuFallback, spans, topSentences)
         }
 
     /** Blocking variant of [analyzeBatch] for non-coroutine and Java callers. */
@@ -358,29 +359,29 @@ public object IsItSlop {
         threshold: Float? = null,
         docsPerForward: Int? = null,
         concurrent: Boolean? = null,
-        spans: Boolean = false,
-        topSentences: Int = 0,
         backend: Backend? = null,
         cpuFallback: Boolean? = null,
+        spans: Boolean = false,
+        topSentences: Int = 0,
     ): List<Analysis> {
         validateOptions(threshold, docsPerForward, topSentences)
         require(texts.isNotEmpty()) { "texts must not be empty" }
-        texts.forEachIndexed { index, text ->
-            require(text.isNotBlank()) { "texts[$index] must not be empty or whitespace-only" }
-        }
+        // Refuse a blank text before any text is scored; the core's rule says which is blank.
+        val blank = runNative { NativeBridge.firstBlank(texts.toTypedArray()) }
+        require(blank < 0) { "texts[$blank] is blank; use analyzeEach to keep blank texts as null" }
         val decoded =
             invokeAnalyzeEach(
                 texts.toTypedArray(),
                 threshold,
                 docsPerForward,
                 concurrent,
-                spans,
-                topSentences,
                 backend,
                 cpuFallback,
+                spans,
+                topSentences,
             )
         return decoded.mapIndexed { index, analysis ->
-            analysis ?: throw IsItSlopException("unexpected empty result for texts[$index]")
+            requireNotNull(analysis) { "texts[$index] must not be empty or whitespace-only" }
         }
     }
 
@@ -394,13 +395,13 @@ public object IsItSlop {
         threshold: Float? = null,
         docsPerForward: Int? = null,
         concurrent: Boolean? = null,
-        spans: Boolean = false,
-        topSentences: Int = 0,
         backend: Backend? = null,
         cpuFallback: Boolean? = null,
+        spans: Boolean = false,
+        topSentences: Int = 0,
     ): List<Analysis?> =
         withContext(Dispatchers.Default) {
-            analyzeEachBlocking(texts, threshold, docsPerForward, concurrent, spans, topSentences, backend, cpuFallback)
+            analyzeEachBlocking(texts, threshold, docsPerForward, concurrent, backend, cpuFallback, spans, topSentences)
         }
 
     /** Blocking variant of [analyzeEach] for non-coroutine and Java callers. */
@@ -411,10 +412,10 @@ public object IsItSlop {
         threshold: Float? = null,
         docsPerForward: Int? = null,
         concurrent: Boolean? = null,
-        spans: Boolean = false,
-        topSentences: Int = 0,
         backend: Backend? = null,
         cpuFallback: Boolean? = null,
+        spans: Boolean = false,
+        topSentences: Int = 0,
     ): List<Analysis?> {
         validateOptions(threshold, docsPerForward, topSentences)
         return invokeAnalyzeEach(
@@ -422,10 +423,10 @@ public object IsItSlop {
             threshold,
             docsPerForward,
             concurrent,
-            spans,
-            topSentences,
             backend,
             cpuFallback,
+            spans,
+            topSentences,
         )
     }
 
@@ -471,7 +472,7 @@ public object IsItSlop {
             requireValidThreshold(threshold)
         }
         if (docsPerForward != null) {
-            require(docsPerForward >= 1) { "docsPerForward must be >= 1, got $docsPerForward" }
+            require(docsPerForward >= 1) { "docsPerForward must be an integer of at least 1, got $docsPerForward" }
         }
         require(topSentences >= 0) { "topSentences must be >= 0, got $topSentences" }
     }
@@ -481,10 +482,10 @@ public object IsItSlop {
         threshold: Float?,
         docsPerForward: Int?,
         concurrent: Boolean?,
-        spans: Boolean,
-        topSentences: Int,
         backend: Backend?,
         cpuFallback: Boolean?,
+        spans: Boolean,
+        topSentences: Int,
     ): List<Analysis?> {
         val bytes =
             runNative {
@@ -565,9 +566,9 @@ internal fun decodeAnalysisBatch(bytes: ByteArray): List<Analysis?> {
 
 private fun decodeAnalysis(buf: ByteBuffer): Analysis {
     val aiProbability = buf.float
-    val syntacticAiProbability = buf.float
-    val lexicalAiProbability = buf.float
-    val branchDisagreement = buf.float
+    val structureAiProbability = buf.float
+    val wordChoiceAiProbability = buf.float
+    val branchGap = buf.float
     val classification =
         when (buf.get().toInt()) {
             0 -> Classification.Human
@@ -596,7 +597,7 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
     val isMixedContent = (flags and 2) != 0
     val isTruncated = (flags and 4) != 0
 
-    val numChunks = buf.int
+    val chunkCount = buf.int
     val rawDispersion = buf.float
     val chunkDispersion = if (rawDispersion.isNaN()) null else rawDispersion
     val tokenCount = buf.int
@@ -623,23 +624,23 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
             )
         }
 
-    val hasHotspots = buf.get().toInt() != 0
-    val hotspotsLen = buf.int
-    val hotspots =
-        if (hasHotspots) {
-            List(hotspotsLen) {
+    val hasSpans = buf.get().toInt() != 0
+    val spansLen = buf.int
+    val spans =
+        if (hasSpans) {
+            List(spansLen) {
                 val start = buf.int
                 val end = buf.int
-                val verdict =
+                val label =
                     when (buf.get().toInt()) {
-                        0 -> Verdict.Human
-                        1 -> Verdict.AiAssisted
-                        2 -> Verdict.Ai
-                        else -> error("unknown verdict code")
+                        0 -> SpanLabel.Human
+                        1 -> SpanLabel.AiAssisted
+                        2 -> SpanLabel.Ai
+                        else -> error("unknown span label code")
                     }
                 val tokens = buf.int
                 val prob = buf.float
-                Hotspot(start, end, verdict, tokens, prob)
+                Span(start, end, label, tokens, prob)
             }
         } else {
             null
@@ -661,13 +662,13 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
 
     return Analysis(
         aiProbability = aiProbability,
-        syntacticAiProbability = syntacticAiProbability,
-        lexicalAiProbability = lexicalAiProbability,
-        branchDisagreement = branchDisagreement,
+        structureAiProbability = structureAiProbability,
+        wordChoiceAiProbability = wordChoiceAiProbability,
+        branchGap = branchGap,
         classification = classification,
         basis = basis,
         strength = strength,
-        numChunks = numChunks,
+        chunkCount = chunkCount,
         chunkDispersion = chunkDispersion,
         tokenCount = tokenCount,
         aiShare = aiShare,
@@ -679,7 +680,7 @@ private fun decodeAnalysis(buf: ByteBuffer): Analysis {
         isTruncated = isTruncated,
         truncation = truncation,
         chunks = chunks,
-        hotspots = hotspots,
+        spans = spans,
         topAiSentences = topAiSentences,
         threshold = threshold,
         tokenProbabilities = tokenProbabilities,

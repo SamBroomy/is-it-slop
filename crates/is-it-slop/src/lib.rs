@@ -1,12 +1,27 @@
 //! # is-it-slop
 //!
-//! A fast and accurate AI text detector built with Rust.
+//! Detects AI-generated text. A small convolutional network scores BPE tokens, run with Burn on
+//! the CPU or an accelerator. The model is embedded in the binary.
 //!
-//! Supports multiple platforms including macOS (Apple Silicon), Linux, and Windows.
+//! ## Features
 //!
-//! This crate classifies whether text was written by AI or a human, using a small convolutional
-//! network over BPE tokens, run natively with Burn: no runtime dependencies, the whole model ships
-//! inside the binary.
+//! - `flex-simd` (default): SIMD kernels for the CPU backend, which is always compiled.
+//! - `parallel` (default): rayon for batch inference and preprocessing. Turn it off for
+//!   single-threaded targets such as wasm32.
+//! - `serde`: `Serialize` on the types an [`Analysis`] returns, and `Deserialize` on the enums and
+//!   settings you pass in.
+//! - `cuda`, `rocm`, `metal`, `wgpu`, `vulkan`: accelerator backends, chosen at run time; see
+//!   [`Backend`] and [`available_backends`]. They suit different platforms, so `--all-features` is
+//!   not a valid build.
+//! - `apple-amx`: Apple AMX matrix instructions for the CPU backend; no effect off aarch64.
+//!
+//! Only the features above are supported; any others are internal.
+//!
+//! ## Limits
+//!
+//! Texts are read in 256-token chunks, up to 256 chunks (65,536 tokens) and 4 MiB of input per
+//! text. [`Analysis::truncation`] reports how much of a longer text was read. Texts under
+//! [`MIN_JUDGED_TOKENS`] tokens are [`Classification::Uncertain`] unless a [`Threshold`] is set.
 //!
 //! ## Quick start
 //!
@@ -21,18 +36,19 @@
 //! ```
 //!
 //! An [`Analysis`] borrows the text and carries everything the model found: the probability, the
-//! share of tokens that read as AI or human, the stretches behind them ([`Analysis::hotspots`],
+//! share of tokens that read as AI or human, the stretches behind them ([`Analysis::spans`],
 //! [`Analysis::chunks`]) and [`Warnings`] on how far to trust it. Asking for those views costs
 //! nothing extra and never tokenizes again.
 //!
 //! ## Custom binary threshold
 //!
+//! By default [`Detector::new`] gives a four-way classification (`Human`, `AI`, `Mixed`,
+//! `Uncertain`) using [`DOC_HUMAN_THRESHOLD`] and [`DOC_AI_THRESHOLD`]. A custom [`Threshold`]
+//! collapses it to a binary `Human` or `AI`.
+//!
 //! ```rust
 //! use is_it_slop::{Detector, Threshold};
 //!
-//! // By default `Detector::new()` returns a four-way verdict (`Human`, `AI`, `Mixed`,
-//! // `Uncertain`) using [`DOC_HUMAN_THRESHOLD`] and [`DOC_AI_THRESHOLD`]. Passing a custom
-//! // threshold collapses the verdict to binary `Human` or `AI`:
 //! let detector = Detector::new().with_threshold(Threshold::new(0.7));
 //! let class = detector.classify("Some text")?;
 //! # Ok::<(), is_it_slop::Error>(())
@@ -78,6 +94,11 @@ mod settings;
 mod threshold;
 mod tokens;
 
+// Compiles the README's snippet as a doctest.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
 use std::num::NonZeroUsize;
 
 pub use analysis::{Analysis, Chunk, MIN_JUDGED_TOKENS, Truncation, Warnings};
@@ -91,7 +112,7 @@ pub use is_it_slop_model::pretrained::{
 use resolved::Resolved;
 pub use settings::{BACKEND_ENV, CPU_FALLBACK_ENV, CpuFallback, EnvError, ParseError};
 pub use threshold::{Threshold, ThresholdError};
-pub use tokens::{Hotspot, SentenceScore, TokenShares, Verdict};
+pub use tokens::{SentenceScore, Span, SpanLabel, TokenShares};
 use tuning::{Concurrency, Strategy};
 
 /// The constants behind [`Analysis::classification`] and [`Analysis::strength`], beyond the
@@ -212,7 +233,7 @@ impl Detector {
         Ok(self)
     }
 
-    /// Override the calibrated four-way verdict with a binary threshold (`AI` if
+    /// Override the calibrated four-way classification with a binary threshold (`AI` if
     /// `ai_probability >= threshold`, else `Human`); see [`Threshold`].
     #[must_use]
     pub const fn with_threshold(mut self, threshold: Threshold) -> Self {
@@ -220,7 +241,7 @@ impl Detector {
         self
     }
 
-    /// The explicit binary threshold override, or `None` for calibrated four-way verdicts.
+    /// The explicit binary threshold override, or `None` for calibrated four-way classifications.
     #[must_use]
     pub const fn threshold(&self) -> Option<Threshold> {
         self.threshold
@@ -295,8 +316,9 @@ impl Detector {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::DeviceInit`] if the accelerator fails to prepare. An automatically
-    /// selected accelerator still scores on Flex afterwards (with [`CpuFallback::Enabled`]).
+    /// Returns [`Error::DeviceInit`] if the accelerator fails to prepare. A failed preparation is
+    /// not retried in this process. An automatically selected accelerator still scores on Flex
+    /// afterwards (with [`CpuFallback::Enabled`]).
     pub fn warm_up(&self) -> Result<()> {
         #[cfg(accelerated)]
         if self.resolved.backend.is_accelerated() {
@@ -355,7 +377,7 @@ impl Detector {
     /// scored, and otherwise the first error [`Self::analyze_each`] gives; use
     /// [`Self::analyze_each`] for a result per text.
     pub fn analyze_batch<'t, T: AsRef<str>>(&self, texts: &'t [T]) -> Result<Vec<Analysis<'t>>> {
-        if texts.is_empty() || texts.iter().any(|text| text.as_ref().trim().is_empty()) {
+        if texts.is_empty() || first_blank(texts).is_some() {
             return Err(Error::EmptyInput);
         }
         self.analyze_each(texts).into_iter().collect()
@@ -377,7 +399,6 @@ impl Detector {
     }
 
     fn analyze_strs<'t>(&self, texts: &[&'t str]) -> Vec<Result<Analysis<'t>>> {
-        let is_blank = |text: &&str| text.trim().is_empty();
         let valid: Vec<&str> = texts.iter().copied().filter(|t| !is_blank(t)).collect();
         let mut scored = if valid.is_empty() {
             Vec::new()
@@ -393,7 +414,7 @@ impl Detector {
         texts
             .iter()
             .map(|&text| {
-                if is_blank(&text) {
+                if is_blank(text) {
                     Err(Error::EmptyInput)
                 } else {
                     scored
@@ -413,6 +434,21 @@ impl Detector {
     pub fn classify<T: AsRef<str> + ?Sized>(&self, text: &T) -> Result<Classification> {
         self.analyze(text).map(|analysis| analysis.classification())
     }
+}
+
+/// Whether `text` is empty or only whitespace, which the analysis functions reject with
+/// [`Error::EmptyInput`].
+fn is_blank(text: &str) -> bool {
+    text.trim().is_empty()
+}
+
+/// The index of the first blank text (empty or only whitespace) in `texts`, if any.
+///
+/// [`Detector::analyze_batch`] rejects a batch with such a text before scoring anything, so a
+/// caller can use this to say which one.
+#[must_use]
+pub fn first_blank<T: AsRef<str>>(texts: &[T]) -> Option<usize> {
+    texts.iter().position(|text| is_blank(text.as_ref()))
 }
 
 /// [`Detector::analyze`] with the default detector.
@@ -470,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn default_detector_uses_calibrated_four_way_verdict() {
+    fn default_detector_uses_calibrated_four_way_classification() {
         assert!(Detector::new().threshold().is_none());
         assert_eq!(
             Detector::new()
@@ -492,6 +528,29 @@ mod tests {
                 .fallback_report()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn blank_input_error_says_whitespace_counts() {
+        assert_eq!(
+            Error::EmptyInput.to_string(),
+            "input text is empty or only whitespace"
+        );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn chunks_spans_and_sentences_serialize() {
+        let text = "This is a test text. It has a few sentences in it. Here is another one.";
+        let analysis = Detector::new().analyze(text).unwrap();
+        let chunks = serde_json::to_value(analysis.chunks()).unwrap();
+        assert_eq!(chunks[0]["range"]["start"], 0);
+        assert!(chunks[0]["ai_probability"].is_number());
+        let spans = serde_json::to_value(analysis.spans()).unwrap();
+        assert!(spans[0]["label"].is_string());
+        assert!(spans[0]["range"]["end"].is_number());
+        let sentences = serde_json::to_value(analysis.top_ai_sentences(1)).unwrap();
+        assert!(sentences[0]["text"].is_string());
     }
 
     #[test]
@@ -519,6 +578,13 @@ mod tests {
     }
 
     #[test]
+    fn first_blank_names_the_text_the_batch_rejects() {
+        assert_eq!(first_blank(&["a", "  ", ""]), Some(1));
+        assert_eq!(first_blank(&["a", "b"]), None);
+        assert_eq!(first_blank::<&str>(&[]), None);
+    }
+
+    #[test]
     fn blank_text_is_an_error() {
         analyze("").unwrap_err();
         analyze("   \n\t  ").unwrap_err();
@@ -536,7 +602,7 @@ mod tests {
         for (text, from_batch) in texts.iter().zip(&batched) {
             let alone = detector.analyze(text).unwrap();
             assert!((alone.ai_probability() - from_batch.ai_probability()).abs() < 1e-5);
-            assert_eq!(alone.num_chunks(), from_batch.num_chunks());
+            assert_eq!(alone.chunk_count(), from_batch.chunk_count());
         }
     }
 
@@ -658,7 +724,11 @@ mod tests {
                             want.ai_probability(),
                             got.ai_probability()
                         );
-                        assert_eq!(want.num_chunks(), got.num_chunks(), "{strategy:?} text {i}");
+                        assert_eq!(
+                            want.chunk_count(),
+                            got.chunk_count(),
+                            "{strategy:?} text {i}"
+                        );
                         for (k, (w, g)) in want.chunks().iter().zip(got.chunks()).enumerate() {
                             assert!(
                                 approx::abs_diff_eq!(
@@ -686,7 +756,7 @@ mod tests {
                     the nature of statistical language models and their outputs. "
             .repeat(150);
         let analysis = analyze(&long).unwrap();
-        assert!(analysis.num_chunks() > 8, "got {}", analysis.num_chunks());
+        assert!(analysis.chunk_count() > 8, "got {}", analysis.chunk_count());
         assert!(analysis.chunk_dispersion().is_some());
         assert!(!analysis.warnings().truncated);
         assert_eq!(analysis.truncation(), None);
@@ -707,20 +777,20 @@ mod tests {
     }
 
     #[test]
-    fn chunks_and_hotspots_are_slices_of_the_input() {
+    fn chunks_and_spans_are_slices_of_the_input() {
         let text =
             "Each sentence here adds a handful of tokens to the running document. ".repeat(300);
         let analysis = analyze(&text).unwrap();
         let chunks = analysis.chunks();
-        assert_eq!(chunks.len(), analysis.num_chunks());
+        assert_eq!(chunks.len(), analysis.chunk_count());
         let mut previous_end = 0;
         for chunk in &chunks {
             assert_eq!(chunk.text(), &text[chunk.range().clone()]);
             assert!(chunk.range().start >= previous_end);
             previous_end = chunk.range().end;
         }
-        for spot in analysis.hotspots() {
-            assert_eq!(spot.text(), &text[spot.range().clone()]);
+        for span in analysis.spans() {
+            assert_eq!(span.text(), &text[span.range().clone()]);
         }
         // Chunks tile the text apart from at most the whitespace the cleaner trimmed.
         assert!(chunks[0].range().start < 2 && text.len() - previous_end < 2);
@@ -731,7 +801,7 @@ mod tests {
         // `""` (two quote characters) is non-blank but cleans to nothing: the model's slot-0 rule
         // still yields one chunk score, so one (empty) chunk must match it.
         let analysis = analyze("\"\"").unwrap();
-        assert_eq!(analysis.num_chunks(), 1);
+        assert_eq!(analysis.chunk_count(), 1);
         assert_eq!(analysis.chunks().len(), 1);
     }
 
@@ -753,11 +823,11 @@ mod tests {
                 end = range.end;
             }
             let mut end = 0;
-            for spot in analysis.hotspots() {
-                let range = spot.range().clone();
+            for span in analysis.spans() {
+                let range = span.range().clone();
                 assert!(text.is_char_boundary(range.start) && text.is_char_boundary(range.end));
-                assert!(range.start >= end, "hotspots overlap");
-                assert_eq!(spot.text(), &text[range.clone()]);
+                assert!(range.start >= end, "spans overlap");
+                assert_eq!(span.text(), &text[range.clone()]);
                 end = range.end;
             }
         }

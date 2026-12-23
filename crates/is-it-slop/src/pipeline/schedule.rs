@@ -31,7 +31,7 @@ const MAX_INPUT_BYTES: usize = MAX_CHUNKS_PER_DOCUMENT * 256 * 64;
 pub enum Concurrency {
     /// One pass at a time.
     Sequential,
-    /// Passes run on rayon's global pool.
+    /// Passes run on rayon's global pool. Without the `parallel` feature they run one at a time.
     Concurrent,
 }
 

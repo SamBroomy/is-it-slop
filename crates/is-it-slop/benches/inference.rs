@@ -209,7 +209,7 @@ fn document_length(c: &mut Criterion) {
     let predictor = warmed(&corpus);
     let chunk_counts: Vec<usize> = corpus
         .iter()
-        .map(|text| predictor.analyze(text).map_or(0, |a| a.num_chunks()))
+        .map(|text| predictor.analyze(text).map_or(0, |a| a.chunk_count()))
         .collect();
 
     // The document nearest each target; the id carries its real chunk count.

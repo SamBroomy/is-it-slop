@@ -29,6 +29,7 @@ writeFileSync(
       version: main.version,
       description: `The ${platform.os}-${platform.cpu}${platform.libc ? `-${platform.libc}` : ""} binary of is-it-slop. Install is-it-slop instead.`,
       license: main.license,
+      homepage: main.homepage,
       repository: main.repository,
       os: [platform.os],
       cpu: [platform.cpu],

@@ -135,18 +135,10 @@ const MIN_BYTES_FOR_PARALLEL: usize = 1_000_000;
 #[cfg(feature = "parallel")]
 fn tokenize_texts_par(texts: &[&str]) -> Vec<Vec<TokenId>> {
     let tokenizer = &*TOKENIZER;
-
-    // Use chunking to reduce thread synchronization overhead
-    // Process ~100-1000 chunks instead of creating millions of parallel tasks
-    let chunk_size = (texts.len() / 100).max(1000);
-
-    let token_chunks: Vec<Vec<Vec<TokenId>>> = texts
-        .par_chunks(chunk_size)
-        .map(|chunk| chunk.iter().map(|text| tokenizer.encode(text)).collect())
-        .collect();
-
-    // Flatten chunks into single Vec
-    token_chunks.into_iter().flatten().collect()
+    texts
+        .par_iter()
+        .map(|text| tokenizer.encode(text))
+        .collect()
 }
 
 fn tokenize_texts(texts: &[&str]) -> Vec<Vec<TokenId>> {
@@ -189,14 +181,9 @@ pub fn tokenize_one(text: &str) -> Vec<TokenId> {
 
 /// Tokenize texts with `joint-32k`.
 ///
-/// With the `parallel` feature, large workloads (>= 1,000 texts, or >= 8 texts totalling >= 1 MB)
-/// run in parallel.
-///
-/// # Arguments
-/// * `texts` - Input documents
-///
-/// # Returns
-/// Vector of token ID sequences, one per input text
+/// Returns one token id sequence per text. With the `parallel` feature, large workloads (>= 1,000
+/// texts, or >= 8 texts totalling >= 1 MB) run in parallel.
+#[must_use]
 pub fn tokenize<T: AsRef<str>>(texts: &[T]) -> Vec<Vec<TokenId>> {
     tokenize_strs(&crate::as_strs(texts))
 }
@@ -244,6 +231,19 @@ mod tests {
         let tokens = tokenize(&texts);
         assert_eq!(tokens.len(), 2);
         assert_ne!(tokens[0].len(), 0);
+    }
+
+    #[cfg(feature = "parallel")]
+    #[test]
+    fn large_batches_tokenize_in_parallel_in_input_order() {
+        let texts: Vec<String> = (0..8)
+            .map(|i| format!("Document {i}. {}", "Some words to tokenize. ".repeat(6_000)))
+            .collect();
+        assert!(texts.iter().map(String::len).sum::<usize>() >= MIN_BYTES_FOR_PARALLEL);
+        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        assert!(should_use_parallel(&refs));
+        let expected: Vec<_> = refs.iter().map(|text| tokenize_one(text)).collect();
+        assert_eq!(tokenize(&texts), expected);
     }
 
     #[test]

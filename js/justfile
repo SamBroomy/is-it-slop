@@ -5,11 +5,12 @@
 set working-directory := '.'
 set script-interpreter := ['bash', '-euo', 'pipefail']
 
-# Show available JS/TS recipes
+[private]
 default:
     @just --list
 
-# Build the WebAssembly package (`js/wasm/pkg/` + compiled `js/wasm/dist/`) with WASM SIMD128
+# Build the WebAssembly package (`js/wasm/pkg/` + compiled `js/wasm/dist/`) with WASM SIMD128.
+# The model and tokenizer are ~14 of the ~16.7 MB. `wasm-opt -Oz` saves 2% raw but compresses 1% worse, so it is not run.
 [group('wasm')]
 build-wasm:
     RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" cargo build --profile dist --config 'profile.dist.strip=false' --locked --target wasm32-unknown-unknown -p is-it-slop-wasm

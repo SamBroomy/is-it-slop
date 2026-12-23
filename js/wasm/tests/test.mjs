@@ -23,6 +23,9 @@ const HUMAN_TEXT =
   "are created equal. Now we are engaged in a great civil war, testing whether that " +
   "nation, or any nation so conceived and so dedicated, can long endure.";
 
+/** A float32 widened to a double prints 17 digits; its shortest decimal form has at most 9. */
+const isShortF32 = (x) => Number(x.toPrecision(9)) === x;
+
 const AI_TEXT =
   "Artificial intelligence has fundamentally transformed the landscape of modern technology, " +
   "revolutionizing industries ranging from healthcare to finance. By leveraging sophisticated " +
@@ -56,12 +59,12 @@ test("analyzes human and AI text and matches classify", () => {
       1e-4,
   );
   assert.ok(human.tokenCount > 0);
-  assert.equal(human.chunks.length, human.numChunks);
-  assert.ok(Array.isArray(human.hotspots) && human.hotspots.length > 0);
+  assert.equal(human.chunks.length, human.chunkCount);
+  assert.ok(Array.isArray(human.spans) && human.spans.length > 0);
   assert.ok(ai.topAiSentences.length > 0 && ai.topAiSentences.length <= 2);
 
   const minimal = analyze(AI_TEXT);
-  assert.equal(minimal.hotspots, null);
+  assert.equal(minimal.spans, null);
   assert.deepEqual(minimal.topAiSentences, []);
 });
 
@@ -112,11 +115,11 @@ test("UTF-16 offsets slice surrogate pairs accurately", () => {
     );
     text.slice(chunk.start, chunk.end);
   }
-  for (const spot of result.hotspots) {
+  for (const span of result.spans) {
     assert.ok(
-      spot.start >= 0 && spot.start <= spot.end && spot.end <= text.length,
+      span.start >= 0 && span.start <= span.end && span.end <= text.length,
     );
-    assert.ok(text.slice(spot.start, spot.end).length > 0);
+    assert.ok(text.slice(span.start, span.end).length > 0);
   }
   for (const sent of result.topAiSentences) {
     assert.ok(
@@ -138,6 +141,49 @@ test("truncation reports what the model read", () => {
   assert.equal(cut.tokensRead, long.tokenCount);
   assert.ok(cut.charsRead > 0 && cut.charsRead < cut.charsTotal);
   assert.equal(cut.charsTotal, text.length);
+});
+
+test("an analysis has exactly the fields the Analysis interface declares", () => {
+  const source = readFileSync(
+    new URL("../src/shared.ts", import.meta.url),
+    "utf8",
+  );
+  const body = source.split("export interface Analysis ")[1].split("\n}")[0];
+  const declared = [...body.matchAll(/^ {2}(\w+)\??:/gm)]
+    .map((match) => match[1])
+    .toSorted();
+  assert.deepEqual(Object.keys(analyze(HUMAN_TEXT)).toSorted(), declared);
+});
+
+test("the core decides what is blank", () => {
+  // U+0085 is whitespace to the core but not to JavaScript's trim(); U+FEFF is the reverse.
+  assert.throws(() => analyze("\u0085"), RangeError);
+  assert.throws(() => analyzeBatch([HUMAN_TEXT, "\u0085"]), RangeError);
+  assert.equal(analyzeEach(["\u0085"])[0], null);
+  assert.ok(analyze("\uFEFF").aiProbability >= 0);
+});
+
+test("a batch with a blank text is refused, naming it", () => {
+  assert.throws(
+    () => analyzeBatch([HUMAN_TEXT, AI_TEXT, "\u0085"]),
+    new RangeError(
+      "texts[2] is blank; use analyzeEach to keep blank texts as null",
+    ),
+  );
+});
+
+test("a lone surrogate is replaced, not rejected", () => {
+  assert.ok(analyze(`${HUMAN_TEXT} \ud800 end`).aiProbability >= 0);
+});
+
+test("probabilities print as their shortest f32 decimal", () => {
+  const result = analyze(AI_TEXT, { threshold: 0.3 });
+  assert.equal(result.threshold, 0.3);
+  assert.ok(
+    isShortF32(result.aiProbability) && isShortF32(result.humanProbability),
+  );
+  assert.ok(result.tokenProbabilities.every(isShortF32));
+  assert.ok(isShortF32(DOC_AI_THRESHOLD) && isShortF32(MIXED_MIN_SHARE));
 });
 
 test("validates invalid inputs", () => {

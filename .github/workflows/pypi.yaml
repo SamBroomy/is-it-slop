@@ -18,12 +18,36 @@ on:
 permissions:
   contents: read
 
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
 jobs:
+  validate:
+    name: Validate inputs
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require a tag when publishing manually
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && inputs.tag == ''
+        run: |
+          echo "publish requires an explicit tag (e.g. v0.7.0)" >&2
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG || github.ref }}
+          persist-credentials: false
+      # maturin takes the wheel version from Cargo.toml, so a tag that disagrees would publish another version.
+      - name: Tag matches the Cargo.toml version
+        if: env.TAG != ''
+        run: |
+          version=$(sed -n 's/^version *= *"\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test "${TAG#v}" = "$version" || { echo "tag $TAG does not match Cargo.toml version $version" >&2; exit 1; }
+
   # =============================================================================
   # Build Python Wheels for all platforms
   # =============================================================================
   build-wheels:
     name: Build wheels (${{ matrix.platform.target }}, ${{ matrix.python-crate.name }})
+    needs: validate
     runs-on: ${{ matrix.platform.runner }}
     permissions:
       contents: read
@@ -97,6 +121,7 @@ jobs:
           RUSTFLAGS: ${{ matrix.platform.rustflags }}
         with:
           target: ${{ matrix.platform.target }}
+          maturin-version: v1.16.0
           args: --profile dist --locked --features ${{ matrix.platform.features }} --out dist --interpreter 3.11 3.12 3.13 3.14 3.15
           rust-toolchain: 1.100.1
           manylinux: ${{ matrix.platform.manylinux }}
@@ -114,7 +139,7 @@ jobs:
         if: matrix.platform.smoke-test
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: latest-known
+          version: 0.13.12
           require-checksums: true
           enable-cache: false
       # Wheels built for the runner's own platform run the binding tests against the release build,
@@ -145,6 +170,7 @@ jobs:
 
   build-sdist:
     name: Build source distribution
+    needs: validate
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -161,7 +187,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: latest-known
+          version: 0.13.12
           require-checksums: true
           enable-cache: false
       # `--no-sources` builds as pip and other frontends will, without the workspace's uv sources.
@@ -212,7 +238,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: latest-known
+          version: 0.13.12
           require-checksums: true
           enable-cache: false
       - name: Publish to PyPI

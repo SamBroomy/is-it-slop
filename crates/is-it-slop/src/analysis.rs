@@ -1,7 +1,7 @@
 //! The result of analysing one text.
 //!
 //! An [`Analysis`] borrows the text it was made from. The document probability and the shares are
-//! computed once, from calibrated scores; the stretches behind them ([`Analysis::hotspots`],
+//! computed once, from calibrated scores; the stretches behind them ([`Analysis::spans`],
 //! [`Analysis::chunks`]) are slices of that same text, cut with the token spans recorded while
 //! encoding, so asking for them never tokenizes again and cannot be given the wrong text.
 //!
@@ -20,7 +20,7 @@
 //!
 //! The network also scores every token into three classes via a Potts CRF snapped to sentence
 //! boundaries. [`Analysis::shares`] says what fraction of the document reads as AI, AI-assisted or
-//! human, and [`Analysis::hotspots`] marks where.
+//! human, and [`Analysis::spans`] marks where.
 
 use core::ops::Range;
 
@@ -31,15 +31,14 @@ use crate::{
     calibration::BranchScores,
     model::{DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, SHORT_TEXT_WARNING_TOKENS},
     pipeline::Scored,
-    tokens::{Hotspot, SentenceScore, TokenScores, TokenShares},
+    tokens::{SentenceScore, Span, TokenScores, TokenShares},
 };
 
-/// The fewest tokens a text needs for a verdict.
+/// The fewest tokens a text needs to be classified.
 ///
 /// Shorter texts are [`Classification::Uncertain`] with [`Basis::TooShort`] unless a
-/// [`Threshold`] forces a binary verdict. On holdout documents cut to
-/// fewer tokens the document score barely ranks AI above human (AUC 0.49 at one token, 0.66 at
-/// 8-15, 0.72 at 16-23), so a verdict below this would be little better than a guess.
+/// [`Threshold`] forces a binary result. On holdout documents cut short, the score separates
+/// AI from human poorly (AUC 0.57 at 1 token, 0.74 at 8-15, 0.81 at 16-23).
 pub const MIN_JUDGED_TOKENS: usize = 16;
 
 /// Documents at least this long, with at least [`MIXED_MIN_SHARE`] of tokens in both the AI and
@@ -64,7 +63,7 @@ const MIXED_ASSISTED_MAX_AI: f32 = 0.50;
 /// the Human band's edge from about 27% to about 12%.
 pub const STRENGTH_LOGIT_MARGIN: f32 = 1.0;
 
-/// How far past their minimum the shares behind a `Mixed` verdict must be for it to be
+/// How far past their minimum the shares behind a `Mixed` classification must be for it to be
 /// [`Strength::Clear`].
 pub const STRENGTH_SHARE_MARGIN: f32 = 0.10;
 
@@ -84,7 +83,7 @@ pub struct Warnings {
     /// The text is short enough that its probability is markedly less reliable.
     pub short_text: bool,
     /// The token shares meet a `Mixed` rule (see [`Analysis::classification`]), whatever the
-    /// verdict.
+    /// classification.
     pub mixed_content: bool,
     /// The text was longer than the model reads; the result covers its first part, which
     /// [`Analysis::truncation`] measures.
@@ -107,6 +106,7 @@ pub struct Truncation {
 
 /// One chunk of the text the model scored: a stretch of the input and the chunk's AI probability.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Chunk<'t> {
     text: &'t str,
     range: Range<usize>,
@@ -153,8 +153,8 @@ impl<'t> Chunk<'t> {
 ///     analysis.classification(),
 ///     analysis.ai_probability() * 100.0
 /// );
-/// for spot in analysis.hotspots() {
-///     println!("{:?}: {}", spot.verdict(), spot.text());
+/// for span in analysis.spans() {
+///     println!("{:?}: {}", span.label(), span.text());
 /// }
 /// # Ok::<(), is_it_slop::Error>(())
 /// ```
@@ -227,7 +227,7 @@ impl<'t> Analysis<'t> {
         1.0 - self.ai_probability
     }
 
-    /// Separate calibrated AI probabilities from the syntactic and lexical branches.
+    /// Separate calibrated AI probabilities from the structure and word-choice branches.
     #[must_use]
     pub const fn branch_scores(&self) -> BranchScores {
         self.branches
@@ -242,7 +242,7 @@ impl<'t> Analysis<'t> {
         self.threshold
     }
 
-    /// Verdict for this text.
+    /// Classification of this text.
     ///
     /// With the default detector this returns one of four states:
     /// - [`Classification::Uncertain`] with [`Basis::TooShort`] when the text has fewer than
@@ -397,13 +397,13 @@ impl<'t> Analysis<'t> {
     /// the stretch of the text each covers. Runs are snapped to sentences, and a run shorter than
     /// the model's minimum run length is absorbed into its longer neighbour.
     #[must_use]
-    pub fn hotspots(&self) -> Vec<Hotspot<'t>> {
-        self.tokens.hotspots(self.text, &self.spans)
+    pub fn spans(&self) -> Vec<Span<'t>> {
+        self.tokens.spans(self.text, &self.spans)
     }
 
     /// Number of chunks the text was split into (at least one).
     #[must_use]
-    pub const fn num_chunks(&self) -> usize {
+    pub const fn chunk_count(&self) -> usize {
         self.chunk_probabilities.len()
     }
 
@@ -631,7 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn texts_under_the_floor_are_too_short_unless_a_threshold_forces_a_verdict() {
+    fn texts_under_the_floor_are_too_short_unless_a_threshold_forces_a_classification() {
         let decided = |a: Analysis<'_>| (a.classification(), a.basis(), a.strength());
         for n in [0, MIN_JUDGED_TOKENS - 1] {
             let analysis = fake("", 8.0, &[14], &vec![tok_ai(); n]);

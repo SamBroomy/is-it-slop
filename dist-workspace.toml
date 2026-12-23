@@ -24,6 +24,8 @@ formula               = "is-it-slop"
 install-path          = ["$XDG_BIN_HOME/", "$XDG_DATA_HOME/../bin", "~/.local/bin"]
 install-updater       = false
 create-release        = false
+# The MSI template is edited by hand: dist would name the product `is-it-slop-cli`, after the crate.
+allow-dirty           = ["msi"]
 pr-run-mode           = "plan"
 global-artifacts-jobs = ["./build-deb"]
 publish-jobs          = [

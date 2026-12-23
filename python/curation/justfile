@@ -3,6 +3,7 @@
 
 package := "curation"
 
+[private]
 default:
     @just --list
 

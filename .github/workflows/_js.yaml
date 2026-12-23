@@ -13,6 +13,7 @@ jobs:
   bindings:
     name: WASM and Node.js bindings on Node ${{ matrix.node-version }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -32,10 +33,10 @@ jobs:
       # wasm-bindgen-cli must match the wasm-bindgen version in Cargo.lock.
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just,wasm-bindgen-cli@0.2.130,wasm-tools
-      # `just js::build-*` compiles the TypeScript wrappers; the flake pins the same major.
+          tool: just,wasm-bindgen-cli@0.2.130,wasm-tools@1.263.0
+      # `just js::build-*` compiles the TypeScript wrappers; the flake pins the same major, CI an exact version.
       - name: Install the TypeScript compiler
-        run: npm install --global typescript@7 # zizmor: ignore[adhoc-packages] the packages have no lockfile; tsc only compiles
+        run: npm install --global typescript@7.1.2 # zizmor: ignore[adhoc-packages] the packages have no lockfile; tsc only compiles
       - name: Test the WASM package
         run: just js::test-wasm
       - name: Test the Node.js addon

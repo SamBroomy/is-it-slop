@@ -5,6 +5,7 @@ package := "training"
 default_torch := if os() == "macos" { "cpu" } else { "cu135" }
 torch := env("TRAINING_TORCH", default_torch)
 
+[private]
 default:
     @just --list
 

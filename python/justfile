@@ -1,5 +1,6 @@
 # Python bindings recipes. Run from repo root as `just python::<recipe>`.
 
+[private]
 default:
     @just --list
 
@@ -13,7 +14,7 @@ build:
 wheels:
     uv run --directory python/is-it-slop maturin build --release
 
-# Format Python sources with Ruff (imports and formatter)
+# Format Python with Ruff and apply all its fixes, including unsafe ones
 [no-cd]
 fmt:
     uv run --no-sync ruff check --fix --unsafe-fixes --force-exclude .

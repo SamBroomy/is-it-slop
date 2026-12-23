@@ -29,6 +29,7 @@ hooks = [
 repo  = "local"
 hooks = [
     { id = "just-fmt", name = "just fmt", description = "Check justfile formatting", entry = "just fmt-check-just", language = "system", files = '(^|/)justfile$|\.just$', pass_filenames = false },
+    { id = "license-copies", name = "license copies", description = "Check package LICENSE copies match the root LICENSE", entry = "just lint-license", language = "system", files = '(^|/)LICENSE$', pass_filenames = false },
     { id = "typos", name = "typos", description = "Check spelling", entry = "just lint-typos", language = "system", pass_filenames = false },
     { id = "shellcheck", name = "shellcheck", description = "Lint shell scripts", entry = "just lint-shell", language = "system", files = '\.sh$', pass_filenames = false },
     { id = "nix-lint", name = "nix lint", description = "Check Nix formatting and lint with nixfmt, statix, deadnix and nixf-tidy", entry = "just lint-nix", language = "system", files = '\.nix$', pass_filenames = false },

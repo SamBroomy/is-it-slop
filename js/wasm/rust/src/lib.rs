@@ -1,13 +1,8 @@
 //! WebAssembly (`wasm-bindgen`) bindings for `is-it-slop`.
 //!
 //! Targets `wasm32-unknown-unknown` using `is-it-slop`'s single-threaded pure-Rust `burn-flex`
-//! backend (`default-features = false`). Offsets in serialized `Chunk`, `Hotspot`, and
+//! backend (`default-features = false`). Offsets in serialized `Chunk`, `Span`, and
 //! `SentenceScore` objects are UTF-16 code units matching JavaScript's `String.prototype.slice`.
-
-#![expect(
-    clippy::missing_const_for_fn,
-    reason = "wasm-bindgen exports are called across the JS/WASM boundary"
-)]
 
 use std::{num::NonZeroUsize, ops::Range};
 
@@ -15,6 +10,7 @@ use is_it_slop::{
     Analysis, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error, MIN_JUDGED_TOKENS,
     MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, ThresholdError,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
+    first_blank,
     offsets::Cursor,
     tuning::Concurrency,
 };
@@ -31,7 +27,7 @@ pub struct AnalyzeOptions {
     /// Whether forward passes run concurrently; `None` keeps the library default. Without
     /// threads in this build, passes run one after another either way.
     pub concurrent: Option<bool>,
-    /// Whether to include CRF sentence-aligned hotspots.
+    /// Whether to include CRF sentence-aligned spans.
     pub spans: bool,
     /// Maximum number of top AI-leaning sentences to include (`0` omits them).
     pub top_sentences: usize,
@@ -48,10 +44,10 @@ struct ChunkDto {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct HotspotDto {
+struct SpanDto {
     start: usize,
     end: usize,
-    verdict: &'static str,
+    label: &'static str,
     tokens: usize,
     ai_probability: f32,
 }
@@ -78,13 +74,13 @@ struct TruncationDto {
 struct AnalysisDto<'a> {
     ai_probability: f32,
     human_probability: f32,
-    syntactic_ai_probability: f32,
-    lexical_ai_probability: f32,
-    branch_disagreement: f32,
+    structure_ai_probability: f32,
+    word_choice_ai_probability: f32,
+    branch_gap: f32,
     classification: &'static str,
     basis: &'static str,
     strength: &'static str,
-    num_chunks: usize,
+    chunk_count: usize,
     chunk_dispersion: Option<f32>,
     token_count: usize,
     ai_share: f32,
@@ -96,7 +92,7 @@ struct AnalysisDto<'a> {
     is_truncated: bool,
     truncation: Option<TruncationDto>,
     chunks: Vec<ChunkDto>,
-    hotspots: Option<Vec<HotspotDto>>,
+    spans: Option<Vec<SpanDto>>,
     top_ai_sentences: Vec<SentenceScoreDto>,
     threshold: Option<f32>,
     token_probabilities: &'a [f32],
@@ -123,18 +119,18 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
         })
         .collect();
 
-    let hotspots = options.spans.then(|| {
+    let spans = options.spans.then(|| {
         analysis
-            .hotspots()
+            .spans()
             .iter()
-            .map(|spot| {
-                let Range { start, end } = cursor.range(spot.range());
-                HotspotDto {
+            .map(|span| {
+                let Range { start, end } = cursor.range(span.range());
+                SpanDto {
                     start: start.utf16,
                     end: end.utf16,
-                    verdict: spot.verdict().as_str(),
-                    tokens: spot.tokens(),
-                    ai_probability: spot.probability(),
+                    label: span.label().as_str(),
+                    tokens: span.tokens(),
+                    ai_probability: span.ai_probability(),
                 }
             })
             .collect()
@@ -158,13 +154,13 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
     AnalysisDto {
         ai_probability,
         human_probability: 1.0 - ai_probability,
-        syntactic_ai_probability: branches.syntactic_ai_probability(),
-        lexical_ai_probability: branches.lexical_ai_probability(),
-        branch_disagreement: branches.disagreement(),
+        structure_ai_probability: branches.structure_ai_probability(),
+        word_choice_ai_probability: branches.word_choice_ai_probability(),
+        branch_gap: branches.gap(),
         classification: analysis.classification().as_str(),
         basis: analysis.basis().as_str(),
         strength: analysis.strength().as_str(),
-        num_chunks: analysis.num_chunks(),
+        chunk_count: analysis.chunk_count(),
         chunk_dispersion: analysis.chunk_dispersion(),
         token_count: analysis.token_count(),
         ai_share: shares.ai(),
@@ -180,18 +176,27 @@ fn to_dto<'a>(analysis: &'a Analysis<'_>, options: AnalyzeOptions) -> AnalysisDt
             chars_total: cut.chars_total,
         }),
         chunks,
-        hotspots,
+        spans,
         top_ai_sentences,
         threshold: analysis.threshold().map(Threshold::value),
         token_probabilities: analysis.token_probabilities(),
     }
 }
 
+/// An `f32` as the `f64` of its shortest decimal form, so a constant reads `0.3` rather than the
+/// widened `0.30000001192092896`, as the analyses (serialized as shortest `f32` text) do.
+fn shortest(value: f32) -> f64 {
+    value
+        .to_string()
+        .parse()
+        .expect("an f32's decimal form parses as an f64")
+}
+
 #[derive(Debug, thiserror::Error)]
 enum WasmError {
-    #[error("invalid threshold: {0}")]
+    #[error(transparent)]
     Threshold(#[from] ThresholdError),
-    #[error("invalid docsPerForward: must be at least 1, got 0")]
+    #[error("docsPerForward must be an integer of at least 1, got 0")]
     ZeroDocsPerForward,
     #[error(transparent)]
     Analysis(#[from] Error),
@@ -246,15 +251,15 @@ pub fn model_version() -> String {
 /// Return the calibrated document AI threshold.
 #[must_use]
 #[wasm_bindgen]
-pub fn doc_ai_threshold() -> f32 {
-    DOC_AI_THRESHOLD
+pub fn doc_ai_threshold() -> f64 {
+    shortest(DOC_AI_THRESHOLD)
 }
 
 /// Return the calibrated document human threshold.
 #[must_use]
 #[wasm_bindgen]
-pub fn doc_human_threshold() -> f32 {
-    DOC_HUMAN_THRESHOLD
+pub fn doc_human_threshold() -> f64 {
+    shortest(DOC_HUMAN_THRESHOLD)
 }
 
 /// Return the token-count threshold below which `isShortText` is set.
@@ -264,7 +269,7 @@ pub fn short_text_warning_tokens() -> u32 {
     u32::try_from(SHORT_TEXT_WARNING_TOKENS).expect("SHORT_TEXT_WARNING_TOKENS fits u32")
 }
 
-/// Return the token count below which the default verdict is `"uncertain"` with basis
+/// Return the token count below which the default classification is `"uncertain"` with basis
 /// `"too_short"`.
 #[must_use]
 #[wasm_bindgen]
@@ -272,18 +277,18 @@ pub fn min_judged_tokens() -> u32 {
     u32::try_from(MIN_JUDGED_TOKENS).expect("MIN_JUDGED_TOKENS fits u32")
 }
 
-/// Return the minimum span share required for `Mixed`.
+/// Return the minimum token share of human and of AI text for a `mixed` classification.
 #[must_use]
 #[wasm_bindgen]
-pub fn mixed_min_share() -> f32 {
-    MIXED_MIN_SHARE
+pub fn mixed_min_share() -> f64 {
+    shortest(MIXED_MIN_SHARE)
 }
 
-/// Return the branch-disagreement threshold that flags `Uncertain` via contradiction.
+/// Return the gap between the branch scores at which they count as split.
 #[must_use]
 #[wasm_bindgen]
-pub fn branch_split_gap() -> f32 {
-    BRANCH_SPLIT_GAP
+pub fn branch_split_gap() -> f64 {
+    shortest(BRANCH_SPLIT_GAP)
 }
 
 /// Eagerly initialize the embedded model and tokenizer.
@@ -296,9 +301,26 @@ pub fn warm_up() -> Result<(), JsError> {
     Ok(Detector::new().warm_up()?)
 }
 
+/// The index of the first blank text in a JSON-encoded `string[]`, by the core's rule, so a batch
+/// can be refused before any text is scored.
+///
+/// # Errors
+///
+/// If `texts_json` is not a JSON string array.
+#[wasm_bindgen]
+pub fn first_blank_text(texts_json: &str) -> Result<Option<u32>, JsError> {
+    let texts = parse_texts(texts_json)?;
+    Ok(first_blank(&texts).map(|index| u32::try_from(index).unwrap_or(u32::MAX)))
+}
+
+fn parse_texts(texts_json: &str) -> Result<Vec<String>, JsError> {
+    serde_json::from_str(texts_json)
+        .map_err(|e| JsError::new(&format!("invalid texts payload: {e}")))
+}
+
 /// Analyze a JSON-encoded `string[]` and return a JSON-encoded `(Analysis | null)[]`.
 ///
-/// `flags` bit 0 enables CRF hotspots (`spans`).
+/// `flags` bit 0 enables CRF spans (`spans`).
 #[wasm_bindgen]
 pub fn analyze_each_raw(
     texts_json: &str,
@@ -308,8 +330,7 @@ pub fn analyze_each_raw(
     flags: u32,
     top_sentences: u32,
 ) -> Result<String, JsError> {
-    let texts: Vec<String> = serde_json::from_str(texts_json)
-        .map_err(|e| JsError::new(&format!("invalid texts payload: {e}")))?;
+    let texts = parse_texts(texts_json)?;
     let opts = AnalyzeOptions {
         threshold,
         docs_per_forward: docs_per_forward.map(|n| usize::try_from(n).unwrap_or(usize::MAX)),
@@ -345,10 +366,7 @@ mod tests {
             arr[0]["aiProbability"].is_f64(),
             "camelCase aiProbability present"
         );
-        assert!(
-            arr[0]["hotspots"].is_array(),
-            "hotspots present when spans=true"
-        );
+        assert!(arr[0]["spans"].is_array(), "spans present when spans=true");
         let chunk = &arr[0]["chunks"][0];
         let end = usize::try_from(chunk["end"].as_u64().expect("end is u64")).expect("fits usize");
         assert!(

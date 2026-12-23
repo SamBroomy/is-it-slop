@@ -5,6 +5,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The C API of is-it-slop: AI-text detection in a shared or static library.
+ *
+ * Text is UTF-8 and need not be NUL-terminated: functions take a pointer and a
+ * length in bytes. A function that can fail returns an IsItSlopStatus and
+ * writes its result through an out pointer; is_it_slop_status_message() names a
+ * status. Offsets in chunks, spans and sentences are UTF-8 byte offsets into
+ * the text.
+ *
+ * Structs only grow at the end. An options struct built against an older header
+ * keeps working through its struct_size, so start from
+ * is_it_slop_options_default(). */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -13,6 +25,7 @@ typedef enum IsItSlopStatus {
   IS_IT_SLOP_OK = 0,
   IS_IT_SLOP_ERR_NULL_POINTER = 1,
   IS_IT_SLOP_ERR_INVALID_UTF8 = 2,
+  /* A blank text (empty or only whitespace), or an empty batch */
   IS_IT_SLOP_ERR_EMPTY_INPUT = 3,
   IS_IT_SLOP_ERR_INVALID_THRESHOLD = 4,
   /* A bug inside the library; the call stopped without unwinding into C */
@@ -24,11 +37,11 @@ typedef enum IsItSlopStatus {
   IS_IT_SLOP_ERR_BACKEND_UNAVAILABLE = 9,
   IS_IT_SLOP_ERR_INVALID_CPU_FALLBACK = 10,
   /* `struct_size` is too small; start from is_it_slop_options_default() */
-  IS_IT_SLOP_ERR_INVALID_OPTIONS = 12,
+  IS_IT_SLOP_ERR_INVALID_OPTIONS = 11,
   /* The accelerator failed to initialise, or failed with no Flex fallback */
-  IS_IT_SLOP_ERR_DEVICE = 13,
+  IS_IT_SLOP_ERR_DEVICE = 12,
   /* An IS_IT_SLOP_* variable read for a FROM_ENV option has an unknown value */
-  IS_IT_SLOP_ERR_INVALID_ENV = 14
+  IS_IT_SLOP_ERR_INVALID_ENV = 13
 } IsItSlopStatus;
 
 /* Each FROM_ENV value reads its IS_IT_SLOP_* environment variable, else the
@@ -71,16 +84,32 @@ typedef enum IsItSlopStrength {
   IS_IT_SLOP_STRENGTH_CLOSE = 1
 } IsItSlopStrength;
 
-typedef enum IsItSlopVerdict {
-  IS_IT_SLOP_VERDICT_HUMAN = 0,
-  IS_IT_SLOP_VERDICT_AI_ASSISTED = 1,
-  IS_IT_SLOP_VERDICT_AI = 2
-} IsItSlopVerdict;
+typedef enum IsItSlopSpanLabel {
+  IS_IT_SLOP_SPAN_LABEL_HUMAN = 0,
+  IS_IT_SLOP_SPAN_LABEL_AI_ASSISTED = 1,
+  IS_IT_SLOP_SPAN_LABEL_AI = 2
+} IsItSlopSpanLabel;
 
-/* Start from is_it_slop_options_default(), which sets struct_size. */
+/* Each field is an enum above, stored as an int by the library. */
+typedef char
+    is_it_slop_enums_are_int[(sizeof(IsItSlopStatus) == sizeof(int) &&
+                              sizeof(IsItSlopBackend) == sizeof(int) &&
+                              sizeof(IsItSlopCpuFallback) == sizeof(int) &&
+                              sizeof(IsItSlopClassification) == sizeof(int) &&
+                              sizeof(IsItSlopBasis) == sizeof(int) &&
+                              sizeof(IsItSlopStrength) == sizeof(int) &&
+                              sizeof(IsItSlopSpanLabel) == sizeof(int))
+                                 ? 1
+                                 : -1]; /* fails to compile under -fshort-enums
+                                         */
+
+/* Start from is_it_slop_options_default(), which sets struct_size. Passing NULL
+ * instead of options uses the defaults. */
 typedef struct IsItSlopOptions {
   /* sizeof(IsItSlopOptions) as compiled; later fields keep their defaults */
   size_t struct_size;
+  /* Binary AI/Human threshold in [0, 1] instead of the four-way classification
+   */
   bool has_threshold;
   float threshold;
   /* Batch scheduling: changes speed, never results */
@@ -88,7 +117,9 @@ typedef struct IsItSlopOptions {
   size_t docs_per_forward; /* at least 1 */
   bool has_concurrent;
   bool concurrent;
+  /* Fill IsItSlopAnalysis.spans */
   bool spans;
+  /* Fill top_ai_sentences with up to this many sentences (0 for none) */
   size_t top_sentences;
   /* Inference backend; IS_IT_SLOP_BACKEND_AUTO picks the first available GPU,
    * else Flex. */
@@ -120,13 +151,13 @@ typedef struct IsItSlopChunk {
   float human_probability;
 } IsItSlopChunk;
 
-typedef struct IsItSlopHotspot {
+typedef struct IsItSlopSpan {
   size_t start;
   size_t end;
-  IsItSlopVerdict verdict;
+  IsItSlopSpanLabel label;
   size_t tokens;
   float ai_probability;
-} IsItSlopHotspot;
+} IsItSlopSpan;
 
 typedef struct IsItSlopSentenceScore {
   size_t start;
@@ -146,13 +177,13 @@ typedef struct IsItSlopTruncation {
 typedef struct IsItSlopAnalysis {
   float ai_probability;
   float human_probability;
-  float syntactic_ai_probability;
-  float lexical_ai_probability;
-  float branch_disagreement;
+  float structure_ai_probability;
+  float word_choice_ai_probability;
+  float branch_gap;
   IsItSlopClassification classification;
   IsItSlopBasis basis;
   IsItSlopStrength strength;
-  size_t num_chunks;
+  size_t chunk_count;
   bool has_chunk_dispersion;
   float chunk_dispersion;
   size_t token_count;
@@ -168,9 +199,9 @@ typedef struct IsItSlopAnalysis {
   IsItSlopTruncation truncation;
   const IsItSlopChunk *chunks;
   size_t chunks_len;
-  bool has_hotspots;
-  const IsItSlopHotspot *hotspots;
-  size_t hotspots_len;
+  bool has_spans;
+  const IsItSlopSpan *spans;
+  size_t spans_len;
   const IsItSlopSentenceScore *top_ai_sentences;
   size_t top_ai_sentences_len;
   bool has_threshold;
@@ -179,6 +210,7 @@ typedef struct IsItSlopAnalysis {
   size_t token_probabilities_len;
 } IsItSlopAnalysis;
 
+/* Items from is_it_slop_analyze_each may be NULL (a blank text). */
 typedef struct IsItSlopAnalysisBatch {
   IsItSlopAnalysis *const *items;
   size_t len;
@@ -189,6 +221,9 @@ typedef struct IsItSlopAnalysisBatch {
 
 /* Constants and defaults */
 IsItSlopOptions is_it_slop_options_default(void);
+/* This library's version, such as "0.7.0"; is_it_slop_model_version() is the
+ * model's, which changes less often. */
+const char *is_it_slop_version(void);
 const char *is_it_slop_model_version(void);
 /* Write up to `capacity` available backends into `out` and return the total
    count. Pass NULL/0 to query the count. Backends are returned in preference
@@ -214,21 +249,31 @@ IsItSlopStatus is_it_slop_fallback_report(const IsItSlopOptions *options,
                                           IsItSlopFallbackReport *out,
                                           bool *has_report);
 
-/* Inference (byte offsets in Chunk / Hotspot / SentenceScore are UTF-8 offsets
- * into `text`) */
+/* Inference. On success free *out with is_it_slop_analysis_free() or
+ * is_it_slop_analysis_batch_free(); on error *out is NULL. Pointers inside an
+ * analysis stay valid until it is freed. Blank text returns
+ * IS_IT_SLOP_ERR_EMPTY_INPUT. */
+
+/* One text. */
 IsItSlopStatus is_it_slop_analyze(const char *text, size_t len,
                                   const IsItSlopOptions *options,
                                   IsItSlopAnalysis **out);
 
+/* One text; only its classification. */
 IsItSlopStatus is_it_slop_classify(const char *text, size_t len,
                                    const IsItSlopOptions *options,
                                    IsItSlopClassification *out);
 
+/* `count` texts, all or nothing: one blank text or count == 0 returns
+ * IS_IT_SLOP_ERR_EMPTY_INPUT before anything is scored. */
 IsItSlopStatus is_it_slop_analyze_batch(const char *const *texts,
                                         const size_t *lens, size_t count,
                                         const IsItSlopOptions *options,
                                         IsItSlopAnalysisBatch **out);
 
+/* `count` texts, each on its own: a blank text gives a NULL item and the others
+ * are still scored. A device error (IS_IT_SLOP_ERR_DEVICE) fails the whole
+ * call, and the texts already scored are freed. count == 0 gives len == 0. */
 IsItSlopStatus is_it_slop_analyze_each(const char *const *texts,
                                        const size_t *lens, size_t count,
                                        const IsItSlopOptions *options,
@@ -243,7 +288,7 @@ IsItSlopStatus is_it_slop_is_ai_at(const IsItSlopAnalysis *analysis,
                                    float threshold, bool *out);
 
 /* Memory management (safe to pass NULL). Free a batch only as a whole, never
- * its items one by one. On error, `*out` is left NULL. */
+ * its items one by one. */
 void is_it_slop_analysis_free(IsItSlopAnalysis *analysis);
 void is_it_slop_analysis_batch_free(IsItSlopAnalysisBatch *batch);
 

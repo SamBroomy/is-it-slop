@@ -19,23 +19,9 @@ version      = "0.7.0-rc.1"
 authors      = ["SamBroomy <36888606+SamBroomy@users.noreply.github.com>"]
 edition      = "2024"
 rust-version = "1.100"
-description  = "Detect AI-generated slop text using machine learning."
 readme       = "README.md"
 repository   = "https://github.com/SamBroomy/is-it-slop"
 license      = "MIT"
-keywords     = [
-    "AI-text-detector",
-    "Burn",
-    "Machine-learning",
-    "ai-slop-detector",
-    "text-classification",
-]
-categories   = [
-    "algorithms",
-    "command-line-utilities",
-    "science",
-    "text-processing",
-]
 
 [workspace.dependencies]
 # default-features = false here, not on members: Cargo 1.96+ rejects a member that tries to
@@ -61,8 +47,7 @@ pyo3               = { version = "0.30", default-features = false, features = [
     "macros",
 ] }
 rayon              = "1.11.0"
-# Disable Unicode property/case tables by default so inference binaries stay small;
-# `is-it-slop-preprocessing/training` opts into `unicode-perl` for the training-only cleaner.
+# The tokenizer's patterns need Unicode tables, which `regex-automata` enables for every build.
 regex              = { version = "1.12.2", default-features = false, features = [
     "perf",
     "std",

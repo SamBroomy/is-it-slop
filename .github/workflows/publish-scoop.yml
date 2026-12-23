@@ -45,7 +45,7 @@ jobs:
             --arg arm64 "$(sha aarch64-pc-windows-msvc)" \
             '{
               version: $version,
-              description: "Detect AI-generated text",
+              description: "Detect AI-generated text from the command line.",
               homepage: $repo,
               license: "MIT",
               architecture: {

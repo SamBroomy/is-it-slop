@@ -43,7 +43,7 @@ fn is_valid_release_tag(tag: &str) -> bool {
 
 fn print_manual_upgrade(tag: Option<&str>) {
     let url = installer_url(tag);
-    eprintln!("You can manually upgrade by running:");
+    eprintln!("To install the latest release:");
     #[cfg(not(windows))]
     eprintln!("  curl --proto '=https' --tlsv1.2 -LsSf {url} | sh");
     #[cfg(windows)]
@@ -89,19 +89,14 @@ pub(crate) fn run_update(source: InstallSource, allow_downgrade: bool) -> u8 {
         InstallSource::Standalone => update_standalone(allow_downgrade),
         InstallSource::Managed(manager) => {
             eprintln!(
-                "is-it-slop was installed with {}, which also updates it:",
-                manager.name()
+                "is-it-slop is managed by {}. To update: {}",
+                manager.name(),
+                manager.update_command()
             );
-            eprintln!("  {}", manager.update_command());
             1
         }
         InstallSource::Unknown => {
-            eprintln!(
-                "Could not tell how is-it-slop was installed, so it will not replace itself."
-            );
-            eprintln!(
-                "Update it with the tool you installed it with, or install the latest release:"
-            );
+            eprintln!("Could not tell how is-it-slop was installed.");
             print_manual_upgrade(None);
             1
         }

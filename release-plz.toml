@@ -26,6 +26,7 @@ name               = "is-it-slop"
 version_group      = "main"
 release            = true
 git_release_enable = true
+git_release_name   = "v{{ version }}"
 
 [[package]]
 name               = "is-it-slop-cli"

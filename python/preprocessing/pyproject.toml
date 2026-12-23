@@ -1,21 +1,23 @@
 [project]
 name            = "is-it-slop-preprocessing"
-dynamic         = ["version"]
 description     = "The is-it-slop text cleaner and tokenizer, for building training data (internal)."
+readme          = { file = "./README.md", content-type = "text/markdown" }
+requires-python = ">=3.15"
+license         = "MIT"
+license-files   = ["LICENSE"]
 authors         = [
     { name = "SamBroomy", email = "36888606+SamBroomy@users.noreply.github.com" },
 ]
-requires-python = ">=3.15"
 keywords        = ["pyo3", "rust", "text-cleaning", "tokenization"]
 classifiers     = [
+    "Private :: Do Not Upload",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.15",
     "Programming Language :: Rust",
     "Topic :: Text Processing",
     "Typing :: Typed",
 ]
-license         = { text = "MIT" }
-readme          = { file = "./README.md", content-type = "text/markdown" }
+dynamic         = ["version"]
 
 dependencies = []
 

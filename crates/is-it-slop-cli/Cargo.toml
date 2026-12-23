@@ -4,14 +4,14 @@ version.workspace      = true
 authors.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true
-description            = "Command-line tool to detect AI-generated slop text."
+description            = "Detect AI-generated text from the command line."
 readme                 = "README.md"
 homepage               = "https://github.com/SamBroomy/is-it-slop"
 repository.workspace   = true
 license.workspace      = true
-keywords.workspace     = true
-categories.workspace   = true
-exclude                = ["examples.just", "justfile"]
+keywords               = ["ai-detection", "burn", "cli", "machine-learning", "text-classification"]
+categories             = ["command-line-utilities", "text-processing"]
+exclude                = ["justfile", "examples.just", "wix/**"]
 
 # Matches the archives `dist` uploads (see dist-workspace.toml): tarballs nest the binary in a
 # `{ name }-{ target }/` folder, Windows zips do not.
@@ -32,7 +32,7 @@ bin-dir = "{ bin }{ binary-ext }"
 [package.metadata.deb]
 name                 = "is-it-slop"
 section              = "utils"
-extended-description = "Scores text for how likely it is to be AI-generated, with a small model embedded in the binary."
+extended-description = ""
 assets               = [
     [
         "target/release/is-it-slop",
@@ -44,6 +44,11 @@ assets               = [
         "usr/share/doc/is-it-slop/README.md",
         "644",
     ],
+    [
+        "LICENSE",
+        "usr/share/doc/is-it-slop/LICENSE",
+        "644",
+    ],
 ]
 
 [package.metadata.wix]
@@ -53,16 +58,16 @@ license      = false
 eula         = false
 
 [features]
-default   = []
-apple-amx = ["is-it-slop/apple-amx"]
-cuda      = ["is-it-slop/cuda"]
-# Inference backend forwarding features.
-metal     = ["is-it-slop/metal"]
-rocm      = ["is-it-slop/rocm"]
-vulkan    = ["is-it-slop/vulkan"]
-wgpu      = ["is-it-slop/wgpu"]
-
+default      = []
+# Enabled by the workspace test recipes.
 all-testable = []
+# Forward the inference backends to is-it-slop.
+apple-amx    = ["is-it-slop/apple-amx"]
+cuda         = ["is-it-slop/cuda"]
+metal        = ["is-it-slop/metal"]
+rocm         = ["is-it-slop/rocm"]
+vulkan       = ["is-it-slop/vulkan"]
+wgpu         = ["is-it-slop/wgpu"]
 
 [[bin]]
 doc  = false
@@ -86,8 +91,7 @@ thiserror          = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
-tempfile   = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

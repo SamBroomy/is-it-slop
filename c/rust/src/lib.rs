@@ -22,8 +22,8 @@ use std::{
 
 use is_it_slop::{
     Analysis, Backend, Basis, Classification, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD,
-    Detector, Error, MIN_JUDGED_TOKENS, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Strength,
-    Threshold, Verdict, available_backends,
+    Detector, Error, MIN_JUDGED_TOKENS, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, SpanLabel,
+    Strength, Threshold, available_backends,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
     tuning::Concurrency,
 };
@@ -55,11 +55,11 @@ pub enum IsItSlopStatus {
     /// `cpu_fallback` is not a known [`IsItSlopCpuFallback`] value.
     InvalidCpuFallback = 10,
     /// `struct_size` is too small to hold it; start from [`is_it_slop_options_default`].
-    InvalidOptions = 12,
+    InvalidOptions = 11,
     /// The accelerator failed to initialise or failed with no Flex fallback.
-    Device = 13,
+    Device = 12,
     /// An `IS_IT_SLOP_*` environment variable read for a `FROM_ENV` option has an unknown value.
-    InvalidEnv = 14,
+    InvalidEnv = 13,
 }
 
 /// Whether a runtime accelerator failure falls back to Flex.
@@ -136,7 +136,7 @@ impl From<Error> for IsItSlopStatus {
     }
 }
 
-/// Four-way authorship verdict.
+/// Four-way authorship classification.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IsItSlopClassification {
@@ -176,10 +176,10 @@ pub enum IsItSlopStrength {
     Close = 1,
 }
 
-/// Per-span provenance verdict from the 3-state CRF decoder.
+/// What a span reads as.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IsItSlopVerdict {
+pub enum IsItSlopSpanLabel {
     /// Stretch decoded as human-written.
     Human = 0,
     /// Stretch decoded as AI-assisted.
@@ -196,7 +196,7 @@ pub struct IsItSlopOptions {
     /// `sizeof(IsItSlopOptions)` as the caller compiled it. Fields past it keep their defaults,
     /// so a caller built against an older header still works.
     pub struct_size: usize,
-    /// When `true`, override calibrated four-way verdicts with `threshold`.
+    /// When `true`, override calibrated four-way classifications with `threshold`.
     pub has_threshold: bool,
     /// Binary AI/Human threshold in `[0.0, 1.0]`, ignored when `has_threshold` is `false`.
     pub threshold: f32,
@@ -209,7 +209,7 @@ pub struct IsItSlopOptions {
     pub has_concurrent: bool,
     /// Run forward passes on a thread pool; ignored when `has_concurrent` is `false`.
     pub concurrent: bool,
-    /// When `true`, populate `hotspots` on each returned analysis.
+    /// When `true`, populate `spans` on each returned analysis.
     pub spans: bool,
     /// Maximum number of top AI-scoring sentences to populate (`0` omits them).
     pub top_sentences: usize,
@@ -254,13 +254,13 @@ pub struct IsItSlopChunk {
 /// One sentence-aligned span with UTF-8 byte offsets into the input string.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-pub struct IsItSlopHotspot {
+pub struct IsItSlopSpan {
     /// Inclusive UTF-8 byte start offset.
     pub start: usize,
     /// Exclusive UTF-8 byte end offset.
     pub end: usize,
-    /// Decoded provenance class for this span.
-    pub verdict: IsItSlopVerdict,
+    /// What this span reads as.
+    pub label: IsItSlopSpanLabel,
     /// Number of tokens in this span.
     pub tokens: usize,
     /// Mean marginal AI probability over this span.
@@ -301,20 +301,20 @@ pub struct IsItSlopAnalysis {
     pub ai_probability: f32,
     /// Calibrated probability that the text is human-written (`1.0 - ai_probability`).
     pub human_probability: f32,
-    /// Calibrated syntactic (structure) branch AI probability.
-    pub syntactic_ai_probability: f32,
-    /// Calibrated lexical (word-choice) branch AI probability.
-    pub lexical_ai_probability: f32,
-    /// Absolute difference between syntactic and lexical probabilities.
-    pub branch_disagreement: f32,
-    /// Verdict for the document.
+    /// Calibrated AI probability from the structure branch.
+    pub structure_ai_probability: f32,
+    /// Calibrated AI probability from the word-choice branch.
+    pub word_choice_ai_probability: f32,
+    /// Absolute difference between the structure and word-choice probabilities.
+    pub branch_gap: f32,
+    /// Classification of the document.
     pub classification: IsItSlopClassification,
     /// Rule that produced `classification`.
     pub basis: IsItSlopBasis,
-    /// Firmness of the verdict.
+    /// Firmness of the classification.
     pub strength: IsItSlopStrength,
     /// Number of 256-token chunks scored.
-    pub num_chunks: usize,
+    pub chunk_count: usize,
     /// Whether `chunk_dispersion` is valid (`false` for single-chunk texts).
     pub has_chunk_dispersion: bool,
     /// Standard deviation of chunk probabilities (`NaN` when `has_chunk_dispersion` is `false`).
@@ -343,12 +343,12 @@ pub struct IsItSlopAnalysis {
     pub chunks: *const IsItSlopChunk,
     /// Number of entries in `chunks`.
     pub chunks_len: usize,
-    /// Whether spans were requested (`hotspots` is populated).
-    pub has_hotspots: bool,
-    /// Pointer to `hotspots_len` spans (`NULL` when omitted or empty).
-    pub hotspots: *const IsItSlopHotspot,
-    /// Number of entries in `hotspots`.
-    pub hotspots_len: usize,
+    /// Whether spans were requested (`spans` is populated).
+    pub has_spans: bool,
+    /// Pointer to `spans_len` spans (`NULL` when omitted or empty).
+    pub spans: *const IsItSlopSpan,
+    /// Number of entries in `spans`.
+    pub spans_len: usize,
     /// Pointer to `top_ai_sentences_len` top AI sentences (`NULL` when omitted or empty).
     pub top_ai_sentences: *const IsItSlopSentenceScore,
     /// Number of entries in `top_ai_sentences`.
@@ -405,12 +405,12 @@ const fn map_strength(s: Strength) -> IsItSlopStrength {
     }
 }
 
-const fn map_verdict(v: Verdict) -> IsItSlopVerdict {
+const fn map_span_label(v: SpanLabel) -> IsItSlopSpanLabel {
     match v {
-        Verdict::Ai => IsItSlopVerdict::Ai,
-        Verdict::AiAssisted => IsItSlopVerdict::AiAssisted,
-        Verdict::Human => IsItSlopVerdict::Human,
-        _ => panic!("unmapped core Verdict variant: add it to the C binding"),
+        SpanLabel::Ai => IsItSlopSpanLabel::Ai,
+        SpanLabel::AiAssisted => IsItSlopSpanLabel::AiAssisted,
+        SpanLabel::Human => IsItSlopSpanLabel::Human,
+        _ => panic!("unmapped core SpanLabel variant: add it to the C binding"),
     }
 }
 
@@ -461,19 +461,19 @@ fn build_analysis(analysis: &Analysis<'_>, options: IsItSlopOptions) -> *mut IsI
         .collect();
     let (chunks, chunks_len) = vec_into_raw_parts(chunks_vec);
 
-    let (hotspots, hotspots_len) = if options.spans {
-        let spots: Vec<IsItSlopHotspot> = analysis
-            .hotspots()
+    let (spans, spans_len) = if options.spans {
+        let spans: Vec<IsItSlopSpan> = analysis
+            .spans()
             .into_iter()
-            .map(|h| IsItSlopHotspot {
-                start: h.range().start,
-                end: h.range().end,
-                verdict: map_verdict(h.verdict()),
-                tokens: h.tokens(),
-                ai_probability: h.probability(),
+            .map(|s| IsItSlopSpan {
+                start: s.range().start,
+                end: s.range().end,
+                label: map_span_label(s.label()),
+                tokens: s.tokens(),
+                ai_probability: s.ai_probability(),
             })
             .collect();
-        vec_into_raw_parts(spots)
+        vec_into_raw_parts(spans)
     } else {
         (ptr::null(), 0)
     };
@@ -497,13 +497,13 @@ fn build_analysis(analysis: &Analysis<'_>, options: IsItSlopOptions) -> *mut IsI
     let boxed = Box::new(IsItSlopAnalysis {
         ai_probability: analysis.ai_probability(),
         human_probability: analysis.human_probability(),
-        syntactic_ai_probability: branches.syntactic_ai_probability(),
-        lexical_ai_probability: branches.lexical_ai_probability(),
-        branch_disagreement: branches.disagreement(),
+        structure_ai_probability: branches.structure_ai_probability(),
+        word_choice_ai_probability: branches.word_choice_ai_probability(),
+        branch_gap: branches.gap(),
         classification: map_classification(analysis.classification()),
         basis: map_basis(analysis.basis()),
         strength: map_strength(analysis.strength()),
-        num_chunks: analysis.num_chunks(),
+        chunk_count: analysis.chunk_count(),
         has_chunk_dispersion: dispersion.is_some(),
         chunk_dispersion: dispersion.unwrap_or(f32::NAN),
         token_count: analysis.token_count(),
@@ -529,9 +529,9 @@ fn build_analysis(analysis: &Analysis<'_>, options: IsItSlopOptions) -> *mut IsI
         ),
         chunks,
         chunks_len,
-        has_hotspots: options.spans,
-        hotspots,
-        hotspots_len,
+        has_spans: options.spans,
+        spans,
+        spans_len,
         top_ai_sentences,
         top_ai_sentences_len,
         has_threshold: threshold.is_some(),
@@ -715,6 +715,12 @@ pub unsafe extern "C" fn is_it_slop_available_backends(
     .unwrap_or(0)
 }
 
+/// Return a NUL-terminated static string with this library's version. Do not free.
+#[unsafe(no_mangle)]
+pub extern "C" fn is_it_slop_version() -> *const c_char {
+    concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
+}
+
 /// Return a NUL-terminated static string with the embedded model version. Do not free.
 #[unsafe(no_mangle)]
 pub extern "C" fn is_it_slop_model_version() -> *const c_char {
@@ -739,8 +745,8 @@ pub extern "C" fn is_it_slop_short_text_warning_tokens() -> usize {
     SHORT_TEXT_WARNING_TOKENS
 }
 
-/// Return the token count below which the default verdict is `Uncertain` with basis `TooShort`
-/// (`MIN_JUDGED_TOKENS`).
+/// Return the token count below which the default classification is `Uncertain` with basis
+/// `TooShort` (`MIN_JUDGED_TOKENS`).
 #[unsafe(no_mangle)]
 pub extern "C" fn is_it_slop_min_judged_tokens() -> usize {
     MIN_JUDGED_TOKENS
@@ -752,7 +758,7 @@ pub extern "C" fn is_it_slop_mixed_min_share() -> f32 {
     MIXED_MIN_SHARE
 }
 
-/// Return the branch disagreement threshold (`BRANCH_SPLIT_GAP`).
+/// Return the branch gap threshold (`BRANCH_SPLIT_GAP`).
 #[unsafe(no_mangle)]
 pub extern "C" fn is_it_slop_branch_split_gap() -> f32 {
     BRANCH_SPLIT_GAP
@@ -962,8 +968,8 @@ pub unsafe extern "C" fn is_it_slop_is_ai_at(
     IsItSlopStatus::Ok
 }
 
-/// Write the binary verdict for `analysis` at `threshold` (`AI` if `ai_probability >= threshold`,
-/// else `Human`), without running the model again.
+/// Write the binary classification for `analysis` at `threshold` (`AI` if `ai_probability >=
+/// threshold`, else `Human`), without running the model again.
 ///
 /// # Safety
 /// - `analysis` must be `NULL` or a live pointer returned by this library.
@@ -1159,8 +1165,8 @@ pub unsafe extern "C" fn is_it_slop_analysis_free(analysis: *mut IsItSlopAnalysi
     let boxed = unsafe { Box::from_raw(analysis) };
     // SAFETY: `chunks` came from `vec_into_raw_parts`.
     unsafe { free_raw_slice(boxed.chunks, boxed.chunks_len) };
-    // SAFETY: `hotspots` came from `vec_into_raw_parts`.
-    unsafe { free_raw_slice(boxed.hotspots, boxed.hotspots_len) };
+    // SAFETY: `spans` came from `vec_into_raw_parts`.
+    unsafe { free_raw_slice(boxed.spans, boxed.spans_len) };
     // SAFETY: `top_ai_sentences` came from `vec_into_raw_parts`.
     unsafe { free_raw_slice(boxed.top_ai_sentences, boxed.top_ai_sentences_len) };
     // SAFETY: `token_probabilities` came from `vec_into_raw_parts`.
@@ -1205,9 +1211,9 @@ pub extern "C" fn is_it_slop_status_message(status: c_int) -> *const c_char {
         5 => c"internal panic".as_ptr(),
         6 => c"unknown error".as_ptr(),
         10 => c"invalid cpu_fallback".as_ptr(),
-        12 => c"invalid options struct_size".as_ptr(),
-        13 => c"device failure".as_ptr(),
-        14 => c"invalid IS_IT_SLOP_* environment variable".as_ptr(),
+        11 => c"invalid options struct_size".as_ptr(),
+        12 => c"device failure".as_ptr(),
+        13 => c"invalid IS_IT_SLOP_* environment variable".as_ptr(),
         _ => c"unknown status".as_ptr(),
     }
 }
@@ -1251,6 +1257,93 @@ mod tests {
 
     /// Core has no variant list, so a new variant must be added here too. The C names must
     /// match the core machine names.
+    /// The C header is hand-written; `c/tests/test_c_api.c` asserts the same numbers against it.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn layout_matches_the_header() {
+        use std::mem::{offset_of, size_of};
+
+        assert_eq!(size_of::<IsItSlopOptions>(), 56);
+        assert_eq!(offset_of!(IsItSlopOptions, struct_size), 0);
+        assert_eq!(offset_of!(IsItSlopOptions, has_threshold), 8);
+        assert_eq!(offset_of!(IsItSlopOptions, threshold), 12);
+        assert_eq!(offset_of!(IsItSlopOptions, has_docs_per_forward), 16);
+        assert_eq!(offset_of!(IsItSlopOptions, docs_per_forward), 24);
+        assert_eq!(offset_of!(IsItSlopOptions, has_concurrent), 32);
+        assert_eq!(offset_of!(IsItSlopOptions, concurrent), 33);
+        assert_eq!(offset_of!(IsItSlopOptions, spans), 34);
+        assert_eq!(offset_of!(IsItSlopOptions, top_sentences), 40);
+        assert_eq!(offset_of!(IsItSlopOptions, backend), 48);
+        assert_eq!(offset_of!(IsItSlopOptions, cpu_fallback), 52);
+        assert_eq!(size_of::<IsItSlopBackendInfo>(), 36);
+        assert_eq!(offset_of!(IsItSlopBackendInfo, backend), 0);
+        assert_eq!(offset_of!(IsItSlopBackendInfo, device), 4);
+        assert_eq!(size_of::<IsItSlopFallbackReport>(), 296);
+        assert_eq!(offset_of!(IsItSlopFallbackReport, backend), 0);
+        assert_eq!(offset_of!(IsItSlopFallbackReport, failures), 8);
+        assert_eq!(offset_of!(IsItSlopFallbackReport, cpu_groups), 16);
+        assert_eq!(offset_of!(IsItSlopFallbackReport, consecutive_failures), 24);
+        assert_eq!(offset_of!(IsItSlopFallbackReport, has_retry_in), 28);
+        assert_eq!(offset_of!(IsItSlopFallbackReport, retry_in_ms), 32);
+        assert_eq!(offset_of!(IsItSlopFallbackReport, last_error), 40);
+        assert_eq!(size_of::<IsItSlopChunk>(), 24);
+        assert_eq!(offset_of!(IsItSlopChunk, start), 0);
+        assert_eq!(offset_of!(IsItSlopChunk, end), 8);
+        assert_eq!(offset_of!(IsItSlopChunk, ai_probability), 16);
+        assert_eq!(offset_of!(IsItSlopChunk, human_probability), 20);
+        assert_eq!(size_of::<IsItSlopSpan>(), 40);
+        assert_eq!(offset_of!(IsItSlopSpan, start), 0);
+        assert_eq!(offset_of!(IsItSlopSpan, end), 8);
+        assert_eq!(offset_of!(IsItSlopSpan, label), 16);
+        assert_eq!(offset_of!(IsItSlopSpan, tokens), 24);
+        assert_eq!(offset_of!(IsItSlopSpan, ai_probability), 32);
+        assert_eq!(size_of::<IsItSlopSentenceScore>(), 32);
+        assert_eq!(offset_of!(IsItSlopSentenceScore, start), 0);
+        assert_eq!(offset_of!(IsItSlopSentenceScore, end), 8);
+        assert_eq!(offset_of!(IsItSlopSentenceScore, tokens), 16);
+        assert_eq!(offset_of!(IsItSlopSentenceScore, ai_probability), 24);
+        assert_eq!(size_of::<IsItSlopTruncation>(), 24);
+        assert_eq!(offset_of!(IsItSlopTruncation, tokens_read), 0);
+        assert_eq!(offset_of!(IsItSlopTruncation, chars_read), 8);
+        assert_eq!(offset_of!(IsItSlopTruncation, chars_total), 16);
+        assert_eq!(size_of::<IsItSlopAnalysis>(), 184);
+        assert_eq!(offset_of!(IsItSlopAnalysis, ai_probability), 0);
+        assert_eq!(offset_of!(IsItSlopAnalysis, human_probability), 4);
+        assert_eq!(offset_of!(IsItSlopAnalysis, structure_ai_probability), 8);
+        assert_eq!(offset_of!(IsItSlopAnalysis, word_choice_ai_probability), 12);
+        assert_eq!(offset_of!(IsItSlopAnalysis, branch_gap), 16);
+        assert_eq!(offset_of!(IsItSlopAnalysis, classification), 20);
+        assert_eq!(offset_of!(IsItSlopAnalysis, basis), 24);
+        assert_eq!(offset_of!(IsItSlopAnalysis, strength), 28);
+        assert_eq!(offset_of!(IsItSlopAnalysis, chunk_count), 32);
+        assert_eq!(offset_of!(IsItSlopAnalysis, has_chunk_dispersion), 40);
+        assert_eq!(offset_of!(IsItSlopAnalysis, chunk_dispersion), 44);
+        assert_eq!(offset_of!(IsItSlopAnalysis, token_count), 48);
+        assert_eq!(offset_of!(IsItSlopAnalysis, ai_share), 56);
+        assert_eq!(offset_of!(IsItSlopAnalysis, ai_assisted_share), 60);
+        assert_eq!(offset_of!(IsItSlopAnalysis, human_share), 64);
+        assert_eq!(offset_of!(IsItSlopAnalysis, raw_token_ai_mean), 68);
+        assert_eq!(offset_of!(IsItSlopAnalysis, is_short_text), 72);
+        assert_eq!(offset_of!(IsItSlopAnalysis, is_mixed_content), 73);
+        assert_eq!(offset_of!(IsItSlopAnalysis, is_truncated), 74);
+        assert_eq!(offset_of!(IsItSlopAnalysis, has_truncation), 75);
+        assert_eq!(offset_of!(IsItSlopAnalysis, truncation), 80);
+        assert_eq!(offset_of!(IsItSlopAnalysis, chunks), 104);
+        assert_eq!(offset_of!(IsItSlopAnalysis, chunks_len), 112);
+        assert_eq!(offset_of!(IsItSlopAnalysis, has_spans), 120);
+        assert_eq!(offset_of!(IsItSlopAnalysis, spans), 128);
+        assert_eq!(offset_of!(IsItSlopAnalysis, spans_len), 136);
+        assert_eq!(offset_of!(IsItSlopAnalysis, top_ai_sentences), 144);
+        assert_eq!(offset_of!(IsItSlopAnalysis, top_ai_sentences_len), 152);
+        assert_eq!(offset_of!(IsItSlopAnalysis, has_threshold), 160);
+        assert_eq!(offset_of!(IsItSlopAnalysis, threshold), 164);
+        assert_eq!(offset_of!(IsItSlopAnalysis, token_probabilities), 168);
+        assert_eq!(offset_of!(IsItSlopAnalysis, token_probabilities_len), 176);
+        assert_eq!(size_of::<IsItSlopAnalysisBatch>(), 16);
+        assert_eq!(offset_of!(IsItSlopAnalysisBatch, items), 0);
+        assert_eq!(offset_of!(IsItSlopAnalysisBatch, len), 8);
+    }
+
     #[test]
     fn enum_maps_are_distinct_and_named_like_core() {
         let classifications = [
@@ -1286,13 +1379,13 @@ mod tests {
             assert_eq!(map_strength(core), mapped);
             assert_eq!(mapped as i32, value, "{}", core.as_str());
         }
-        let verdicts = [
-            (Verdict::Human, IsItSlopVerdict::Human, 0),
-            (Verdict::AiAssisted, IsItSlopVerdict::AiAssisted, 1),
-            (Verdict::Ai, IsItSlopVerdict::Ai, 2),
+        let labels = [
+            (SpanLabel::Human, IsItSlopSpanLabel::Human, 0),
+            (SpanLabel::AiAssisted, IsItSlopSpanLabel::AiAssisted, 1),
+            (SpanLabel::Ai, IsItSlopSpanLabel::Ai, 2),
         ];
-        for (core, mapped, value) in verdicts {
-            assert_eq!(map_verdict(core), mapped);
+        for (core, mapped, value) in labels {
+            assert_eq!(map_span_label(core), mapped);
             assert_eq!(mapped as i32, value, "{}", core.as_str());
         }
     }
@@ -1325,10 +1418,10 @@ mod tests {
             "probs sum to 1"
         );
         assert!(
-            a.chunks_len == a.num_chunks && a.chunks_len == 1,
+            a.chunks_len == a.chunk_count && a.chunks_len == 1,
             "single chunk"
         );
-        assert!(a.has_hotspots, "spans populated");
+        assert!(a.has_spans, "spans populated");
         assert!(a.top_ai_sentences_len <= 2, "top sentences bounded");
         // SAFETY: allocated by `is_it_slop_analyze`.
         unsafe { is_it_slop_analysis_free(out) };

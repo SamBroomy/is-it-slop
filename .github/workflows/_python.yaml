@@ -14,6 +14,7 @@ jobs:
   bindings:
     name: Bindings, Python ${{ matrix.python-version }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +43,7 @@ jobs:
         shell: bash
         run: |
           uv python install "$PYTHON"
-          uvx maturin build --out dist --interpreter "$(uv python find --no-project "$PYTHON")"
+          uvx maturin@1.17.0 build --out dist --interpreter "$(uv python find --no-project "$PYTHON")"
         env:
           PYTHON: ${{ matrix.python-version }}
       - name: Test the wheel
@@ -55,6 +56,7 @@ jobs:
   workspace:
     name: Training, curation and preprocessing packages
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

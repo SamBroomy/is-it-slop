@@ -20,6 +20,14 @@ kotlin {
     explicitApi()
 }
 
+// The MIT notice travels with the artifact as META-INF/LICENSE.
+val licenseDir = layout.buildDirectory.dir("license")
+val stageLicense by tasks.registering(Copy::class) {
+    from(repoRoot.resolve("LICENSE"))
+    into(licenseDir.map { it.dir("META-INF") })
+}
+kotlin.sourceSets["main"].resources.srcDir(files(licenseDir).builtBy(stageLicense))
+
 // Release packaging stages per-platform native libraries under native/<os>-<arch>/.
 providers.gradleProperty("isItSlopNativeDir").orNull?.let { dir ->
     kotlin.sourceSets["main"].resources.srcDir(file(dir))
@@ -54,7 +62,7 @@ mavenPublishing {
     }
     pom {
         name.set("is-it-slop")
-        description.set("Detect AI-generated text on device. Small Rust model, embedded, no network.")
+        description.set("Detect AI-generated text with a small model embedded in the package.")
         url.set("https://github.com/SamBroomy/is-it-slop")
         licenses {
             license {

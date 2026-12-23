@@ -3,7 +3,10 @@
 import copy
 import dataclasses
 import pickle
+import subprocess  # ruff: ignore[suspicious-subprocess-import]
+import sys
 
+import is_it_slop
 import pytest
 from is_it_slop import (
     BRANCH_SPLIT_GAP,
@@ -19,11 +22,11 @@ from is_it_slop import (
     Basis,
     Chunk,
     Classification,
-    Hotspot,
     SentenceScore,
+    Span,
+    SpanLabel,
     Strength,
     Truncation,
-    Verdict,
     analyze,
     analyze_batch,
     analyze_each,
@@ -64,12 +67,9 @@ class TestAnalysis:
         assert abs(result.human_probability + result.ai_probability - 1.0) < 1e-6
         assert 0.0 <= result.human_probability <= 1.0
         assert 0.0 <= result.ai_probability <= 1.0
-        assert 0.0 <= result.syntactic_ai_probability <= 1.0
-        assert 0.0 <= result.lexical_ai_probability <= 1.0
-        assert (
-            abs(result.branch_disagreement - abs(result.syntactic_ai_probability - result.lexical_ai_probability))
-            < 1e-6
-        )
+        assert 0.0 <= result.structure_ai_probability <= 1.0
+        assert 0.0 <= result.word_choice_ai_probability <= 1.0
+        assert abs(result.branch_gap - abs(result.structure_ai_probability - result.word_choice_ai_probability)) < 1e-6
         assert 0.0 <= result.raw_token_ai_mean <= 1.0
         assert result.classification in {"human", "ai", "mixed", "uncertain"}
         assert repr(result)
@@ -78,7 +78,7 @@ class TestAnalysis:
     def test_analysis_chunks_match_text(self) -> None:
         text = "héllo wörld ✓ some sample text for chunk slicing."
         result = analyze(text)
-        assert len(result.chunks) == result.num_chunks == 1
+        assert len(result.chunks) == result.chunk_count == 1
         chunk = result.chunks[0]
         assert isinstance(chunk, Chunk)
         assert text[chunk.start : chunk.end] == text
@@ -120,7 +120,7 @@ class TestSingleInference:
         long_text = "word example test sample " * 125
         result = analyze(long_text)
         assert isinstance(result, Analysis)
-        assert result.num_chunks >= 2
+        assert result.chunk_count >= 2
 
     def test_truncation_reports_what_the_model_read(self) -> None:
         short = analyze("A short text.")
@@ -188,8 +188,19 @@ class TestBatchInference:
             assert batch.classification == single.classification
 
     def test_batch_empty_list(self) -> None:
-        with pytest.raises(ValueError, match="non-empty list"):
+        with pytest.raises(ValueError, match="at least one text"):
             analyze_batch([])
+
+    def test_batch_blank_error_names_the_first_blank_text(self) -> None:
+        with pytest.raises(ValueError, match=r"text 1 is blank.*analyze_each"):
+            analyze_batch(["Fine text.", "   ", ""])
+
+    def test_bare_str_or_bytes_is_not_a_batch(self) -> None:
+        for texts in ("Some text.", b"Some text."):
+            with pytest.raises(TypeError, match="iterable of str"):
+                analyze_batch(texts)  # ty: ignore[invalid-argument-type]  # pyright: ignore[reportArgumentType]
+            with pytest.raises(TypeError, match="iterable of str"):
+                analyze_each(texts)  # ty: ignore[invalid-argument-type]  # pyright: ignore[reportArgumentType]
 
     def test_batch_with_custom_threshold_and_mixed_lengths(self) -> None:
         texts = ["Short", "Medium length text here", "Very long text " * 50]
@@ -201,7 +212,7 @@ class TestBatchInference:
 
     def test_batch_accepts_any_iterable_and_fails_on_blank(self) -> None:
         assert len(analyze_batch(t for t in ("One text.", "Two text."))) == 2
-        with pytest.raises(ValueError, match="empty"):
+        with pytest.raises(ValueError, match="blank"):
             analyze_batch(["Fine text.", ""])
 
     def test_each_blank_and_empty_and_consistency(self) -> None:
@@ -292,7 +303,7 @@ class TestBatchInference:
         assert Classification.AI == "ai"
         assert Classification.AI.label == "AI"
         assert Classification.UNCERTAIN.label == "Uncertain"
-        assert Verdict.AI_ASSISTED == "ai_assisted"
+        assert SpanLabel.AI_ASSISTED == "ai_assisted"
         assert str(analyze("Some text.", threshold=0.0)).startswith("AI (AI: ")
 
     def test_cpu_fallback_option_keeps_results(self) -> None:
@@ -306,14 +317,30 @@ class TestBatchInference:
         assert each.ai_probability == base.ai_probability
 
 
+class TestPublicModule:
+    """The public names report `is_it_slop`, not the private implementation module."""
+
+    def test_public_objects_report_the_package(self) -> None:
+        for name in is_it_slop.__all__:
+            module = getattr(getattr(is_it_slop, name), "__module__", "is_it_slop")
+            assert module == "is_it_slop", name
+
+    def test_module_entry_point_runs_the_cli(self) -> None:
+        result = subprocess.run(
+            [sys.executable, "-m", "is_it_slop", "--version"], capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 0
+        assert result.stdout.startswith("is-it-slop ")
+
+
 class TestEdgeCases:
     """Test edge cases and error handling."""
 
     def test_blank_inputs(self) -> None:
         for blank in ("", "   \n\t  "):
-            with pytest.raises(ValueError, match="non-empty"):
+            with pytest.raises(ValueError, match="empty or only whitespace"):
                 analyze(blank)
-            with pytest.raises(ValueError, match="non-empty"):
+            with pytest.raises(ValueError, match="empty or only whitespace"):
                 classify(blank)
 
     def test_unicode_and_html_entities(self) -> None:
@@ -366,24 +393,24 @@ class TestApiShapeAndTokens:
         with pytest.raises(AttributeError):
             result.ai_probability = 0.0  # ty: ignore[invalid-assignment]  # pyright: ignore[reportAttributeAccessIssue]
 
-    def test_shares_and_hotspots(self) -> None:
+    def test_shares_and_spans(self) -> None:
         result = analyze(self.TEXT)
         assert result.token_count > 0
         assert abs(result.ai_share + result.ai_assisted_share + result.human_share - 1.0) < 1e-5
-        assert result.hotspots is None
+        assert result.spans is None
 
         text = "Ünïcödé ✓ " * 80
-        spots = analyze(text, spans=True).hotspots
-        assert spots is not None
+        spans = analyze(text, spans=True).spans
+        assert spans is not None
         previous_end = 0
-        for spot in spots:
-            assert isinstance(spot, Hotspot)
-            assert previous_end <= spot.start < spot.end <= len(text)
-            assert spot.verdict in {Verdict.AI, Verdict.AI_ASSISTED, Verdict.HUMAN}
-            previous_end = spot.end
+        for span in spans:
+            assert isinstance(span, Span)
+            assert previous_end <= span.start < span.end <= len(text)
+            assert span.label in {SpanLabel.AI, SpanLabel.AI_ASSISTED, SpanLabel.HUMAN}
+            previous_end = span.end
 
         texts = [self.TEXT, text]
-        expected = [analyze(t, spans=True).hotspots for t in texts]
-        assert [r.hotspots for r in analyze_batch(texts, spans=True)] == expected
-        assert [r.hotspots for r in analyze_each([*texts, ""], spans=True) if r] == expected
+        expected = [analyze(t, spans=True).spans for t in texts]
+        assert [r.spans for r in analyze_batch(texts, spans=True)] == expected
+        assert [r.spans for r in analyze_each([*texts, ""], spans=True) if r] == expected
         assert not analyze(self.TEXT).is_short_text

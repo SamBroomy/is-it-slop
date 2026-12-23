@@ -16,6 +16,7 @@ use is_it_slop::{
     MIN_JUDGED_TOKENS, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold,
     available_backends as slop_available,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
+    first_blank,
     offsets::Cursor,
     tuning::Concurrency,
 };
@@ -41,7 +42,7 @@ pub struct NativeAnalyzeOptions {
     /// Whether a runtime accelerator failure falls back to Flex; unset reads
     /// `IS_IT_SLOP_CPU_FALLBACK` (default `true`).
     pub cpu_fallback: Option<bool>,
-    /// Whether to include CRF sentence-aligned hotspots.
+    /// Whether to include CRF sentence-aligned spans.
     pub spans: Option<bool>,
     /// Maximum number of top AI-leaning sentences to include (`0` omits them).
     pub top_sentences: Option<u32>,
@@ -64,13 +65,13 @@ pub struct NativeChunk {
 /// Sentence-aligned CRF span with UTF-16 offsets.
 #[derive(Debug)]
 #[napi(object)]
-pub struct NativeHotspot {
+pub struct NativeSpan {
     /// Start offset in UTF-16 code units.
     pub start: u32,
     /// End offset in UTF-16 code units.
     pub end: u32,
-    /// Span verdict (`"human"`, `"ai_assisted"` or `"ai"`).
-    pub verdict: String,
+    /// Span label (`"human"`, `"ai_assisted"` or `"ai"`).
+    pub label: String,
     /// Number of tokens in this span.
     pub tokens: u32,
     /// Mean marginal AI probability over this span (`0.5 * P(AI-assisted) + P(AI)`).
@@ -111,12 +112,12 @@ pub struct NativeAnalysis {
     pub ai_probability: f64,
     /// Complement `1.0 - ai_probability`.
     pub human_probability: f64,
-    /// Syntactic branch AI probability.
-    pub syntactic_ai_probability: f64,
-    /// Lexical branch AI probability.
-    pub lexical_ai_probability: f64,
-    /// Absolute gap between syntactic and lexical branch scores.
-    pub branch_disagreement: f64,
+    /// Structure branch AI probability.
+    pub structure_ai_probability: f64,
+    /// Word-choice branch AI probability.
+    pub word_choice_ai_probability: f64,
+    /// Absolute gap between the structure and word-choice branch scores.
+    pub branch_gap: f64,
     /// Top-level classification (`"human"`, `"ai"`, `"mixed"` or `"uncertain"`).
     pub classification: String,
     /// Decision basis (`"score"`, `"spans"`, `"contradiction"`, `"threshold"`, `"too_short"`).
@@ -124,7 +125,7 @@ pub struct NativeAnalysis {
     /// Decision margin (`"clear"` or `"close"`).
     pub strength: String,
     /// Number of sliding windows scored.
-    pub num_chunks: u32,
+    pub chunk_count: u32,
     /// Standard deviation across chunk probabilities (`None` for single-chunk text).
     pub chunk_dispersion: Option<f64>,
     /// Total tokens scored.
@@ -148,8 +149,8 @@ pub struct NativeAnalysis {
     pub truncation: Option<NativeTruncation>,
     /// Per-window scores.
     pub chunks: Vec<NativeChunk>,
-    /// Optional CRF hotspots (`Some` when `spans = true`).
-    pub hotspots: Option<Vec<NativeHotspot>>,
+    /// Optional CRF spans (`Some` when `spans = true`).
+    pub spans: Option<Vec<NativeSpan>>,
     /// Highest-scoring AI-leaning sentences.
     pub top_ai_sentences: Vec<NativeSentenceScore>,
     /// Binary threshold override the analysis was made with.
@@ -160,6 +161,15 @@ pub struct NativeAnalysis {
 
 fn to_u32(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// An `f32` as the `f64` of its shortest decimal form, so `0.3` reads back as `0.3` rather than the
+/// widened `0.30000001192092896`. The WASM package prints the same digits.
+fn shortest(value: f32) -> f64 {
+    value
+        .to_string()
+        .parse()
+        .expect("an f32's decimal form parses as an f64")
 }
 
 fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> NativeAnalysis {
@@ -176,28 +186,28 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
         .iter()
         .map(|chunk| {
             let Range { start, end } = cursor.range(chunk.range());
-            let ai_probability = f64::from(chunk.ai_probability());
+            let ai_probability = chunk.ai_probability();
             NativeChunk {
                 start: to_u32(start.utf16),
                 end: to_u32(end.utf16),
-                ai_probability,
-                human_probability: 1.0 - ai_probability,
+                ai_probability: shortest(ai_probability),
+                human_probability: shortest(1.0 - ai_probability),
             }
         })
         .collect();
 
-    let hotspots = spans.then(|| {
+    let spans = spans.then(|| {
         analysis
-            .hotspots()
+            .spans()
             .iter()
-            .map(|spot| {
-                let Range { start, end } = cursor.range(spot.range());
-                NativeHotspot {
+            .map(|span| {
+                let Range { start, end } = cursor.range(span.range());
+                NativeSpan {
                     start: to_u32(start.utf16),
                     end: to_u32(end.utf16),
-                    verdict: spot.verdict().as_str().to_owned(),
-                    tokens: to_u32(spot.tokens()),
-                    ai_probability: f64::from(spot.probability()),
+                    label: span.label().as_str().to_owned(),
+                    tokens: to_u32(span.tokens()),
+                    ai_probability: shortest(span.ai_probability()),
                 }
             })
             .collect()
@@ -212,28 +222,28 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
                 start: to_u32(start.utf16),
                 end: to_u32(end.utf16),
                 tokens: to_u32(sentence.tokens()),
-                ai_probability: f64::from(sentence.ai_probability()),
+                ai_probability: shortest(sentence.ai_probability()),
             }
         })
         .collect();
 
-    let ai_probability = f64::from(analysis.ai_probability());
+    let ai_probability = analysis.ai_probability();
     NativeAnalysis {
-        ai_probability,
-        human_probability: 1.0 - ai_probability,
-        syntactic_ai_probability: f64::from(branches.syntactic_ai_probability()),
-        lexical_ai_probability: f64::from(branches.lexical_ai_probability()),
-        branch_disagreement: f64::from(branches.disagreement()),
+        ai_probability: shortest(ai_probability),
+        human_probability: shortest(1.0 - ai_probability),
+        structure_ai_probability: shortest(branches.structure_ai_probability()),
+        word_choice_ai_probability: shortest(branches.word_choice_ai_probability()),
+        branch_gap: shortest(branches.gap()),
         classification: analysis.classification().as_str().to_owned(),
         basis: analysis.basis().as_str().to_owned(),
         strength: analysis.strength().as_str().to_owned(),
-        num_chunks: to_u32(analysis.num_chunks()),
-        chunk_dispersion: analysis.chunk_dispersion().map(f64::from),
+        chunk_count: to_u32(analysis.chunk_count()),
+        chunk_dispersion: analysis.chunk_dispersion().map(shortest),
         token_count: to_u32(analysis.token_count()),
-        ai_share: f64::from(shares.ai()),
-        ai_assisted_share: f64::from(shares.ai_assisted()),
-        human_share: f64::from(shares.human()),
-        raw_token_ai_mean: f64::from(analysis.raw_token_ai_mean()),
+        ai_share: shortest(shares.ai()),
+        ai_assisted_share: shortest(shares.ai_assisted()),
+        human_share: shortest(shares.human()),
+        raw_token_ai_mean: shortest(analysis.raw_token_ai_mean()),
         is_short_text: warnings.short_text,
         is_mixed_content: warnings.mixed_content,
         is_truncated: warnings.truncated,
@@ -243,21 +253,14 @@ fn to_native_analysis(analysis: &Analysis<'_>, opts: &NativeAnalyzeOptions) -> N
             chars_total: to_u32(cut.chars_total),
         }),
         chunks,
-        hotspots,
+        spans,
         top_ai_sentences,
-        // Shortest decimal form, so `threshold: 0.3` reads back as 0.3 (as in the WASM package)
-        // rather than the f32's exact 0.30000001192092896.
-        threshold: analysis.threshold().map(|t| {
-            t.value()
-                .to_string()
-                .parse()
-                .expect("an f32's decimal form parses as an f64")
-        }),
+        threshold: analysis.threshold().map(|t| shortest(t.value())),
         token_probabilities: analysis
             .token_probabilities()
             .iter()
             .copied()
-            .map(f64::from)
+            .map(shortest)
             .collect(),
     }
 }
@@ -290,14 +293,13 @@ fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
     let mut detector =
         detector_for_backend(opts.backend.as_deref())?.with_cpu_fallback(cpu_fallback);
     if let Some(threshold) = opts.threshold {
-        let threshold = Threshold::try_from(threshold)
-            .map_err(|e| napi::Error::from_reason(format!("invalid threshold: {e}")))?;
+        let threshold = Threshold::try_from(threshold).map_err(reason)?;
         detector = detector.with_threshold(threshold);
     }
     if let Some(docs) = opts.docs_per_forward {
         let docs = NonZeroUsize::new(usize::try_from(docs).expect("a u32 fits in usize"))
             .ok_or_else(|| {
-                napi::Error::from_reason("invalid docsPerForward: must be at least 1, got 0")
+                napi::Error::from_reason("docsPerForward must be an integer of at least 1, got 0")
             })?;
         detector = detector.with_docs_per_forward(docs);
     }
@@ -317,7 +319,7 @@ pub fn available_backends() -> Vec<String> {
         .collect()
 }
 
-/// The backend and device a detector with these options runs on.
+/// The backend and device a call with these options runs on.
 #[derive(Debug)]
 #[napi(object)]
 pub struct NativeBackendInfo {
@@ -345,7 +347,7 @@ pub struct NativeFallbackReport {
     pub retry_in_ms: Option<f64>,
 }
 
-/// Return the backend and device a detector with `options` runs on.
+/// Return the backend and device a call with `options` runs on.
 #[napi]
 pub fn backend_info(options: Option<NativeAnalyzeOptions>) -> NapiResult<NativeBackendInfo> {
     let backend = options.as_ref().and_then(|o| o.backend.as_deref());
@@ -391,14 +393,14 @@ pub fn model_version() -> String {
 #[must_use]
 #[napi]
 pub fn doc_ai_threshold() -> f64 {
-    f64::from(DOC_AI_THRESHOLD)
+    shortest(DOC_AI_THRESHOLD)
 }
 
 /// Return the calibrated document human threshold.
 #[must_use]
 #[napi]
 pub fn doc_human_threshold() -> f64 {
-    f64::from(DOC_HUMAN_THRESHOLD)
+    shortest(DOC_HUMAN_THRESHOLD)
 }
 
 /// Return the token-count threshold below which `isShortText` is set.
@@ -408,7 +410,7 @@ pub fn short_text_warning_tokens() -> u32 {
     u32::try_from(SHORT_TEXT_WARNING_TOKENS).expect("SHORT_TEXT_WARNING_TOKENS fits u32")
 }
 
-/// Return the token count below which the default verdict is `"uncertain"` with basis
+/// Return the token count below which the default classification is `"uncertain"` with basis
 /// `"too_short"`.
 #[must_use]
 #[napi]
@@ -416,18 +418,18 @@ pub fn min_judged_tokens() -> u32 {
     u32::try_from(MIN_JUDGED_TOKENS).expect("MIN_JUDGED_TOKENS fits u32")
 }
 
-/// Return the minimum span share required for `Mixed`.
+/// Return the minimum token share of human and of AI text for a `mixed` classification.
 #[must_use]
 #[napi]
 pub fn mixed_min_share() -> f64 {
-    f64::from(MIXED_MIN_SHARE)
+    shortest(MIXED_MIN_SHARE)
 }
 
 /// Return the gap between the branch scores at which they count as split.
 #[must_use]
 #[napi]
 pub fn branch_split_gap() -> f64 {
-    f64::from(BRANCH_SPLIT_GAP)
+    shortest(BRANCH_SPLIT_GAP)
 }
 
 /// Prepare the model for the backend `options` select, blocking until an accelerator is ready.
@@ -452,6 +454,14 @@ fn analyze_each_with(
             Err(other) => Err(reason(other)),
         })
         .collect()
+}
+
+/// The index of the first blank text, by the core's rule, so a batch can be refused before any
+/// text is scored.
+#[must_use]
+#[napi]
+pub fn first_blank_text(texts: Vec<String>) -> Option<u32> {
+    first_blank(&texts).map(to_u32)
 }
 
 /// Analyze each text in parallel using rayon, returning `None` for blank entries.

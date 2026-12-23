@@ -6,7 +6,7 @@
 
 use std::io::{self, Write};
 
-use is_it_slop::Analysis;
+use is_it_slop::{Analysis, Basis};
 
 use super::{
     Detail, RunSummary, Sink, SinkOptions,
@@ -56,19 +56,29 @@ impl Agent {
         if self.labelled {
             write!(out, "id={:?} ", id.to_string())?;
         }
-        writeln!(
+        write!(
             out,
-            "verdict={} basis={} strength={} ai_probability={:.3} structure={:.3} word_choice={:.3} \
-             shares_human={:.3} shares_ai_assisted={:.3} shares_ai={:.3} warnings={}",
+            "classification={} basis={} strength={} ai_probability={:.3} \
+             structure_ai_probability={:.3} word_choice_ai_probability={:.3}",
             analysis.classification(),
             analysis.basis(),
             analysis.strength(),
             analysis.ai_probability(),
-            branches.syntactic_ai_probability(),
-            branches.lexical_ai_probability(),
-            shares.human(),
-            shares.ai_assisted(),
-            shares.ai(),
+            branches.structure_ai_probability(),
+            branches.word_choice_ai_probability(),
+        )?;
+        if analysis.basis() != Basis::TooShort {
+            write!(
+                out,
+                " ai_share={:.3} ai_assisted_share={:.3} human_share={:.3}",
+                shares.ai(),
+                shares.ai_assisted(),
+                shares.human(),
+            )?;
+        }
+        writeln!(
+            out,
+            " warnings={}",
             if warnings.is_empty() {
                 "none".to_owned()
             } else {
@@ -97,7 +107,7 @@ impl Agent {
         };
         writeln!(
             out,
-            "verdict: {} (basis={}, strength={})",
+            "classification: {} (basis={}, strength={})",
             analysis.classification(),
             analysis.basis(),
             analysis.strength()
@@ -110,21 +120,24 @@ impl Agent {
         )?;
         writeln!(
             out,
-            "branches: structure={:.3} word_choice={:.3} gap={:.3}",
-            branches.syntactic_ai_probability(),
-            branches.lexical_ai_probability(),
-            branches.disagreement(),
+            "branches: structure_ai_probability={:.3} word_choice_ai_probability={:.3} \
+             branch_gap={:.3}",
+            branches.structure_ai_probability(),
+            branches.word_choice_ai_probability(),
+            branches.gap(),
         )?;
+        if analysis.basis() != Basis::TooShort {
+            writeln!(
+                out,
+                "shares: ai_share={:.3} ai_assisted_share={:.3} human_share={:.3}",
+                shares.ai(),
+                shares.ai_assisted(),
+                shares.human(),
+            )?;
+        }
         writeln!(
             out,
-            "shares: human={:.3} ai_assisted={:.3} ai={:.3}",
-            shares.human(),
-            shares.ai_assisted(),
-            shares.ai(),
-        )?;
-        writeln!(
-            out,
-            "tokens: count={} raw_ai_mean={:.3}",
+            "tokens: token_count={} raw_token_ai_mean={:.3}",
             analysis.token_count(),
             analysis.raw_token_ai_mean(),
         )?;
@@ -135,10 +148,10 @@ impl Agent {
             .collect();
         let dispersion = analysis
             .chunk_dispersion()
-            .map_or_else(String::new, |d| format!(" dispersion={d:.3}"));
+            .map_or_else(String::new, |d| format!(" chunk_dispersion={d:.3}"));
         writeln!(
             out,
-            "chunks: count={}{dispersion} scores=[{}]",
+            "chunks: chunk_count={}{dispersion} scores=[{}]",
             chunks.len(),
             scores.join(", "),
         )?;
@@ -162,11 +175,15 @@ impl Agent {
             }
         }
 
-        let top: Vec<_> = analysis
-            .top_ai_sentences(TOP_SENTENCES)
-            .into_iter()
-            .filter(|s| s.ai_probability() >= TOP_SENTENCE_MIN_AI)
-            .collect();
+        let top: Vec<_> = if analysis.basis() == Basis::TooShort {
+            Vec::new()
+        } else {
+            analysis
+                .top_ai_sentences(TOP_SENTENCES)
+                .into_iter()
+                .filter(|s| s.ai_probability() >= TOP_SENTENCE_MIN_AI)
+                .collect()
+        };
         if !top.is_empty() {
             writeln!(out, "top_ai_sentences:")?;
             for (i, sentence) in top.iter().enumerate() {
@@ -194,14 +211,14 @@ impl Agent {
         }
         if self.spans {
             writeln!(out, "spans:")?;
-            for spot in analysis.hotspots() {
+            for span in analysis.spans() {
                 writeln!(
                     out,
                     "  - [{} tokens={} ai_probability={:.2}] {:?}",
-                    spot.verdict().as_str(),
-                    spot.tokens(),
-                    spot.probability(),
-                    preview(spot.text(), PREVIEW_CHARS),
+                    span.label().as_str(),
+                    span.tokens(),
+                    span.ai_probability(),
+                    preview(span.text(), PREVIEW_CHARS),
                 )?;
             }
         }
@@ -272,7 +289,7 @@ mod tests {
         );
         assert!(!out.contains('\u{1b}'), "agent output must not emit ANSI");
         for key in [
-            "verdict:",
+            "classification:",
             "summary:",
             "ai_probability:",
             "branches:",
@@ -298,7 +315,9 @@ mod tests {
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines.len(), 3, "{out}");
         assert!(
-            lines[0].starts_with("id=\"texts.txt:1\" verdict=AI basis=threshold strength=close "),
+            lines[0].starts_with(
+                "id=\"texts.txt:1\" classification=AI basis=threshold strength=close "
+            ),
             "{out}"
         );
         assert!(lines[2].starts_with("summary: total=2"), "{out}");
@@ -327,6 +346,28 @@ mod tests {
     }
 
     #[test]
+    fn too_short_texts_omit_shares_and_top_sentences() {
+        let analysis = analyzed("Hi there.");
+        assert_eq!(analysis.basis(), Basis::TooShort);
+        let block = render(
+            &mut Agent::new(SinkOptions::default()),
+            &[(DocumentId::Whole(Source::Argument), Ok(analysis.clone()))],
+        );
+        for absent in ["shares:", "ai_share", "top_ai_sentences:", "Short text"] {
+            assert!(!block.contains(absent), "{absent} in:\n{block}");
+        }
+        let line = render(
+            &mut Agent::new(SinkOptions {
+                detail: Detail::Quiet,
+                ..SinkOptions::default()
+            }),
+            &[(DocumentId::Whole(Source::Argument), Ok(analysis))],
+        );
+        assert!(!line.contains("ai_share"), "{line}");
+        assert!(line.contains("warnings=is_short_text"), "{line}");
+    }
+
+    #[test]
     fn quiet_is_one_line_for_a_single_document() {
         let out = render(
             &mut Agent::new(SinkOptions {
@@ -336,6 +377,6 @@ mod tests {
             &[(DocumentId::Whole(Source::Argument), Ok(analyzed(TEXT)))],
         );
         assert_eq!(out.lines().count(), 1, "{out}");
-        assert!(out.starts_with("verdict="), "{out}");
+        assert!(out.starts_with("classification="), "{out}");
     }
 }

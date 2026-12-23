@@ -97,20 +97,31 @@ mod tests {
         assert!(rows[0]["reasons"].is_array());
         assert!(rows[0]["warning_messages"].is_array());
         assert!(rows[0]["ai_probability"].is_f64());
-        for branch in ["structure", "word_choice", "gap"] {
-            assert!(rows[0]["branches"][branch].is_f64(), "{branch}");
+        for key in [
+            "human_probability",
+            "structure_ai_probability",
+            "word_choice_ai_probability",
+            "branch_gap",
+            "ai_share",
+            "ai_assisted_share",
+            "human_share",
+            "raw_token_ai_mean",
+        ] {
+            assert!(rows[0][key].is_f64(), "{key}");
         }
-        for share in ["human", "ai_assisted", "ai"] {
-            assert!(rows[0]["shares"][share].is_f64(), "{share}");
+        for key in ["token_count", "chunk_count"] {
+            assert!(rows[0][key].is_u64(), "{key}");
         }
-        assert!(rows[0]["tokens"]["raw_ai_mean"].is_f64());
-        for flag in ["short_text", "mixed_content", "truncated"] {
-            assert!(rows[0]["warnings"][flag].is_boolean(), "{flag}");
+        for flag in ["is_short_text", "is_mixed_content", "is_truncated"] {
+            assert!(rows[0][flag].is_boolean(), "{flag}");
         }
         assert!(rows[0]["truncation"].is_null());
-        assert_eq!(rows[0]["chunks"]["count"], 1);
-        assert!(rows[0]["chunks"]["dispersion"].is_null());
-        assert_eq!(rows[0]["chunks"]["items"].as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["chunk_count"], 1);
+        assert!(rows[0]["chunk_dispersion"].is_null());
+        assert_eq!(rows[0]["chunks"].as_array().unwrap().len(), 1);
+        for nested in ["branches", "shares", "tokens", "warnings"] {
+            assert!(rows[0].get(nested).is_none(), "{nested}");
+        }
         assert!(rows[0].get("spans").is_none(), "only with spans");
         assert!(rows[0].get("confidence").is_none());
         assert_eq!(rows[1]["status"], "error");
@@ -124,18 +135,18 @@ mod tests {
     }
 
     #[test]
-    fn chunk_and_hotspot_rows_use_character_offsets() {
+    fn chunk_and_span_rows_use_character_offsets() {
         // Multi-byte characters ("é", "ö", "✓") make UTF-8 byte offsets diverge from character
-        // offsets; both chunk items and hotspots in JSON must report character offsets.
+        // offsets; both chunks and spans in JSON must report character offsets.
         let words = "héllo wörld ✓ Furthermore, it is important to note that delving into this \
                      comprehensive landscape reveals a nuanced tapestry of interconnected \
                      considerations. Moreover, leveraging these multifaceted strategies fosters \
                      sustainable innovation across diverse operational contexts.";
         let analysis = analyzed(words);
-        let expected_hotspots = analysis.hotspots();
+        let expected_spans = analysis.spans();
         assert!(
-            !expected_hotspots.is_empty(),
-            "test text must yield at least one hotspot"
+            !expected_spans.is_empty(),
+            "test text must yield at least one span"
         );
         assert!(
             words.len() > words.chars().count(),
@@ -150,17 +161,18 @@ mod tests {
         let rows: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
         let chars: Vec<char> = words.chars().collect();
 
-        let chunk = &rows[0]["chunks"]["items"][0];
+        let chunk = &rows[0]["chunks"][0];
         assert_eq!(chunk["start"], 0);
         assert_eq!(chunk["end"], chars.len());
 
-        let spots = rows[0]["spans"].as_array().unwrap();
-        assert_eq!(spots.len(), expected_hotspots.len());
-        for (row, spot) in spots.iter().zip(&expected_hotspots) {
+        let span_rows = rows[0]["spans"].as_array().unwrap();
+        assert_eq!(span_rows.len(), expected_spans.len());
+        for (row, span) in span_rows.iter().zip(&expected_spans) {
             let start = usize::try_from(row["start"].as_u64().unwrap()).unwrap();
             let end = usize::try_from(row["end"].as_u64().unwrap()).unwrap();
             let sliced: String = chars[start..end].iter().collect();
-            assert_eq!(sliced, spot.text());
+            assert_eq!(sliced, span.text());
+            assert_eq!(row["label"], span.label().as_str());
         }
     }
 }

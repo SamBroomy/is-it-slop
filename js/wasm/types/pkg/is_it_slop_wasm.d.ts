@@ -24,6 +24,7 @@ export function min_judged_tokens(): number;
 export function mixed_min_share(): number;
 export function branch_split_gap(): number;
 export function warm_up(): void;
+export function first_blank_text(textsJson: string): number | undefined;
 export function analyze_each_raw(
   textsJson: string,
   threshold: number | undefined,

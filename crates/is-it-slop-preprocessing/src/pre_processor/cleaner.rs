@@ -1,20 +1,27 @@
-//! Text cleaning for consistent preprocessing.
+//! Text cleaning for consistent preprocessing, applied identically at training and inference:
 //!
-//! This module provides universal text cleaning applied identically at training and inference:
-//! - HTML entities (`&quot;`, `&#39;`, `&#x200B;`, double-escaped `&amp;...`, etc.) and common tags
-//! - Encoding artifacts (malformed UTF-8, byte order marks, zero-width characters)
-//! - Typographic quote/dash normalization (preserving em-dash `—`)
-//! - Markdown formatting (fences, inline code, horizontal rules, links, headings, block quotes,
-//!   tables, bold, list markers, italics)
-//! - Whitespace and outer-quote trimming
+//! - HTML entities and tags. A fixed list of named entities decodes (`&amp;`, `&quot;`, `&apos;`,
+//!   `&lt;`, `&gt;`, `&nbsp;`, the dashes, ellipsis and curly quotes); others such as `&eacute;`
+//!   stay literal. Numeric entities decode too, except control characters (so `&#146;` is dropped).
+//!   A bare `#39;` or `quot;` also decodes, because scraped text loses the `&`; this turns "issue
+//!   #39" into "issue '". Only a short list of tags (`<br>`, `<p>`, `<div>`, `<span>`, emphasis,
+//!   lists, headings) is removed.
+//! - Encoding artifacts: Windows-1252 mojibake, the soft hyphen, zero-width spaces and joiners, and
+//!   the byte order mark. Other invisible characters, such as `U+2060` and the direction marks,
+//!   stay.
+//! - Typographic quote and dash normalization (the em-dash `—` is kept).
+//! - Markdown markers: fences, inline code, horizontal rules, links, headings, block quotes,
+//!   tables, bold, list markers and italics.
+//! - Whitespace and outer-quote trimming.
 //!
-//! Source-specific collection artifacts (newswire datelines, `PubMed` headers, scraping footers,
-//! etc.) are repaired per source during curation in `python/curation/src/curation/sources.toml`
-//! rather than stripped globally here.
+//! These rules shape the model's inputs, so a change to any of them needs a retrain.
 //!
-//! With the `training` feature enabled, `TextCleaner::training()` returns the same universal
-//! cleaner as inference; `TextCleaner::training_keeping_markdown()` is for comparison experiments
-//! only.
+//! Source-specific collection artifacts (newswire datelines, `PubMed` headers, scraping footers)
+//! are repaired per source in the repository's curation package, not here.
+//!
+//! With the `training` feature, [`TextCleaner::training`] is the same cleaner as inference, kept
+//! for the training bindings; [`TextCleaner::training_keeping_markdown`] is for comparison
+//! experiments only.
 
 #![expect(
     clippy::unwrap_used,
@@ -29,7 +36,7 @@ use regex::Regex;
 
 use super::rewrite::{Rewrite, Tracked};
 
-/// Universal text cleaning - applied at BOTH training and inference.
+/// The cleaning rules shared by training and inference.
 ///
 /// Only the patterns that need regexes are compiled here; literal encoding/entity
 /// fixes and whitespace normalization run in fast, allocation-free passes when nothing matches.
@@ -49,8 +56,6 @@ struct UniversalCleaner {
 /// keeps the words. Order matters: fences before inline code, horizontal rules before bold/lists,
 /// bold before list markers (so `**1. Item**` loses both), and list markers before italics (so
 /// `- *word*` loses both without mis-matching bullet `*`).
-///
-/// Patterns use ASCII classes so `regex` does not need Unicode tables in inference builds.
 const MARKDOWN_STEPS: [(&str, &str); 14] = [
     (r"(?m)^[ \t]*```[A-Za-z0-9_+-]*[ \t]*$\n?", ""), // 0: code fences
     (r"`([^`\n]+)`", "${1}"),                         // 1: inline code
@@ -306,7 +311,7 @@ pub struct TextCleaner {
 }
 
 impl TextCleaner {
-    /// Clean the input text before tokenization
+    /// Cleans `text`; borrows it when nothing changes.
     #[must_use]
     pub fn clean<'a>(&self, text: &'a str) -> Cow<'a, str> {
         self.run(Cow::Borrowed(text))
@@ -329,7 +334,8 @@ impl TextCleaner {
         self.universal.clean(text).trim_matches(is_edge)
     }
 
-    /// Clean a batch of texts in parallel (when the `parallel` feature is enabled).
+    /// Cleans each text, in parallel with the `parallel` feature.
+    #[must_use]
     pub fn clean_batch<T: AsRef<str>>(&self, texts: &[T]) -> Vec<String> {
         self.clean_strs(&crate::as_strs(texts))
     }
@@ -382,7 +388,7 @@ impl TextCleaner {
         &INFERENCE_CLEANER
     }
 
-    /// The training curation cleaner (identical to [`Self::inference`]).
+    /// The cleaner for training data; identical to [`Self::inference`].
     #[cfg(feature = "training")]
     #[must_use]
     pub fn training() -> &'static Self {

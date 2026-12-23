@@ -10,16 +10,18 @@ use is_it_slop::{
     Analysis, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
     MIN_JUDGED_TOKENS, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, available_backends,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
+    first_blank,
     offsets::Cursor,
     tuning::Concurrency,
 };
 use pyo3::{
-    exceptions::{PyRuntimeError, PyValueError},
+    exceptions::{PyRuntimeError, PyTypeError, PyValueError},
     prelude::*,
+    types::{PyBytes, PyString},
 };
 
 /// Raw Rust-backed analysis result wrapped by the Python `Analysis` dataclass.
-#[pyclass(from_py_object)]
+#[pyclass(frozen)]
 #[derive(Debug, Clone)]
 struct AnalysisResult {
     #[pyo3(get)]
@@ -27,11 +29,11 @@ struct AnalysisResult {
     #[pyo3(get)]
     ai_probability: f32,
     #[pyo3(get)]
-    syntactic_ai_probability: f32,
+    structure_ai_probability: f32,
     #[pyo3(get)]
-    lexical_ai_probability: f32,
+    word_choice_ai_probability: f32,
     #[pyo3(get)]
-    branch_disagreement: f32,
+    branch_gap: f32,
     #[pyo3(get)]
     classification: &'static str,
     #[pyo3(get)]
@@ -39,7 +41,7 @@ struct AnalysisResult {
     #[pyo3(get)]
     strength: &'static str,
     #[pyo3(get)]
-    num_chunks: usize,
+    chunk_count: usize,
     #[pyo3(get)]
     chunk_dispersion: Option<f32>,
     #[pyo3(get)]
@@ -63,7 +65,7 @@ struct AnalysisResult {
     #[pyo3(get)]
     chunks: Vec<Chunk>,
     #[pyo3(get)]
-    hotspots: Option<Vec<Hotspot>>,
+    spans: Option<Vec<Span>>,
     #[pyo3(get)]
     top_ai_sentences: Vec<SentenceScore>,
     #[pyo3(get)]
@@ -73,7 +75,7 @@ struct AnalysisResult {
 }
 
 /// How much of a too-long text the model read.
-#[pyclass(from_py_object)]
+#[pyclass(frozen)]
 #[derive(Debug, Clone)]
 struct Truncation {
     #[pyo3(get)]
@@ -95,7 +97,7 @@ impl Truncation {
 }
 
 /// One 256-token chunk the model scored.
-#[pyclass(from_py_object)]
+#[pyclass(frozen)]
 #[derive(Debug, Clone)]
 struct Chunk {
     #[pyo3(get)]
@@ -117,15 +119,15 @@ impl Chunk {
 }
 
 /// A sentence-aligned stretch of the text decoded as AI-written, AI-assisted, or human-written.
-#[pyclass(from_py_object)]
+#[pyclass(frozen)]
 #[derive(Debug, Clone)]
-struct Hotspot {
+struct Span {
     #[pyo3(get)]
     start: usize,
     #[pyo3(get)]
     end: usize,
     #[pyo3(get)]
-    verdict: &'static str,
+    label: &'static str,
     #[pyo3(get)]
     tokens: usize,
     #[pyo3(get)]
@@ -133,17 +135,17 @@ struct Hotspot {
 }
 
 #[pymethods]
-impl Hotspot {
+impl Span {
     fn __repr__(&self) -> String {
         format!(
-            "Hotspot({}..{}, {}, ai={:.3})",
-            self.start, self.end, self.verdict, self.ai_probability
+            "Span({}..{}, {}, ai={:.3})",
+            self.start, self.end, self.label, self.ai_probability
         )
     }
 }
 
 /// One sentence scored by the pre-CRF token head.
-#[pyclass(from_py_object)]
+#[pyclass(frozen)]
 #[derive(Debug, Clone)]
 struct SentenceScore {
     #[pyo3(get)]
@@ -206,18 +208,18 @@ impl AnalysisResult {
                 }
             })
             .collect();
-        let hotspots = spans.then(|| {
+        let spans = spans.then(|| {
             analysis
-                .hotspots()
+                .spans()
                 .iter()
-                .map(|spot| {
-                    let Range { start, end } = cursor.range(spot.range());
-                    Hotspot {
+                .map(|span| {
+                    let Range { start, end } = cursor.range(span.range());
+                    Span {
                         start: start.char,
                         end: end.char,
-                        verdict: spot.verdict().as_str(),
-                        tokens: spot.tokens(),
-                        ai_probability: spot.probability(),
+                        label: span.label().as_str(),
+                        tokens: span.tokens(),
+                        ai_probability: span.ai_probability(),
                     }
                 })
                 .collect()
@@ -238,13 +240,13 @@ impl AnalysisResult {
         Self {
             human_probability: analysis.human_probability(),
             ai_probability: analysis.ai_probability(),
-            syntactic_ai_probability: branches.syntactic_ai_probability(),
-            lexical_ai_probability: branches.lexical_ai_probability(),
-            branch_disagreement: branches.disagreement(),
+            structure_ai_probability: branches.structure_ai_probability(),
+            word_choice_ai_probability: branches.word_choice_ai_probability(),
+            branch_gap: branches.gap(),
             classification: analysis.classification().as_str(),
             basis: analysis.basis().as_str(),
             strength: analysis.strength().as_str(),
-            num_chunks: analysis.num_chunks(),
+            chunk_count: analysis.chunk_count(),
             chunk_dispersion: analysis.chunk_dispersion(),
             token_count: analysis.token_count(),
             is_short_text: warnings.short_text,
@@ -260,7 +262,7 @@ impl AnalysisResult {
             human_share: shares.human(),
             raw_token_ai_mean: analysis.raw_token_ai_mean(),
             chunks,
-            hotspots,
+            spans,
             top_ai_sentences,
             // Shortest decimal form, so `threshold=0.3` reads back as 0.3 rather than the f32's
             // exact 0.30000001192092896.
@@ -275,7 +277,7 @@ impl AnalysisResult {
     }
 }
 
-/// The backend and device a detector runs on.
+/// The backend and device a call with the given options runs on.
 #[pyclass(frozen, from_py_object)]
 #[derive(Debug, Clone)]
 struct BackendInfo {
@@ -307,7 +309,7 @@ struct FallbackReport {
     #[pyo3(get)]
     last_error: Option<String>,
     #[pyo3(get)]
-    retry_in_seconds: Option<f64>,
+    retry_in_ms: Option<f64>,
     summary: String,
 }
 
@@ -326,6 +328,18 @@ fn analysis_error(error: &Error) -> PyErr {
         }
         _ => PyRuntimeError::new_err(error.to_string()),
     }
+}
+
+/// The core rejects a batch with a blank text before scoring anything, so point at the first one.
+fn batch_error(error: &Error, texts: &[String]) -> PyErr {
+    if matches!(error, Error::EmptyInput)
+        && let Some(index) = first_blank(texts)
+    {
+        return PyValueError::new_err(format!(
+            "text {index} is blank; use analyze_each to keep blank texts as None"
+        ));
+    }
+    analysis_error(error)
 }
 
 fn value_error(error: impl std::fmt::Display) -> PyErr {
@@ -370,13 +384,12 @@ impl Options {
         let mut detector =
             detector_for_backend(self.backend.as_deref())?.with_cpu_fallback(cpu_fallback);
         if let Some(threshold) = self.threshold {
-            let threshold = Threshold::try_from(threshold)
-                .map_err(|e| PyValueError::new_err(format!("invalid threshold: {e}")))?;
+            let threshold = Threshold::try_from(threshold).map_err(value_error)?;
             detector = detector.with_threshold(threshold);
         }
         if let Some(docs) = self.docs_per_forward {
             let docs = NonZeroUsize::new(docs).ok_or_else(|| {
-                PyValueError::new_err("invalid docs_per_forward: must be at least 1, got 0")
+                PyValueError::new_err("docs_per_forward must be an integer of at least 1, got 0")
             })?;
             detector = detector.with_docs_per_forward(docs);
         }
@@ -400,7 +413,13 @@ fn available_backends_py(py: Python<'_>) -> Vec<&'static str> {
     })
 }
 
+/// A bare `str` or `bytes` is an iterable too, and would silently score one text per character.
 fn collect_texts(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+    if iterable.is_instance_of::<PyString>() || iterable.is_instance_of::<PyBytes>() {
+        return Err(PyTypeError::new_err(
+            "texts must be an iterable of str, not a single str or bytes; use analyze() for one text",
+        ));
+    }
     iterable.try_iter()?.map(|item| item?.extract()).collect()
 }
 
@@ -427,7 +446,7 @@ fn fallback_report(py: Python<'_>, backend: Option<&str>) -> PyResult<Option<Fal
         cpu_groups: report.cpu_groups,
         consecutive_failures: report.consecutive_failures,
         last_error: report.last_error,
-        retry_in_seconds: report.retry_in.map(|retry| retry.as_secs_f64()),
+        retry_in_ms: report.retry_in.map(|retry| retry.as_secs_f64() * 1000.0),
     }))
 }
 
@@ -540,14 +559,14 @@ fn analyze_batch(
     let texts = collect_texts(texts)?;
     if texts.is_empty() {
         return Err(PyValueError::new_err(
-            "Input texts must be a non-empty list",
+            "texts must contain at least one text",
         ));
     }
     py.detach(|| {
         let analyses = options
             .detector()?
             .analyze_batch(&texts)
-            .map_err(|e| analysis_error(&e))?;
+            .map_err(|error| batch_error(&error, &texts))?;
         Ok(analyses
             .iter()
             .map(|analysis| AnalysisResult::from_analysis(analysis, spans, top_sentences))
@@ -646,7 +665,7 @@ fn bindings(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     m.add_class::<AnalysisResult>()?;
     m.add_class::<Chunk>()?;
-    m.add_class::<Hotspot>()?;
+    m.add_class::<Span>()?;
     m.add_class::<SentenceScore>()?;
     m.add_class::<Truncation>()?;
     m.add_class::<BackendInfo>()?;

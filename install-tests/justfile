@@ -7,6 +7,7 @@ out := "target/install-tests"
 # cargo-zigbuild from PyPI brings its own zig, which also handles the armv7 target.
 zigbuild := "uvx cargo-zigbuild zigbuild --profile dist -p is-it-slop-cli --bin is-it-slop"
 
+[private]
 default:
     @just --list
 

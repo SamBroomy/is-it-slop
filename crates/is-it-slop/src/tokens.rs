@@ -1,8 +1,8 @@
 //! The per-token provenance view: 3-state Potts CRF decoding, sentence-aligned snapping,
-//! continuous marginal AI probabilities, provenance shares, and span hotspots.
+//! continuous marginal AI probabilities, provenance shares, and labelled spans.
 //!
-//! Each token receives a 3-class provenance state: [`Verdict::Human`] (0),
-//! [`Verdict::AiAssisted`] (1), or [`Verdict::Ai`] (2, AI-generated). Per-token logits and
+//! Each token receives a 3-class provenance state: [`SpanLabel::Human`], [`SpanLabel::AiAssisted`]
+//! or [`SpanLabel::Ai`]. Per-token logits and
 //! triangular-projected 15-bucket chunk log-priors feed a calibrated multinomial unary score,
 //! decoded with an exact 3-state linear-chain Potts CRF whose transition penalty is relaxed by
 //! the chunk mixed-authorship head, snapped to sentence boundaries by majority vote, and cleaned
@@ -80,21 +80,24 @@ impl fmt::Display for TokenShares {
     }
 }
 
-/// Decoded provenance class for a token or span.
+/// What a [`Span`] reads as.
+///
+/// `Display` prints the reader-facing label (`AI`, `AI-assisted`, `Human`), as it does for
+/// [`Classification`](crate::Classification); [`as_str`](Self::as_str) is the machine name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
-pub enum Verdict {
-    /// AI-generated prose (state 2).
+pub enum SpanLabel {
+    /// AI-generated prose.
     Ai,
-    /// Human writing substantially rewritten or polished by AI (state 1).
+    /// Human writing substantially rewritten or polished by AI.
     AiAssisted,
-    /// Human-written prose, including light grammar or spelling edits (state 0).
+    /// Human-written prose, including light grammar or spelling edits.
     Human,
 }
 
-impl Verdict {
+impl SpanLabel {
     const fn from_state(state: u8) -> Self {
         match state {
             2 => Self::Ai,
@@ -114,14 +117,19 @@ impl Verdict {
     }
 }
 
-impl fmt::Display for Verdict {
+impl fmt::Display for SpanLabel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(self.as_str())
+        f.pad(match self {
+            Self::Ai => "AI",
+            Self::AiAssisted => "AI-assisted",
+            Self::Human => "Human",
+        })
     }
 }
 
 /// A sentence from the input scored by its mean pre-CRF per-token AI probability.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SentenceScore<'t> {
     text: &'t str,
     range: Range<usize>,
@@ -376,12 +384,12 @@ impl TokenScores {
     /// Contiguous sentence-aligned runs from the decoded 3-state CRF sequence, mapped to byte
     /// ranges of the raw input.
     #[must_use]
-    pub(crate) fn hotspots<'t>(&self, text: &'t str, tokens: &[TokenSpan]) -> Vec<Hotspot<'t>> {
+    pub(crate) fn spans<'t>(&self, text: &'t str, tokens: &[TokenSpan]) -> Vec<Span<'t>> {
         let len = tokens.len().min(self.states.len());
         if len == 0 {
             return Vec::new();
         }
-        let mut spots = Vec::new();
+        let mut runs = Vec::new();
         let mut start = 0;
         while start < len {
             let state = self.states[start];
@@ -393,19 +401,19 @@ impl TokenScores {
             let from = run[0]
                 .span
                 .start
-                .max(spots.last().map_or(0, |s: &Hotspot<'_>| s.range.end));
+                .max(runs.last().map_or(0, |s: &Span<'_>| s.range.end));
             let to = run[run.len() - 1].span.end.max(from);
-            spots.push(Hotspot {
-                verdict: Verdict::from_state(state),
+            runs.push(Span {
+                label: SpanLabel::from_state(state),
                 text: &text[from..to],
                 range: from..to,
                 tokens: end - start,
-                probability: self.probabilities[start..end].iter().sum::<f32>()
+                ai_probability: self.probabilities[start..end].iter().sum::<f32>()
                     / to_f32(end - start),
             });
             start = end;
         }
-        spots
+        runs
     }
 }
 
@@ -704,21 +712,22 @@ fn merge_short_runs(path: &mut [u8], min_run: usize) {
     }
 }
 
-/// A contiguous sentence-aligned stretch of the input with a single provenance verdict.
+/// A contiguous sentence-aligned stretch of the input with a single [`SpanLabel`].
 #[derive(Debug, Clone, PartialEq)]
-pub struct Hotspot<'t> {
-    verdict: Verdict,
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct Span<'t> {
+    label: SpanLabel,
     text: &'t str,
     range: Range<usize>,
     tokens: usize,
-    probability: f32,
+    ai_probability: f32,
 }
 
-impl<'t> Hotspot<'t> {
-    /// Decoded provenance verdict for this stretch (`Ai`, `AiAssisted`, or `Human`).
+impl<'t> Span<'t> {
+    /// The label decoded for this stretch.
     #[must_use]
-    pub const fn verdict(&self) -> Verdict {
-        self.verdict
+    pub const fn label(&self) -> SpanLabel {
+        self.label
     }
 
     /// The stretch of the input.
@@ -739,10 +748,10 @@ impl<'t> Hotspot<'t> {
         self.tokens
     }
 
-    /// Mean marginal AI probability over the run.
+    /// Mean marginal AI probability over the stretch.
     #[must_use]
-    pub const fn probability(&self) -> f32 {
-        self.probability
+    pub const fn ai_probability(&self) -> f32 {
+        self.ai_probability
     }
 }
 
@@ -955,7 +964,7 @@ mod tests {
     }
 
     #[test]
-    fn shares_and_hotspots_cover_three_classes() {
+    fn shares_and_spans_cover_three_classes() {
         let scores = TokenScores {
             probabilities: [vec![0.05; 30], vec![0.5; 30], vec![0.95; 30]].concat(),
             raw_probabilities: [vec![0.05; 30], vec![0.5; 30], vec![0.95; 30]].concat(),
@@ -967,11 +976,11 @@ mod tests {
         assert!((shares.ai() - 1.0 / 3.0).abs() < 1e-6);
 
         let body = "ab".repeat(90);
-        let spots = scores.hotspots(&body, &spans(90));
-        assert_eq!(spots.len(), 3);
-        assert_eq!(spots[0].verdict(), Verdict::Human);
-        assert_eq!(spots[1].verdict(), Verdict::AiAssisted);
-        assert_eq!(spots[2].verdict(), Verdict::Ai);
+        let runs = scores.spans(&body, &spans(90));
+        assert_eq!(runs.len(), 3);
+        assert_eq!(runs[0].label(), SpanLabel::Human);
+        assert_eq!(runs[1].label(), SpanLabel::AiAssisted);
+        assert_eq!(runs[2].label(), SpanLabel::Ai);
     }
 
     #[test]

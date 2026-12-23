@@ -19,11 +19,11 @@ use crate::{
 /// What the network outputs for one document, before calibration.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RawScores {
-    /// The document head's logit (mean of syntactic and lexical branch logits).
+    /// The document head's logit (mean of the structure and word-choice branch logits).
     pub doc_logit: f32,
-    /// Syntactic/structural branch document logit.
+    /// Structure branch document logit.
     pub syn_logit: f32,
-    /// Lexical/word-choice branch document logit.
+    /// Word-choice branch document logit.
     pub lex_logit: f32,
     /// Per-chunk 15-bucket ordered AI-fraction logits, one per real chunk.
     pub chunk_bucket_logits: Vec<[f32; BUCKETS]>,
@@ -33,41 +33,41 @@ pub(crate) struct RawScores {
     pub token_logits: Vec<[f32; 3]>,
 }
 
-/// Gap between the two branch probabilities at which they count as disagreeing; see
+/// Gap between the two branch probabilities at which the branches count as split; see
 /// [`BranchScores::is_split`].
 pub const BRANCH_SPLIT_GAP: f32 = 0.25;
 
-/// Calibrated AI probabilities of the two document branches (`syntactic` vs `lexical`).
+/// Calibrated AI probabilities of the two document branches (structure and word choice).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct BranchScores {
-    syntactic_ai_probability: f32,
-    lexical_ai_probability: f32,
+    structure_ai_probability: f32,
+    word_choice_ai_probability: f32,
 }
 
 impl BranchScores {
-    /// Calibrated AI probability from the syntactic/structural branch (dilated convolutions).
+    /// Calibrated AI probability from the structure branch (dilated convolutions).
     #[must_use]
-    pub const fn syntactic_ai_probability(&self) -> f32 {
-        self.syntactic_ai_probability
+    pub const fn structure_ai_probability(&self) -> f32 {
+        self.structure_ai_probability
     }
 
-    /// Calibrated AI probability from the lexical/word-choice branch (token-pair convolution).
+    /// Calibrated AI probability from the word-choice branch (token-pair convolution).
     #[must_use]
-    pub const fn lexical_ai_probability(&self) -> f32 {
-        self.lexical_ai_probability
+    pub const fn word_choice_ai_probability(&self) -> f32 {
+        self.word_choice_ai_probability
     }
 
-    /// Absolute gap between the syntactic and lexical branch probabilities, in `[0.0, 1.0]`.
+    /// Absolute gap between the structure and word-choice probabilities, in `[0.0, 1.0]`.
     #[must_use]
-    pub fn disagreement(&self) -> f32 {
-        (self.syntactic_ai_probability - self.lexical_ai_probability).abs()
+    pub fn gap(&self) -> f32 {
+        (self.structure_ai_probability - self.word_choice_ai_probability).abs()
     }
 
-    /// Whether the branches disagree by at least [`BRANCH_SPLIT_GAP`].
+    /// Whether the two probabilities differ by at least [`BRANCH_SPLIT_GAP`].
     #[must_use]
     pub fn is_split(&self) -> bool {
-        self.disagreement() >= BRANCH_SPLIT_GAP
+        self.gap() >= BRANCH_SPLIT_GAP
     }
 }
 
@@ -76,7 +76,7 @@ impl BranchScores {
 pub(crate) struct Calibrated {
     /// P(AI) of the whole document.
     pub doc: f32,
-    /// P(AI) of the syntactic and lexical branches separately.
+    /// P(AI) of the structure and word-choice branches separately.
     pub branches: BranchScores,
     /// Expected AI fraction of each real chunk, from the 15-bucket distribution.
     pub chunks: Vec<f32>,
@@ -96,8 +96,8 @@ impl RawScores {
         Calibrated {
             doc: sigmoid(self.doc_logit / temperature),
             branches: BranchScores {
-                syntactic_ai_probability: sigmoid(self.syn_logit / temperature),
-                lexical_ai_probability: sigmoid(self.lex_logit / temperature),
+                structure_ai_probability: sigmoid(self.syn_logit / temperature),
+                word_choice_ai_probability: sigmoid(self.lex_logit / temperature),
             },
             chunks: self
                 .chunk_bucket_logits
@@ -155,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn branch_scores_track_separate_logits_and_disagreement() {
+    fn branch_scores_track_separate_logits_and_gap() {
         let raw = RawScores {
             doc_logit: 0.0,
             syn_logit: 2.0,
@@ -165,9 +165,9 @@ mod tests {
             token_logits: vec![[0.0; 3]; 100],
         };
         let cal = raw.calibrate("", &[], 256);
-        assert!(cal.branches.syntactic_ai_probability() > 0.8);
-        assert!(cal.branches.lexical_ai_probability() < 0.2);
-        assert!(cal.branches.disagreement() > 0.6);
+        assert!(cal.branches.structure_ai_probability() > 0.8);
+        assert!(cal.branches.word_choice_ai_probability() < 0.2);
+        assert!(cal.branches.gap() > 0.6);
         assert!((cal.tokens.raw_mean_probability() - 0.5).abs() < 1e-6);
     }
 }

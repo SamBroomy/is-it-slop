@@ -1,7 +1,7 @@
 """is-it-slop: AI-generated text detection.
 
-Fast Rust-backed inference for detecting AI-generated text, with both a Python API
-and a command-line interface.
+Rust-backed inference for detecting AI-generated text, with a Python API and a
+command-line interface (`is-it-slop` or `python -m is_it_slop`).
 """
 
 from is_it_slop._internal import (
@@ -19,12 +19,11 @@ from is_it_slop._internal import (
     Chunk,
     Classification,
     FallbackReport,
-    Hotspot,
     SentenceScore,
+    Span,
+    SpanLabel,
     Strength,
     Truncation,
-    Verdict,
-    __version__,
     analyze,
     analyze_batch,
     analyze_each,
@@ -34,6 +33,7 @@ from is_it_slop._internal import (
     fallback_report,
     warm_up,
 )
+from is_it_slop._is_it_slop_rust_bindings import __version__
 
 __all__ = [
     "BRANCH_SPLIT_GAP",
@@ -50,11 +50,11 @@ __all__ = [
     "Chunk",
     "Classification",
     "FallbackReport",
-    "Hotspot",
     "SentenceScore",
+    "Span",
+    "SpanLabel",
     "Strength",
     "Truncation",
-    "Verdict",
     "__version__",
     "analyze",
     "analyze_batch",
@@ -65,3 +65,9 @@ __all__ = [
     "fallback_report",
     "warm_up",
 ]
+
+# The implementation lives in a private module; make the public names report the package.
+for _name in __all__:
+    _obj = globals()[_name]
+    if getattr(_obj, "__module__", None) == "is_it_slop._internal":
+        _obj.__module__ = __name__

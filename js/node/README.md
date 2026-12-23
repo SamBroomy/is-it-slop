@@ -1,50 +1,52 @@
-# Native Node.js bindings (`is-it-slop`)
+# is-it-slop
 
-Native Node-API (`napi-rs`) addon with the same analysis API as `is-it-slop-wasm`, plus backend selection, async variants and the `is-it-slop` command line tool, backed by `is-it-slop` with native SIMD (`flex-simd`) and multi-threaded `rayon` batch inference (`parallel`).
+Detect AI-generated text in Node.js, with the `is-it-slop` command.
+
+Native Node-API addon over the Rust library, with SIMD and multi-threaded batch scoring. The model is embedded in the package. Works from JavaScript and TypeScript; the package ships its type declarations, so the whole API is typed. The same TypeScript API is available as [`is-it-slop-wasm`](https://www.npmjs.com/package/is-it-slop-wasm) for browsers and other runtimes.
 
 ## Install
 
-```bash
-npm install is-it-slop          # the library
-npm install --global is-it-slop # also puts the `is-it-slop` command on your PATH
-npx is-it-slop "some text"      # or run the command without installing
+```shell
+npm install is-it-slop           # the library
+npm install --global is-it-slop  # also puts the `is-it-slop` command on your PATH
+npx is-it-slop "some text"       # or run the command without installing
 ```
 
-npm installs the prebuilt addon for your platform (`is-it-slop-<platform>`, an optional dependency): Linux x64 and arm64 (glibc and musl), macOS x64 and arm64, and Windows x64 and arm64. Node.js 22 or newer.
+Node.js 22 or newer, ESM only. npm installs the matching `is-it-slop-<os>-<cpu>[-<libc>]` package as an optional dependency: Linux x64 and arm64 (glibc 2.35 or newer, or musl), macOS x64 and arm64, Windows x64 and arm64.
 
-## Command line
-
-The package also ships the `is-it-slop` command line tool, the same one the Python package and the standalone binary provide. See `is-it-slop --help`. `is-it-slop self update` tells you to run `npm update --global is-it-slop`.
-
-## Usage
+## Example
 
 ```js
-import { analyze, analyzeBatch, analyzeEach, classify } from "is-it-slop";
+import { analyze, analyzeBatch } from "is-it-slop";
 
-const res = analyze(text, { spans: true, topSentences: 3 });
-console.log(res.classification, res.aiProbability, res.basis, res.strength);
-for (const spot of res.hotspots ?? []) {
-  console.log(spot.verdict, text.slice(spot.start, spot.end));
+const result = analyze(text, { spans: true, topSentences: 3 });
+console.log(
+  result.classification,
+  result.aiProbability,
+  result.basis,
+  result.strength,
+);
+for (const span of result.spans ?? []) {
+  console.log(span.label, text.slice(span.start, span.end));
 }
 
-// Parallel multi-threaded batch scoring via rayon
-const batch = analyzeBatch([doc1, doc2, doc3]);
+const results = analyzeBatch([doc1, doc2, doc3]);
 ```
 
-All `start`/`end` offsets are UTF-16 code units matching `String.prototype.slice`.
+The verdicts and their cutoffs are defined in the [main README](https://github.com/SamBroomy/is-it-slop#verdicts). `start`/`end` offsets are UTF-16 code units, so `text.slice(start, end)` works. Probabilities are 32-bit floats; compare them with a tolerance.
 
-For a text past the model's 256-chunk cap, `isTruncated` is set and `truncation` (`null` otherwise) gives `tokensRead`, `charsRead` and `charsTotal`. These characters are Unicode code points, not UTF-16 code units, so they differ from `text.length` for astral characters like emoji.
+## API
 
-Each `Analysis` also has `threshold` (the option it was made with, or `null`), `tokenProbabilities` (per-token CRF AI probabilities, `tokenCount` long), and `classificationAt(threshold)` / `isAiAt(threshold)` to reclassify it at another threshold without running the model again.
+- `analyze`, `analyzeBatch`, `analyzeEach` and `classify` score synchronously. `analyzeAsync`, `analyzeBatchAsync` and `analyzeEachAsync` return promises and run on libuv's thread pool; they cannot be cancelled.
+- `analyze` and `analyzeBatch` throw `RangeError` for a blank text. `analyzeEach` returns `null` in its place.
+- A `threshold` option replaces the four verdicts with a binary Human or AI decision at that score, even for short texts. `classificationAt(threshold)` and `isAiAt(threshold)` reclassify an `Analysis` without running the model again.
+- Past the model's 256-chunk cap (65,536 tokens), `isTruncated` is set and `truncation` gives `tokensRead`, `charsRead` and `charsTotal`. Those counts are Unicode code points, so they differ from `text.length` for emoji.
+- `docsPerForward` and `concurrent` tune batch scheduling and never change results.
+- `backend` (`"auto"`, `"flex"`, `"cuda"`, `"rocm"`, `"metal"`, `"wgpu"`, or the experimental `"vulkan"`) and `cpuFallback` default to `IS_IT_SLOP_BACKEND` and `IS_IT_SLOP_CPU_FALLBACK`. `auto` scores each call on Flex (Burn's CPU backend) or the accelerator, whichever it predicts is faster. `availableBackends()` lists what this host can run; `backendInfo`, `fallbackReport` and `warmUp` take the same options. Release addons include GPU backends, see [docs/gpu-wheels.md](https://github.com/SamBroomy/is-it-slop/blob/main/docs/gpu-wheels.md).
+- `classification` is `"human"`, `"ai"`, `"mixed"` or `"uncertain"`, and `basis` is `"score"`, `"spans"`, `"contradiction"`, `"threshold"` or `"too_short"` (a text under `MIN_JUDGED_TOKENS` tokens is `"uncertain"`, unless a `threshold` forces a result). A span `label` is `"human"`, `"ai_assisted"` or `"ai"`.
 
-The `docsPerForward` (texts per forward pass, at least `1`) and `concurrent` (run passes on a thread pool) options tune batch scheduling; unset ones keep the library default. They change speed, never results. The optional `backend` (a `Backend`: `"auto"`, `"flex"`, `"cuda"`, ...) selects the inference backend; `availableBackends()` lists the backends this build can run on this host. Default source builds are Flex-only; release addons compile the platform backend set into the same package and keep the same API (see [`docs/gpu-wheels.md`](https://github.com/SamBroomy/is-it-slop/blob/main/docs/gpu-wheels.md)). `cpuFallback` (default `true`) disables falling back to Flex after a runtime accelerator failure when `false`. Left unset, `backend` and `cpuFallback` read `IS_IT_SLOP_BACKEND` and `IS_IT_SLOP_CPU_FALLBACK`. `"auto"` scores each call on Flex or the device, whichever it predicts is faster; naming a device always uses it. `backendInfo({ backend })` and `fallbackReport({ backend })` report the device in use and any accelerator fallback; `warmUp(options)` prepares the selected accelerator. `analyzeAsync`, `analyzeBatchAsync` and `analyzeEachAsync` run inference on libuv's thread pool and return promises. String fields use machine names matching the CLI's JSON: `classification` is `"human"`, `"ai"`, `"mixed"` or `"uncertain"`, `basis` is `"score"`, `"spans"`, `"contradiction"`, `"threshold"` or `"too_short"` (a text under `MIN_JUDGED_TOKENS` tokens is `"uncertain"` unless a `threshold` forces a verdict), and a hotspot `verdict` is `"human"`, `"ai_assisted"` or `"ai"`.
+`is-it-slop --help` lists the command line options. `is-it-slop self update` tells you to run `npm update --global is-it-slop`.
 
-## Building and testing
+## License
 
-```bash
-# Build native .node addon for the host platform
-just js::build-node
-
-# Run Node.js test suite against the native addon
-just js::test-node
-```
+MIT. [Repository](https://github.com/SamBroomy/is-it-slop)

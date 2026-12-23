@@ -21,8 +21,14 @@ step() {
 }
 '''
 
+[private]
 default:
     @just --list
+
+# Install the pinned nightly toolchain that formats Rust (hooks and CI use the same one)
+[group('setup')]
+install-nightly:
+    rustup toolchain install {{ nightly }} --profile minimal --component rustfmt
 
 # Format Rust sources with the pinned nightly rustfmt
 [group('format')]

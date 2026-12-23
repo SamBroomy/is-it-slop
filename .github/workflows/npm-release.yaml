@@ -37,14 +37,22 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Require a tag when publishing manually
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && inputs.tag == ''
+        run: |
+          echo "publish requires an explicit tag (e.g. v0.7.0)" >&2
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG || github.ref }}
           persist-credentials: false
       - id: version
         run: |
+          workspace=$(sed -n 's/^version *= *"\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           version="${TAG#v}"
-          if [ -z "$version" ]; then version=$(jq -r .version js/node/package.json); fi
+          if [ -z "$version" ]; then version=$workspace; fi
+          # The Python wheels and Maven artifacts take their version from Cargo.toml, not the tag.
+          test "$version" = "$workspace" || { echo "tag $TAG does not match Cargo.toml version $workspace" >&2; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   addon:
@@ -81,10 +89,11 @@ jobs:
         if: ${{ contains(matrix.package, 'musl') }}
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: cargo-zigbuild
+          tool: cargo-zigbuild@0.25.0
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         if: ${{ contains(matrix.package, 'musl') }}
         with:
+          version: 0.17.1
           use-cache: false
       - name: Build the addon (musl)
         if: ${{ contains(matrix.package, 'musl') }}
@@ -149,8 +158,8 @@ jobs:
           node-version: "24"
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just,wasm-bindgen-cli@0.2.130,wasm-tools
-      - run: npm install --global typescript@7 # zizmor: ignore[adhoc-packages] the packages have no lockfile; tsc only compiles
+          tool: just,wasm-bindgen-cli@0.2.130,wasm-tools@1.263.0
+      - run: npm install --global typescript@7.1.2 # zizmor: ignore[adhoc-packages] the packages have no lockfile; tsc only compiles
       - name: Set versions
         working-directory: js/node
         env:

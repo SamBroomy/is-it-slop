@@ -1,6 +1,7 @@
 import initWasm, {
   analyze_each_raw,
   branch_split_gap,
+  first_blank_text,
   doc_ai_threshold,
   doc_human_threshold,
   initSync as initWasmSync,
@@ -19,11 +20,11 @@ export type {
   Chunk,
   Classification,
   ClassifyOptions,
-  Hotspot,
+  Span,
   SentenceScore,
   Strength,
   Truncation,
-  Verdict,
+  SpanLabel,
 } from "./shared.js";
 
 export type InitInput =
@@ -42,12 +43,20 @@ export type WasmInitInput =
 
 export type WasmSyncInitInput = { module: SyncInitInput } | SyncInitInput;
 
+// The constants are set by `init()` or `initSync()`; they are `""` or `0` before.
+/** Version of the embedded model. */
 export let MODEL_VERSION = "";
+/** Calibrated probability at or above which a document reads as AI. */
 export let DOC_AI_THRESHOLD = 0;
+/** Calibrated probability at or below which a document reads as human. */
 export let DOC_HUMAN_THRESHOLD = 0;
+/** Token count below which `isShortText` is set. */
 export let SHORT_TEXT_WARNING_TOKENS = 0;
+/** Token count below which the default classification is `"uncertain"` with basis `"too_short"`. */
 export let MIN_JUDGED_TOKENS = 0;
+/** Minimum token share of human and of AI text for a `"mixed"` classification. */
 export let MIXED_MIN_SHARE = 0;
+/** Gap between the branch scores at which they count as split. */
 export let BRANCH_SPLIT_GAP = 0;
 
 let initialized = false;
@@ -63,7 +72,7 @@ function syncConstants(): void {
   initialized = true;
 }
 
-/** Initialize the WebAssembly module in browser / edge runtimes. */
+/** Initialize the WebAssembly module asynchronously. Pass a URL, `Response` or `WebAssembly.Module` where the default `.wasm` path does not resolve. */
 export async function init(moduleOrPath?: WasmInitInput): Promise<unknown> {
   const exports = await initWasm(moduleOrPath);
   syncConstants();
@@ -90,6 +99,10 @@ const api = createApi({
   analyze_each_raw(...args) {
     requireInit();
     return analyze_each_raw(...args);
+  },
+  first_blank_text(...args) {
+    requireInit();
+    return first_blank_text(...args);
   },
   warm_up() {
     requireInit();

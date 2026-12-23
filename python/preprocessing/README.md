@@ -1,6 +1,6 @@
 # is-it-slop-preprocessing
 
-The text cleaner and tokenizer the is-it-slop model is trained with, as a small Python package. The dataset pipeline (`python/curation`) uses it so training data is cleaned by exactly the code the Rust training crate and the model use; inference applies the universal and markdown cleaner. Internal: not published, not a supported API.
+Text cleaner and tokenizer shared by the training pipeline (`python/curation`) and the model, so training data is cleaned the way inference input is. Internal: not published, no stability guarantee.
 
 ```python
 from is_it_slop_preprocessing import clean_for_training, count_tokens

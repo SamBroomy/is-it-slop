@@ -30,8 +30,9 @@ jobs:
         with:
           packages: platforms;android-35 build-tools;35.0.0 ndk;27.0.12077973
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-ndk@4.1.2
       - name: Rust glue tests
         run: cargo test -p is-it-slop-kotlin --locked
       - name: Kotlin JVM unit tests

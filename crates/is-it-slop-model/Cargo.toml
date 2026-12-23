@@ -4,16 +4,17 @@ version.workspace      = true
 authors.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true
-description            = "The ConvLex slop classifier network and its trained weights."
+description            = "The ConvLexV2 network and trained weights behind is-it-slop."
 readme                 = "README.md"
 repository.workspace   = true
 license.workspace      = true
-keywords.workspace     = true
-categories.workspace   = true
+keywords               = ["burn", "machine-learning", "safetensors", "text-classification"]
+categories             = ["science"]
 # Explicit, because the build fails without these files: model/ holds the embedded weights, configs and calibration.
-include                = ["src/**", "build.rs", "tests/**", "README.md", "model/**"]
+include                = ["src/**", "build.rs", "tests/**", "README.md", "LICENSE", "model/**"]
 
 [features]
+# Workspace convention for `--features all-testable`; enables nothing.
 all-testable = []
 
 [dependencies]
