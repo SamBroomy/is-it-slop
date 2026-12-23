@@ -3,7 +3,7 @@
   "lsp": {
     "rust-analyzer": {
       "initialization_options": {
-        // Format with the pinned nightly rustfmt, as hooks and CI do.
+        // Format with the pinned nightly rustfmt, as hooks and CI do. Keep the date equal to `nightly` in crates/rust.just.
         "rustfmt": {
           "overrideCommand": ["rustup", "run", "nightly-2026-12-14", "rustfmt", "--edition", "2024"]
         }

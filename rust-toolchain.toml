@@ -1,2 +1,3 @@
+# Bump together with the `# 1.100.1` pins of dtolnay/rust-toolchain in .github/workflows and `rust-toolchain:` in pypi.yaml.
 [toolchain]
 channel = "1.100.1"

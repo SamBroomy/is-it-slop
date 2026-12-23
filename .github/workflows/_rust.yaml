@@ -14,6 +14,7 @@ jobs:
   linux:
     name: Rust on Linux
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +25,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just,cargo-nextest,cargo-hack
+          tool: just,cargo-nextest,cargo-hack,cargo-deny
       - name: Clippy
         run: just rust::clippy
       - name: Feature checks
@@ -35,10 +36,13 @@ jobs:
         run: just rust::docs
       - name: Published crates stay under crates.io's size limit
         run: just rust::package-size
+      - name: Licenses, advisories and sources
+        run: just rust::audit
 
   cli-os:
     name: CLI on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
