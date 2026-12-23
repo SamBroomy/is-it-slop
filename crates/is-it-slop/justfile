@@ -3,13 +3,19 @@
 
 set script-interpreter := ['bash', '-euo', 'pipefail']
 
+default_gpu := if os() == "macos" { if arch() == "aarch64" { "metal" } else { "wgpu" } } else { "cuda" }
+
+default_gpu_backends := if os() == "macos" { if arch() == "aarch64" { "metal wgpu" } else { "wgpu" } } else if os() == "windows" { "cuda wgpu" } else { "cuda vulkan wgpu" }
+
+default_backends := "flex " + default_gpu_backends
+
 default:
     @just --list
 
 # Inference throughput on the CPU backend (set IS_IT_SLOP_BENCH_CORPUS=<jsonl> for custom text)
 [no-cd]
 bench:
-    cargo bench -p is-it-slop --bench inference
+    cargo bench --locked -p is-it-slop --bench inference
 
 # Generate deterministic short/mixed/long JSONL corpora from the curated training split
 [no-cd]
@@ -26,42 +32,61 @@ bench-matrix backend="flex" args="":
         flex) features="" ;;
         *) features="--features {{ backend }}" ;;
     esac
-    cargo bench -q -p is-it-slop --bench matrix $features -- --backend "$name" {{ args }}
+    cargo bench -q --locked -p is-it-slop --bench matrix $features -- --backend "$name" {{ args }}
 
 # Render PNG plots from one or more bench_matrix CSV files
 [no-cd]
 bench-plot input="docs/benchmarks/results.csv":
     uv run --script python/training/plot_bench.py --input {{ input }} --out-dir docs/benchmarks/plots
 
-# Inference throughput on a GPU backend (`metal`, `wgpu`, `vulkan`, `cuda`, `rocm`)
+# Inference throughput on a GPU backend (`flex`, `metal`, `wgpu`, `vulkan`, `cuda`, `rocm`)
 [no-cd]
-bench-gpu backend="cuda":
-    IS_IT_SLOP_BACKEND={{ backend }} cargo bench -p is-it-slop --bench inference --features {{ backend }}
+[script]
+bench-gpu backend=default_gpu:
+    features=""
+    [ "{{ backend }}" = flex ] || features="--features {{ backend }}"
+    IS_IT_SLOP_BACKEND={{ backend }} cargo bench --locked -p is-it-slop --bench inference $features
 
 # Run inference tests (including golden parity) on a GPU backend
 [no-cd]
-test-gpu backend="cuda":
-    IS_IT_SLOP_BACKEND={{ backend }} cargo test -p is-it-slop --features {{ backend }}
+[script]
+test-gpu backend=default_gpu:
+    features=""
+    [ "{{ backend }}" = flex ] || features="--features {{ backend }}"
+    IS_IT_SLOP_BACKEND={{ backend }} cargo test --locked -p is-it-slop $features
 
-# Run the inference tests on every backend in `backends` (defaults: those that run natively on Linux
-# with an NVIDIA GPU; `rocm` needs AMD, `metal` needs macOS)
-[no-cd]
-test-backends backends="cuda vulkan wgpu":
-    for backend in {{ backends }}; do echo "== $backend"; IS_IT_SLOP_BACKEND="$backend" cargo test -q -p is-it-slop --features "$backend" || exit 1; done
-
-# Criterion inference benchmarks for each backend in `backends`; groups are named by backend, so the
-# HTML report in target/criterion compares them
-[no-cd]
-bench-backends backends="flex cuda vulkan wgpu":
-    for backend in {{ backends }}; do echo "== $backend"; features=$([ "$backend" = flex ] || echo "--features $backend"); IS_IT_SLOP_BACKEND="$backend" cargo bench -p is-it-slop --bench inference $features || exit 1; done
-
-# Latency by document count (criterion) and cold start per backend, quiet machine; results in target/criterion
+# `rocm` needs AMD, `metal` needs macOS; defaults match the current OS and architecture.
+# Run the inference tests on every backend in `backends`
 [no-cd]
 [script]
-threshold backends="flex cuda vulkan wgpu":
+test-backends backends=default_gpu_backends:
     for backend in {{ backends }}; do
         echo "== $backend"
-        features=""; [ "$backend" = flex ] || features="--features $backend"
-        IS_IT_SLOP_BACKEND="$backend" cargo bench -p is-it-slop --bench inference $features -- input_size
-        IS_IT_SLOP_BACKEND="$backend" cargo bench -p is-it-slop --bench cold_start $features
+        features=""
+        [ "$backend" = flex ] || features="--features $backend"
+        IS_IT_SLOP_BACKEND="$backend" cargo test -q --locked -p is-it-slop $features
+    done
+
+# Groups are named by backend, so the HTML report in target/criterion compares them.
+# Criterion inference benchmarks for each backend in `backends`
+[no-cd]
+[script]
+bench-backends backends=default_backends:
+    for backend in {{ backends }}; do
+        echo "== $backend"
+        features=""
+        [ "$backend" = flex ] || features="--features $backend"
+        IS_IT_SLOP_BACKEND="$backend" cargo bench --locked -p is-it-slop --bench inference $features
+    done
+
+# Latency by document count (criterion) and cold start per backend; results in target/criterion
+[no-cd]
+[script]
+threshold backends=default_backends:
+    for backend in {{ backends }}; do
+        echo "== $backend"
+        features=""
+        [ "$backend" = flex ] || features="--features $backend"
+        IS_IT_SLOP_BACKEND="$backend" cargo bench --locked -p is-it-slop --bench inference $features -- input_size
+        IS_IT_SLOP_BACKEND="$backend" cargo bench --locked -p is-it-slop --bench cold_start $features
     done

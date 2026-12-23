@@ -229,7 +229,7 @@ domain    = "chat_prompt"
 min_chars = 30
 take      = "all"
 
-# OFF (2026-11 analysis, ~/handoff/audit/oasst-*.txt): written by volunteers in an assistant register. A classifier trained
+# OFF (2026-11 analysis): written by volunteers in an assistant register. A classifier trained
 # without any oasst2 data scores it P(AI)=0.74 (77% of rows above 0.5; real human sources 0.06-0.50), a language model finds
 # it more predictable than every AI group, and even trained as human it is called AI 60% of the time on the holdout.
 # Whatever the volunteers' intent, it behaves like AI text, so it is not used as human text.
@@ -327,7 +327,7 @@ domain       = "chat"
 min_chars    = 100
 take         = 50000
 
-# Newest generation. The uploaders' claims about the model are not verified (see ~/handoff/dataset-candidates.md);
+# Newest generation. The uploaders' claims about the model are not verified;
 # what matters here is that all of this text is AI.
 [[source]]
 name           = "opus5.5-doctor-patient"
@@ -434,12 +434,12 @@ group_column       = "source_id"  # every model/attack variant of one source doc
 take               = { each = 50000 }
 flatten_paragraphs = true  # human text has no paragraph breaks, the AI text does
 
-# Two files, each with its own documented generator (see the dataset card).
 holdout_generators = [
     "cohere-chat",
 ]  # never trained on: these rows and as many human rows go to the holdout
 holdout_cap        = 1000
 
+# Two files, each with its own documented generator (see the dataset card).
 [[source]]
 name               = "human_vs_machine-wiki"
 loader             = "files"
@@ -698,14 +698,14 @@ min_chars          = 200
 detokenise         = true  # PMC citation numbers are spaced ("world, 1 , 2") on the human side only
 take               = "all"
 
-# M4GT (inside the COLING 2025 shared-task English set): human vs GPT-4/4o, Llama 3, Gemma 2, Mixtral and older models.
-# The set also repackages MAGE and HC3, which are used directly above, so only the M4GT rows are read.
 holdout_generators = [
     "moonshotai/kimi-k3",
     "sol-medium",
 ]  # never trained on: these rows and as many human rows go to the holdout
 holdout_cap        = 800
 
+# M4GT (inside the COLING 2025 shared-task English set): human vs GPT-4/4o, Llama 3, Gemma 2, Mixtral and older models.
+# The set also repackages MAGE and HC3, which are used directly above, so only the M4GT rows are read.
 [[source]]
 name                   = "m4gt"
 loader                 = "files"
@@ -723,13 +723,13 @@ detokenise             = true
 trim_fragments         = "end"  # a quarter of the human text ends mid-sentence
 take                   = { each = 40000 }
 
-# Ghostbuster (2023): human essays, Reuters news and WritingPrompts stories vs ChatGPT and Claude.
 holdout_generators = [
     "gpt4o",
     "gemma2-9b-it",
 ]  # never trained on: these rows and as many human rows go to the holdout
 holdout_cap        = 800
 
+# Ghostbuster (2023): human essays, Reuters news and WritingPrompts stories vs ChatGPT and Claude.
 [[source]]
 name              = "ghostbuster-essay"
 loader            = "files"
@@ -849,9 +849,9 @@ min_chars        = 500
 take             = 25000
 
 # ---------------------------------------------------------------------------------------------
-# 5.4.0: newer models with per-row provenance (API logs recording model and provider).
-# Checked in ~/handoff/dataset-candidates.md. Rows that stopped on a token limit or a refusal are cut
-# (`keep` on finish_reason): a truncated answer is not how the model writes.
+# Newer models with per-row provenance (API logs recording model and provider).
+# Rows that stopped on a token limit or a refusal are cut (`keep` on finish_reason): a truncated
+# answer is not how the model writes.
 # ---------------------------------------------------------------------------------------------
 
 [[source]]

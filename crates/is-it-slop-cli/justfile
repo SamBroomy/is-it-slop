@@ -4,6 +4,10 @@ set script-interpreter := ['bash', '-euo', 'pipefail']
 
 mod examples 'examples.just'
 
+default_gpu_backends := if os() == "macos" { if arch() == "aarch64" { "metal wgpu" } else { "wgpu" } } else if os() == "windows" { "cuda wgpu" } else { "cuda vulkan wgpu" }
+
+default_backends := "flex " + default_gpu_backends
+
 default:
     @just --list
 
@@ -32,19 +36,20 @@ help:
 is-the-essay-slop:
     @just --justfile {{ source_directory() }}/examples.just is-the-essay-slop
 
-# Whole-process CLI timings (model load included) for each backend in `backends`, with hyperfine.
 # `flex` is the default CPU backend. Results go to target/bench-cli/*.md.
+# Whole-process CLI timings (model load included) for each backend in `backends`, with hyperfine
 [no-cd]
 [script]
-bench backends="flex cuda vulkan wgpu" runs="10":
+bench backends=default_backends runs="10":
     out=target/bench-cli
     mkdir -p "$out"
     corpus=crates/is-it-slop/benches/corpus.jsonl
     short="A short sentence to score."
-    long=$(head -n 1 "$corpus" | jq -r .text)
+    long=$(head -n 1 "$corpus" | python3 -c 'import json, sys; print(json.loads(sys.stdin.readline())["text"], end="")')
     for backend in {{ backends }}; do
-        features=$([ "$backend" = flex ] || echo "--features $backend")
-        cargo build -q --profile dist -p is-it-slop-cli --bin is-it-slop $features
+        features=""
+        [ "$backend" = flex ] || features="--features $backend"
+        cargo build -q --locked --profile dist -p is-it-slop-cli --bin is-it-slop $features
         cp target/dist/is-it-slop "$out/is-it-slop-$backend"
     done
     printf '%s' "$long" > "$out/long.txt"

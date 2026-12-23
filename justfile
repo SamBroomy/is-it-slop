@@ -4,6 +4,7 @@
 
 set script-interpreter := ['bash', '-euo', 'pipefail']
 
+mod rust 'crates/rust.just'
 mod kotlin
 mod c
 mod js
@@ -14,8 +15,6 @@ mod python
 mod pytraining 'python/training'
 mod eval 'crates/is-it-slop-eval'
 mod install-test 'install-tests'
-
-nightly := "nightly-2026-12-14"
 
 # Print start/success/failure banners around a command, preserving its exit code.
 step := '''
@@ -32,15 +31,6 @@ step() {
   return $s
 }
 '''
-
-# Tracked files plus new files git does not ignore, minus files pending deletion.
-# A path may not contain a space.
-ls-files := "git ls-files --cached --others --exclude-standard --deduplicate"
-on-disk := "while IFS= read -r f; do if [ -f \"$f\" ]; then echo \"$f\"; fi; done"
-nix-files := "$(" + ls-files + " '*.nix' | " + on-disk + ")"
-yaml-files := "$(" + ls-files + " '*.yaml' '*.yml' | " + on-disk + " | grep -vx .github/workflows/release.yml || true)"
-just-files := "$(" + ls-files + " 'justfile' '*/justfile' '*.just' | " + on-disk + ")"
-shell-files := "$(" + ls-files + " '*.sh' | " + on-disk + ")"
 
 # Show available recipes
 default:
@@ -64,7 +54,7 @@ fmt:
     {{ step }}
     step 'justfiles' just fmt-just
     step 'nix' just fmt-nix
-    step 'rust' just fmt-rust
+    step 'rust' just rust::fmt
     step 'python' just python::fmt
     step 'js' just js::fmt
     step 'c' just c::fmt
@@ -77,18 +67,22 @@ fmt:
 [group('format')]
 [script]
 fmt-just:
-    files={{ just-files }}
-    [ -n "$files" ] || exit 0
-    for f in $files; do just --unstable --fmt --justfile "$f"; done
+    mapfile -t raw < <(git ls-files --cached --others --exclude-standard --deduplicate -- 'justfile' '*/justfile' '*.just')
+    files=()
+    for f in "${raw[@]}"; do if [ -f "$f" ]; then files+=("$f"); fi; done
+    [ ${#files[@]} -gt 0 ] || exit 0
+    for f in "${files[@]}"; do just --unstable --fmt --justfile "$f"; done
 
 # Check justfile formatting
 [group('lint')]
 [script]
 fmt-check-just:
-    files={{ just-files }}
-    [ -n "$files" ] || exit 0
+    mapfile -t raw < <(git ls-files --cached --others --exclude-standard --deduplicate -- 'justfile' '*/justfile' '*.just')
+    files=()
+    for f in "${raw[@]}"; do if [ -f "$f" ]; then files+=("$f"); fi; done
+    [ ${#files[@]} -gt 0 ] || exit 0
     status=0
-    for f in $files; do just --unstable --fmt --check --justfile "$f" || status=1; done
+    for f in "${files[@]}"; do just --unstable --fmt --check --justfile "$f" || status=1; done
     exit $status
 
 # Format Nix files
@@ -100,53 +94,29 @@ fmt-nix:
 [group('lint')]
 [script]
 fmt-check-nix:
-    files={{ nix-files }}
-    [ -n "$files" ] || exit 0
-    nixfmt --check $files
+    mapfile -t raw < <(git ls-files --cached --others --exclude-standard --deduplicate -- '*.nix')
+    files=()
+    for f in "${raw[@]}"; do if [ -f "$f" ]; then files+=("$f"); fi; done
+    [ ${#files[@]} -gt 0 ] || exit 0
+    nixfmt --check "${files[@]}"
 
 # Lint Nix files with nixfmt, statix, deadnix and nixf-tidy
 [group('lint')]
 [script]
 lint-nix: fmt-check-nix
-    files={{ nix-files }}
-    [ -n "$files" ] || exit 0
+    mapfile -t raw < <(git ls-files --cached --others --exclude-standard --deduplicate -- '*.nix')
+    files=()
+    for f in "${raw[@]}"; do if [ -f "$f" ]; then files+=("$f"); fi; done
+    [ ${#files[@]} -gt 0 ] || exit 0
     statix check
-    deadnix --fail $files
-    for f in $files; do
+    deadnix --fail "${files[@]}"
+    for f in "${files[@]}"; do
         out=$(nixf-tidy --variable-lookup < "$f")
         if [ "$out" != "[]" ]; then
             printf '%s: %s\n' "$f" "$out" >&2
             exit 1
         fi
     done
-
-# Format Rust sources with the pinned nightly rustfmt
-[group('format')]
-fmt-rust:
-    cargo +{{ nightly }} fmt --all
-
-# Check Rust formatting
-[group('lint')]
-fmt-check-rust:
-    cargo +{{ nightly }} fmt --all --check
-
-# Lint Rust sources with Clippy
-[group('lint')]
-clippy:
-    cargo clippy --all-targets --workspace --features all-testable --locked -- -D warnings
-
-# Check feature powersets for the small crates and no-default builds for the core crates
-[group('lint')]
-feature-checks:
-    cargo hack check -p is-it-slop-preprocessing --feature-powerset --locked
-    cargo hack check -p is-it-slop-model --feature-powerset --locked
-    cargo check -p is-it-slop --no-default-features --locked
-    cargo check -p is-it-slop-preprocessing --no-default-features --locked
-
-# Find unused Rust dependencies
-[group('lint')]
-lint-cargo-shear:
-    cargo shear --deny-warnings
 
 # Check structural lint rules with deslop-please
 [group('lint')]
@@ -173,13 +143,22 @@ fmt-yaml:
 [group('lint')]
 [script]
 lint-yaml:
-    files={{ yaml-files }}
-    [ -n "$files" ] || exit 0
-    yamllint --strict -c .config/yamllint.yaml $files
+    mapfile -t raw < <(git ls-files --cached --others --exclude-standard --deduplicate -- '*.yaml' '*.yml')
+    files=()
+    workflows=()
+    for f in "${raw[@]}"; do
+        if [ -f "$f" ] && [ "$f" != ".github/workflows/release.yml" ]; then
+            files+=("$f")
+            case "$f" in .github/workflows/*) workflows+=("$f") ;; esac
+        fi
+    done
+    [ ${#files[@]} -gt 0 ] || exit 0
+    yamllint --strict -c .config/yamllint.yaml "${files[@]}"
     yamlfmt -conf .config/yamlfmt.yaml -lint
-    workflows=$(printf '%s\n' $files | grep '^\.github/workflows/' || true)
-    [ -z "$workflows" ] || actionlint $workflows
-    [ -z "$workflows" ] || zizmor --offline -q $workflows
+    if [ ${#workflows[@]} -gt 0 ]; then
+        actionlint "${workflows[@]}"
+        zizmor --offline -q "${workflows[@]}"
+    fi
 
 # Format Markdown files
 [group('format')]
@@ -195,9 +174,11 @@ lint-markdown:
 [group('lint')]
 [script]
 lint-shell:
-    files={{ shell-files }}
-    [ -n "$files" ] || exit 0
-    shellcheck -e SC3043 $files
+    mapfile -t raw < <(git ls-files --cached --others --exclude-standard --deduplicate -- '*.sh')
+    files=()
+    for f in "${raw[@]}"; do if [ -f "$f" ]; then files+=("$f"); fi; done
+    [ ${#files[@]} -gt 0 ] || exit 0
+    shellcheck -e SC3043 "${files[@]}"
 
 # Check spelling across the repo (configured in typos.toml)
 [group('lint')]
@@ -209,24 +190,6 @@ lint-typos:
 lint:
     prek run --all-files --show-diff-on-failure
 
-# Run Rust tests with nextest (excluding PyO3/N-API cdylib crates, tested via their runtimes)
-[group('test')]
-test-rust-nextest:
-    cargo nextest run --profile ci --workspace --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --exclude is-it-slop-node --features all-testable --locked
-
-# Run Rust documentation tests
-[group('test')]
-test-rust-doc:
-    cargo test --workspace --doc --exclude is-it-slop-python --exclude is-it-slop-preprocessing-python --exclude is-it-slop-node --features all-testable --locked
-
-# Run all Rust tests: nextest plus doctests
-[group('test')]
-[script]
-test-rust:
-    {{ step }}
-    step 'nextest' just test-rust-nextest
-    step 'doctests' just test-rust-doc
-
 # Run every binding's tests (the Android build is not among them)
 [group('test')]
 [script]
@@ -234,26 +197,29 @@ test-bindings:
     {{ step }}
     step 'Python' just python::test
     step 'C' just c::test
-    step 'Kotlin Rust glue' just kotlin::test-rust
-    step 'Kotlin JVM' just kotlin::test-jvm
+    step 'Kotlin' just kotlin::test
     step 'JS' just js::test
 
-# Run every test suite: Rust, then each binding
+# Run every test suite: Rust, bindings, and Python curation/training
 [group('test')]
 [script]
 test:
     {{ step }}
-    step 'Rust' just test-rust
+    step 'Rust' just rust::test
     step 'bindings' just test-bindings
+    step 'curation' just curation::test
+    step 'training' just pytraining::test
 
-# Full local checks in the default shell: commit-stage hooks, pre-push hooks (except the network audit) and Python tests
+# Full local checks in the default shell: commit-stage hooks, pre-push hooks (except the network audit), bindings, curation and training tests
 [group('check')]
 [script]
 check:
     {{ step }}
     step 'pre-commit hooks' just lint
     step 'pre-push hooks' prek run --all-files --stage pre-push --skip cargo-deny
-    step 'Python tests' just python::test
+    step 'bindings' just test-bindings
+    step 'curation' just curation::test
+    step 'training' just pytraining::test
 
 alias ci := check
 
@@ -263,8 +229,8 @@ alias ci := check
 pre-release:
     {{ step }}
     step 'checks' just check
-    step 'audit' just audit
-    step 'package size' just package-size
+    step 'audit' just rust::audit
+    step 'package size' just rust::package-size
 
 # Check one cross target in the dedicated Nix shell (e.g. just cross-check aarch64-unknown-linux-gnu "wgpu")
 [group('dev')]
@@ -277,26 +243,3 @@ show-versions:
     @echo "=== Package Versions ==="
     @echo "Workspace:" && grep '^version' Cargo.toml | head -1
     @echo "Model:    " && grep 'const MODEL_VERSION' crates/is-it-slop-model/build.rs | head -1
-
-# Build workspace docs with warnings denied
-[group('lint')]
-cargo-docs:
-    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --features all-testable --locked
-
-# Check that each published crate fits crates.io's 10 MB limit (the model's weights are most of it)
-[group('release')]
-[script]
-package-size:
-    for crate in is-it-slop-model is-it-slop-preprocessing is-it-slop; do
-        files=$(cargo package -p "$crate" --list --allow-dirty)
-        # Generated entries (Cargo.toml.orig, .cargo_vcs_info.json) are not files on disk.
-        bytes=$(cd "crates/$crate" && echo "$files" | while read -r f; do [ -f "$f" ] && stat -c %s "$f"; done | paste -sd+ | bc)
-        echo "$crate: $bytes bytes before compression"
-        test "$bytes" -gt 50000
-        test "$bytes" -lt 10000000
-    done
-
-# License, advisory, ban and source audit with cargo-deny
-[group('lint')]
-audit:
-    cargo deny check

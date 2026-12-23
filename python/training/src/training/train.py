@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -185,9 +186,9 @@ def train(args: argparse.Namespace) -> None:
         batch_size=args.batch_size,
         shuffle=True,
         collate_fn=PackedSpanCollate(args.max_chunks, pad_id),
-        num_workers=8,
+        num_workers=min(8, os.cpu_count() or 1),
         prefetch_factor=4,
-        pin_memory=True,
+        pin_memory=(device.type == "cuda"),
         persistent_workers=True,
         drop_last=True,
     )
