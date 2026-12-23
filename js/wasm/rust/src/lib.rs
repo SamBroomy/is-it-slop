@@ -4,11 +4,6 @@
 //! backend (`default-features = false`). Offsets in serialized `Chunk`, `Span`, and
 //! `SentenceScore` objects are UTF-16 code units matching JavaScript's `String.prototype.slice`.
 
-#![expect(
-    clippy::missing_const_for_fn,
-    reason = "wasm-bindgen exports are called across the JS/WASM boundary"
-)]
-
 use std::{num::NonZeroUsize, ops::Range};
 
 use is_it_slop::{
