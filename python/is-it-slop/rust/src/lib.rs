@@ -10,6 +10,7 @@ use is_it_slop::{
     Analysis, Backend, CpuFallback, DOC_AI_THRESHOLD, DOC_HUMAN_THRESHOLD, Detector, Error,
     MIN_JUDGED_TOKENS, MODEL_VERSION, SHORT_TEXT_WARNING_TOKENS, Threshold, available_backends,
     decision::{BRANCH_SPLIT_GAP, MIXED_MIN_SHARE},
+    first_blank,
     offsets::Cursor,
     tuning::Concurrency,
 };
@@ -332,7 +333,7 @@ fn analysis_error(error: &Error) -> PyErr {
 /// The core rejects a batch with a blank text before scoring anything, so point at the first one.
 fn batch_error(error: &Error, texts: &[String]) -> PyErr {
     if matches!(error, Error::EmptyInput)
-        && let Some(index) = texts.iter().position(|text| text.trim().is_empty())
+        && let Some(index) = first_blank(texts)
     {
         return PyValueError::new_err(format!(
             "text {index} is blank; use analyze_each to keep blank texts as None"

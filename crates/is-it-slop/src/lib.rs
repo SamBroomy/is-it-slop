@@ -355,7 +355,7 @@ impl Detector {
     /// scored, and otherwise the first error [`Self::analyze_each`] gives; use
     /// [`Self::analyze_each`] for a result per text.
     pub fn analyze_batch<'t, T: AsRef<str>>(&self, texts: &'t [T]) -> Result<Vec<Analysis<'t>>> {
-        if texts.is_empty() || texts.iter().any(|text| text.as_ref().trim().is_empty()) {
+        if texts.is_empty() || first_blank(texts).is_some() {
             return Err(Error::EmptyInput);
         }
         self.analyze_each(texts).into_iter().collect()
@@ -377,7 +377,6 @@ impl Detector {
     }
 
     fn analyze_strs<'t>(&self, texts: &[&'t str]) -> Vec<Result<Analysis<'t>>> {
-        let is_blank = |text: &&str| text.trim().is_empty();
         let valid: Vec<&str> = texts.iter().copied().filter(|t| !is_blank(t)).collect();
         let mut scored = if valid.is_empty() {
             Vec::new()
@@ -393,7 +392,7 @@ impl Detector {
         texts
             .iter()
             .map(|&text| {
-                if is_blank(&text) {
+                if is_blank(text) {
                     Err(Error::EmptyInput)
                 } else {
                     scored
@@ -413,6 +412,21 @@ impl Detector {
     pub fn classify<T: AsRef<str> + ?Sized>(&self, text: &T) -> Result<Classification> {
         self.analyze(text).map(|analysis| analysis.classification())
     }
+}
+
+/// Whether `text` is empty or only whitespace, which the analysis functions reject with
+/// [`Error::EmptyInput`].
+fn is_blank(text: &str) -> bool {
+    text.trim().is_empty()
+}
+
+/// The index of the first blank text (empty or only whitespace) in `texts`, if any.
+///
+/// [`Detector::analyze_batch`] rejects a batch with such a text before scoring anything, so a
+/// caller can use this to say which one.
+#[must_use]
+pub fn first_blank<T: AsRef<str>>(texts: &[T]) -> Option<usize> {
+    texts.iter().position(|text| is_blank(text.as_ref()))
 }
 
 /// [`Detector::analyze`] with the default detector.
@@ -516,6 +530,13 @@ mod tests {
             .unwrap_err();
         detector.analyze_batch::<&str>(&[]).unwrap_err();
         assert_eq!(detector.analyze_batch(&["One.", "Two."]).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn first_blank_names_the_text_the_batch_rejects() {
+        assert_eq!(first_blank(&["a", "  ", ""]), Some(1));
+        assert_eq!(first_blank(&["a", "b"]), None);
+        assert_eq!(first_blank::<&str>(&[]), None);
     }
 
     #[test]
