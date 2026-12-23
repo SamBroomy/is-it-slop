@@ -36,6 +36,15 @@ jobs:
         run: |
           echo "publish requires an explicit tag (e.g. v0.7.0)" >&2
           exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG || github.ref }}
+          persist-credentials: false
+      - name: Tag matches the Cargo.toml version
+        if: env.TAG != ''
+        run: |
+          version=$(sed -n 's/^version *= *"\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test "${TAG#v}" = "$version" || { echo "tag $TAG does not match Cargo.toml version $version" >&2; exit 1; }
 
   build:
     name: C library for ${{ matrix.target }}
@@ -119,6 +128,17 @@ jobs:
           cc -std=c99 -Wall -Wextra -Werror -I "$pkg/include" c/tests/test_c_api.c \
             -L "$pkg/lib" -lis_it_slop_c -lm -o "$RUNNER_TEMP/test_c_api"
           LD_LIBRARY_PATH="$pkg/lib" DYLD_LIBRARY_PATH="$pkg/lib" "$RUNNER_TEMP/test_c_api"
+          case "$TARGET" in
+            *linux-gnu*)
+              # Verify static linking against the packaged archive and Libs.private (which includes -lstdc++).
+              read -ra cflags < <(PKG_CONFIG_PATH="$pkg/lib/pkgconfig" pkg-config --cflags is-it-slop)
+              read -ra libs < <(PKG_CONFIG_PATH="$pkg/lib/pkgconfig" pkg-config --static --libs-only-l is-it-slop | sed 's/-lis_it_slop_c//')
+              cc -std=c99 -Wall -Wextra -Werror "${cflags[@]}" \
+                c/tests/test_c_api.c "$pkg/lib/libis_it_slop_c.a" "${libs[@]}" \
+                -o "$RUNNER_TEMP/test_c_api_static"
+              "$RUNNER_TEMP/test_c_api_static"
+              ;;
+          esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: c-${{ matrix.target }}

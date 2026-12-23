@@ -31,12 +31,13 @@ test "$copied" -ge 2 || { echo "no libraries found in $built" >&2; exit 1; }
 # pkg-config is not a Windows convention: Windows users link `is_it_slop_c.dll.lib` (see README).
 # The archive unpacks anywhere, so the prefix is relative to the .pc file, and the library
 # directory goes on the runtime search path so a linked program finds the shared library.
-# Libs.private is what `rustc --print native-static-libs` reports for a Flex build.
+# Libs.private is what `rustc --print native-static-libs` reports, plus `-lstdc++` on Linux glibc
+# where release archives include CUDA/ROCm (`cubecl-llvm` links C++).
 case "$target" in
   *windows*) ;;
   *)
     case "$target" in
-      *linux-gnu*) private="Libs.private: -lgcc_s -lutil -lrt -lpthread -lm -ldl" ;;
+      *linux-gnu*) private="Libs.private: -lstdc++ -lgcc_s -lutil -lrt -lpthread -lm -ldl" ;;
       *linux*) private="Libs.private: -lm -ldl -lpthread" ;;
       *darwin*) private="Libs.private: -framework Foundation -framework Security -framework Metal -framework QuartzCore -framework CoreGraphics -framework IOKit -framework CoreFoundation -lobjc -liconv -lm" ;;
       *) private="" ;;

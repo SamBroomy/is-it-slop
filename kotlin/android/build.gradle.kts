@@ -46,7 +46,7 @@ android {
 
     sourceSets["main"].java.srcDir("../core/src/main/kotlin")
     sourceSets["main"].jniLibs.srcDir(rustJniLibs)
-    sourceSets["main"].resources.srcDir(licenseDir)
+    sourceSets["main"].resources.srcDir(files(licenseDir).builtBy(stageLicense))
 }
 
 kotlin {
@@ -79,7 +79,7 @@ val cargoNdkGpu = registerCargoNdk("cargoNdkGpu", gpuAbis, listOf("wgpu"))
 val cargoNdkFlex = registerCargoNdk("cargoNdkFlex", flexAbis, emptyList())
 
 tasks
-    .matching { it.name.startsWith("process") && it.name.endsWith("JavaRes") }
+    .matching { (it.name.startsWith("process") && it.name.endsWith("JavaRes")) || it.name.endsWith("SourcesJar") }
     .configureEach { dependsOn(stageLicense) }
 
 tasks

@@ -43,7 +43,7 @@ jobs:
         shell: bash
         run: |
           uv python install "$PYTHON"
-          uvx maturin@1.17.0 build --out dist --interpreter "$(uv python find --no-project "$PYTHON")"
+          uvx maturin@1.16.0 build --out dist --interpreter "$(uv python find --no-project "$PYTHON")"
         env:
           PYTHON: ${{ matrix.python-version }}
       - name: Test the wheel

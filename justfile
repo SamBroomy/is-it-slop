@@ -180,6 +180,7 @@ lint-shell:
 lint-license:
     status=0
     for f in $(git ls-files -- '*/LICENSE'); do
+        [ ! -L "$f" ] || { echo "$f must be a copy, not a symlink" >&2; status=1; continue; }
         cmp -s LICENSE "$f" || { echo "$f differs from LICENSE; copy it again: cp LICENSE $f" >&2; status=1; }
     done
     exit $status
@@ -243,4 +244,4 @@ cross-check target="aarch64-unknown-linux-gnu" features="wgpu":
 [group('dev')]
 show-versions:
     @echo "workspace: $(cargo pkgid -p is-it-slop | sed 's/.*[#@]//')"
-    @echo "model:     $(grep -oP 'MODEL_VERSION: &str = "\K[^"]+' crates/is-it-slop-model/build.rs)"
+    @echo "model:     $(sed -n 's/.*MODEL_VERSION: &str = "\([^"]*\)".*/\1/p' crates/is-it-slop-model/build.rs)"
