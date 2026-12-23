@@ -336,7 +336,11 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
   if (hasBackend && typeof backend !== "string") {
     throw new TypeError(`backend must be a string, got ${typeof backend}`);
   }
-  if (hasBackend && !(BACKENDS as readonly string[]).includes(backend)) {
+  const normalizedBackend = hasBackend ? backend.toLowerCase() : undefined;
+  if (
+    normalizedBackend !== undefined &&
+    !(BACKENDS as readonly string[]).includes(normalizedBackend)
+  ) {
     throw new RangeError(
       `backend must be one of ${BACKENDS.join(", ")}, got ${backend}`,
     );
@@ -364,7 +368,7 @@ function validateOptions(options?: AnalyzeOptions): NativeOptions {
     threshold: hasThreshold ? threshold : undefined,
     docsPerForward: hasDocsPerForward ? docsPerForward : undefined,
     concurrent: hasConcurrent ? concurrent : undefined,
-    backend: hasBackend ? backend : undefined,
+    backend: normalizedBackend,
     cpuFallback: hasCpuFallback ? cpuFallback : undefined,
     spans,
     topSentences,
@@ -412,17 +416,30 @@ export function availableBackends(): ConcreteBackend[] {
   return native.availableBackends();
 }
 
-/** The addon returns a failure as an `Error` value; throw it. */
-function unwrap<T>(value: T | Error): T {
-  if (value instanceof Error) {
-    throw value;
+/** Map native `InvalidArg` errors (unavailable backend, bad env var) to `RangeError`. */
+function rethrowNative(err: unknown): never {
+  if (err instanceof Error && "code" in err && err.code === "InvalidArg") {
+    throw new RangeError(err.message);
   }
-  return value;
+  throw err;
+}
+
+/** Run a synchronous native call, turning `InvalidArg` failures into `RangeError`. */
+function callNative<T>(fn: () => T | Error): T {
+  try {
+    const value = fn();
+    if (value instanceof Error) {
+      rethrowNative(value);
+    }
+    return value;
+  } catch (err) {
+    rethrowNative(err);
+  }
 }
 
 /** Return the backend and device a call with these options runs on. */
 export function backendInfo(options?: BackendSelection): BackendInfo {
-  return unwrap(native.backendInfo(validateOptions(options)));
+  return callNative(() => native.backendInfo(validateOptions(options)));
 }
 
 /**
@@ -432,7 +449,9 @@ export function backendInfo(options?: BackendSelection): BackendInfo {
 export function fallbackReport(
   options?: BackendSelection,
 ): FallbackReport | null {
-  const report = unwrap(native.fallbackReport(validateOptions(options)));
+  const report = callNative(() =>
+    native.fallbackReport(validateOptions(options)),
+  );
   if (report === null || report === undefined) {
     return null;
   }
@@ -445,7 +464,7 @@ export function fallbackReport(
 
 /** Prepare the model for the backend these options select, blocking until an accelerator is ready. */
 export function warmUp(options?: BackendOptions): void {
-  unwrap(native.warmUp(validateOptions(options)));
+  callNative(() => native.warmUp(validateOptions(options)));
 }
 
 function validateTexts(texts: readonly string[]): void {
@@ -483,11 +502,7 @@ function validateText(text: string): void {
 }
 
 /** Refuse a batch with a blank text before any text is scored; the core's rule says which is blank. */
-function validateBatch(texts: readonly string[]): void {
-  validateTexts(texts);
-  if (texts.length === 0) {
-    throw new RangeError("texts must be a non-empty array of strings");
-  }
+function validateNoBlanks(texts: readonly string[]): void {
   const blank = native.firstBlankText([...texts]);
   if (blank !== null && blank !== undefined) {
     throw new RangeError(
@@ -506,7 +521,7 @@ export function analyzeEach(
 ): (Analysis | null)[] {
   const opts = validateOptions(options);
   validateTexts(texts);
-  const result = unwrap(native.analyzeEachNative([...texts], opts));
+  const result = callNative(() => native.analyzeEachNative([...texts], opts));
   return result.map(normalizeAnalysis);
 }
 
@@ -521,8 +536,12 @@ export async function analyzeEachAsync(
 ): Promise<(Analysis | null)[]> {
   const opts = validateOptions(options);
   validateTexts(texts);
-  const result = await native.analyzeEachNativeAsync([...texts], opts);
-  return result.map(normalizeAnalysis);
+  try {
+    const result = await native.analyzeEachNativeAsync([...texts], opts);
+    return result.map(normalizeAnalysis);
+  } catch (err) {
+    rethrowNative(err);
+  }
 }
 
 /** Analyze a single non-blank document; throws `RangeError` for a blank one. */
@@ -547,9 +566,19 @@ export function analyzeBatch(
   texts: readonly string[],
   options?: AnalyzeOptions,
 ): Analysis[] {
-  validateOptions(options);
-  validateBatch(texts);
-  return requireTexts(analyzeEach(texts, options));
+  const opts = validateOptions(options);
+  validateTexts(texts);
+  if (texts.length === 0) {
+    throw new RangeError("texts must be a non-empty array of strings");
+  }
+  // Validate backend availability and IS_IT_SLOP_* env vars before rejecting blank text.
+  callNative(() => native.analyzeEachNative([], opts));
+  validateNoBlanks(texts);
+  return requireTexts(
+    callNative(() => native.analyzeEachNative([...texts], opts)).map(
+      normalizeAnalysis,
+    ),
+  );
 }
 
 /** {@link analyzeBatch} on libuv's thread pool; see {@link analyzeEachAsync} for its limits. */
@@ -557,9 +586,20 @@ export async function analyzeBatchAsync(
   texts: readonly string[],
   options?: AnalyzeOptions,
 ): Promise<Analysis[]> {
-  validateOptions(options);
-  validateBatch(texts);
-  return requireTexts(await analyzeEachAsync(texts, options));
+  const opts = validateOptions(options);
+  validateTexts(texts);
+  if (texts.length === 0) {
+    throw new RangeError("texts must be a non-empty array of strings");
+  }
+  // Validate backend availability and IS_IT_SLOP_* env vars before rejecting blank text.
+  callNative(() => native.analyzeEachNative([], opts));
+  validateNoBlanks(texts);
+  try {
+    const result = await native.analyzeEachNativeAsync([...texts], opts);
+    return requireTexts(result.map(normalizeAnalysis));
+  } catch (err) {
+    rethrowNative(err);
+  }
 }
 
 /** Return only the top-level classification for a single non-blank document. */

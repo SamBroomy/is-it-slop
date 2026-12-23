@@ -278,7 +278,7 @@ impl AnalysisResult {
 }
 
 /// The backend and device a call with the given options runs on.
-#[pyclass(frozen, from_py_object)]
+#[pyclass(frozen)]
 #[derive(Debug, Clone)]
 struct BackendInfo {
     #[pyo3(get)]
@@ -295,7 +295,7 @@ impl BackendInfo {
 }
 
 /// What the accelerator fallback did after a runtime device failure.
-#[pyclass(frozen, from_py_object)]
+#[pyclass(frozen)]
 #[derive(Debug, Clone)]
 struct FallbackReport {
     #[pyo3(get)]

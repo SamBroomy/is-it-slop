@@ -366,6 +366,17 @@ public object IsItSlop {
     ): List<Analysis> {
         validateOptions(threshold, docsPerForward, topSentences)
         require(texts.isNotEmpty()) { "texts must not be empty" }
+        // Validate backend availability and IS_IT_SLOP_* env vars before rejecting blank text.
+        invokeAnalyzeEach(
+            emptyArray(),
+            threshold,
+            docsPerForward,
+            concurrent,
+            backend,
+            cpuFallback,
+            spans = false,
+            topSentences = 0,
+        )
         // Refuse a blank text before any text is scored; the core's rule says which is blank.
         val blank = runNative { NativeBridge.firstBlank(texts.toTypedArray()) }
         require(blank < 0) { "texts[$blank] is blank; use analyzeEach to keep blank texts as null" }

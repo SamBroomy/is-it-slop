@@ -386,6 +386,9 @@ class TestApiShapeAndTokens:
         assert result.strength is Strength.CLOSE
         assert result.classification is Classification.UNCERTAIN
         assert result.basis is Basis.TOO_SHORT
+        assert SpanLabel.HUMAN.label == "Human"
+        assert SpanLabel.AI_ASSISTED.label == "AI-assisted"
+        assert SpanLabel.AI.label == "AI"
         assert 0.0 < result.ai_probability < 1.0
         assert analyze("Basis check text.", threshold=0.5).basis is Basis.THRESHOLD
         assert result == analyze("A short note.")

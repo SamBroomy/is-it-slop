@@ -269,17 +269,23 @@ fn reason(error: impl std::fmt::Display) -> napi::Error {
     napi::Error::from_reason(error.to_string())
 }
 
+fn invalid_arg(error: impl std::fmt::Display) -> napi::Error {
+    napi::Error::new(napi::Status::InvalidArg, error.to_string())
+}
+
 fn resolve_backend(backend: Option<&str>) -> NapiResult<Backend> {
     match backend {
-        Some(name) => name.parse::<Backend>().map_err(reason),
-        None => Ok(Backend::from_env().map_err(reason)?.unwrap_or_default()),
+        Some(name) => name.parse::<Backend>().map_err(invalid_arg),
+        None => Ok(Backend::from_env()
+            .map_err(invalid_arg)?
+            .unwrap_or_default()),
     }
 }
 
 fn detector_for_backend(backend: Option<&str>) -> NapiResult<Detector> {
     Detector::new()
         .with_backend(resolve_backend(backend)?)
-        .map_err(reason)
+        .map_err(invalid_arg)
 }
 
 /// The backend and fallback options, each from `opts` or else its `IS_IT_SLOP_*`
@@ -288,19 +294,19 @@ fn detector(opts: &NativeAnalyzeOptions) -> NapiResult<Detector> {
     let cpu_fallback = match opts.cpu_fallback {
         Some(true) => CpuFallback::Enabled,
         Some(false) => CpuFallback::Disabled,
-        None => CpuFallback::from_env().map_err(reason)?.unwrap_or_default(),
+        None => CpuFallback::from_env()
+            .map_err(invalid_arg)?
+            .unwrap_or_default(),
     };
     let mut detector =
         detector_for_backend(opts.backend.as_deref())?.with_cpu_fallback(cpu_fallback);
     if let Some(threshold) = opts.threshold {
-        let threshold = Threshold::try_from(threshold).map_err(reason)?;
+        let threshold = Threshold::try_from(threshold).map_err(invalid_arg)?;
         detector = detector.with_threshold(threshold);
     }
     if let Some(docs) = opts.docs_per_forward {
         let docs = NonZeroUsize::new(usize::try_from(docs).expect("a u32 fits in usize"))
-            .ok_or_else(|| {
-                napi::Error::from_reason("docsPerForward must be an integer of at least 1, got 0")
-            })?;
+            .ok_or_else(|| invalid_arg("docsPerForward must be an integer of at least 1, got 0"))?;
         detector = detector.with_docs_per_forward(docs);
     }
     if let Some(concurrent) = opts.concurrent {

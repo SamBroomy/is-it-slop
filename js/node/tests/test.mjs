@@ -245,8 +245,10 @@ test("backend selection keeps results and exposes available backends", async () 
   assert.ok(!available.includes("auto"));
   const base = analyze(AI_TEXT);
   const flex = analyze(AI_TEXT, { backend: "flex" });
+  const flexUpper = analyze(AI_TEXT, { backend: "FLEX" });
   assert.ok(Math.abs(base.aiProbability - flex.aiProbability) < 1e-6);
   assert.equal(flex.classification, base.classification);
+  assert.equal(flexUpper.aiProbability, flex.aiProbability);
   const each = analyzeEach([HUMAN_TEXT, AI_TEXT], { backend: "flex" });
   assert.ok(each[0] !== null && each[1] !== null);
   assert.throws(
@@ -263,8 +265,22 @@ test("backend selection keeps results and exposes available backends", async () 
   }
   assert.ok(available.every((backend) => BACKENDS.includes(backend)));
   if (!available.includes("cuda")) {
-    assert.throws(() => analyze("hello", { backend: "cuda" }), /unavailable/);
-    assert.throws(() => backendInfo({ backend: "cuda" }), /unavailable/);
+    assert.throws(() => analyze("hello", { backend: "cuda" }), {
+      name: "RangeError",
+      message: /unavailable/,
+    });
+    assert.throws(() => backendInfo({ backend: "cuda" }), {
+      name: "RangeError",
+      message: /unavailable/,
+    });
+    assert.throws(() => analyzeBatch(["   "], { backend: "cuda" }), {
+      name: "RangeError",
+      message: /unavailable/,
+    });
+    await assert.rejects(analyzeBatchAsync(["   "], { backend: "cuda" }), {
+      name: "RangeError",
+      message: /unavailable/,
+    });
   }
   assert.deepEqual(backendInfo({ backend: "flex" }), {
     backend: "flex",
@@ -281,9 +297,18 @@ test("backend and cpuFallback read the environment", async () => {
   const prevFallback = process.env.IS_IT_SLOP_CPU_FALLBACK;
   try {
     process.env.IS_IT_SLOP_BACKEND = "bogus";
-    assert.throws(() => analyze("Some text."), /IS_IT_SLOP_BACKEND/);
-    assert.throws(() => analyzeEach([]), /IS_IT_SLOP_BACKEND/);
-    await assert.rejects(analyzeEachAsync([]), /IS_IT_SLOP_BACKEND/);
+    assert.throws(() => analyze("Some text."), {
+      name: "RangeError",
+      message: /IS_IT_SLOP_BACKEND/,
+    });
+    assert.throws(() => analyzeEach([]), {
+      name: "RangeError",
+      message: /IS_IT_SLOP_BACKEND/,
+    });
+    await assert.rejects(analyzeEachAsync([]), {
+      name: "RangeError",
+      message: /IS_IT_SLOP_BACKEND/,
+    });
     assert.equal(backendInfo({ backend: "flex" }).backend, "flex");
 
     process.env.IS_IT_SLOP_BACKEND = "flex";

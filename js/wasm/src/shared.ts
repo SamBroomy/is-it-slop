@@ -293,7 +293,7 @@ export function createApi(wasm: WasmBindings): SlopApi {
     texts: readonly string[],
     options?: AnalyzeOptions,
   ): Analysis[] {
-    validateOptions(options);
+    const opts = validateOptions(options);
     validateTexts(texts);
     if (texts.length === 0) {
       throw new RangeError("texts must be a non-empty array of strings");
@@ -306,7 +306,7 @@ export function createApi(wasm: WasmBindings): SlopApi {
         `texts[${blank}] is blank; use analyzeEach to keep blank texts as null`,
       );
     }
-    return runJson(json, validateOptions(options)).map((result, i) =>
+    return runJson(json, opts).map((result, i) =>
       requireText(result, `texts[${i}]`),
     );
   }

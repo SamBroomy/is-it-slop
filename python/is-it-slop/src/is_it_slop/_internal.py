@@ -102,6 +102,20 @@ class SpanLabel(StrEnum):
     AI_ASSISTED = "ai_assisted"
     AI = "ai"
 
+    @property
+    def label(self) -> str:
+        """Display label matching the CLI: `'Human'`, `'AI-assisted'`, or `'AI'`.
+
+        Returns:
+            str: The label the CLI prints for this span class.
+
+        """
+        if self is SpanLabel.AI:
+            return "AI"
+        if self is SpanLabel.AI_ASSISTED:
+            return "AI-assisted"
+        return "Human"
+
 
 class Backend(StrEnum):
     """An inference backend. Values match the CLI's `--backend` names; any of them is also accepted as a plain string."""

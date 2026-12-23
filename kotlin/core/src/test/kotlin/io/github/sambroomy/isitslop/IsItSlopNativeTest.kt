@@ -156,6 +156,11 @@ class IsItSlopNativeTest {
             assertFailsWith<IllegalArgumentException> {
                 IsItSlop.analyzeEachBlocking(emptyList(), backend = unavailable)
             }
+            val batchError =
+                assertFailsWith<IllegalArgumentException> {
+                    IsItSlop.analyzeBatchBlocking(listOf("   "), backend = unavailable)
+                }
+            assertTrue("unavailable" in batchError.message.orEmpty(), batchError.message)
         }
         @Suppress("UNCHECKED_CAST")
         val withNull = arrayOf("ok", null) as Array<String>
