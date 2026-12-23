@@ -104,7 +104,7 @@ $ is-it-slop -f gettysburg.txt
   • Structure and word choice both read human.
 ```
 
-Every row shares one axis, Human on the left and AI on the right. `Overall` is the calibrated score; the dotted middle band is too close to call. `Sentences` is how much of the text reads human, AI-assisted or AI. `Structure` and `Word choice` are the two signals behind the score; when their dots are far apart they disagree. The summary says whether the verdict is clear or a close call: near its cutoff, signals split, or short text. `--verbose` explains each row in place, `--quiet` keeps only the verdict, the score and warnings. Texts under 64 tokens calibrate much worse, and the output warns when the input is that short. Under 16 tokens the score barely separates human from AI, so the verdict is `Uncertain` with basis `too_short` and the summary says `Too short to judge`, though the score is still shown. From 16 to 63 tokens a score between the cutoffs is `Uncertain` with the summary `Short text, inconclusive`; `--threshold` still forces AI or Human.
+Every row shares one axis, Human on the left and AI on the right. `Overall` is the calibrated score; the dotted middle band is too close to call. `Sentences` is how much of the text reads human, AI-assisted or AI. `Structure` and `Word choice` are the two signals behind the score; when their dots are far apart they disagree. The summary says whether the verdict is clear or a close call: near its cutoff, signals split, or short text. `--verbose` explains each row in place, `--quiet` keeps only the verdict, the score and warnings. Texts under 64 tokens calibrate much worse, and the output warns when the input is that short. Under 16 tokens the score barely separates human from AI, so the verdict is `Uncertain` with basis `too_short` and the summary says `Too short to judge`, though the score is still shown. The sentence shares and most AI-like sentences are left out of the pretty and agent views (JSON and JSONL keep the numbers). From 16 to 63 tokens a score between the cutoffs is `Uncertain` with the summary `Short text, inconclusive`; `--threshold` still forces AI or Human.
 
 With several documents, the pretty output gives one row each and a summary (`--verbose` for full blocks). Inside a coding-agent harness the default switches to `-o agent`, ANSI-free `key: value` text for the agent to read; `IS_IT_SLOP_AGENT=1` or `0` forces it on or off for a whole environment, and `--agent`, `--no-agent` or `-o` override both (any other value of the variable is an error).
 
@@ -128,7 +128,8 @@ $ is-it-slop -f gettysburg.txt -o tsv
 id	classification	basis	strength	ai_probability
 gettysburg.txt	human	score	clear	0.0134
 
-# JSON array of results, or one JSON object per line; rows carry a schema_version
+# JSON array of results, or one JSON object per line; rows carry a schema_version and the
+# field names of the Python, Node and Kotlin `Analysis` (`ai_share`, `branch_gap`, `spans[].label`, ...)
 $ is-it-slop -f gettysburg.txt -o json
 $ is-it-slop -f gettysburg.txt -o jsonl
 
@@ -242,8 +243,8 @@ use is_it_slop::Detector;
 
 let analysis = Detector::new().analyze("Your text here")?;
 println!("{}: {:.2}% AI", analysis.classification(), analysis.ai_probability() * 100.0);
-for spot in analysis.hotspots() {
-    println!("{:?}: {}", spot.verdict(), spot.text());
+for span in analysis.spans() {
+    println!("{}: {}", span.label(), span.text());
 }
 ```
 
@@ -292,7 +293,7 @@ Text → Clean → Tokenize (joint-32k BPE) → 256-token chunks → ConvLexV2 �
 
 - **Tokenizer.** A byte-level BPE with 32,768 tokens (`joint-32k`), trained on the cleaned training split and embedded in `is-it-slop-preprocessing`. Every byte is representable, so there are no unknown tokens, and token ids are the embedding rows directly. The training code (Python) tokenizes with the same Rust code that inference runs.
 - **Chunks.** A document is cut into 256-token chunks and the network reads all of them, with no truncation up to 256 chunks (about 65k tokens). Padding is masked out of every reduction, so a document's result does not depend on what it is batched with.
-- **ConvLexV2.** Two branches over the same token embeddings: a syntactic branch (four dilated depthwise convolutions with dilations 1, 2, 4, 8 — 61 tokens of context) and a lexical branch (a width-2 convolution over token pairs). Each pools its chunks into a document logit and the document logit is their mean. About 4.3M parameters, 8.7 MB in half precision.
+- **ConvLexV2.** Two branches over the same token embeddings: a structure branch (four dilated depthwise convolutions with dilations 1, 2, 4, 8 — 61 tokens of context) and a word-choice branch (a width-2 convolution over token pairs). Each pools its chunks into a document logit and the document logit is their mean. About 4.3M parameters, 8.7 MB in half precision.
 - **Calibration.** Length-aware temperature scaling `sigmoid(logit / (T0 + Tc / sqrt(L)))` fitted on the validation split, with calibrated four-way thresholds (`Human`, `Uncertain`, `Mixed`, `AI`) chosen by FPR/FNR budgets. A verdict is a clear call when the score is at least one logit past its cutoff and the two branches agree, and a close call otherwise. Texts under 16 tokens are `Uncertain` as too short to judge: on holdout documents cut that short, AUC is 0.66 or below.
 - **Token scores.** A 3-class token head (`human`, `ai_assisted`, `ai`) combined with a 15-bucket chunk head is decoded with a pure-Rust 3-state Potts CRF, snapped to sentence boundaries, and cleaned by absorbing short glitches into their longest neighbour. Runs of tokens in one class become the spans `--spans` shows.
 
