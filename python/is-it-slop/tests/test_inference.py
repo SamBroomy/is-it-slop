@@ -267,9 +267,26 @@ class TestBatchInference:
         monkeypatch.setenv("IS_IT_SLOP_BACKEND", "bogus")
         with pytest.raises(ValueError, match="IS_IT_SLOP_BACKEND"):
             analyze("Some text.")
+        with pytest.raises(ValueError, match="IS_IT_SLOP_BACKEND"):
+            analyze_each([])
         assert backend_info(backend="flex").backend == "flex"
         monkeypatch.setenv("IS_IT_SLOP_BACKEND", "flex")
         assert backend_info().backend == "flex"
+
+        monkeypatch.setenv("IS_IT_SLOP_CPU_FALLBACK", "0")
+        assert analyze("Some text.").ai_probability >= 0.0
+        monkeypatch.setenv("IS_IT_SLOP_CPU_FALLBACK", "maybe")
+        with pytest.raises(ValueError, match="IS_IT_SLOP_CPU_FALLBACK"):
+            analyze("Some text.")
+        with pytest.raises(ValueError, match="IS_IT_SLOP_CPU_FALLBACK"):
+            analyze_each([])
+        assert analyze("Some text.", cpu_fallback=False).ai_probability >= 0.0
+        assert backend_info().backend == "flex"
+        assert fallback_report() is None
+
+    def test_each_validates_backend_on_empty_input(self) -> None:
+        with pytest.raises(ValueError, match="unknown backend"):
+            analyze_each([], backend="tpu")
 
     def test_classification_values_match_the_cli(self) -> None:
         assert Classification.AI == "ai"

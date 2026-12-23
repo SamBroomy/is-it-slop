@@ -32,9 +32,11 @@ test "$copied" -ge 2 || { echo "no libraries found in $built" >&2; exit 1; }
 case "$target" in
   *linux-gnu*) private="Libs.private: -lstdc++ -lm -ldl -lpthread" ;;
   *linux*) private="Libs.private: -lm -ldl -lpthread" ;;
+  *darwin*) private="Libs.private: -framework Foundation -framework Security -framework Metal -framework QuartzCore -framework CoreGraphics -framework IOKit -framework CoreFoundation -lobjc -liconv -lm" ;;
   *) private="" ;;
 esac
-cat > "$stage/lib/pkgconfig/is-it-slop.pc" <<PC
+{
+  cat <<PC
 prefix=\${pcfiledir}/../..
 libdir=\${prefix}/lib
 includedir=\${prefix}/include
@@ -43,9 +45,10 @@ Name: is-it-slop
 Description: Detect AI-generated text (C ABI)
 Version: ${version}
 Libs: -L\${libdir} -lis_it_slop_c
-${private}
-Cflags: -I\${includedir}
 PC
+  [ -z "$private" ] || printf '%s\n' "$private"
+  printf 'Cflags: -I%s\n' "\${includedir}"
+} > "$stage/lib/pkgconfig/is-it-slop.pc"
 
 mkdir -p "$out"
 case "$target" in

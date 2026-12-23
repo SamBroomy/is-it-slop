@@ -145,6 +145,34 @@ class IsItSlopNativeTest {
         if (!available.contains(Backend.Cuda)) {
             assertFailsWith<IllegalArgumentException> { IsItSlop.backendInfo(Backend.Cuda) }
             assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeBlocking(humanText, backend = Backend.Cuda) }
+            assertFailsWith<IllegalArgumentException> { IsItSlop.analyzeEachBlocking(emptyList(), backend = Backend.Cuda) }
+        }
+    }
+
+    @Test
+    fun emptyListStillValidatesBackendAndNullInputsThrowIllegalArgument() {
+        val unavailable = Backend.entries.firstOrNull { it != Backend.Auto && it !in IsItSlop.availableBackends() }
+        if (unavailable != null) {
+            assertFailsWith<IllegalArgumentException> {
+                IsItSlop.analyzeEachBlocking(emptyList(), backend = unavailable)
+            }
+        }
+        @Suppress("UNCHECKED_CAST")
+        val withNull = arrayOf("ok", null) as Array<String>
+        assertFailsWith<IllegalArgumentException> {
+            NativeBridge.analyzeEach(
+                texts = withNull,
+                hasThreshold = false,
+                threshold = 0f,
+                hasDocsPerForward = false,
+                docsPerForward = 0,
+                hasConcurrent = false,
+                concurrent = false,
+                spans = false,
+                topSentences = 0,
+                backend = null,
+                cpuFallback = -1,
+            )
         }
     }
 

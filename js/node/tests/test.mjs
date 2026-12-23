@@ -8,6 +8,7 @@ import {
   analyzeBatch,
   analyzeBatchAsync,
   analyzeEach,
+  analyzeEachAsync,
   availableBackends,
   BACKENDS,
   backendInfo,
@@ -156,6 +157,7 @@ test("validates invalid inputs", () => {
   assert.throws(() => analyze("hello", { topSentences: 2 ** 32 }), RangeError);
   assert.throws(() => analyzeBatch([]), RangeError);
   assert.throws(() => analyzeBatch(["ok", " "]), RangeError);
+  assert.throws(() => analyzeBatch([123]), TypeError);
   assert.throws(() => analyzeEach([], { threshold: 2.0 }), RangeError);
 });
 
@@ -202,7 +204,7 @@ test("scheduling options keep results", () => {
   assert.throws(() => classify("hello", { docsPerForward: 0 }), RangeError);
 });
 
-test("backend selection keeps results and exposes available backends", () => {
+test("backend selection keeps results and exposes available backends", async () => {
   const available = availableBackends();
   assert.ok(available.includes("flex"));
   assert.ok(!available.includes("auto"));
@@ -232,6 +234,47 @@ test("backend selection keeps results and exposes available backends", () => {
   });
   assert.equal(fallbackReport({ backend: "flex" }), null);
   warmUp({ backend: "flex" });
+  assert.throws(() => analyzeEach([], { backend: "tpu" }), /unknown backend/);
+  await assert.rejects(
+    analyzeEachAsync([], { backend: "tpu" }),
+    /unknown backend/,
+  );
+});
+
+test("backend and cpuFallback read the environment", async () => {
+  const prevBackend = process.env.IS_IT_SLOP_BACKEND;
+  const prevFallback = process.env.IS_IT_SLOP_CPU_FALLBACK;
+  try {
+    process.env.IS_IT_SLOP_BACKEND = "bogus";
+    assert.throws(() => analyze("Some text."), /IS_IT_SLOP_BACKEND/);
+    assert.throws(() => analyzeEach([]), /IS_IT_SLOP_BACKEND/);
+    await assert.rejects(analyzeEachAsync([]), /IS_IT_SLOP_BACKEND/);
+    assert.equal(backendInfo({ backend: "flex" }).backend, "flex");
+
+    process.env.IS_IT_SLOP_BACKEND = "flex";
+    assert.equal(backendInfo().backend, "flex");
+
+    process.env.IS_IT_SLOP_CPU_FALLBACK = "0";
+    assert.ok(analyze("Some text.").aiProbability >= 0);
+
+    process.env.IS_IT_SLOP_CPU_FALLBACK = "maybe";
+    assert.throws(() => analyze("Some text."), /IS_IT_SLOP_CPU_FALLBACK/);
+    assert.throws(() => analyzeEach([]), /IS_IT_SLOP_CPU_FALLBACK/);
+    assert.ok(analyze("Some text.", { cpuFallback: false }).aiProbability >= 0);
+    assert.equal(backendInfo().backend, "flex");
+    assert.equal(fallbackReport(), null);
+  } finally {
+    if (prevBackend === undefined) {
+      delete process.env.IS_IT_SLOP_BACKEND;
+    } else {
+      process.env.IS_IT_SLOP_BACKEND = prevBackend;
+    }
+    if (prevFallback === undefined) {
+      delete process.env.IS_IT_SLOP_CPU_FALLBACK;
+    } else {
+      process.env.IS_IT_SLOP_CPU_FALLBACK = prevFallback;
+    }
+  }
 });
 
 test("async variants match the sync ones", async () => {
