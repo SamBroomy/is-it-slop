@@ -24,8 +24,8 @@ default      = ["parallel"]
 all-testable = ["parallel", "training"]
 # Multi-threaded cleaning and tokenization via rayon.
 parallel     = ["dep:rayon"]
-# Training cleaner entry points and comparison helpers (such as keeping markdown). Off by default in inference builds.
-training     = ["regex/unicode-perl"]
+# Training cleaner entry points and comparison helpers (such as keeping markdown).
+training     = []
 
 [dependencies]
 bpe            = { workspace = true }

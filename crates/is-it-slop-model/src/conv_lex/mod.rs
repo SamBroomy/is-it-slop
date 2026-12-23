@@ -176,6 +176,9 @@ struct ChunkEncoding {
 impl ConvLex {
     /// Run the network over ids `[batch, chunks, chunk_size]`.
     ///
+    /// Ids must be below `n_embeddings`; the padding id is [`ConvLexConfig::pad_id`]. An id out of
+    /// range is not checked and behaves differently on each backend.
+    ///
     /// # Panics
     ///
     /// Panics if `chunk_size` is below 2, since the lexical branch needs a pair of tokens.

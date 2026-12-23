@@ -1,4 +1,5 @@
-//! The `ConvLex` slop classifier and its trained weights.
+//! The `ConvLex` slop classifier and its trained weights, for `is-it-slop`. This is a support
+//! crate; for AI text detection use `is-it-slop`.
 //!
 //! [`ConvLex`] is the network, an inference-only port of the `PyTorch` model in `python/training`
 //! that loads `PyTorch` safetensors with [`ConvLexConfig::load_pytorch`]. [`pretrained`] embeds the
