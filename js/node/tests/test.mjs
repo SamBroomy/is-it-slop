@@ -309,6 +309,14 @@ test("backend and cpuFallback read the environment", async () => {
       name: "RangeError",
       message: /IS_IT_SLOP_BACKEND/,
     });
+    assert.throws(() => analyzeBatch(["   "]), {
+      name: "RangeError",
+      message: /IS_IT_SLOP_BACKEND/,
+    });
+    await assert.rejects(analyzeBatchAsync(["   "]), {
+      name: "RangeError",
+      message: /IS_IT_SLOP_BACKEND/,
+    });
     assert.equal(backendInfo({ backend: "flex" }).backend, "flex");
 
     process.env.IS_IT_SLOP_BACKEND = "flex";
