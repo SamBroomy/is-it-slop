@@ -126,7 +126,7 @@ impl Pretty {
         if verbose {
             let caption = match Decision::of(analysis) {
                 Decision::Bands { .. } => {
-                    "Chance AI appears overall. The dotted band is too close to call."
+                    "Chance any of it is AI. The dotted band is too close to call."
                 }
                 Decision::Threshold { .. } => {
                     "The whole text's score against the --threshold cutoff."
@@ -160,7 +160,10 @@ impl Pretty {
                 )?;
             }
             if verbose {
-                self.caption(out, "Each sentence read as human, AI-assisted or AI.")?;
+                self.caption(
+                    out,
+                    "Share of sentences that read human, AI-assisted or AI.",
+                )?;
             }
         }
         writeln!(out)?;
@@ -200,10 +203,7 @@ impl Pretty {
             )
         )?;
         if verbose {
-            self.caption(
-                out,
-                "Vocabulary and phrasing. Far from Structure: they disagree.",
-            )?;
+            self.caption(out, "Vocabulary and phrasing.")?;
             if analysis.token_count() > 0 {
                 let raw = analysis.raw_token_ai_mean();
                 let tokens = self.paint(&format!("{} tokens", analysis.token_count()), STYLE_DIM);

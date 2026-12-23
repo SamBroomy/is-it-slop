@@ -32,6 +32,12 @@ pub enum Manager {
     Pipx,
     /// `uv tool install`.
     Uv,
+    /// `uvx`, which runs the tool from a cached environment.
+    Uvx,
+    /// A uv project, with the package in its locked `.venv`.
+    UvProject,
+    /// A virtual environment made by `uv venv` and filled with `uv pip`.
+    UvPip,
     /// npm.
     Npm,
 }
@@ -50,7 +56,10 @@ impl Manager {
             Self::Nix => "Nix",
             Self::Pip => "pip",
             Self::Pipx => "pipx",
-            Self::Uv => "uv",
+            Self::Uv => "uv tool",
+            Self::Uvx => "uvx",
+            Self::UvProject => "a uv project",
+            Self::UvPip => "uv pip",
             Self::Npm => "npm",
         }
     }
@@ -63,21 +72,31 @@ impl Manager {
             Self::Scoop => "scoop update is-it-slop",
             Self::WindowsInstaller => "winget upgrade SamBroomy.IsItSlop",
             Self::Apt => {
-                "sudo apt install ./is-it-slop_<version>_<arch>.deb (from the GitHub release)"
+                "download the latest .deb from https://github.com/SamBroomy/is-it-slop/releases and run: sudo apt install ./<file>.deb"
             }
             Self::Pacman => "yay -Syu is-it-slop-bin",
-            Self::Cargo => {
-                "cargo install is-it-slop-cli --locked --force (or: cargo binstall is-it-slop-cli)"
-            }
-            Self::Nix => {
-                "nix profile upgrade is-it-slop (or update the flake input you run it from)"
-            }
+            Self::Cargo => "cargo install is-it-slop-cli --locked --force",
+            Self::Nix => "nix profile upgrade is-it-slop",
             Self::Pip => "pip install --upgrade is-it-slop",
             Self::Pipx => "pipx upgrade is-it-slop",
             Self::Uv => "uv tool upgrade is-it-slop",
+            Self::Uvx => "uvx is-it-slop@latest",
+            Self::UvProject => "uv sync --upgrade-package is-it-slop",
+            Self::UvPip => "uv pip install --upgrade is-it-slop",
             Self::Npm => "npm update --global is-it-slop",
         }
     }
+}
+
+/// What the files beside a Python environment say about who made it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Venv {
+    /// Not made by `uv`, or unreadable.
+    Other,
+    /// Made by `uv` (its `pyvenv.cfg` has a `uv` entry).
+    Uv,
+    /// Made by `uv`, with a `uv.lock` beside it.
+    UvProject,
 }
 
 /// Where the running executable came from.
@@ -135,11 +154,39 @@ impl InstallSource {
     /// by the environment `sys.prefix` points into.
     #[must_use]
     pub fn python(prefix: &Path) -> Self {
+        let made_by_uv = std::fs::read_to_string(prefix.join("pyvenv.cfg"))
+            .is_ok_and(|config| config.lines().any(|line| line.starts_with("uv =")));
+        let venv = if !made_by_uv {
+            Venv::Other
+        } else if prefix
+            .parent()
+            .is_some_and(|project| project.join("uv.lock").is_file())
+        {
+            Venv::UvProject
+        } else {
+            Venv::Uv
+        };
+        Self::python_in(prefix, venv)
+    }
+
+    /// [`Self::python`] with what it reads from disk given.
+    fn python_in(prefix: &Path, venv: Venv) -> Self {
         let has = |name: &str| has_component(prefix, name);
+        // uvx builds its environments under `<uv cache>/environments-v<N>/`.
+        let uvx_cache = prefix.components().any(|component| {
+            matches!(component, Component::Normal(part)
+                if part.to_string_lossy().starts_with("environments-v"))
+        });
         Self::Managed(if has("uv") && has("tools") {
             Manager::Uv
+        } else if uvx_cache && has("uv") {
+            Manager::Uvx
         } else if has("pipx") {
             Manager::Pipx
+        } else if venv == Venv::UvProject {
+            Manager::UvProject
+        } else if venv == Venv::Uv {
+            Manager::UvPip
         } else {
             Manager::Pip
         })
@@ -315,5 +362,51 @@ mod tests {
             managed(Manager::Pipx)
         );
         assert_eq!(python("/home/me/proj/.venv"), managed(Manager::Pip));
+    }
+
+    #[test]
+    fn uvx_environments_live_in_the_uv_cache() {
+        for prefix in [
+            "/home/me/.cache/uv/environments-v2/is-it-slop-abc/73d595b0",
+            "/Users/me/Library/Caches/uv/environments-v2/abc/def",
+        ] {
+            let prefix = Path::new(prefix);
+            assert_eq!(
+                InstallSource::python_in(prefix, Venv::Uv),
+                managed(Manager::Uvx),
+                "{}",
+                prefix.display()
+            );
+        }
+    }
+
+    #[test]
+    fn uv_environments_outside_the_cache_and_tools_are_projects_or_uv_pip() {
+        let venv = Path::new("/home/me/proj/.venv");
+        assert_eq!(
+            InstallSource::python_in(venv, Venv::UvProject),
+            managed(Manager::UvProject)
+        );
+        assert_eq!(
+            InstallSource::python_in(venv, Venv::Uv),
+            managed(Manager::UvPip)
+        );
+        assert_eq!(
+            InstallSource::python_in(venv, Venv::Other),
+            managed(Manager::Pip)
+        );
+    }
+
+    #[test]
+    fn python_reads_the_environment_from_disk() {
+        let project = tempfile::tempdir().unwrap();
+        let venv = project.path().join(".venv");
+        std::fs::create_dir(&venv).unwrap();
+        std::fs::write(venv.join("pyvenv.cfg"), "home = /usr/bin\nuv = 0.13.10\n").unwrap();
+        assert_eq!(InstallSource::python(&venv), managed(Manager::UvPip));
+        std::fs::write(project.path().join("uv.lock"), "").unwrap();
+        assert_eq!(InstallSource::python(&venv), managed(Manager::UvProject));
+        std::fs::write(venv.join("pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+        assert_eq!(InstallSource::python(&venv), managed(Manager::Pip));
     }
 }

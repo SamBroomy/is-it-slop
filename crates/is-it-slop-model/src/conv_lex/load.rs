@@ -46,11 +46,15 @@ pub enum ConvLexLoadError {
         message: String,
     },
     /// The network has parameters the state dict does not hold.
-    #[error("the weights lack {} tensors, such as {:?}", .0.len(), .0.first())]
+    #[error("the weights lack {} tensors, such as `{}`", .0.len(), first(.0))]
     Missing(Vec<String>),
     /// The state dict holds tensors the network has no parameter for.
-    #[error("the weights hold {} unexpected tensors, such as {:?}", .0.len(), .0.first())]
+    #[error("the weights hold {} unexpected tensors, such as `{}`", .0.len(), first(.0))]
     Unexpected(Vec<String>),
+}
+
+fn first(names: &[String]) -> &str {
+    names.first().map_or("", String::as_str)
 }
 
 impl ConvLexLoadError {

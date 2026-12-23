@@ -14,6 +14,7 @@ categories             = ["science"]
 include                = ["src/**", "build.rs", "tests/**", "README.md", "LICENSE", "model/**"]
 
 [features]
+# Workspace convention for `--features all-testable`; enables nothing.
 all-testable = []
 
 [dependencies]

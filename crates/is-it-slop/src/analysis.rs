@@ -106,6 +106,7 @@ pub struct Truncation {
 
 /// One chunk of the text the model scored: a stretch of the input and the chunk's AI probability.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Chunk<'t> {
     text: &'t str,
     range: Range<usize>,

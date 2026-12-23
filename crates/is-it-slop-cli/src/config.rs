@@ -18,6 +18,10 @@ use crate::{
 
 /// The `--backend` value on the command line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+#[expect(
+    clippy::doc_markdown,
+    reason = "clap prints these doc comments as help text, where backticks would show"
+)]
 pub(crate) enum BackendChoice {
     /// First available accelerator, else Flex
     #[default]
@@ -26,7 +30,7 @@ pub(crate) enum BackendChoice {
     Flex,
     /// NVIDIA CUDA
     Cuda,
-    /// AMD `ROCm`
+    /// AMD ROCm
     Rocm,
     /// Apple Metal
     Metal,

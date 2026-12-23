@@ -129,6 +129,7 @@ impl fmt::Display for SpanLabel {
 
 /// A sentence from the input scored by its mean pre-CRF per-token AI probability.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SentenceScore<'t> {
     text: &'t str,
     range: Range<usize>,
@@ -713,6 +714,7 @@ fn merge_short_runs(path: &mut [u8], min_run: usize) {
 
 /// A contiguous sentence-aligned stretch of the input with a single [`SpanLabel`].
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Span<'t> {
     label: SpanLabel,
     text: &'t str,

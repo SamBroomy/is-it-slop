@@ -308,9 +308,9 @@ class TestEdgeCases:
 
     def test_blank_inputs(self) -> None:
         for blank in ("", "   \n\t  "):
-            with pytest.raises(ValueError, match="non-empty"):
+            with pytest.raises(ValueError, match="empty or only whitespace"):
                 analyze(blank)
-            with pytest.raises(ValueError, match="non-empty"):
+            with pytest.raises(ValueError, match="empty or only whitespace"):
                 classify(blank)
 
     def test_unicode_and_html_entities(self) -> None:

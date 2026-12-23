@@ -21,8 +21,8 @@ pub const CHUNK_SIZE: usize = 256;
 /// Chunks per training window.
 pub const TRAINING_MAX_CHUNKS: usize = 8;
 
-/// Chunks of one document that inference and evaluation score (~65k tokens); text past them is
-/// cut, since memory grows with document length.
+/// The most chunks `is-it-slop` scores per document (~65k tokens). The encoder itself does not
+/// truncate; callers cut.
 pub const MAX_CHUNKS_PER_DOCUMENT: usize = 256;
 
 /// Failures loading or validating encoder artifacts.
@@ -361,6 +361,8 @@ impl DocumentEncoder {
     ///
     /// The ids and chunks are those of [`Self::encode_chunks`], and the spans those of
     /// [`Self::encode_with_spans`].
+    ///
+    /// Offset bookkeeping takes about 32 bytes per input byte, so cap the input length first.
     #[must_use]
     pub fn encode_text(&self, raw: &str) -> EncodedText {
         let (cleaned, origin) = self.cleaned_with_offsets(raw);
@@ -379,7 +381,8 @@ impl DocumentEncoder {
     /// Cleaning is tracked byte by byte (see [`TextCleaner::clean_with_offsets`]), so a token that
     /// overlaps text the cleaner rewrote covers the whole original text. Two tokens that split a
     /// multi-byte character share its range. Spans always lie on character boundaries of `raw`,
-    /// and tokens stay in text order.
+    /// and tokens stay in text order. Like [`Self::encode_text`], it needs about 32 bytes of offset
+    /// bookkeeping per input byte, so cap the input length first.
     ///
     /// [`TextCleaner::clean_with_offsets`]: crate::pre_processor::TextCleaner::clean_with_offsets
     #[must_use]
@@ -410,6 +413,7 @@ impl DocumentEncoder {
     ///
     /// A document longer than the grid is truncated — this is the evaluation-side encoding,
     /// where one document must yield exactly one prediction.
+    #[must_use]
     pub fn encode_batch<T: AsRef<str>>(&self, documents: &[(T, f32)]) -> Vec<EncodedDocument> {
         self.token_lists_of(documents)
             .iter()
@@ -436,6 +440,7 @@ impl DocumentEncoder {
     /// window-level analogue of `grid`'s trailing-chunk rule. Evaluation must use
     /// [`Self::encode_batch`] instead: fragments would count as extra documents in split-level
     /// metrics.
+    #[must_use]
     pub fn encode_batch_split<T: AsRef<str>>(
         &self,
         documents: &[(T, f32)],
@@ -467,6 +472,7 @@ impl DocumentEncoder {
     /// inference hands it exactly the chunks the document fills (always at least one) and pays
     /// for no padding rows. The chunks are the same ones [`Self::encode_batch_split`]'s window
     /// tiling produces, minus the padding that made every window `max_chunks` tall.
+    #[must_use]
     pub fn encode_batch_chunks<T: AsRef<str>>(&self, texts: &[T]) -> Vec<Vec<u16>> {
         self.encode_chunks_strs(&as_strs(texts))
     }

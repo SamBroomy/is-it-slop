@@ -27,10 +27,10 @@ pub(crate) enum Framing {
     Text,
     /// One document per non-blank line.
     Lines,
-    /// A JSON array of strings or `{"id": ..., "text": ...}` objects.
+    /// A JSON array of strings or {"id": ..., "text": ...} objects.
     Json,
-    /// One JSON string or `{"id": ..., "text": ...}` object per line; malformed lines are
-    /// reported in place and processing continues.
+    /// One JSON string or {"id": ..., "text": ...} object per line; malformed lines are reported
+    /// in place and processing continues.
     Jsonl,
 }
 
@@ -75,7 +75,8 @@ pub(crate) enum DocumentId {
     },
 }
 
-/// Grep-style label: `path`, `path:3`, or `3` when the source has no name worth repeating.
+/// Grep-style label: `path`, `path:3` for the third record, `path:ID` for a record with an `id`,
+/// or `3` and `ID` when the source (argument or stdin) has no name worth repeating.
 impl fmt::Display for DocumentId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -156,9 +157,7 @@ impl Location {
             Self::Argument(text) => Box::new(Cursor::new(text.as_bytes())),
             Self::Stdin => Box::new(io::stdin().lock()),
             Self::File(path) => {
-                Box::new(BufReader::new(File::open(path).with_context(|| {
-                    format!("Failed to open file: {}", path.display())
-                })?))
+                Box::new(BufReader::new(File::open(path).context("Failed to open")?))
             }
         })
     }
@@ -267,8 +266,8 @@ fn frame<'a>(
 ) -> Box<dyn Iterator<Item = Result<Document, SourceError>> + 'a> {
     match framing {
         Framing::Text => {
-            let id = DocumentId::Whole(source.clone());
-            let item = read_all(reader, &source)
+            let id = DocumentId::Whole(source);
+            let item = read_all(reader)
                 .map(|text| Document {
                     id: id.clone(),
                     text,
@@ -286,8 +285,7 @@ fn frame<'a>(
             let line = match line {
                 Ok(line) => line,
                 Err(e) => {
-                    let error = anyhow::Error::new(e)
-                        .context(format!("Failed to read line {index} of {source}"));
+                    let error = anyhow::Error::new(e).context("Failed to read line");
                     return Some(Err(SourceError { id, error }));
                 }
             };
@@ -300,10 +298,8 @@ fn frame<'a>(
             })
         })),
         Framing::Json => {
-            let records: Result<Vec<JsonRecord>> = read_all(reader, &source).and_then(|text| {
-                serde_json::from_str(&text)
-                    .with_context(|| format!("Failed to parse JSON array from {source}"))
-            });
+            let records: Result<Vec<JsonRecord>> = read_all(reader)
+                .and_then(|text| serde_json::from_str(&text).context("Failed to parse JSON array"));
             match records {
                 Ok(records) => Box::new(
                     records
@@ -332,7 +328,7 @@ fn frame<'a>(
                                 id: None,
                             },
                             error: anyhow::Error::new(e)
-                                .context(format!("Failed to read line {line_number} of {source}")),
+                                .context(format!("Failed to read line {line_number}")),
                         }));
                     }
                 };
@@ -351,9 +347,7 @@ fn frame<'a>(
                                 index,
                                 id: None,
                             },
-                            error: anyhow::Error::new(e).context(format!(
-                                "Failed to parse JSON record {index} from {source}"
-                            )),
+                            error: anyhow::Error::new(e).context("Failed to parse JSON record"),
                         }),
                 )
             }))
@@ -379,11 +373,9 @@ fn numbered_lines<'a>(
     })
 }
 
-fn read_all(mut reader: impl Read, source: &Source) -> Result<String> {
+fn read_all(mut reader: impl Read) -> Result<String> {
     let mut text = String::new();
-    reader
-        .read_to_string(&mut text)
-        .with_context(|| format!("Failed to read {source}"))?;
+    reader.read_to_string(&mut text).context("Failed to read")?;
     Ok(text)
 }
 
@@ -537,7 +529,13 @@ mod tests {
         docs[0].as_ref().unwrap();
         let err = docs[1].as_ref().unwrap_err();
         assert_eq!(err.id, record(2, None));
-        assert!(err.error.to_string().contains("record 2"), "{}", err.error);
+        assert!(
+            err.error
+                .to_string()
+                .contains("Failed to parse JSON record"),
+            "{}",
+            err.error
+        );
         let third = docs[2].as_ref().unwrap();
         assert_eq!(third.id, record(3, None));
         assert_eq!(third.text, "still reached");
@@ -574,11 +572,13 @@ mod tests {
         assert_eq!(first.text, "first");
         let err = docs[1].as_ref().unwrap_err();
         assert_eq!(err.id, DocumentId::Whole(Source::File(missing)));
+        // The error names no path: the id carries it.
         assert!(
-            err.error.to_string().contains("missing.txt"),
+            err.error.to_string().starts_with("Failed to open"),
             "{}",
             err.error
         );
+        assert!(!format!("{:#}", err.error).contains("missing.txt"));
         assert_eq!(docs[2].as_ref().unwrap().text, "second");
     }
 

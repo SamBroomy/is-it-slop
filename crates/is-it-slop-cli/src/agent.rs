@@ -1,4 +1,4 @@
-//! Detect when the CLI is invoked inside an AI coding agent harness (modeled on `bosun`).
+//! Detect when the CLI is invoked inside an AI coding agent harness.
 //!
 //! Detection checks standard harness session environment variables and requires non-empty values
 //! so unset or blank variables never trigger agent mode. `IS_IT_SLOP_AGENT` overrides detection
@@ -14,7 +14,6 @@ pub const AGENT_ENV_VARS: &[&str] = &[
     "CODEX_THREAD_ID",
     "CODEX_SANDBOX",
     "PI_SESSION_ID",
-    "BOSUN_PI_PID",
     "GEMINI_CLI",
     "ANTIGRAVITY_AGENT",
     "CURSOR_AGENT",
@@ -42,7 +41,7 @@ pub(crate) fn agent_mode_with(env: impl Fn(&str) -> Option<OsString>) -> Result<
         Some(value) if value == "1" => Ok(true),
         Some(value) if value == "0" => Ok(false),
         Some(value) if !value.is_empty() => Err(format!(
-            "{AGENT_ENV}={} is not valid: use 1 (agent mode) or 0 (no agent mode)",
+            "{AGENT_ENV}: unknown agent mode {:?} (expected 1 or 0)",
             value.to_string_lossy()
         )),
         _ => Ok(detect_with(env).is_some()),
@@ -100,6 +99,8 @@ mod tests {
             "GEMINI_CLI",
             "ANTIGRAVITY_AGENT",
             "CURSOR_AGENT",
+            "OPENCODE",
+            "CODEX_SANDBOX",
         ] {
             assert_eq!(detect_with(env_lookup(&[(name, "1")])), Some(name));
         }

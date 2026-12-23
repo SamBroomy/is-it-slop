@@ -10,7 +10,7 @@
 //! is-it-slop "some text"
 //! is-it-slop -o label "some text"
 //! is-it-slop -o score "some text"             # bare float for scripting
-//! is-it-slop -e -o label "text"               # exit 0 if AI, 1 if Human, 2 on error
+//! is-it-slop -e -o label "text"               # exit 0 AI, 1 Human, 3 Mixed, 4 Uncertain, 2 error
 //! is-it-slop -o json "some text"              # JSON array of results
 //! echo "text" | is-it-slop
 //! is-it-slop -f document.txt                  # one document per file
@@ -98,43 +98,35 @@ const AFTER_LONG_HELP_REST: &str = "  --threshold replaces this with a binary AI
   Under 16 tokens the summary says 'Too short to judge'; from 16 to 63 tokens an undecided score
   says 'Short text, inconclusive'.
   Below the reasons come the most AI-like sentences. Texts under 16 tokens show neither them nor
-  the Sentences row. --verbose adds explanations under each row,
-  the word-level score and chunk spread. With several documents, pretty and agent output give
-  one line each; --verbose gives each a full block.
+  the Sentences row. --verbose adds explanations under each row, the word-level score and chunk
+  spread. With several documents, pretty and agent output give one line each; --verbose gives
+  each a full block.
 
-\u{1b}[1;33mOutput formats and the options each accepts:\u{1b}[0m
-    pretty   rich terminal view for people     --verbose --quiet --chunks --spans --color
-    agent    dense ANSI-free text for agents   --verbose --quiet --chunks --spans
-    json     one JSON array of rows            --spans
-    jsonl    one JSON row per line             --spans
-    tsv      id, classification, basis, strength, ai_probability, with a header
-    label    the verdict: Human, AI, Mixed or Uncertain
-    score    the AI probability, 0.0 to 1.0
-    binary   1 for AI, 0 for Human, at --threshold (0.5 without it)
-  JSON rows use the field names of the library bindings' `Analysis` (classification, basis,
-  strength, ai_probability, structure_ai_probability, word_choice_ai_probability, branch_gap,
-  ai_share, chunks, spans[].label, ...), plus status, id, summary and reasons.
-  Any other combination is rejected. --quiet excludes --chunks and --spans. --color only
-  affects pretty.
+\u{1b}[1;33mJSON output:\u{1b}[0m
+  Rows use the field names of the library bindings' Analysis (classification, basis, strength,
+  ai_probability, structure_ai_probability, word_choice_ai_probability, branch_gap, ai_share,
+  chunks, spans[].label, ...), plus status, id, summary and reasons.
+
+  --verbose, --quiet and --chunks apply to pretty and agent; --spans to pretty, agent, json and
+  jsonl; --color to pretty. Any other combination is rejected.
 
 \u{1b}[1;33mRecipes:\u{1b}[0m
   is-it-slop -f essay.txt                   read one document
-  is-it-slop -f essay.txt --spans           ...and see which parts read as AI
   is-it-slop -f a.txt -f b.txt              one row per document; add -v for full blocks
   is-it-slop -f texts.jsonl -i jsonl -o jsonl   score a dataset for another tool
   is-it-slop -o label -e -f essay.txt       branch on the verdict in a shell script
   is-it-slop -o binary -t 0.9 -f essay.txt  a strict 0/1 for tools that want a yes or no
 
 \u{1b}[1;33mAgent mode:\u{1b}[0m
-  When invoked inside a coding agent harness (Claude Code, Codex, Pi, Gemini, Cursor, etc.),
-  default output switches to ANSI-free structured text (`-o agent`). --verbose and --quiet apply
+  Inside a coding agent harness (Claude Code, Codex, Gemini, Cursor, OpenCode and others) the
+  default output switches to ANSI-free structured text (-o agent). --verbose and --quiet apply
   to it as to pretty. IS_IT_SLOP_AGENT=1 or 0 forces it on or off for a whole environment;
   --agent, --no-agent and --output override both; any other value is an error.
 
 \u{1b}[1;33mExit status:\u{1b}[0m
   0 on success, 1 if any document could not be scored, 2 for an invalid command line.
-  With --exit-status: 0 = AI detected, 1 = Human only, 2 = Error, 3 = Mixed detected,
-  4 = Uncertain. (Priority across multiple documents: error > AI > Mixed > Uncertain > Human.)
+  With --exit-status: 0 AI, 1 Human, 3 Mixed, 4 Uncertain, 2 error. Across several documents the
+  highest priority wins: error, AI, Mixed, Uncertain, Human.
 ";
 
 fn output_welcome(out: &mut impl Write, render: config::Render) -> io::Result<()> {
@@ -204,7 +196,7 @@ pub(crate) struct SelfNamespace {
 /// Self subcommands
 #[derive(Debug, Subcommand)]
 pub(crate) enum SelfCommand {
-    /// Update to the latest version
+    /// Update a standalone install; for a package-manager install, print the command to run
     Update {
         /// Install an older release than the installed version
         #[arg(long)]
@@ -215,15 +207,18 @@ pub(crate) enum SelfCommand {
 /// Command-line arguments for the is-it-slop text classifier.
 #[derive(Debug, Parser)]
 #[expect(clippy::struct_excessive_bools, reason = "independent clap CLI flags")]
+#[expect(
+    clippy::doc_markdown,
+    reason = "clap prints these doc comments as help text, where backticks would show"
+)]
 #[command(
     name = "is-it-slop",
     author = env!("CARGO_PKG_AUTHORS"),
     bin_name = "is-it-slop",
     version = env!("CARGO_PKG_VERSION"),
-    about = "Detect AI-generated text",
-    long_about = "Detect AI-generated text using machine learning.\n\n\
-        Analyze text from a positional argument, files, or stdin to determine\n\
-        whether it was written by a human or generated by AI.",
+    about = "Detect AI-generated text from the command line.",
+    long_about = "Detect AI-generated text from the command line.\n\n\
+        Reads text from an argument, files or stdin and says whether it reads as human or AI.",
     after_long_help = after_long_help(),
     styles = Styles::styled()
         .error(AnsiColor::Red.on_default() | Effects::BOLD)
@@ -240,7 +235,8 @@ pub struct Cli {
     #[command(subcommand)]
     pub(crate) command: Option<Commands>,
 
-    /// Text to analyze ("-" reads stdin)
+    /// Text to analyze ("-" reads stdin); put -- before text that starts with - or is a subcommand
+    /// name
     #[arg(value_name = "TEXT", conflicts_with = "file")]
     pub(crate) text: Option<String>,
 
@@ -249,6 +245,11 @@ pub struct Cli {
     pub(crate) file: Vec<PathBuf>,
 
     /// How each input splits into documents
+    ///
+    /// A document's id is its file path, "argument" or "stdin"; for a line or record of a framed
+    /// input it is path:N, or path:ID when the record has an id. JSON and JSONL output keep a
+    /// record's own id as given; the other formats show path:ID. Framed input with no documents
+    /// produces no output.
     #[arg(
         short,
         long,
@@ -259,7 +260,7 @@ pub struct Cli {
     )]
     pub(crate) input: Framing,
 
-    /// Output format (defaults to `agent` inside agent harnesses, `pretty` otherwise)
+    /// Output format (default: agent inside agent harnesses, pretty otherwise)
     #[arg(short, long, value_enum, value_name = "FORMAT", help_heading = HEADING_OUTPUT)]
     pub(crate) output: Option<OutputFormat>,
 
@@ -271,8 +272,7 @@ pub struct Cli {
     #[arg(long, conflicts_with = "output", help_heading = HEADING_OUTPUT)]
     pub(crate) no_agent: bool,
 
-    /// Print run statistics to stderr when done: documents, tokens, scoring time, throughput
-    /// (not printed if writing the results fails)
+    /// Print documents, tokens, time and throughput to stderr when done
     #[arg(long, help_heading = HEADING_OUTPUT)]
     pub(crate) stats: bool,
 
@@ -280,12 +280,12 @@ pub struct Cli {
     #[command(flatten)]
     pub(crate) detail: DetailOptions,
 
-    /// Mark the stretches of text that read as AI, AI-assisted, or human (pretty, agent, json,
+    /// Mark the stretches of text that read as AI, AI-assisted or human (pretty, agent, json,
     /// jsonl)
     #[arg(long, help_heading = HEADING_OUTPUT)]
     pub(crate) spans: bool,
 
-    /// When to colour output (`NO_COLOR` is honoured in auto)
+    /// When to colour output (NO_COLOR is honoured in auto)
     #[arg(
         long,
         value_enum,
@@ -295,11 +295,18 @@ pub struct Cli {
     )]
     pub(crate) color: ColorChoice,
 
-    /// Override calibrated four-way verdicts with a binary AI/Human threshold in [0.0, 1.0]
-    #[arg(short = 't', long, help_heading = HEADING_CLASSIFICATION)]
+    /// Give a binary AI/Human verdict at this AI score (0.0 to 1.0) instead of the four-way
+    /// verdict
+    #[arg(
+        short = 't',
+        long,
+        value_name = "SCORE",
+        allow_negative_numbers = true,
+        help_heading = HEADING_CLASSIFICATION
+    )]
     pub(crate) threshold: Option<Threshold>,
 
-    /// Inference backend to use (default: `IS_IT_SLOP_BACKEND`, else auto)
+    /// Inference backend to use (default: IS_IT_SLOP_BACKEND, else auto)
     #[arg(long, value_enum, value_name = "BACKEND", help_heading = HEADING_INFERENCE)]
     pub(crate) backend: Option<config::BackendChoice>,
 
@@ -308,18 +315,18 @@ pub struct Cli {
     pub(crate) backend_info: bool,
 
     /// Never fall back to Flex if the selected accelerator fails; report the documents it could
-    /// not score as errors instead (env: `IS_IT_SLOP_CPU_FALLBACK=0`)
+    /// not score as errors instead (env: IS_IT_SLOP_CPU_FALLBACK=0)
     #[arg(long, help_heading = HEADING_INFERENCE)]
     pub(crate) no_cpu_fallback: bool,
 
-    /// Inference threads: the workers, and the CPU threads scoring uses (default: up to 8 workers
-    /// on Flex, 2 on accelerators, scoring on every core)
+    /// Worker threads for scoring (default: up to 8 on Flex, 2 on accelerators); also caps the CPU
+    /// threads used per pass
     #[arg(long, value_name = "N", help_heading = HEADING_INFERENCE)]
     pub(crate) threads: Option<NonZeroUsize>,
 
     /// Input reader threads for multiple input files (default: up to 4 when several files are
     /// given)
-    #[arg(long, value_name = "N", help_heading = HEADING_INFERENCE)]
+    #[arg(long, value_name = "N", help_heading = HEADING_INPUT)]
     pub(crate) readers: Option<NonZeroUsize>,
 
     /// Documents buffered before each inference pass (use 1 for line-by-line streaming)
@@ -331,7 +338,7 @@ pub struct Cli {
     )]
     pub(crate) batch_size: NonZeroUsize,
 
-    /// Exit 0 = AI, 1 = Human only, 2 = Error, 3 = Mixed, 4 = Uncertain
+    /// Set the exit code from the verdict: 0 AI, 1 Human, 3 Mixed, 4 Uncertain, 2 error
     #[arg(short, long, help_heading = HEADING_CLASSIFICATION)]
     pub(crate) exit_status: bool,
 }

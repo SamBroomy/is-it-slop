@@ -24,7 +24,7 @@ use explain::Decision;
 use is_it_slop::{Analysis, Classification, MODEL_VERSION, offsets::Cursor};
 use serde::Serialize;
 
-use super::input::DocumentId;
+use super::input::{DocumentId, Source};
 
 /// One document's outcome: scored, or failed before or during prediction.
 #[cfg(test)]
@@ -125,13 +125,13 @@ pub(crate) enum OutputFormat {
     Pretty,
     /// ANSI-free structured diagnostics tailored for AI coding agents.
     Agent,
-    /// `Human`, `AI`, `Mixed`, or `Uncertain`, one per line.
+    /// Human, AI, Mixed or Uncertain, one per line.
     Label,
     /// The AI probability, one per line.
     Score,
-    /// `1` for AI and `0` for Human, one per line; uses --threshold, or 0.5 without it.
+    /// 1 for AI and 0 for Human, one per line; uses --threshold, or 0.5 without it.
     Binary,
-    /// Tab-separated `id`, classification, basis, strength and AI probability, with a header.
+    /// Tab-separated id, classification, basis, strength and AI probability, with a header.
     Tsv,
     /// One JSON array of result objects.
     Json,
@@ -167,8 +167,12 @@ impl OutputFormat {
 
 /// When to colour output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+#[expect(
+    clippy::doc_markdown,
+    reason = "clap prints these doc comments as help text, where backticks would show"
+)]
 pub(crate) enum ColorChoice {
-    /// Colour when stdout is a terminal and `NO_COLOR` is unset.
+    /// Colour when stdout is a terminal and NO_COLOR is unset.
     #[default]
     Auto,
     /// Always colour.
@@ -183,7 +187,7 @@ pub(crate) enum ExitPolicy {
     /// 0 on success, 1 if any document failed.
     #[default]
     Standard,
-    /// With `--exit-status`: 0 = AI detected, 1 = Human only, 2 = Error, 3 = Mixed, 4 = Uncertain.
+    /// With `--exit-status`: 0 AI, 1 Human, 3 Mixed, 4 Uncertain, 2 error.
     Classification,
 }
 
@@ -454,7 +458,8 @@ fn error_row(id: &DocumentId, error: &anyhow::Error) -> ErrorRow {
     }
 }
 
-/// The stderr line for a failed document in the human-readable formats.
+/// The stderr line for a failed document in the human-readable formats. The message does not
+/// name the source, so the line names it: always with several documents, and for a single file.
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "private formatting helper; the flag is named at every call site"
@@ -462,6 +467,8 @@ fn error_row(id: &DocumentId, error: &anyhow::Error) -> ErrorRow {
 fn report_error(labelled: bool, id: &DocumentId, error: &anyhow::Error) {
     if labelled {
         eprintln!("{}: {error:#}", id.single_line());
+    } else if matches!(id, DocumentId::Whole(Source::File(_))) {
+        eprintln!("Error: {}: {error:#}", id.single_line());
     } else {
         eprintln!("Error: {error:#}");
     }
@@ -507,7 +514,6 @@ pub(super) mod tests {
     use is_it_slop::{Detector, Threshold};
 
     use super::*;
-    use crate::input::Source;
 
     /// A real analysis of `text`.
     pub(crate) fn analyzed(text: &'static str) -> Analysis<'static> {
