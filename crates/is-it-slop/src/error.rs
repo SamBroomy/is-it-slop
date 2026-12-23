@@ -13,12 +13,12 @@ pub enum Error {
     ///
     /// A non-blank input that reduces to nothing after cleaning (for example, `""`) is still
     /// scored with a single empty chunk and zero tokens rather than returning this error.
-    #[error("input text must be non-empty")]
+    #[error("input text is empty or only whitespace")]
     EmptyInput,
     /// The requested backend is not compiled into this build, or this host has no device for it.
     #[error(
         "backend `{backend}` is unavailable: {} (available backends: {})",
-        if *.compiled { "no device was found" } else { "not compiled into this build" },
+        if *.compiled { "no hardware GPU was found" } else { "not compiled into this build" },
         names(.available)
     )]
     BackendUnavailable {
@@ -30,6 +30,9 @@ pub enum Error {
         available: Vec<Backend>,
     },
     /// The accelerator could not load the model or compile its first kernels.
+    ///
+    /// A failed preparation is not retried in this process: later calls for the same backend
+    /// return this error again, and [`Backend::Auto`] keeps using Flex.
     #[error("the {backend} backend failed to initialize: {message}")]
     DeviceInit {
         /// The accelerator that failed.

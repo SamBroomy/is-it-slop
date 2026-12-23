@@ -5,7 +5,7 @@
 
 use std::sync::LazyLock;
 #[cfg(accelerated)]
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use burn::tensor::Device;
 pub(crate) use is_it_slop_model::pretrained::{
@@ -94,7 +94,8 @@ impl ModelSlot {
     }
 
     fn lock(&self) -> MutexGuard<'_, ()> {
-        self.init.lock().expect("model load lock poisoned")
+        // The mutex guards no data, so a panic during an earlier load leaves nothing inconsistent.
+        self.init.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn get_or_try_init(&self, backend: Backend) -> Result<&ConvLex, ConvLexLoadError> {

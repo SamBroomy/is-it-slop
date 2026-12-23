@@ -1,12 +1,27 @@
 //! # is-it-slop
 //!
-//! A fast and accurate AI text detector built with Rust.
+//! Detects AI-generated text. A small convolutional network scores BPE tokens, run with Burn on
+//! the CPU or an accelerator. The model is embedded in the binary.
 //!
-//! Supports multiple platforms including macOS (Apple Silicon), Linux, and Windows.
+//! ## Features
 //!
-//! This crate classifies whether text was written by AI or a human, using a small convolutional
-//! network over BPE tokens, run natively with Burn: no runtime dependencies, the whole model ships
-//! inside the binary.
+//! - `flex-simd` (default): SIMD kernels for the CPU backend, which is always compiled.
+//! - `parallel` (default): rayon for batch inference and preprocessing. Turn it off for
+//!   single-threaded targets such as wasm32.
+//! - `serde`: `Serialize` on the types an [`Analysis`] returns, and `Deserialize` on the enums and
+//!   settings you pass in.
+//! - `cuda`, `rocm`, `metal`, `wgpu`, `vulkan`: accelerator backends, chosen at run time; see
+//!   [`Backend`] and [`available_backends`]. They suit different platforms, so `--all-features` is
+//!   not a valid build.
+//! - `apple-amx`: Apple AMX matrix instructions for the CPU backend; no effect off aarch64.
+//!
+//! Only the features above are supported; any others are internal.
+//!
+//! ## Limits
+//!
+//! Texts are read in 256-token chunks, up to 256 chunks (65,536 tokens) and 4 MiB of input per
+//! text. [`Analysis::truncation`] reports how much of a longer text was read. Texts under
+//! [`MIN_JUDGED_TOKENS`] tokens are [`Classification::Uncertain`] unless a [`Threshold`] is set.
 //!
 //! ## Quick start
 //!
@@ -27,12 +42,13 @@
 //!
 //! ## Custom binary threshold
 //!
+//! By default [`Detector::new`] gives a four-way classification (`Human`, `AI`, `Mixed`,
+//! `Uncertain`) using [`DOC_HUMAN_THRESHOLD`] and [`DOC_AI_THRESHOLD`]. A custom [`Threshold`]
+//! collapses it to a binary `Human` or `AI`.
+//!
 //! ```rust
 //! use is_it_slop::{Detector, Threshold};
 //!
-//! // By default `Detector::new()` returns a four-way classification (`Human`, `AI`, `Mixed`,
-//! // `Uncertain`) using [`DOC_HUMAN_THRESHOLD`] and [`DOC_AI_THRESHOLD`]. Passing a custom
-//! // threshold collapses it to binary `Human` or `AI`:
 //! let detector = Detector::new().with_threshold(Threshold::new(0.7));
 //! let class = detector.classify("Some text")?;
 //! # Ok::<(), is_it_slop::Error>(())
@@ -295,8 +311,9 @@ impl Detector {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::DeviceInit`] if the accelerator fails to prepare. An automatically
-    /// selected accelerator still scores on Flex afterwards (with [`CpuFallback::Enabled`]).
+    /// Returns [`Error::DeviceInit`] if the accelerator fails to prepare. A failed preparation is
+    /// not retried in this process. An automatically selected accelerator still scores on Flex
+    /// afterwards (with [`CpuFallback::Enabled`]).
     pub fn warm_up(&self) -> Result<()> {
         #[cfg(accelerated)]
         if self.resolved.backend.is_accelerated() {
@@ -492,6 +509,29 @@ mod tests {
                 .fallback_report()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn blank_input_error_says_whitespace_counts() {
+        assert_eq!(
+            Error::EmptyInput.to_string(),
+            "input text is empty or only whitespace"
+        );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn chunks_spans_and_sentences_serialize() {
+        let text = "This is a test text. It has a few sentences in it. Here is another one.";
+        let analysis = Detector::new().analyze(text).unwrap();
+        let chunks = serde_json::to_value(analysis.chunks()).unwrap();
+        assert_eq!(chunks[0]["range"]["start"], 0);
+        assert!(chunks[0]["ai_probability"].is_number());
+        let spans = serde_json::to_value(analysis.spans()).unwrap();
+        assert!(spans[0]["label"].is_string());
+        assert!(spans[0]["range"]["end"].is_number());
+        let sentences = serde_json::to_value(analysis.top_ai_sentences(1)).unwrap();
+        assert!(sentences[0]["text"].is_string());
     }
 
     #[test]

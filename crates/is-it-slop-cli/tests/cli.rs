@@ -244,7 +244,12 @@ fn blank_document_in_a_multi_file_run_is_an_error_row_in_jsonl() {
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(rows[0]["status"], "error");
     assert_eq!(rows[0]["id"], paths[0]);
-    assert!(rows[0]["error"].as_str().unwrap().contains("non-empty"));
+    assert!(
+        rows[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("empty or only whitespace")
+    );
     assert_eq!(rows[1]["status"], "ok");
 }
 
