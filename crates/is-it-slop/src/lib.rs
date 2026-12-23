@@ -94,6 +94,11 @@ mod settings;
 mod threshold;
 mod tokens;
 
+// Compiles the README's snippet as a doctest.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
 use std::num::NonZeroUsize;
 
 pub use analysis::{Analysis, Chunk, MIN_JUDGED_TOKENS, Truncation, Warnings};
