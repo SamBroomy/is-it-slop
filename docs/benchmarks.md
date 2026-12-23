@@ -1,6 +1,6 @@
 # Inference benchmark methodology and results
 
-Last run: 2026-12-15 (Linux x86_64: 24 logical CPUs, no AVX-512 exposed, NVIDIA GPU 24 GiB, Linux 7.0.0) and 2026-12-19–20 (macOS arm64: Apple M5 Pro, 15 CPU cores, 16 GPU cores, 24 GiB unified memory, Metal 4, model `7.0.0`). Benchmarks ran alone; builds and tests were not running during measurements.
+Last run: 2026-12-15 and 2026-12-17 (Linux x86_64: 24 logical CPUs, no AVX-512 exposed, NVIDIA GPU 24 GiB, Linux kernel 7.0.0; earlier v0.7 pre-release model) and 2026-12-19–20 (macOS arm64: Apple M5 Pro, 15 CPU cores, 16 GPU cores, 24 GiB unified memory, Metal 4, shipped model `7.0.0`). Benchmarks ran alone; builds and tests were not running during measurements.
 
 The harness is `crates/is-it-slop/benches/matrix.rs` (recipes in `crates/is-it-slop/justfile`). Raw rows are in [`benchmarks/results.csv`](benchmarks/results.csv) (Linux) and [`benchmarks/metal_results.csv`](benchmarks/metal_results.csv) (macOS/Metal), plots in [`benchmarks/plots/`](benchmarks/plots/). Each backend was built and run in its own process with `CpuFallback::Disabled`, so a failed device pass fails the run instead of silently scoring on Flex.
 
@@ -153,7 +153,7 @@ CUDA pays a large per-shape JIT penalty; wgpu is much cheaper to recompile.
 
 ### Choosing Flex or the device
 
-On 2026-12-17 (24 logical CPUs, RTX PRO 4000 Blackwell SFF; model 6.3.0), whole-process wall time for one `analyze_each` call on N mixed documents, then exit: `flex` names Flex, `auto` picks per call, `device` names the accelerator and prepares it before scoring. hyperfine medians of 3 runs, ms:
+On 2026-12-17 (24 logical CPUs, RTX PRO 4000 Blackwell SFF; earlier v0.7 pre-release model), whole-process wall time for one `analyze_each` call on N mixed documents, then exit: `flex` names Flex, `auto` picks per call, `device` names the accelerator and prepares it before scoring. hyperfine medians of 3 runs, ms:
 
 | docs | wgpu flex | wgpu auto | wgpu device | cuda flex | cuda auto | cuda device |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
