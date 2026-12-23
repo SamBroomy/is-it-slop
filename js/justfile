@@ -5,7 +5,7 @@
 set working-directory := '.'
 set script-interpreter := ['bash', '-euo', 'pipefail']
 
-# Show available JS/TS recipes
+[private]
 default:
     @just --list
 

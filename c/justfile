@@ -2,6 +2,7 @@
 
 set working-directory := '.'
 
+[private]
 default:
     @just --list
 

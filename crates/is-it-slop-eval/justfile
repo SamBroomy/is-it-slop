@@ -3,6 +3,7 @@
 
 set script-interpreter := ['bash', '-euo', 'pipefail']
 
+[private]
 default:
     @just --list
 

@@ -36,12 +36,12 @@ step() {
 default:
     @just --list
 
-# Install Python dependencies and pre-commit hooks
+# Install the pinned nightly rustfmt, the Python dependencies and the git hooks
 [group('setup')]
-bootstrap: && install-pre-commit
+bootstrap: rust::install-nightly && install-pre-commit
     just python::uv-sync
 
-# Install and run pre-commit hooks
+# Install the git hooks and run them on every file
 [group('setup')]
 install-pre-commit:
     prek install
@@ -179,7 +179,7 @@ lint-shell:
 lint-typos:
     typos
 
-# Lint every source: the commit-stage hooks run each module's `lint` and the root file linters
+# Run the commit-stage hooks on every file
 [group('lint')]
 lint:
     prek run --all-files --show-diff-on-failure
@@ -204,7 +204,7 @@ test:
     step 'curation' just curation::test
     step 'training' just pytraining::test
 
-# Full local checks in the default shell: commit-stage hooks, pre-push hooks (except the network audit), bindings, curation and training tests
+# Local checks: the commit and pre-push hooks (no audit), then every binding, curation and training test
 [group('check')]
 [script]
 check:
@@ -214,8 +214,6 @@ check:
     step 'bindings' just test-bindings
     step 'curation' just curation::test
     step 'training' just pytraining::test
-
-alias ci := check
 
 # Before tagging: every local check, the dependency audit and the crates.io size limit
 [group('release')]
@@ -234,6 +232,5 @@ cross-check target="aarch64-unknown-linux-gnu" features="wgpu":
 # Show workspace and model versions
 [group('dev')]
 show-versions:
-    @echo "=== Package Versions ==="
-    @echo "Workspace:" && grep '^version' Cargo.toml | head -1
-    @echo "Model:    " && grep 'const MODEL_VERSION' crates/is-it-slop-model/build.rs | head -1
+    @echo "workspace: $(cargo pkgid -p is-it-slop | sed 's/.*[#@]//')"
+    @echo "model:     $(grep -oP 'MODEL_VERSION: &str = "\K[^"]+' crates/is-it-slop-model/build.rs)"

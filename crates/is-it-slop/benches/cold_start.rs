@@ -13,7 +13,7 @@
 //! accelerated build device open, weight upload and kernel compile); the second is the warm cost,
 //! so their difference is the start-up cost of that path. Comparing it between a CPU build and a
 //! GPU build gives how much longer the GPU takes to get going. Prints medians in ms. Run on a quiet
-//! machine, once per backend feature: `just inference::threshold`.
+//! machine, once per backend feature: `just inference::latency`.
 
 #[path = "../tests/common/mod.rs"]
 mod common;

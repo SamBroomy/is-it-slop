@@ -6,7 +6,7 @@ set working-directory := '.'
 
 android := source_directory() + "/../scripts/in-shell.sh android java,cargo-ndk,env:ANDROID_HOME"
 
-# Show available Kotlin/Android recipes
+[private]
 default:
     @just --list
 

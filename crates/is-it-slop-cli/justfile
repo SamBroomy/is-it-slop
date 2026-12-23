@@ -8,6 +8,7 @@ default_gpu_backends := if os() == "macos" { if arch() == "aarch64" { "metal wgp
 
 default_backends := "flex " + default_gpu_backends
 
+[private]
 default:
     @just --list
 
@@ -24,20 +25,19 @@ install:
 # Run the CLI on a single text with verbose output
 [no-cd]
 run TEXT:
-    cargo run --release -p is-it-slop-cli --bin is-it-slop -- "{{ TEXT }}" --verbose
+    cargo run-cli -- "{{ TEXT }}" --verbose
 
 # Show CLI help
 [no-cd]
 help:
     cargo run -p is-it-slop-cli --bin is-it-slop -- --help
 
-# We can see if an essay is AI-generated or not (alias for `cli::examples::is-the-essay-slop`).
+# Score a sample essay (alias for `cli::examples::is-the-essay-slop`)
 [no-cd]
 is-the-essay-slop:
     @just --justfile {{ source_directory() }}/examples.just is-the-essay-slop
 
-# `flex` is the default CPU backend. Results go to target/bench-cli/*.md.
-# Whole-process CLI timings (model load included) for each backend in `backends`, with hyperfine
+# Time the whole CLI process (model load included) per backend with hyperfine; results in target/bench-cli/
 [no-cd]
 [script]
 bench backends=default_backends runs="10":
