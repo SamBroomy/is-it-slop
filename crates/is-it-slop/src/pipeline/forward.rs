@@ -198,7 +198,12 @@ fn run_with(
         let chunk_mask: Vec<bool> = output
             .chunk_mask
             .int()
-            .into_data()
+            .try_into_data()
+            .map_err(|source| ForwardError::Read {
+                what: "chunk mask",
+                dims: vec![batch, max_chunks],
+                source: Box::new(TensorReadError::Execution(source)),
+            })?
             .iter::<i64>()
             .map(|real| real != 0)
             .collect();

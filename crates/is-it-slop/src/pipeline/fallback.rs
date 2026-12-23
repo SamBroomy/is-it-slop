@@ -204,7 +204,7 @@ pub(crate) fn run(
     }
     // A probe that unwinds (a panic in the GPU runtime, caught by a host) must not keep the probe
     // slot, or every later call would stay on the CPU.
-    let _probe = (attempt == Attempt::Probe).then_some(ProbeSlot(state));
+    let mut probe = (attempt == Attempt::Probe).then(|| ProbeSlot::arm(state));
     match try_device() {
         Ok(scores) => {
             if let Some(failures) = state.record_success() {
@@ -213,12 +213,18 @@ pub(crate) fn run(
                     backend.as_str(),
                 );
             }
+            if let Some(slot) = &mut probe {
+                slot.disarm();
+            }
             Ok(scores)
         }
         Err(failure) => {
             let message = failure.to_string();
             let first_line = message.lines().next().unwrap_or_default();
             let record = state.record_failure(now(), first_line);
+            if let Some(slot) = &mut probe {
+                slot.disarm();
+            }
             if record.first_failure {
                 tracing::warn!(
                     "the {} device failed ({first_line}); scoring on flex for now (retrying in {}s)",
@@ -240,11 +246,26 @@ pub(crate) fn run(
 }
 
 /// Frees the probe slot when a probing call ends, however it ends.
-struct ProbeSlot<'a>(&'a FallbackState);
+struct ProbeSlot<'a> {
+    state: &'a FallbackState,
+    armed: bool,
+}
+
+impl<'a> ProbeSlot<'a> {
+    const fn arm(state: &'a FallbackState) -> Self {
+        Self { state, armed: true }
+    }
+
+    const fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
 
 impl Drop for ProbeSlot<'_> {
     fn drop(&mut self) {
-        self.0.lock().probe_in_flight = false;
+        if self.armed {
+            self.state.lock().probe_in_flight = false;
+        }
     }
 }
 
@@ -539,5 +560,34 @@ mod tests {
         assert!(panicked);
         assert!(!state.snapshot().2, "the probe slot is free again");
         assert_eq!(state.attempt(probe_at), Attempt::Probe);
+    }
+
+    #[test]
+    fn slow_cpu_fallback_does_not_clear_a_subsequent_probe() {
+        let state = FallbackState::new();
+        state.record_failure(Duration::ZERO, "boom");
+        let first_probe_at = Duration::from_secs(2);
+        let second_probe_at = Duration::from_secs(6);
+
+        let got = run(
+            Backend::Cuda,
+            &state,
+            || first_probe_at,
+            || Err(mock_device_error()),
+            || {
+                // While the first probe's CPU fallback is still running, the second cooldown
+                // expires and another caller claims the next probe slot.
+                assert!(!state.snapshot().2, "probe slot released after try_device");
+                assert_eq!(state.attempt(second_probe_at), Attempt::Probe);
+                assert!(state.snapshot().2);
+                Ok(mock_scores(4.0))
+            },
+        );
+        assert_eq!(got.unwrap()[0].doc_logit, 4.0);
+        assert!(
+            state.snapshot().2,
+            "returning from slow run_cpu must not clear the newer active probe"
+        );
+        assert_eq!(state.attempt(second_probe_at), Attempt::Cpu);
     }
 }
