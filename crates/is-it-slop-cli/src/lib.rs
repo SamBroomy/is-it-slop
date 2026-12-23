@@ -98,9 +98,9 @@ const AFTER_LONG_HELP_REST: &str = "  --threshold replaces this with a binary AI
   Under 16 tokens the summary says 'Too short to judge'; from 16 to 63 tokens an undecided score
   says 'Short text, inconclusive'.
   Below the reasons come the most AI-like sentences. Texts under 16 tokens show neither them nor
-  the Sentences row. --verbose adds explanations under each row,
-  the word-level score and chunk spread. With several documents, pretty and agent output give
-  one line each; --verbose gives each a full block.
+  the Sentences row. --verbose adds explanations under each row, the word-level score and chunk
+  spread. With several documents, pretty and agent output give one line each; --verbose gives
+  each a full block.
 
 \u{1b}[1;33mJSON output:\u{1b}[0m
   Rows use the field names of the library bindings' Analysis (classification, basis, strength,
@@ -118,7 +118,7 @@ const AFTER_LONG_HELP_REST: &str = "  --threshold replaces this with a binary AI
   is-it-slop -o binary -t 0.9 -f essay.txt  a strict 0/1 for tools that want a yes or no
 
 \u{1b}[1;33mAgent mode:\u{1b}[0m
-  When invoked inside a coding agent harness (Claude Code, Codex, Gemini, Cursor, OpenCode and others),
+  Inside a coding agent harness (Claude Code, Codex, Gemini, Cursor, OpenCode and others) the
   default output switches to ANSI-free structured text (-o agent). --verbose and --quiet apply
   to it as to pretty. IS_IT_SLOP_AGENT=1 or 0 forces it on or off for a whole environment;
   --agent, --no-agent and --output override both; any other value is an error.
@@ -196,7 +196,7 @@ pub(crate) struct SelfNamespace {
 /// Self subcommands
 #[derive(Debug, Subcommand)]
 pub(crate) enum SelfCommand {
-    /// Update to the latest version
+    /// Update a standalone install; for a package-manager install, print the command to run
     Update {
         /// Install an older release than the installed version
         #[arg(long)]

@@ -187,7 +187,7 @@ pub(crate) enum ExitPolicy {
     /// 0 on success, 1 if any document failed.
     #[default]
     Standard,
-    /// With `--exit-status`: 0 = AI detected, 1 = Human only, 2 = Error, 3 = Mixed, 4 = Uncertain.
+    /// With `--exit-status`: 0 AI, 1 Human, 3 Mixed, 4 Uncertain, 2 error.
     Classification,
 }
 

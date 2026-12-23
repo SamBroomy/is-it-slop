@@ -266,7 +266,7 @@ fn frame<'a>(
 ) -> Box<dyn Iterator<Item = Result<Document, SourceError>> + 'a> {
     match framing {
         Framing::Text => {
-            let id = DocumentId::Whole(source.clone());
+            let id = DocumentId::Whole(source);
             let item = read_all(reader)
                 .map(|text| Document {
                     id: id.clone(),

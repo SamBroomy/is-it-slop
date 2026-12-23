@@ -52,16 +52,16 @@ license      = false
 eula         = false
 
 [features]
-default   = []
-apple-amx = ["is-it-slop/apple-amx"]
-cuda      = ["is-it-slop/cuda"]
-# Inference backend forwarding features.
-metal     = ["is-it-slop/metal"]
-rocm      = ["is-it-slop/rocm"]
-vulkan    = ["is-it-slop/vulkan"]
-wgpu      = ["is-it-slop/wgpu"]
-
+default      = []
+# Enabled by the workspace test recipes.
 all-testable = []
+# Forward the inference backends to is-it-slop.
+apple-amx    = ["is-it-slop/apple-amx"]
+cuda         = ["is-it-slop/cuda"]
+metal        = ["is-it-slop/metal"]
+rocm         = ["is-it-slop/rocm"]
+vulkan       = ["is-it-slop/vulkan"]
+wgpu         = ["is-it-slop/wgpu"]
 
 [[bin]]
 doc  = false
