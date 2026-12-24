@@ -1,0 +1,136 @@
+//! Wall time per pipeline stage on Flex, one document at a time on the calling thread.
+//!
+//! Stages: cleaning (with offsets), BPE tokenization, `encode_text` (both, plus chunking and span
+//! mapping), the model forward with readback, and post-processing (`analyze` minus `encode_text`
+//! and the forward: CRF decoding, sentence snapping, calibration). Run with
+//! `cargo bench -p is-it-slop --bench stages -- <corpus.jsonl> [docs]`; set `RAYON_NUM_THREADS`
+//! to bound Flex's own kernel threads.
+
+use std::{hint::black_box, time::Instant};
+
+use burn::tensor::{Device, Int, Tensor};
+use is_it_slop::Detector;
+use is_it_slop_model::pretrained;
+use is_it_slop_preprocessing::{
+    encoder::DocumentEncoder,
+    pre_processor::{TextCleaner, tokenize_one},
+};
+
+#[derive(serde::Deserialize)]
+struct Record {
+    text: String,
+}
+
+#[derive(Default)]
+struct Totals {
+    clean: f64,
+    tokenize: f64,
+    encode: f64,
+    forward: f64,
+    analyze: f64,
+}
+
+fn ms(start: Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1e3
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args()
+        .filter(|arg| arg != "--bench")
+        .skip(1)
+        .collect();
+    let Some(path) = args.first() else {
+        eprintln!("usage: stages <corpus.jsonl> [docs]");
+        return;
+    };
+    let count: usize = args
+        .get(1)
+        .map_or(64, |n| n.parse().expect("docs is a number"));
+    let docs: Vec<String> = std::fs::read_to_string(path)
+        .expect("corpus is readable")
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .take(count)
+        .map(|line| {
+            serde_json::from_str::<Record>(line)
+                .expect("a JSONL record")
+                .text
+        })
+        .collect();
+
+    let encoder = DocumentEncoder::from_bundle(pretrained::ENCODER_CONFIG).expect("encoder");
+    let cleaner = TextCleaner::inference();
+    let device = Device::flex();
+    let model = pretrained::load(&device);
+    let detector = Detector::new();
+    let chunk_size = encoder.chunk_size();
+    let pad = i64::from(encoder.pad_id());
+
+    let cleaned: Vec<String> = docs
+        .iter()
+        .map(|text| cleaner.clean(text).into_owned())
+        .collect();
+    let grids: Vec<Vec<i64>> = docs
+        .iter()
+        .map(|text| {
+            let ids = encoder.encode_text(text).ids;
+            if ids.is_empty() {
+                vec![pad; chunk_size]
+            } else {
+                ids.into_iter().map(i64::from).collect()
+            }
+        })
+        .collect();
+
+    // Each stage runs over every document in a loop of its own, so a forward pass does not evict
+    // the caches the small stages depend on.
+    let stage = |work: &mut dyn FnMut(usize)| {
+        let start = Instant::now();
+        for doc in 0..docs.len() {
+            work(doc);
+        }
+        ms(start)
+    };
+    let mut totals = Totals::default();
+    for round in 0..2 {
+        let clean = stage(&mut |doc| drop(black_box(cleaner.clean_with_offsets(&docs[doc]))));
+        let tokenize = stage(&mut |doc| drop(black_box(tokenize_one(&cleaned[doc]))));
+        let encode = stage(&mut |doc| drop(black_box(encoder.encode_text(&docs[doc]))));
+        let forward = stage(&mut |doc| {
+            let ids = &grids[doc];
+            let shape = [1, ids.len() / chunk_size, chunk_size];
+            let out =
+                model.forward(Tensor::<1, Int>::from_ints(ids.as_slice(), &device).reshape(shape));
+            black_box(out.doc_logits.into_data());
+            black_box(out.pos_logits.into_data());
+            black_box(out.chunk_bucket_logits.into_data());
+            black_box(out.chunk_mixed_logits.into_data());
+        });
+        let analyze =
+            stage(&mut |doc| drop(black_box(detector.analyze(&docs[doc]).expect("analysis"))));
+        // The first round warms caches and lazily built state.
+        if round == 1 {
+            totals = Totals {
+                clean,
+                tokenize,
+                encode,
+                forward,
+                analyze,
+            };
+        }
+    }
+
+    let n = docs.len() as f64;
+    let post = totals.analyze - totals.encode - totals.forward;
+    let threads = std::env::var("RAYON_NUM_THREADS").unwrap_or_else(|_| "all".to_owned());
+    println!(
+        "corpus={path} docs={} threads={threads} per-doc ms: clean={:.3} tokenize={:.3} encode={:.3} forward={:.3} post={:.3} analyze={:.3}",
+        docs.len(),
+        totals.clean / n,
+        totals.tokenize / n,
+        totals.encode / n,
+        totals.forward / n,
+        post / n,
+        totals.analyze / n,
+    );
+}
