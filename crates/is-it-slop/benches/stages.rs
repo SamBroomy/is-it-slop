@@ -14,9 +14,11 @@ use std::{
 
 use burn::tensor::{Device, FloatDType, Int, Tensor};
 use is_it_slop::{Backend, Detector};
+#[cfg(feature = "parallel")]
+use is_it_slop_model::ChunkEncoding;
 use is_it_slop_model::pretrained;
 use is_it_slop_preprocessing::{
-    encoder::DocumentEncoder,
+    encoder::{DocumentEncoder, MAX_CHUNKS_PER_DOCUMENT},
     pre_processor::{TextCleaner, tokenize_one},
 };
 
@@ -93,14 +95,15 @@ fn main() {
         .iter()
         .map(|text| cleaner.clean(text).into_owned())
         .collect();
-    // Match `pipeline::forward`'s single-chunk trailing-pad trim on Flex so `forward` measures the
-    // exact tensor shape `detector.analyze` executes.
-    let grids: Vec<(Vec<i32>, [usize; 3])> = docs
+    // Match `pipeline::schedule` + `pipeline::forward` (chunk cap + single-chunk trailing-pad
+    // trim) so `forward` measures the exact tensor shape `detector.analyze` executes.
+    let grids: Vec<(Vec<i32>, [usize; 2])> = docs
         .iter()
         .map(|text| {
-            let ids = encoder.encode_text(text).ids;
+            let mut ids = encoder.encode_text(text).ids;
+            ids.truncate(MAX_CHUNKS_PER_DOCUMENT * chunk_size);
             if ids.is_empty() {
-                (vec![pad; 2], [1, 1, 2])
+                (vec![pad; 2], [1, 2])
             } else {
                 let chunks = ids.len() / chunk_size;
                 let len = if chunks == 1 {
@@ -116,7 +119,7 @@ fn main() {
                     .iter()
                     .map(|&id| i32::from(id))
                     .collect();
-                (trimmed, [1, chunks, len])
+                (trimmed, [chunks, len])
             }
         })
         .collect();
@@ -136,9 +139,29 @@ fn main() {
         let tokenize = stage(&mut |doc| drop(black_box(tokenize_one(&cleaned[doc]))));
         let encode = stage(&mut |doc| drop(black_box(encoder.encode_text(&docs[doc]))));
         let forward = stage(&mut |doc| {
-            let (ids, shape) = &grids[doc];
-            let out =
-                model.forward(Tensor::<1, Int>::from_ints(ids.as_slice(), &device).reshape(*shape));
+            let (ids, [chunks, len]) = &grids[doc];
+            #[cfg(feature = "parallel")]
+            let out = if *chunks > 1 && rayon::current_num_threads() > 1 {
+                use rayon::prelude::*;
+                let parts: Vec<ChunkEncoding> = ids
+                    .par_chunks_exact(*len)
+                    .map(|chunk| {
+                        let tensor = Tensor::<1, Int>::from_ints(chunk, &device).reshape([1, *len]);
+                        model.encode_chunks(tensor)
+                    })
+                    .collect();
+                model.pool_flat(ChunkEncoding::cat(parts), &[*chunks])
+            } else {
+                model.forward_flat(
+                    Tensor::<1, Int>::from_ints(ids.as_slice(), &device).reshape([*chunks, *len]),
+                    &[*chunks],
+                )
+            };
+            #[cfg(not(feature = "parallel"))]
+            let out = model.forward_flat(
+                Tensor::<1, Int>::from_ints(ids.as_slice(), &device).reshape([*chunks, *len]),
+                &[*chunks],
+            );
             black_box(out.doc_logits.into_data());
             black_box(out.syn_logits.into_data());
             black_box(out.lex_logits.into_data());

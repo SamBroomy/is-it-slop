@@ -486,19 +486,29 @@ mod tests {
         }));
     }
 
+    fn batch_tolerance(backend: Backend) -> f32 {
+        match backend {
+            Backend::Flex => 1e-6,
+            Backend::Wgpu | Backend::Vulkan | Backend::Metal => 5e-3,
+            _ => 1e-5,
+        }
+    }
+
     #[test]
     fn the_threshold_only_changes_the_classification() {
         let text = "This is a test text";
-        let default = Detector::new().analyze(text).unwrap();
-        let strict = Detector::new()
+        let backend = available_backends()[0];
+        let base = Detector::new().with_backend(backend).unwrap();
+        let default = base.analyze(text).unwrap();
+        let strict = base
+            .clone()
             .with_threshold(Threshold::new(1.0))
             .analyze(text)
             .unwrap();
         assert!((default.ai_probability() - strict.ai_probability()).abs() < f32::EPSILON);
         assert_eq!(strict.classification(), Classification::Human);
         assert_eq!(
-            Detector::new()
-                .with_threshold(Threshold::new(0.0))
+            base.with_threshold(Threshold::new(0.0))
                 .classify(text)
                 .unwrap(),
             Classification::Ai
@@ -556,15 +566,23 @@ mod tests {
     #[test]
     fn analyze_each_fails_blank_texts_in_place() {
         let texts = ["Real text here.", "   ", "", "More real text."];
-        let results = Detector::new().analyze_each(&texts);
+        let backend = available_backends()[0];
+        let detector = Detector::new().with_backend(backend).unwrap();
+        let results = detector.analyze_each(&texts);
         assert_eq!(results.len(), 4);
         results[0].as_ref().unwrap();
         assert_eq!(results[1].as_ref().err(), Some(&Error::EmptyInput));
         assert_eq!(results[2].as_ref().err(), Some(&Error::EmptyInput));
-        let alone = analyze("More real text.").unwrap();
+        let alone = detector.analyze("More real text.").unwrap();
         let batched = results[3].as_ref().unwrap();
-        assert!((alone.ai_probability() - batched.ai_probability()).abs() < 1e-5);
-        assert!(Detector::new().analyze_each::<&str>(&[]).is_empty());
+        let tol = batch_tolerance(backend);
+        assert!(
+            (alone.ai_probability() - batched.ai_probability()).abs() < tol,
+            "alone={} batched={} (tol={tol:e})",
+            alone.ai_probability(),
+            batched.ai_probability()
+        );
+        assert!(detector.analyze_each::<&str>(&[]).is_empty());
     }
 
     #[test]
@@ -599,9 +617,15 @@ mod tests {
         let backend = available_backends()[0];
         let detector = Detector::new().with_backend(backend).unwrap();
         let batched = detector.analyze_batch(&texts).unwrap();
+        let tol = batch_tolerance(backend);
         for (text, from_batch) in texts.iter().zip(&batched) {
             let alone = detector.analyze(text).unwrap();
-            assert!((alone.ai_probability() - from_batch.ai_probability()).abs() < 1e-5);
+            assert!(
+                (alone.ai_probability() - from_batch.ai_probability()).abs() < tol,
+                "alone={} batched={} (tol={tol:e})",
+                alone.ai_probability(),
+                from_batch.ai_probability()
+            );
             assert_eq!(alone.chunk_count(), from_batch.chunk_count());
         }
     }

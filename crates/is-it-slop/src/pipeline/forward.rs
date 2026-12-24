@@ -27,9 +27,10 @@ use crate::{model::flex_model, pipeline::fallback};
 
 /// Score a group of documents in one forward pass on `backend` and its `device`.
 ///
-/// Each document is its chunk ids, row-major `[chunks, chunk_size]`, already capped. The group
-/// is padded to its longest member with pad-id chunks, which the model masks out of every
-/// pooling step, so a document's result does not depend on what it was grouped with.
+/// Each document is its chunk ids, row-major `[chunks, chunk_size]`, already capped. Real chunks
+/// across the group are packed flat (`[total_chunks, len]`) with no padded chunk slots between
+/// documents, and document pooling masks each document to its own chunks, so a document's result
+/// does not depend on what it was grouped with.
 ///
 /// With [`CpuFallback::Enabled`], an accelerated backend whose device fails (no memory left, a
 /// lost device) scores the group on Flex, then retries the device after an exponential cooldown

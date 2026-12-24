@@ -77,14 +77,13 @@ impl Strategy {
     /// The default strategy for a resolved concrete backend; measurements are in
     /// `docs/benchmarks.md`.
     ///
-    /// Flex: a CPU forward runs on one thread and costs linear in chunk slots, so putting
-    /// documents together in a pass only adds padding, while independent passes on rayon's pool
-    /// scale with cores.
+    /// Flex: a single-chunk CPU forward runs on one thread, multi-chunk documents split chunks
+    /// across rayon's pool, and independent document passes run concurrently on rayon's pool.
     ///
-    /// Accelerators: a pass has a near-constant launch and sync cost plus little per-document
-    /// work, and passes serialize on the device queue. Batching amortizes the launch cost,
-    /// length-sorted grouping keeps padding small, and sequential passes avoid device contention
-    /// and peak-memory spikes.
+    /// Accelerators: a pass has a near-constant launch and sync cost plus compute proportional to
+    /// real chunks, and passes serialize on the device queue. Flat-chunk packing eliminates padded
+    /// chunk slots across documents in a pass, length-sorted grouping keeps single-chunk length
+    /// buckets tight, and sequential passes avoid device contention and peak-memory spikes.
     #[must_use]
     pub(crate) const fn for_backend(backend: Backend) -> Self {
         match backend {
@@ -96,7 +95,7 @@ impl Strategy {
         }
     }
 
-    /// Documents per forward pass; a pass is padded to its longest document.
+    /// Maximum documents per forward pass (further bounded by the pass token budget).
     #[must_use]
     pub const fn docs_per_forward(self) -> NonZeroUsize {
         self.docs_per_forward
@@ -221,7 +220,11 @@ pub(crate) fn run(
         .collect();
     let mut order: Vec<usize> = (0..docs.len()).collect();
     order.sort_by_key(|&i| sort_keys[i]);
-    let positions: Vec<usize> = docs.iter().map(|(encoded, _)| encoded.ids.len()).collect();
+    let chunk_size = ENCODER.chunk_size();
+    let positions: Vec<usize> = docs
+        .iter()
+        .map(|(encoded, _)| encoded.ids.len().max(chunk_size))
+        .collect();
     let groups: Vec<&[usize]> = group_ranges(
         &order,
         &positions,

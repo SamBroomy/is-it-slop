@@ -3,11 +3,12 @@
 //! 1. **Encoding**: clean (universal rules), tokenize with the embedded `joint-32k` BPE, and tile
 //!    into 256-token chunks, the exact encoding the model was trained with, reconstructed from the
 //!    shipped config. One pass also records the raw bytes behind every token and chunk.
-//! 2. **Forward pass**: Burn forwards over `[docs, chunks, len]` (up to 256; single-chunk passes
-//!    trim trailing padding), spread over passes and threads by the selected backend's [`Strategy`]
-//!    (one document per pass, concurrent, on Flex; many per pass, sequential, on an accelerator).
-//!    With [`Backend::Auto`](crate::Backend::Auto) on an accelerated build, `crate::engine` decides
-//!    per call whether documents run on the device or on a Flex copy of the model. The network's
+//! 2. **Forward pass**: Burn forwards over flat real chunks `[total_chunks, len]` (up to 256;
+//!    single-chunk passes trim trailing padding), spread over passes and threads by the selected
+//!    backend's [`Strategy`] (one document per pass, with chunks and documents concurrent on
+//!    rayon's pool, on Flex; many per pass, sequential, on an accelerator). With
+//!    [`Backend::Auto`](crate::Backend::Auto) on an accelerated build, `crate::engine` decides per
+//!    call whether documents run on the device or on a Flex copy of the model. The network's
 //!    document head aggregates the chunks (learned end to end, nothing outside the model recombines
 //!    chunk scores).
 //!
@@ -92,12 +93,18 @@ fn infer_on(
     strategy: Option<Strategy>,
     cpu_fallback: CpuFallback,
 ) -> Vec<Result<Scored, Error>> {
-    let max_positions = if strategy.is_some() {
+    let default = Strategy::for_backend(resolved.backend);
+    // Keep the L2-friendly default token budget unless the caller explicitly changed
+    // `docs_per_forward`, so `Strategy::host_default()` and concurrency-only overrides match the
+    // default path and do not silently raise peak GPU memory.
+    let max_positions = if strategy.is_some_and(|override_strategy| {
+        override_strategy.docs_per_forward() != default.docs_per_forward()
+    }) {
         schedule::MAX_TOKEN_POSITIONS_PER_PASS
     } else {
         schedule::DEFAULT_GPU_TOKEN_BUDGET
     };
-    let strategy = strategy.unwrap_or_else(|| Strategy::for_backend(resolved.backend));
+    let strategy = strategy.unwrap_or(default);
     schedule::run(texts, strategy, max_positions, |docs| {
         forward::run_for(resolved.backend, &resolved.device, docs, cpu_fallback)
     })
