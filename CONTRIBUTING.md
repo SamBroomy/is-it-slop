@@ -26,7 +26,7 @@ js/
 Run these from `nix develop` (or direnv). The default shell has every tool except the Android SDK, whose recipes enter `nix develop .#android` when its tools are not on PATH. Each module's tools are declared in its `devshell.nix` (`kotlin/`, `js/`) and composed in `flake.nix`. `just --list` shows every recipe, and `just --list <module>` the ones in a module.
 
 ```bash
-# Install the pinned nightly rustfmt, the Python dependencies and the git hooks
+# Sync the Python dependencies and install the git hooks
 just bootstrap
 
 # Build the CLI as releases do

@@ -104,7 +104,6 @@
         let
           pkgsRust = pkgs.extend rust-overlay.overlays.default;
           # Pinned nightly rustfmt for rustfmt.toml's unstable options, shared by hooks, editors and CI.
-          # Keep the date equal to `nightly` in crates/rust.just.
           nightlyRustfmt = pkgsRust.rust-bin.nightly."2026-12-11".rustfmt;
 
           deslopPlease = pkgs.rustPlatform.buildRustPackage {

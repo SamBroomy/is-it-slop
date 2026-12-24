@@ -36,9 +36,9 @@ step() {
 default:
     @just --list
 
-# Install the pinned nightly rustfmt, the Python dependencies and the git hooks
+# Sync the Python dependencies and install the git hooks
 [group('setup')]
-bootstrap: rust::install-nightly && install-pre-commit
+bootstrap: && install-pre-commit
     just python::uv-sync
 
 # Install the git hooks and run them on every file
