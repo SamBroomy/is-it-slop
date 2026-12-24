@@ -11,11 +11,14 @@
 //! - Parallel: >= 1,000 texts, or >= 8 texts totalling >= 1 MB
 //! - Sequential: anything smaller, including one text of any size (avoids thread overhead)
 
-use std::sync::LazyLock;
+use std::{cell::RefCell, sync::LazyLock};
 
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
-use regex_automata::{Anchored, Input, meta::Regex};
+use regex_automata::{
+    Anchored, Input,
+    meta::{Cache, Regex},
+};
 
 use super::{
     TokenId, VOCAB_SIZE,
@@ -136,21 +139,31 @@ static TOKENIZER: LazyLock<Tokenizer> = LazyLock::new(|| Tokenizer {
     split: Regex::new_many(&SPLIT_PATTERNS).expect("the split patterns are valid"),
 });
 
+thread_local! {
+    /// This thread's search cache for [`Tokenizer::split`]. The regex's own cache pool costs a
+    /// lock per search on every thread but the first to use it, and a fresh cache per text loses
+    /// the lazy DFA states it has built.
+    static SPLIT_CACHE: RefCell<Cache> = RefCell::new(TOKENIZER.split.create_cache());
+}
+
 impl Tokenizer {
     fn encode(&self, text: &str) -> Vec<TokenId> {
         let mut ids = Vec::with_capacity(text.len() / 3);
         let mut reached = Vec::new();
-        for piece in self.pieces(text) {
-            TABLES.encode_into(piece.as_bytes(), &mut ids, &mut reached);
-        }
+        SPLIT_CACHE.with_borrow_mut(|cache| {
+            for piece in self.pieces(text, cache) {
+                TABLES.encode_into(piece.as_bytes(), &mut ids, &mut reached);
+            }
+        });
         ids.into_iter()
             .map(|id| TokenId::new(id).expect("the tables only hold vocabulary ids"))
             .collect()
     }
 
-    const fn pieces<'a>(&'a self, text: &'a str) -> Pieces<'a> {
+    const fn pieces<'a>(&'a self, text: &'a str, cache: &'a mut Cache) -> Pieces<'a> {
         Pieces {
             split: &self.split,
+            cache,
             text,
             last: 0,
         }
@@ -161,6 +174,7 @@ impl Tokenizer {
 /// character of a [`LOOKAHEAD_PATTERN`] match.
 struct Pieces<'a> {
     split: &'a Regex,
+    cache: &'a mut Cache,
     text: &'a str,
     last: usize,
 }
@@ -170,7 +184,7 @@ impl<'a> Iterator for Pieces<'a> {
 
     fn next(&mut self) -> Option<&'a str> {
         let input = Input::new(&self.text[self.last..]).anchored(Anchored::Yes);
-        let found = self.split.find(input)?;
+        let found = self.split.search_with(self.cache, &input)?;
         let start = self.last;
         let mut end = start + found.end();
         if found.pattern().as_usize() == LOOKAHEAD_PATTERN {
@@ -338,7 +352,8 @@ mod tests {
             );
         }
         let text = "Byte-pair encoding: don't re-merge 1234567 tokens\u{2014}naïve café 🦀!\n\n  ";
-        for piece in TOKENIZER.pieces(text) {
+        let mut cache = TOKENIZER.split.create_cache();
+        for piece in TOKENIZER.pieces(text, &mut cache) {
             assert_eq!(
                 encode(piece.as_bytes()),
                 reference.encode_via_backtracking(piece.as_bytes())
