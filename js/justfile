@@ -49,7 +49,12 @@ test-node: build-node
 
 # Type-check both TypeScript packages with strict mode
 [group('lint')]
+[script]
 typecheck:
+    # A stale gitignored wasm/pkg/ shadows wasm/types/pkg/is_it_slop_wasm.d.ts; drop it so tsc uses the checked-in stub.
+    if [ -f wasm/pkg/is_it_slop_wasm.d.ts ] && { [ wasm/rust/src/lib.rs -nt wasm/pkg/is_it_slop_wasm.d.ts ] || [ wasm/types/pkg/is_it_slop_wasm.d.ts -nt wasm/pkg/is_it_slop_wasm.d.ts ]; }; then
+        rm -rf wasm/pkg
+    fi
     tsc --noEmit -p wasm/tsconfig.json
     tsc --noEmit -p node/tsconfig.json
 

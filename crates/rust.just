@@ -3,7 +3,8 @@
 set working-directory := '..'
 set script-interpreter := ['bash', '-euo', 'pipefail']
 
-nightly := "nightly-2026-12-14"
+# Keep the date equal to `nightlyRustfmt` in flake.nix.
+nightly := "nightly-2026-12-11"
 
 # Print start/success/failure banners around a command, preserving its exit code.
 step := '''
@@ -25,20 +26,35 @@ step() {
 default:
     @just --list
 
-# Install the pinned nightly toolchain that formats Rust (hooks and CI use the same one)
+# Install the pinned nightly toolchain that formats Rust (only needed outside `nix develop`)
 [group('setup')]
+[script]
 install-nightly:
-    rustup toolchain install {{ nightly }} --profile minimal --component rustfmt
+    if [ -n "${RUSTFMT:-}" ]; then
+        echo "using RUSTFMT=$RUSTFMT from the Nix shell"
+    else
+        rustup toolchain install {{ nightly }} --profile minimal --component rustfmt
+    fi
 
 # Format Rust sources with the pinned nightly rustfmt
 [group('format')]
+[script]
 fmt:
-    cargo +{{ nightly }} fmt --all
+    if [ -n "${RUSTFMT:-}" ]; then
+        cargo fmt --all
+    else
+        cargo +{{ nightly }} fmt --all
+    fi
 
 # Check Rust formatting
 [group('lint')]
+[script]
 fmt-check:
-    cargo +{{ nightly }} fmt --all --check
+    if [ -n "${RUSTFMT:-}" ]; then
+        cargo fmt --all --check
+    else
+        cargo +{{ nightly }} fmt --all --check
+    fi
 
 # Lint Rust sources with Clippy
 [group('lint')]

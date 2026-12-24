@@ -102,6 +102,11 @@
       devShells = forAllSystems (
         { system, pkgs }:
         let
+          pkgsRust = pkgs.extend rust-overlay.overlays.default;
+          # Pinned nightly rustfmt for rustfmt.toml's unstable options, shared by hooks, editors and CI.
+          # Keep the date equal to `nightly` in crates/rust.just.
+          nightlyRustfmt = pkgsRust.rust-bin.nightly."2026-12-11".rustfmt;
+
           deslopPlease = pkgs.rustPlatform.buildRustPackage {
             pname = "deslop-please";
             version = (fromTOML (builtins.readFile "${deslop-please}/Cargo.toml")).package.version;
@@ -112,6 +117,7 @@
 
           # Base tooling + file linters for every language; heavy build/test checks are in prek stages.
           basePackages = with pkgs; [
+            nightlyRustfmt
             rustup
             just
             uv
@@ -167,7 +173,11 @@
               shellHook ? "",
             }:
             pkgs.mkShellNoCC {
-              inherit env shellHook;
+              inherit shellHook;
+              env = {
+                RUSTFMT = "${nightlyRustfmt}/bin/rustfmt";
+              }
+              // env;
               packages = basePackages ++ packages;
             };
         in

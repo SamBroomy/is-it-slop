@@ -220,8 +220,9 @@ test:
 [script]
 check:
     {{ step }}
+    step 'uv sync' just python::uv-sync
     step 'pre-commit hooks' just lint
-    step 'pre-push hooks' prek run --all-files --stage pre-push --skip cargo-deny
+    step 'pre-push hooks' prek run --all-files --stage pre-push --skip cargo-deny --skip uv-sync
     step 'bindings' just test-bindings
     step 'curation' just curation::test
     step 'training' just pytraining::test
