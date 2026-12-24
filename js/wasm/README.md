@@ -10,7 +10,7 @@ WebAssembly build of the Rust library, with the model embedded. Works from JavaS
 npm install is-it-slop-wasm
 ```
 
-The `.wasm` file is 16.7 MB (11.3 MB gzipped). The model is 8.7 MB of it and the prebuilt tokenizer 4.95 MB.
+The `.wasm` file is 13.0 MB (9.5 MB gzipped). The model is 8.7 MB of it and the prebuilt tokenizer tables 1.27 MB.
 
 ## Example
 

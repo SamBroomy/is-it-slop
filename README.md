@@ -18,7 +18,7 @@ Detect AI-generated text with a small model embedded in the package.
 
 A small convolutional network over BPE tokens runs natively in Rust with [Burn](https://burn.dev). The model is embedded in the binary or package, so there is no Python runtime and nothing to download. A GPU is optional. Inspired by [Magika](https://github.com/google/magika).
 
-New in 0.7: an 8.7 MB model (half precision) in an 18.6 MB CLI binary (Linux x86_64, CPU only; 0.6.3 was 66.5 MB), with holdout AUC 0.984 and validation AUC 0.995. Scores are not comparable with 0.6, see [From 0.6](#from-06).
+New in 0.7: an 8.7 MB model (half precision) in a 14.7 MB CLI binary (Linux x86_64, CPU only; 0.6.3 was 66.5 MB), with holdout AUC 0.984 and validation AUC 0.995. Scores are not comparable with 0.6, see [From 0.6](#from-06).
 
 ## Features
 

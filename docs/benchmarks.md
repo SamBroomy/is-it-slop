@@ -1,15 +1,13 @@
 # Inference benchmark methodology and results
 
-Flex scores 230 to 260 mixed documents per second on 24 CPUs at 512 documents and above; CUDA scores about 1,400 and wgpu about 800 (see "Warm throughput").
+Flex scores ~712 mixed documents per second on 24 Linux CPUs (522 on an Apple M5 Pro); CUDA scores ~1,955 to 2,084, Vulkan F16 ~2,149, and Metal 4 F16 ~1,119 (see "Warm throughput: current v0.7.0").
 
 Measured on two machines:
 
-- Linux x86_64 (24 logical CPUs, no AVX-512 exposed, NVIDIA GPU with 24 GiB, Linux kernel 7.0.0) on 2026-12-15 and 2026-12-17, with an earlier v0.7 pre-release model. The network has the same shape as the shipped model, so the relative timings carry over; absolute numbers can differ slightly.
-- macOS arm64 (Apple M5 Pro, 15 CPU cores, 16 GPU cores, 24 GiB unified memory, Metal 4) on 2026-12-19 and 2026-12-20, with the shipped model `7.0.0`.
+- Linux x86_64 (Intel Core Ultra 9 285HX, 24 logical CPUs, no AVX-512 exposed, NVIDIA RTX PRO 4000 Blackwell SFF 24 GiB, driver `620.73.04`, CUDA `13.5`, Linux kernel 7.0.0) on 2026-12-24 with the shipped model `7.0.0` (earlier baseline sweeps, cold-start, and CLI tables were measured 2026-12-15 to 2026-12-17 on the same hardware).
+- macOS arm64 (Apple M5 Pro, 15 CPU cores, 16 GPU cores, 24 GiB unified memory, Metal 4, Darwin 25.6.0) on 2026-12-24 with the shipped model `7.0.0` (earlier baseline sweeps, cold-start, and CLI routing tables were measured 2026-12-19 to 2026-12-20).
 
-Benchmarks ran alone; builds and tests were not running during measurements. The CPU model, driver and CUDA versions and the commit were not recorded. Tables whose raw data is not in the CSV files (the `hyperfine` tables and the sweep tables) are single runs.
-
-The harness is `crates/is-it-slop/benches/matrix.rs` (recipes in `crates/is-it-slop/justfile`). Raw rows are in [`benchmarks/results.csv`](benchmarks/results.csv) (Linux) and [`benchmarks/metal_results.csv`](benchmarks/metal_results.csv) (macOS/Metal), plots in [`benchmarks/plots/`](benchmarks/plots/). Each backend was built and run in its own process with `CpuFallback::Disabled`, so a failed device pass fails the run instead of silently scoring on Flex.
+Benchmarks ran on idle machines with builds and tests stopped. The harness is `crates/is-it-slop/benches/matrix.rs` (recipes in `crates/is-it-slop/justfile`), plus `crates/is-it-slop/benches/stages.rs` for per-stage Flex breakdowns. Baseline sweep CSVs are in [`benchmarks/results.csv`](benchmarks/results.csv) (Linux) and [`benchmarks/metal_results.csv`](benchmarks/metal_results.csv) (macOS/Metal), with plots in [`benchmarks/plots/`](benchmarks/plots/). Each backend ran in its own process with `CpuFallback::Disabled`, so a failed device pass fails the run instead of silently scoring on Flex.
 
 ## Corpora
 
@@ -25,15 +23,60 @@ Requested counts are prefixes of these fixed, shuffled samples, so 1, 2, ... 16,
 
 ## Method
 
-- **Warm throughput/latency**: one warm-up call per strategy/shape, then `--repeats` timed calls; median ms and docs/s are recorded. Small counts used multiple warm-up/repeat calls; large Flex counts used one call after model load (Flex has no per-shape compilation; model load is under 0.1 s, negligible at 1024+ documents). Accelerated large counts used one warm-up call.
+- **Warm throughput/latency**: one or two warm-up calls per strategy/shape, then `--repeats` timed calls; median ms and docs/s are recorded.
 - **Cold start**: `--mode cold` spawns a fresh child process per sample; the child records its first `analyze_each` call and a second call, and the parent records their medians, `startup = first - second`, and full child process wall time. `process_ms` includes reading the 16k-document corpus in the child, so use `first_ms`/`startup_ms` for model/device comparison.
-- **Shape compile**: `--mode shape` warms the model on 8 documents with batch 8/sequential, then runs the target configuration (512 documents) and records `startup = first target call - second target call`, isolating kernel compilation for new sequence shapes.
-- **Strategy sweep**: `docs_per_forward` in 1, 2, 4, 8, 16, 32, 64 and both sequential and concurrent scheduling, plus `auto` (backend default and small-call CPU routing).
+- **Shape compile**: `--mode shape` warms the model on 8 documents, then runs the target configuration (512 documents) and records `startup = first target call - second target call`, isolating kernel compilation for new sequence shapes.
+- **Strategy sweep**: `docs_per_forward` in 1, 2, 4, 8, 16, 32, 64 and both sequential and concurrent scheduling, plus `auto` (backend default).
 - `x86-v4` needs AVX-512 hardware and ROCm needs AMD hardware; neither was measured. `apple-amx` and Metal were measured on the Apple M5 Pro (below). Vulkan is experimental and `auto` never chooses it.
 
-## Warm throughput: default policy
+## Warm throughput: current v0.7.0
 
-Documents/second with `batches=auto`. These runs sent accelerated calls under 8 documents to Flex, so the 1-document rows are Flex speed on every backend; from 8 documents the accelerator scores every call, as it does now (see Decisions).
+Measured 2026-12-24 with the shipped `7.0.0` model and default `auto` scheduling (flat-chunk ragged packing, multi-chunk Flex parallelism, in-place Flex GELU and L2-resident window pools, GEMM `lex_conv`, batched `Transaction` readbacks, `F16` on Metal/WGPU/Vulkan, `F32`/TF32 + thread-local CUDA graphs on CUDA, and 32-doc / 12,288-token GPU passes).
+
+### Linux GPU (`auto`, docs/s; 1-doc column also shows median ms)
+
+| Backend | Corpus | 1 | 8 | 64 | 512 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `cuda` (F32/TF32) | short | 963 (1.04 ms) | 4,648 | 7,269 | 10,498 |
+| `cuda` (F32/TF32) | mixed | 705 (1.42 ms) | 1,363 | 2,084 | 1,955 |
+| `cuda` (F32/TF32) | long | 670 (1.49 ms) | 722 | 890 | 885 |
+| `vulkan` (F16) | short | 349 (2.87 ms) | 2,437 | 6,940 | 8,421 |
+| `vulkan` (F16) | mixed | 338 (2.96 ms) | 1,383 | 2,120 | 2,149 |
+| `vulkan` (F16) | long | 324 (3.08 ms) | 787 | 985 | 1,084 |
+
+`vulkan` (`F16`) uses SPIR-V cooperative matrix (`VK_KHR_cooperative_matrix`) on Blackwell and reaches 1,084 docs/s on `long` at 512 documents, 22% ahead of `cuda` (`F32`/TF32). On 23,869 holdout documents, `F16` stays within `-0.000003` ROC-AUC of `F32` (median per-document score diff `6e-6`, p99 `1.3e-3`, max `4.0e-3`, 2 verdict flips out of 23,869).
+
+### Linux Flex CPU scaling (Intel Core Ultra 9 285HX, `RAYON_NUM_THREADS`)
+
+| Threads | Short 1 doc | Mixed 1 doc | Long 1 doc | Short 256 (docs/s) | Mixed 256 (docs/s) | Long 256 (docs/s) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3.86 ms | 25.86 ms | 24.86 ms | 448 | 58 | 26 |
+| 4 | 4.06 ms | 13.99 ms | 13.39 ms | 1,714 | 232 | 101 |
+| 8 | 3.83 ms | 13.67 ms | 13.67 ms | 3,167 | 430 | 186 |
+| 24 | 3.85 ms | 13.38 ms | 13.57 ms | 5,070 | 712 | 302 |
+
+Splitting multi-chunk Flex documents across rayon threads cuts single-document latency on `mixed` and `long` nearly in half from 4 threads up, while keeping each chunk's working set in L2 cache at high thread counts.
+
+### Apple M5 Pro (`auto`, 15 CPU cores / 16 GPU cores, Metal 4)
+
+| Backend | Corpus | 1 doc | 8 (docs/s) | 512 (docs/s) |
+| --- | --- | ---: | ---: | ---: |
+| `flex` (M5 Pro CPU, 15 threads) | short | 4.84 ms | — | 3,877 |
+| `flex` (M5 Pro CPU, 15 threads) | mixed | 11.15 ms | — | 522 |
+| `flex` (M5 Pro CPU, 15 threads) | long | 11.14 ms | — | 223 |
+| `metal` (F16) | short | — | — | 5,556 |
+| `metal` (F16) | mixed | — | 785 | 1,119 |
+| `metal` (F16) | long | — | 422 | 534 |
+
+Cold-start `mixed` at 64 documents stayed ~1.62 s on Metal after switching to flat-chunk ragged packing (no extra shader compilations).
+
+## Baseline full-range scaling, batch knees, cold start and CLI routing
+
+The sections below record the full 1-to-16,384 count sweeps, strategy knees, cold-start profiles, and CLI routing measurements collected on 2026-12-15 to 2026-12-20 (before the flat-chunk, F16, Flex, and CUDA graph pass above). They remain in [`benchmarks/results.csv`](benchmarks/results.csv), [`benchmarks/metal_results.csv`](benchmarks/metal_results.csv), and [`benchmarks/plots/`](benchmarks/plots/) because the relative scaling shape, cold-start costs, and CLI pipeline tradeoffs carry over.
+
+### Baseline warm throughput (2026-12-15, pre-optimization, docs/s)
+
+These runs sent accelerated calls under 8 documents to Flex, so the 1-document rows are Flex speed on every backend; from 8 documents the accelerator scored every call.
 
 | Backend | Corpus | 1 | 8 | 64 | 512 | 2048 | 16,384 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -49,9 +92,9 @@ Documents/second with `batches=auto`. These runs sent accelerated calls under 8 
 
 ![Default-policy throughput against document count](benchmarks/plots/warm_auto_by_count.png)
 
-## Batch/concurrency knee
+### Batch/concurrency knee (pre-flat-chunk baseline)
 
-Mixed corpus, 512 documents forced onto the device (docs/s, median of 2 timed calls after a warm-up):
+Before flat-chunk ragged packing, larger `docs_per_forward` values padded every document in a group to the longest document's chunk count, peaking at 8 docs/forward (`mixed`, 512 documents, docs/s):
 
 | docs/forward | cuda seq | cuda par | wgpu seq | wgpu par |
 | ---: | ---: | ---: | ---: | ---: |
@@ -63,22 +106,9 @@ Mixed corpus, 512 documents forced onto the device (docs/s, median of 2 timed ca
 | 32 | 1083 | — | 757 | 774 |
 | 64 | 771 | — | 586 | OOM |
 
-CUDA batch 16 concurrent and wgpu batch 64 concurrent exhausted device memory; sequential sweeps completed. `auto` measured 1397 docs/s on CUDA and 764 on wgpu (within run-to-run noise of batch 8).
+With flat-chunk packing, trunk compute and readbacks contain zero padded chunk slots, removing the mixed-length padding penalty. Sweeping `docs_per_forward` on flat-chunk passes showed 32 docs/forward paired with a 12,288-token (48-chunk) L2 budget maximizes both `short` (32 docs/pass) and `mixed`/`long` (around 8–16 docs/pass) across CUDA, Vulkan, and Metal.
 
-Batch 8 against 16 on the mixed corpus (docs/s, separate confirmation run):
-
-| count | cuda 8 | cuda 16 | wgpu 8 | wgpu 16 |
-| ---: | ---: | ---: | ---: | ---: |
-| 16 | 1138 | 761 | 678 | 521 |
-| 32 | 875 | 519 | 551 | 353 |
-| 64 | 1180 | 775 | 658 | 558 |
-| 128 | 1340 | 1088 | 739 | 679 |
-| 256 | 1332 | 1227 | 770 | 754 |
-| 1024 | 1328 | 1254 | 713 | 716 |
-
-Batch 16 wins on some isolated large/short runs (wgpu short 512: 1783 vs 1401) but loses 10-50% on mixed calls at 16-256 documents because length-sorted groups pad more as docs/forward grows. Batch 8 is the robust default for CUDA/ROCm/WGPU/Vulkan.
-
-Flex mixed, 256 documents (docs/s):
+Flex mixed, 256 documents (docs/s, baseline):
 
 | Strategy | docs/s | Strategy | docs/s |
 | --- | ---: | --- | ---: |
@@ -90,15 +120,15 @@ Flex mixed, 256 documents (docs/s):
 | 16, concurrent | 34 | 32, sequential | 10 |
 | 32, concurrent | 18 | 64, sequential | 7 |
 
-Flex should stay at 1 document per pass, concurrent; batching on Flex multiplies the padded matrix and loses throughput.
+Flex stays at 1 document per pass, concurrent; batching documents together on Flex enlarges working sets past L2/L3 and loses throughput.
 
 ![CUDA batch knee](benchmarks/plots/warm_batch_cuda_mixed_512.png)
 ![WGPU batch knee](benchmarks/plots/warm_batch_wgpu_mixed_512.png)
 ![Flex batch knee](benchmarks/plots/warm_batch_flex_mixed_256.png)
 
-## CPU/GPU crossover and cold start
+### CPU/GPU crossover and cold start (baseline)
 
-Warm call in ms, scored on Flex and on the device (batch 8, sequential):
+Warm call in ms, scored on Flex and on the device:
 
 | Backend/corpus | 1 doc Flex | 1 doc device | 4 docs Flex | 4 docs device |
 | --- | ---: | ---: | ---: | ---: |
@@ -109,23 +139,23 @@ Warm call in ms, scored on Flex and on the device (batch 8, sequential):
 | wgpu short | 17.43 | 4.19 | 27.85 | 4.68 |
 | wgpu long | 224.55 | 6.40 | 234.87 | 16.90 |
 
-Warm, the device wins from one document on CUDA/WGPU; at 8+ documents both paths use the device and match within noise. Cold start is the opposite:
+Warm, the device wins from one document on CUDA/WGPU; cold start is the opposite:
 
 | Backend/corpus | mode | first ms | startup ms |
 | --- | --- | ---: | ---: |
 | flex mixed 1 | Flex | 81.3 | 34.9 |
 | cuda mixed 1 | Flex | 82.6 | 36.4 |
-| cuda mixed 1 | device batch 8 | 1223.0 | 1219.7 |
+| cuda mixed 1 | device | 1223.0 | 1219.7 |
 | cuda mixed 8 | auto/device | ~1215 | ~1205 |
 | cuda mixed 64 | auto | 1620.0 | 1565.2 |
 | wgpu mixed 1 | Flex | 80.9 | 34.3 |
-| wgpu mixed 1 | device batch 8 | 510.9 | 504.0 |
+| wgpu mixed 1 | device | 510.9 | 504.0 |
 | wgpu mixed 8 | auto/device | ~518 | ~498 |
 | wgpu mixed 64 | auto | 600.5 | 508.5 |
 
-CUDA cold `startup_ms` rises from ~1.2 s at 8 docs to ~1.57 s at 64 docs because more shapes are compiled in the first call; wgpu stays ~0.5 s. A one-shot single-document GPU call therefore loses badly to Flex (82 ms vs 1.2 s CUDA / 0.5 s wgpu), while a warm GPU wins by an order of magnitude.
+CUDA cold `startup_ms` rises from ~1.2 s at 8 docs to ~1.57 s at 64 docs because more shapes are compiled in the first call; wgpu stays ~0.5 s. A one-shot single-document GPU call therefore loses to Flex, while a warm GPU wins by an order of magnitude.
 
-Per-shape compile cost after the model/batch-8 shape is warm (`--mode shape`, 512-document target):
+Per-shape compile cost after the model is warm (`--mode shape`, 512-document target):
 
 | docs/forward | cuda startup ms | wgpu startup ms |
 | ---: | ---: | ---: |
@@ -137,15 +167,13 @@ Per-shape compile cost after the model/batch-8 shape is warm (`--mode shape`, 51
 | 32 | 616 | 37 |
 | 64 | 526 | 89 |
 
-CUDA pays a large per-shape JIT penalty; wgpu is much cheaper to recompile.
-
 ![Cold first call, CUDA](benchmarks/plots/cold_first_cuda.png)
 ![Cold start-up, CUDA](benchmarks/plots/cold_startup_cuda.png)
 ![Cold first call, WGPU](benchmarks/plots/cold_first_wgpu.png)
 
 ### Choosing Flex or the device
 
-On 2026-12-17 (24 logical CPUs, RTX PRO 4000 Blackwell SFF; earlier v0.7 pre-release model, so only the relative timings carry over), whole-process wall time for one `analyze_each` call on N mixed documents, then exit: `flex` names Flex, `auto` picks per call, `device` names the accelerator and prepares it before scoring. hyperfine medians of 3 runs, ms:
+On 2026-12-17 (24 logical CPUs, RTX PRO 4000 Blackwell SFF), whole-process wall time for one `analyze_each` call on N mixed documents, then exit: `flex` names Flex, `auto` picks per call, `device` names the accelerator and prepares it before scoring. hyperfine medians of 3 runs, ms:
 
 | docs | wgpu flex | wgpu auto | wgpu device | cuda flex | cuda auto | cuda device |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -163,11 +191,11 @@ On 2026-12-17 (24 logical CPUs, RTX PRO 4000 Blackwell SFF; earlier v0.7 pre-rel
 
 ![One call per process: Flex, auto and the device](benchmarks/plots/first_call_modes.png)
 
-The device alone beats Flex from about 100 documents on wgpu and about 400 on CUDA. `auto` starts each call on Flex and times every document: its rate is the forward-pass time summed over Flex's threads (a few documents wait on the longest one, so their wall time overstates the rate). Once 32 documents have been timed in the process, it prepares the device as soon as the Flex time spent plus the time it predicts for the documents not yet started reaches the backend's start budget (wgpu 0.6 s, CUDA 2.5 s); the documents Flex has started finish there and the rest move to the device. `auto` matches Flex up to 64 documents on wgpu and 256 on CUDA, and trails the device alone by about 0.2–0.4 s from there: the Flex time before the switch, and documents Flex had started finishing there.
+`auto` starts each call on Flex and times every document: its rate is the forward-pass time summed over Flex's threads. Once 32 documents have been timed in the process, it prepares the device as soon as the Flex time spent plus the time it predicts for the documents not yet started reaches the backend's start budget (wgpu 0.6 s, Metal and Vulkan 1.2 s, CUDA and ROCm 2.5 s); the documents Flex has started finish there and the rest move to the device. Because `auto` adapts dynamically to observed Flex throughput, the faster v0.7.0 Flex path naturally keeps larger one-shot calls on CPU until the workload genuinely pays off device start-up.
 
-## CLI wall time (whole process)
+### CLI wall time (whole process, baseline)
 
-`just cli::bench` on 2026-12-15, dist-profile binaries, hyperfine with 2 warm-ups and 10 runs (mean wall time, cold process including model/accelerator start-up; scenarios are one short text, one long text, and the 128-row `crates/is-it-slop/benches/corpus.jsonl` through `-i jsonl -o jsonl`). `--backend` forces the backend for every scenario, so a one-shot accelerator run also pays the device warm-up before the process exits; Flex is the no-device baseline.
+`just cli::bench` on 2026-12-15, dist-profile binaries, hyperfine with 2 warm-ups and 10 runs (mean wall time, cold process including model/accelerator start-up; scenarios are one short text, one long text, and the 128-row `crates/is-it-slop/benches/corpus.jsonl` through `-i jsonl -o jsonl`):
 
 | Scenario | flex | cuda | vulkan | wgpu |
 | --- | ---: | ---: | ---: | ---: |
@@ -175,7 +203,7 @@ The device alone beats Flex from about 100 documents on wgpu and about 400 on CU
 | long | 170 ms | 1367 ms | 1195 ms | 749 ms |
 | corpus (128 docs) | 985 ms | 1731 ms | 1513 ms | 1164 ms |
 
-Peak RSS was 51/324/353/354 MiB (short) and 476/745/785/779 MiB (corpus) for flex/cuda/vulkan/wgpu. For a one-shot small input, use `auto` (which stays on Flex without starting an accelerator) or plain Flex; the warm throughput matrix above is the right comparison for long-lived workers.
+Peak RSS was 51/324/353/354 MiB (short) and 476/745/785/779 MiB (corpus) for flex/cuda/vulkan/wgpu. For a one-shot small input, use `auto` (which stays on Flex without starting an accelerator) or plain Flex; the warm throughput tables above are the right comparison for long-lived workers.
 
 Pipeline settings, whole-process wall time in seconds (single runs, `-i jsonl -o jsonl` on mixed documents):
 
@@ -190,87 +218,27 @@ Pipeline settings, whole-process wall time in seconds (single runs, `-i jsonl -o
 | 2048 | flex | workers 1 / 2 / 4 / 8 / 24 | 11.4 / 10.3 / 10.6 / 10.2 / 10.0 |
 | 2048 | flex | eight input files, 8 readers, workers 1 / 24 | 11.86 / 9.95 |
 
-Larger batches and more workers give roughly 5-10% and keep streaming latency low, so the defaults are batch 256, up to 8 Flex workers, 2 accelerator workers, and up to 4 readers when several files are given. On 2,048 mixed documents Flex user time was about 204-221 s and peak RSS about 0.95-1.06 GiB; 8 workers capture nearly all of the gain without unbounded memory or thread growth, and `--threads 24` remains available for callers who want all CPUs.
+Larger batches and more workers give roughly 5-10% and keep streaming latency low, so the CLI defaults are batch 256, up to 8 Flex workers, 2 accelerator workers, and up to 4 readers when several files are given.
 
-## Apple Silicon (Metal, Flex, and `apple-amx`)
+### Apple Silicon baseline sweeps (`apple-amx`, cold start, and CLI routing)
 
-Measured 2026-12-19–20 on an Apple M5 Pro (15 CPU cores, 16 GPU cores, 24 GiB unified memory, Metal 4, macOS Darwin 25.6.0, model `7.0.0`; raw rows in [`benchmarks/metal_results.csv`](benchmarks/metal_results.csv)).
+Measured 2026-12-19–20 on the Apple M5 Pro (`benchmarks/metal_results.csv`, before the 2026-12-24 optimization pass above):
 
-### Metal batch/concurrency knee (`mixed`, 512 docs)
-
-| docs/forward | metal seq | metal par |
-| ---: | ---: | ---: |
-| 1 | 298 | 180 |
-| 2 | 469 | 320 |
-| 4 | 600 | 482 |
-| 8 | 642 | 553 |
-| 16 | 573 | 399 |
-| 32 | 520 | 349 |
-| 64 | 547 | 220 |
+- **`apple-amx`:** within ~0–3% of plain Flex across every corpus and count (within run noise, because `ConvLexV2` at `batch=1` is dominated by depthwise 1D convolutions and narrow projections rather than large GEMMs). Kept off by default.
+- **Cold start (`--mode cold`, 5 samples):** `flex` mixed 1 doc `first = 106.3 ms` (`startup = 15.2 ms`); `metal` `first = 1041 ms` (`startup = 1028 ms`) at 1 doc, `921 ms` (`877 ms`) at 8 docs, `1207 ms` (`1111 ms`) at 64 docs.
+- **Per-shape compile (`metal`, seq, 512 mixed docs, 3 samples):** `768 ms` at batch 1, `542 ms` at batch 2, `512 ms` at batch 4, `313 ms` at batch 8, `297 ms` at batch 16, `304 ms` at batch 32, `191 ms` at batch 64.
 
 ![Metal batch knee](benchmarks/plots/warm_batch_metal_mixed_512.png)
-
-Across realistic mixed-length batches, `batch=8` sequential beats `batch=64` on Metal by up to 3.0x (`677` vs `228` docs/s at 64 mixed docs; `676` vs `274` at 128; `647` vs `552` at 512) and up to 2.2x on long documents (`347` vs `157` docs/s at 64 long docs), while tying at 2,048 docs (`743` vs `754` mixed; `405` vs `396` long). Only uniform 1-chunk short corpora favor `batch=64` (`2056` vs `1450` docs/s, already under 0.7 ms/doc). Metal therefore uses the same `8` docs/forward sequential default as CUDA/ROCm/WGPU/Vulkan.
-
-### Warm throughput on Apple M5 Pro (docs/s)
-
-| Backend | Corpus | 1 | 8 | 64 | 256 | 512 | 2048 |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `flex` (M5 Pro CPU) | mixed | 11 | 27 | 135 | 116 | 119 | 142 |
-| `flex` (`apple-amx`) | mixed | 11 | 26 | 140 | 119 | 116 | — |
-| `metal` (`batch=8`, seq) | mixed | 239 | 227 | 677 | 624 | 647 | 743 |
-| `flex` (M5 Pro CPU) | short | 37 | 219 | 351 | 377 | 341 | 350 |
-| `flex` (`apple-amx`) | short | 36 | 227 | 364 | 389 | 352 | — |
-| `metal` (`batch=8`, seq) | short | 246 | 1380 | 1447 | 1449 | 1450 | 1454 |
-| `flex` (M5 Pro CPU) | long | 11 | 17 | 60 | 70 | 66 | 65 |
-| `flex` (`apple-amx`) | long | 11 | 18 | 60 | 66 | 67 | — |
-| `metal` (`batch=8`, seq) | long | 267 | 153 | 347 | 394 | 395 | 405 |
-
 ![Metal warm throughput by count](benchmarks/plots/warm_count_metal_mixed.png)
-
-- **`apple-amx`:** within ~0–3% of plain Flex across every corpus and count (within run noise, because `ConvLexV2` at `batch=1` is dominated by depthwise 1D convolutions and narrow projections rather than large GEMMs). Keep `apple-amx` off by default.
-- **Warm single-document crossover:** warm Metal beats M5 Pro Flex from one document across every corpus (`3.7–4.2 ms` vs `27–96 ms`, 6.7x–26x faster), so Metal routes every call to the device once it is prepared, as CUDA and wgpu do.
-
-### Metal cold start, per-shape compile, and CLI routing
-
-Cold start (`--mode cold`, 5 samples) and per-shape compile (`--mode shape`, 512 mixed docs, 3 samples):
-
-- `flex` mixed 1 doc: `first = 106.3 ms`, `startup = 15.2 ms`.
-- `metal` (`batch=8`, seq): `first = 1041 ms` (`startup = 1028 ms`) at 1 doc, `921 ms` (`877 ms`) at 8 docs, `1207 ms` (`1111 ms`) at 64 docs.
-- Per-shape compile (`metal`, seq): `768 ms` at batch 1, `542 ms` at batch 2, `512 ms` at batch 4, `313 ms` at batch 8, `297 ms` at batch 16, `304 ms` at batch 32, `191 ms` at batch 64.
-
 ![Cold first call, Metal](benchmarks/plots/cold_first_metal.png)
 ![Cold start-up, Metal](benchmarks/plots/cold_startup_metal.png)
 
-Whole-process CLI wall time (`just cli::bench "flex metal" 10`, tuned `batch=8`):
-
-| Scenario | `flex` | `metal` (forced) | Peak RSS (`flex` / `metal`) |
-| --- | ---: | ---: | --- |
-| short | 35.2 ms | 1100.0 ms | 65 / 101 MiB |
-| long | 117.4 ms | 949.6 ms | 76 / 100 MiB |
-| corpus (128 docs) | 796.1 ms | 1320.1 ms | 439 / 115 MiB (3.8x less on Metal) |
-
-Whole-process first-call routing sweep on `mixed` (`hyperfine`, 3 runs, start budget 1.2 s, ms mean):
-
-| docs | `flex` | `auto` | `metal` (named) | Peak RSS (`flex` / `auto` / `metal`) |
-| ---: | ---: | ---: | ---: | --- |
-| 1 | 100 | 101 | 1081 | 88 / 88 / 96 MiB |
-| 8 | 260 | 261 | 1025 | 177 / 178 / 99 MiB |
-| 16 | 267 | 266 | 1113 | 231 / 223 / 107 MiB |
-| 32 | 309 | 297 | 1120 | 238 / 244 / 108 MiB |
-| 64 | 419 | 404 | 1189 | 284 / 287 / 111 MiB |
-| 128 | 765 | 698 | 1313 | 353 / 373 / 114 MiB |
-| 256 | 1707 | 1751 | 1501 | 495 / 376 / 119 MiB |
-| 512 | 3212 | 2125 | 1958 | 715 / 339 / 138 MiB |
-| 1024 | 5972 | 2791 | 4488 | 811 / 366 / 148 MiB |
-
-`auto` matches Flex up to 128 documents, crosses over cleanly around 256 documents, and reaches 2.1x faster than Flex at 1,024 documents while cutting peak RSS by more than half.
-
 ## Decisions
 
-- **Flex** scores 1 document per forward pass, concurrent. `apple-amx` stays off by default (about 0-3% difference on the M5 Pro).
-- **CUDA, ROCm, Metal, wgpu and Vulkan** use 8 documents per forward pass, sequential. Batch 16 helps on some isolated runs but regresses mixed calls at smaller counts because of padding and memory; batch 32 and 64 and concurrent large batches lose or fail (up to 3.0x slower on Metal mixed 64).
-- **Routing:** `flex` and a named accelerator score every call on that backend. `auto` starts a call on Flex and, once the Flex time spent plus the predicted time reaches the backend's start budget (wgpu 0.6 s, Metal and Vulkan 1.2 s, CUDA and ROCm 2.5 s), prepares the device and moves the documents Flex has not started to it; later calls use the device at once. Preparation never runs on a background thread, so no thread is inside the driver at exit. See "Choosing Flex or the device" and "Apple Silicon".
+- **Flex** scores 1 document per forward pass, concurrent, and splits multi-chunk documents across rayon threads. In-place rational GELU and single-allocation L2-resident positional pooling keep working sets in L2 cache. `apple-amx` stays off by default.
+- **CUDA, ROCm, Metal, wgpu and Vulkan** use up to 32 documents per forward pass, sequential, capped at a 12,288-token (48-chunk) L2 budget per pass (`DEFAULT_GPU_TOKEN_BUDGET`) with flat-chunk ragged packing so trunk compute and readbacks contain zero padded chunk slots. Explicit `docs_per_forward` overrides use the 262,144-token hard cap (`MAX_TOKEN_POSITIONS_PER_PASS`).
+- **Precision and graphs:** `Metal`, `wgpu`, and `Vulkan` run `F16` compute (`-0.000003` holdout AUC delta vs `F32`). `Flex`, `CUDA`, and `ROCm` run `F32` (`CUDA` executes hardware TF32 Tensor Cores automatically and caches thread-local CUDA graphs up to 8,192 tokens).
+- **Routing:** `flex` and a named accelerator score every call on that backend. `auto` starts a call on Flex and, once the Flex time spent plus the predicted time reaches the backend's start budget (wgpu 0.6 s, Metal and Vulkan 1.2 s, CUDA and ROCm 2.5 s), prepares the device and moves the documents Flex has not started to it; later calls use the device at once. Preparation never runs on a background thread, so no thread is inside the driver at exit.
 - **Failure fallback** is separate from routing: a runtime device error scores the group on Flex and retries the device after a 2 s cooldown, doubling to 5 min. Disable it with `CpuFallback::Disabled` or `--no-cpu-fallback`.
 
 ## Reproduce
@@ -278,7 +246,7 @@ Whole-process first-call routing sweep on `mixed` (`hyperfine`, 3 runs, start bu
 ```sh
 just inference::bench-corpus
 # Run the matrix per backend (or use `just inference::bench-matrix <backend> "..."`):
-# feature flags: none for Flex, --features wgpu, --features cuda
+# feature flags: none for Flex, --features wgpu, --features cuda, --features vulkan, --features metal
 BENCH="cargo bench -q -p is-it-slop --bench matrix"
 # Warm scaling (repeat for each corpus and backend):
 $BENCH --features cuda -- --backend cuda --corpus target/bench-corpus/mixed.jsonl \
