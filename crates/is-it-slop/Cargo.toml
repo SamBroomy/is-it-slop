@@ -54,6 +54,10 @@ name    = "cold_start"
 harness = false
 name    = "matrix"
 
+[[bench]]
+harness = false
+name    = "stages"
+
 [dependencies]
 is-it-slop-model         = { workspace = true }
 is-it-slop-preprocessing = { workspace = true }
