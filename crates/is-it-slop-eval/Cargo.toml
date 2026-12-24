@@ -10,6 +10,12 @@ repository.workspace   = true
 license.workspace      = true
 publish                = false
 
+[package.metadata.cargo-shear]
+ignored = ["llvm-sys"]
+
+[features]
+cuda = ["dep:llvm-sys", "burn/cuda", "burn/fusion"]
+
 [dependencies]
 anyhow                   = { workspace = true }
 arrow-array              = { workspace = true }
@@ -17,6 +23,7 @@ burn                     = { workspace = true, features = ["flex", "std"] }
 clap                     = { workspace = true }
 is-it-slop-model         = { workspace = true }
 is-it-slop-preprocessing = { workspace = true, features = ["parallel"] }
+llvm-sys                 = { version = "=231.0.4", optional = true }
 parquet                  = { workspace = true }
 serde                    = { workspace = true }
 serde_json               = { workspace = true }

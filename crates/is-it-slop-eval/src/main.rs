@@ -21,7 +21,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use burn::tensor::Device;
+use burn::tensor::{Device, FloatDType};
 use clap::{Parser, Subcommand};
 use is_it_slop_eval::{
     data::{SplitData, read_split},
@@ -67,6 +67,12 @@ struct EvaluateArgs {
     /// Also write `<split>.scores.txt`: one calibrated AI probability per row, in row order.
     #[arg(long)]
     scores_dir: Option<PathBuf>,
+    /// Floating-point precision to run the model in (`f32`, `f16`, or `bf16`).
+    #[arg(long, default_value = "f32")]
+    dtype: String,
+    /// Run on CUDA device 0 instead of Flex (requires `--features cuda`).
+    #[arg(long)]
+    cuda: bool,
 }
 
 /// A model with the encoder and decision contract that go with it.
@@ -109,9 +115,9 @@ impl From<CalibrationJson> for Calibration {
 
 impl Bundle {
     /// The model embedded in `is-it-slop-model`.
-    fn shipped(device: &Device) -> Result<Self> {
+    fn shipped(device: &Device, dtype: FloatDType) -> Result<Self> {
         Ok(Self {
-            model: pretrained::load(device),
+            model: pretrained::try_load_with_dtype(device, dtype)?,
             encoder: curated_encoder(pretrained::ENCODER_CONFIG)?,
             calibration: Calibration {
                 temperature: pretrained::LENGTH_TEMPERATURE,
@@ -123,7 +129,7 @@ impl Bundle {
 
     /// A bundle directory: `model.f16.safetensors` (or `model.safetensors`) and the three JSON
     /// files.
-    fn from_dir(dir: &Path, device: &Device) -> Result<Self> {
+    fn from_dir(dir: &Path, device: &Device, dtype: FloatDType) -> Result<Self> {
         let read = |name: &str| {
             std::fs::read_to_string(dir.join(name))
                 .with_context(|| format!("reading {name} from {}", dir.display()))
@@ -140,7 +146,7 @@ impl Bundle {
         let calibration: Calibration =
             serde_json::from_str(&read("calibration.json")?).context("calibration.json")?;
         Ok(Self {
-            model: config.load_pytorch(&weights, device)?,
+            model: config.load_pytorch_with_dtype(&weights, device, dtype)?,
             encoder: curated_encoder(&read("encoder_config.json")?)?,
             calibration,
         })
@@ -239,10 +245,27 @@ fn calibrated(logits: &[f32], temperature: impl Fn(usize) -> f32) -> Vec<f32> {
 }
 
 fn evaluate(args: &EvaluateArgs) -> Result<()> {
-    let device = Device::flex();
+    let dtype = match args.dtype.as_str() {
+        "f32" => FloatDType::F32,
+        "f16" => FloatDType::F16,
+        "bf16" => FloatDType::BF16,
+        other => anyhow::bail!("unsupported --dtype {other:?} (expected f32, f16, or bf16)"),
+    };
+    let device = if args.cuda {
+        #[cfg(feature = "cuda")]
+        {
+            Device::cuda(0)
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+            anyhow::bail!("--cuda requires compiling is-it-slop-eval with `--features cuda`");
+        }
+    } else {
+        Device::flex()
+    };
     let bundle = match &args.bundle_dir {
-        Some(dir) => Bundle::from_dir(dir, &device)?,
-        None => Bundle::shipped(&device)?,
+        Some(dir) => Bundle::from_dir(dir, &device, dtype)?,
+        None => Bundle::shipped(&device, dtype)?,
     };
     let calibration = &bundle.calibration;
     println!(
@@ -288,7 +311,9 @@ fn evaluate(args: &EvaluateArgs) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    tracing_subscriber::fmt().init();
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .init();
     match Cli::parse().command {
         Command::Evaluate(args) => evaluate(&args),
     }

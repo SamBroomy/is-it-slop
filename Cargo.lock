@@ -3973,6 +3973,7 @@ dependencies = [
  "clap",
  "is-it-slop-model",
  "is-it-slop-preprocessing",
+ "llvm-sys",
  "parquet",
  "serde",
  "serde_json",
