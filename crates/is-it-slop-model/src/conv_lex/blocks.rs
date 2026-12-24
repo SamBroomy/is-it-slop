@@ -10,7 +10,7 @@ use burn::{
         conv::{Conv1d, Conv1dConfig},
     },
     tensor::{
-        Bool, Device, Int, Tensor,
+        Bool, DType, Device, Int, Tensor, TensorData,
         activation::softmax,
         module::{avg_pool1d, max_pool1d},
         ops::{AvgPoolOptions, MaxPoolOptions},
@@ -20,6 +20,7 @@ use burn::{
 /// What masked-out positions are filled with before a max or softmax: finite, as in the `PyTorch`
 /// reference, so a fully masked row stays finite.
 pub(super) const MASK_FILL: f64 = -1e4;
+const MASK_FILL_F32: f32 = -1e4;
 
 /// Convolution width of the syntactic branch's depthwise convolutions.
 const KERNEL: usize = 5;
@@ -70,44 +71,300 @@ pub(super) fn masked_max(x: Tensor<3>, keep: Tensor<2, Bool>) -> Tensor<2> {
     .reshape([n, d])
 }
 
+/// Apply `GELU`, using a single-pass in-place rational `erf` on Flex (Abramowitz & Stegun 7.1.28,
+/// max error < 1e-6 over all finite `f32`). `burn-flex`'s built-in `gelu` calls scalar
+/// `libm::erff`, and expressing the polynomial as separate tensor ops allocates temporaries that
+/// thrash L3 cache on multi-chunk documents across many threads. Accelerators keep Burn's built-in
+/// `Gelu`, which fuses into a single GPU kernel.
+pub(super) fn fast_gelu<const D: usize>(gelu: &Gelu, x: Tensor<D>) -> Tensor<D> {
+    if x.device() == Device::flex() && x.dtype() == DType::F32 {
+        let mut data = x.into_data();
+        if let Ok(slice) = data.as_mut_slice::<f32>() {
+            for value in slice {
+                let v = *value;
+                let abs_v = v.abs();
+                let t = abs_v * std::f32::consts::FRAC_1_SQRT_2;
+                let p = (((((0.000_043_063_8_f32 * t + 0.000_276_567_2_f32) * t
+                    + 0.000_152_014_3_f32)
+                    * t
+                    + 0.009_270_527_f32)
+                    * t
+                    + 0.042_282_01_f32)
+                    * t
+                    + 0.070_523_076_f32)
+                    * t
+                    + 1.0_f32;
+                let p2 = p * p;
+                let p4 = p2 * p2;
+                let p8 = p4 * p4;
+                let p16 = p8 * p8;
+                let erf_abs = 1.0_f32 - 1.0_f32 / p16;
+                *value = (0.5_f32 * v) + (0.5_f32 * abs_v) * erf_abs;
+            }
+            return Tensor::from_data(data, &Device::flex());
+        }
+        return gelu.forward(Tensor::from_data(data, &Device::flex()));
+    }
+    gelu.forward(x)
+}
+
 /// Window of the local pools in the per-token head: short and long averages plus a short max.
 pub(super) const POOL_SHORT: usize = 31;
 pub(super) const POOL_LONG: usize = 63;
 
-/// Centered average of `x` `[n, len, c]` over `window` positions, counting only the real ones
-/// (`real_f` `[n, len, 1]`); padding comes out zero.
-pub(super) fn masked_window_mean(x: Tensor<3>, real_f: &Tensor<3>, window: usize) -> Tensor<3> {
-    let pool = |t: Tensor<3>| {
+/// Build the `[n, len, 5 * channels]` per-token feature tensor:
+/// `[h, mean_31(h), mean_63(h), mean_31(lex_tok), max_31(lex_tok)]`.
+///
+/// Both `h` and `lex_tok` must already be zeroed on padding (`* real_f`).
+///
+/// On Flex (`f32`), computes all four pools and writes the concatenated `[n, len, 5 * channels]`
+/// output directly in one allocation, processing one chunk at a time so working buffers stay in
+/// L2 cache even at 24 rayon threads (prefix sums for the means, van Herk / Gil-Werman block
+/// prefix+suffix for the O(1) window-31 max). On accelerators, runs `cumsum` (in `f32`) and
+/// 5-pass binary-lifting `max_pair` tensor ops.
+pub(super) fn build_pos_features(
+    h: Tensor<3>,
+    lex_tok: Tensor<3>,
+    real: &Tensor<2, Bool>,
+    real_f: &Tensor<3>,
+) -> Tensor<3> {
+    if h.device() == Device::flex() && h.dtype() == DType::F32 {
+        return build_pos_features_flex(h, lex_tok, real);
+    }
+    let (w_h31, w_h63, w_l31, w_max) = masked_window_pools(&h, lex_tok, real, real_f);
+    Tensor::cat(vec![h, w_h31, w_h63, w_l31, w_max], 2)
+}
+
+/// Single-allocation, L2-resident Flex implementation of [`build_pos_features`].
+fn build_pos_features_flex(h: Tensor<3>, lex_tok: Tensor<3>, real: &Tensor<2, Bool>) -> Tensor<3> {
+    const {
+        assert!(POOL_SHORT == 31, "van Herk max assumes POOL_SHORT == 31");
+        assert!(
+            POOL_LONG % 2 == 1 && POOL_LONG > POOL_SHORT,
+            "POOL_LONG must be odd and wider than POOL_SHORT"
+        );
+    }
+    let [n, len, channels] = h.dims();
+    let r_short = POOL_SHORT / 2;
+    let r_long = POOL_LONG / 2;
+    let mask_fill = MASK_FILL_F32;
+
+    let h_data = h.into_data();
+    let lex_data = lex_tok.into_data();
+    let real_vec: Vec<bool> = real
+        .clone()
+        .into_data()
+        .try_into_vec()
+        .expect("real mask is bool");
+    let h_slice = h_data.as_slice::<f32>().expect("h is f32");
+    let lex_slice = lex_data.as_slice::<f32>().expect("lex_tok is f32");
+
+    let out_stride = 5 * channels;
+    let mut out = vec![0.0_f32; n * len * out_stride];
+
+    // Reused per-chunk scratch buffers (fit inside per-core L2 cache).
+    let padded_len = len + 2 * r_short;
+    let buf_rows = padded_len.max(len + 1);
+    let mut buf_a = vec![0.0_f32; buf_rows * channels];
+    let mut buf_b = vec![0.0_f32; padded_len * channels];
+    let mut cnt_ps = vec![0_u32; len + 1];
+    let mut inv_short = vec![0.0_f32; len];
+    let mut inv_long = vec![0.0_f32; len];
+
+    for chunk in 0..n {
+        let real_c = &real_vec[chunk * len..(chunk + 1) * len];
+        let h_c = &h_slice[chunk * len * channels..(chunk + 1) * len * channels];
+        let lex_c = &lex_slice[chunk * len * channels..(chunk + 1) * len * channels];
+        let out_c = &mut out[chunk * len * out_stride..(chunk + 1) * len * out_stride];
+
+        // Prefix sum of real-token counts.
+        cnt_ps[0] = 0;
+        for t in 0..len {
+            cnt_ps[t + 1] = cnt_ps[t] + u32::from(real_c[t]);
+        }
+        if cnt_ps[len] == 0 {
+            continue;
+        }
+        for t in 0..len {
+            if real_c[t] {
+                let lo_s = t.saturating_sub(r_short);
+                let hi_s = (t + r_short + 1).min(len);
+                let lo_l = t.saturating_sub(r_long);
+                let hi_l = (t + r_long + 1).min(len);
+                inv_short[t] = 1.0_f32 / (cnt_ps[hi_s] - cnt_ps[lo_s]).max(1) as f32;
+                inv_long[t] = 1.0_f32 / (cnt_ps[hi_l] - cnt_ps[lo_l]).max(1) as f32;
+            }
+        }
+
+        // Prefix sum of `h` into `buf_a[0..(len + 1) * channels]`, then emit slots 0, 1, 2.
+        buf_a[..channels].fill(0.0_f32);
+        for t in 0..len {
+            let (prev, rest) = buf_a[t * channels..(t + 2) * channels].split_at_mut(channels);
+            let src = &h_c[t * channels..(t + 1) * channels];
+            for j in 0..channels {
+                rest[j] = prev[j] + src[j];
+            }
+        }
+        for t in 0..len {
+            if !real_c[t] {
+                continue;
+            }
+            let dst = &mut out_c[t * out_stride..(t + 1) * out_stride];
+            dst[..channels].copy_from_slice(&h_c[t * channels..(t + 1) * channels]);
+
+            let lo_s = t.saturating_sub(r_short) * channels;
+            let hi_s = (t + r_short + 1).min(len) * channels;
+            let inv_s = inv_short[t];
+            let ps_lo_s = &buf_a[lo_s..lo_s + channels];
+            let ps_hi_s = &buf_a[hi_s..hi_s + channels];
+            let dst_s = &mut dst[channels..2 * channels];
+            for j in 0..channels {
+                dst_s[j] = (ps_hi_s[j] - ps_lo_s[j]) * inv_s;
+            }
+
+            let lo_l = t.saturating_sub(r_long) * channels;
+            let hi_l = (t + r_long + 1).min(len) * channels;
+            let inv_l = inv_long[t];
+            let ps_lo_l = &buf_a[lo_l..lo_l + channels];
+            let ps_hi_l = &buf_a[hi_l..hi_l + channels];
+            let dst_l = &mut dst[2 * channels..3 * channels];
+            for j in 0..channels {
+                dst_l[j] = (ps_hi_l[j] - ps_lo_l[j]) * inv_l;
+            }
+        }
+
+        // Reuse `buf_a` for prefix sum of `lex_tok`, then emit slot 3.
+        buf_a[..channels].fill(0.0_f32);
+        for t in 0..len {
+            let (prev, rest) = buf_a[t * channels..(t + 2) * channels].split_at_mut(channels);
+            let src = &lex_c[t * channels..(t + 1) * channels];
+            for j in 0..channels {
+                rest[j] = prev[j] + src[j];
+            }
+        }
+        for t in 0..len {
+            if !real_c[t] {
+                continue;
+            }
+            let lo_s = t.saturating_sub(r_short) * channels;
+            let hi_s = (t + r_short + 1).min(len) * channels;
+            let inv_s = inv_short[t];
+            let ps_lo = &buf_a[lo_s..lo_s + channels];
+            let ps_hi = &buf_a[hi_s..hi_s + channels];
+            let dst = &mut out_c[t * out_stride + 3 * channels..t * out_stride + 4 * channels];
+            for j in 0..channels {
+                dst[j] = (ps_hi[j] - ps_lo[j]) * inv_s;
+            }
+        }
+
+        // van Herk / Gil-Werman O(1) centered window-31 max over `lex_tok` (with MASK_FILL pad).
+        // `buf_a` holds block-wise prefix maxes, `buf_b` holds block-wise suffix maxes.
+        for i in 0..padded_len {
+            let valid = i >= r_short && i < r_short + len && real_c[i - r_short];
+            if i % POOL_SHORT == 0 {
+                let dst = &mut buf_a[i * channels..(i + 1) * channels];
+                if valid {
+                    let t = i - r_short;
+                    dst.copy_from_slice(&lex_c[t * channels..(t + 1) * channels]);
+                } else {
+                    dst.fill(mask_fill);
+                }
+            } else {
+                let (prev, cur) =
+                    buf_a[(i - 1) * channels..(i + 1) * channels].split_at_mut(channels);
+                if valid {
+                    let t = i - r_short;
+                    let src = &lex_c[t * channels..(t + 1) * channels];
+                    for j in 0..channels {
+                        cur[j] = prev[j].max(src[j]);
+                    }
+                } else {
+                    for j in 0..channels {
+                        cur[j] = prev[j].max(mask_fill);
+                    }
+                }
+            }
+        }
+        for i in (0..padded_len).rev() {
+            let valid = i >= r_short && i < r_short + len && real_c[i - r_short];
+            if i == padded_len - 1 || (i + 1) % POOL_SHORT == 0 {
+                let dst = &mut buf_b[i * channels..(i + 1) * channels];
+                if valid {
+                    let t = i - r_short;
+                    dst.copy_from_slice(&lex_c[t * channels..(t + 1) * channels]);
+                } else {
+                    dst.fill(mask_fill);
+                }
+            } else {
+                let (cur, next) = buf_b[i * channels..(i + 2) * channels].split_at_mut(channels);
+                if valid {
+                    let t = i - r_short;
+                    let src = &lex_c[t * channels..(t + 1) * channels];
+                    for j in 0..channels {
+                        cur[j] = next[j].max(src[j]);
+                    }
+                } else {
+                    for j in 0..channels {
+                        cur[j] = next[j].max(mask_fill);
+                    }
+                }
+            }
+        }
+        for t in 0..len {
+            if !real_c[t] {
+                continue;
+            }
+            let suf = &buf_b[t * channels..(t + 1) * channels];
+            let pre = &buf_a[(t + 2 * r_short) * channels..(t + 2 * r_short + 1) * channels];
+            let dst = &mut out_c[t * out_stride + 4 * channels..(t + 1) * out_stride];
+            for j in 0..channels {
+                dst[j] = suf[j].max(pre[j]);
+            }
+        }
+    }
+
+    Tensor::from_data(TensorData::new(out, [n, len, out_stride]), &Device::flex())
+}
+
+/// Accelerator path for the four local per-token window pools.
+///
+/// Uses Burn's `avg_pool1d` / `max_pool1d` (much faster on GPU than `burn-cubecl`'s sequential
+/// `cumsum` kernel), sharing the short-window real-token count between `h` and `lex_tok`.
+fn masked_window_pools(
+    h: &Tensor<3>,
+    lex_tok: Tensor<3>,
+    real: &Tensor<2, Bool>,
+    real_f: &Tensor<3>,
+) -> (Tensor<3>, Tensor<3>, Tensor<3>, Tensor<3>) {
+    let avg = |t: Tensor<3>, window: usize| {
         let options = AvgPoolOptions::new([window])
             .with_stride([1])
             .with_padding([window / 2]);
         avg_pool1d(t.swap_dims(1, 2), options).swap_dims(1, 2) * window as f32
     };
-    let total = pool(x * real_f.clone());
-    let count = pool(real_f.clone()).clamp_min(1.0);
-    total / count * real_f.clone()
-}
 
-/// Centered max of `x` `[n, len, c]` over `window` positions, ignoring padding (`real`
-/// `[n, len]`); padding comes out zero.
-pub(super) fn masked_window_max(
-    x: Tensor<3>,
-    real: &Tensor<2, Bool>,
-    real_f: &Tensor<3>,
-    window: usize,
-) -> Tensor<3> {
-    let [n, len, c] = x.dims();
-    let filled = x.mask_fill(
+    let inv_short = real_f.clone() / avg(real_f.clone(), POOL_SHORT).clamp_min(1.0);
+    let inv_long = real_f.clone() / avg(real_f.clone(), POOL_LONG).clamp_min(1.0);
+
+    // `h` and `lex_tok` are already zeroed on padding.
+    let w_h31 = avg(h.clone(), POOL_SHORT) * inv_short.clone();
+    let w_h63 = avg(h.clone(), POOL_LONG) * inv_long;
+    let w_l31 = avg(lex_tok.clone(), POOL_SHORT) * inv_short;
+
+    let [n, len, channels] = lex_tok.dims();
+    let filled = lex_tok.mask_fill(
         real.clone()
             .bool_not()
             .reshape([n, len, 1])
-            .expand([n, len, c]),
+            .expand([n, len, channels]),
         MASK_FILL,
     );
-    let options = MaxPoolOptions::new([window])
+    let max_options = MaxPoolOptions::new([POOL_SHORT])
         .with_stride([1])
-        .with_padding([window / 2]);
-    max_pool1d(filled.swap_dims(1, 2), options).swap_dims(1, 2) * real_f.clone()
+        .with_padding([POOL_SHORT / 2]);
+    let w_max = max_pool1d(filled.swap_dims(1, 2), max_options).swap_dims(1, 2) * real_f.clone();
+
+    (w_h31, w_h63, w_l31, w_max)
 }
 
 /// Token embedding table; the last row is padding.
@@ -147,7 +404,7 @@ impl DsConvBlock {
     pub(super) fn forward(&self, x: Tensor<3>, mask_f: &Tensor<3>) -> Tensor<3> {
         let h = self.norm.forward(x.clone()) * mask_f.clone();
         let h = self.dw.forward(h.swap_dims(1, 2)).swap_dims(1, 2) * mask_f.clone();
-        let h = self.pw2.forward(self.gelu.forward(self.pw1.forward(h)));
+        let h = self.pw2.forward(fast_gelu(&self.gelu, self.pw1.forward(h)));
         (x + h) * mask_f.clone()
     }
 }
@@ -177,6 +434,7 @@ impl DistributionalChunkPool {
         &self,
         x: Tensor<3>,
         real: &Tensor<2, Bool>,
+        real_f: &Tensor<3>,
         chunk_real: &Tensor<2>,
     ) -> Tensor<2> {
         let [n, len, d] = x.dims();
@@ -191,11 +449,11 @@ impl DistributionalChunkPool {
         let weights = softmax(weights, 1).reshape([n, len, 1]);
         let attended = (x.clone() * weights).sum_dim(1).reshape([n, d]);
 
-        let mean = masked_mean(x.clone(), real.clone().float().reshape([n, len, 1]));
+        let mean = masked_mean(x.clone(), real_f.clone());
         let max = masked_max(x, safe_real);
 
         let pooled = Tensor::cat(vec![attended, mean, max], 1) * chunk_real.clone();
         self.norm
-            .forward(self.gelu.forward(self.proj.forward(pooled)))
+            .forward(fast_gelu(&self.gelu, self.proj.forward(pooled)))
     }
 }

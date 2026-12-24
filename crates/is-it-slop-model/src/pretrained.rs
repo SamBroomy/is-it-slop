@@ -8,7 +8,7 @@
 //! - `encoder_config.json`: how text becomes ids; read by `is-it-slop-preprocessing`
 //! - `calibration.json`: the decision contract, baked into the constants below by the build script
 
-use burn::tensor::Device;
+use burn::tensor::{Device, FloatDType};
 
 use crate::{ConvLex, ConvLexConfig};
 
@@ -77,7 +77,24 @@ fn model_config() -> ConvLexConfig {
 ///
 /// Panics if the embedded `model_config.json` fails to parse, which this crate's tests rule out.
 pub fn try_load(device: &Device) -> Result<ConvLex, crate::ConvLexLoadError> {
-    model_config().load_pytorch(WEIGHTS, device)
+    try_load_with_dtype(device, FloatDType::F32)
+}
+
+/// Load the trained network onto `device`, running floating-point ops in `dtype`.
+///
+/// # Errors
+///
+/// Returns [`ConvLexLoadError`](crate::ConvLexLoadError) if the embedded weights cannot be loaded
+/// onto `device` or are corrupt.
+///
+/// # Panics
+///
+/// Panics if the embedded `model_config.json` fails to parse, which this crate's tests rule out.
+pub fn try_load_with_dtype(
+    device: &Device,
+    dtype: FloatDType,
+) -> Result<ConvLex, crate::ConvLexLoadError> {
+    model_config().load_pytorch_with_dtype(WEIGHTS, device, dtype)
 }
 
 /// The trained network on `device`.
@@ -88,6 +105,16 @@ pub fn try_load(device: &Device) -> Result<ConvLex, crate::ConvLexLoadError> {
 #[must_use]
 pub fn load(device: &Device) -> ConvLex {
     try_load(device).expect("embedded weights load into the configured model")
+}
+
+/// The trained network on `device` in `dtype`.
+///
+/// # Panics
+///
+/// Panics if the embedded files are corrupt, which the tests of this crate rule out.
+#[must_use]
+pub fn load_with_dtype(device: &Device, dtype: FloatDType) -> ConvLex {
+    try_load_with_dtype(device, dtype).expect("embedded weights load into the configured model")
 }
 
 #[cfg(test)]

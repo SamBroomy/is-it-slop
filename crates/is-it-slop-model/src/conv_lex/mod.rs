@@ -25,9 +25,8 @@ mod blocks;
 mod load;
 
 use blocks::{
-    DILATIONS, DistributionalChunkPool, DsConvBlock, MASK_FILL, POOL_LONG, POOL_SHORT,
-    TokenEmbedder, i64_dim, masked_max, masked_mean, masked_std, masked_window_max,
-    masked_window_mean, with_first_on,
+    DILATIONS, DistributionalChunkPool, DsConvBlock, MASK_FILL, TokenEmbedder, build_pos_features,
+    fast_gelu, i64_dim, masked_max, masked_mean, masked_std, with_first_on,
 };
 use burn::{
     config::Config,
@@ -36,7 +35,7 @@ use burn::{
         EmbeddingConfig, Gelu, LayerNorm, LayerNormConfig, Linear, LinearConfig, PaddingConfig1d,
         conv::{Conv1d, Conv1dConfig},
     },
-    tensor::{Bool, Device, Int, Tensor, activation::softmax},
+    tensor::{Bool, Device, FloatDType, Int, Tensor, activation::softmax},
 };
 pub use load::ConvLexLoadError;
 
@@ -190,10 +189,11 @@ impl ConvLex {
 
         // Slot 0 always counts as real: a document that tokenizes to nothing still needs one
         // finite slot, or the document pools reduce over an empty set.
+        let float_dtype = self.float_dtype();
         let chunk_mask = with_first_on(encoded.chunk_real.clone().equal_elem(1.0).reshape([b, c]));
         let syn = encoded.syn.reshape([b, c, self.hidden()]);
         let lex = encoded.lex.reshape([b, c, self.lex_width()]);
-        let keep_f = chunk_mask.clone().float().reshape([b, c, 1]);
+        let keep_f = chunk_mask.clone().cast(float_dtype).reshape([b, c, 1]);
 
         let chunk_bucket_logits = self.chunk_bucket_head.forward(syn.clone());
         let chunk_mixed_logits = self.chunk_mixed_head.forward(syn.clone()).reshape([b, c]);
@@ -236,38 +236,34 @@ impl ConvLex {
     /// Both branches over flattened chunks `[n, len]`.
     fn encode_chunks(&self, ids: Tensor<2, Int>) -> ChunkEncoding {
         let [n, len] = ids.dims();
+        let float_dtype = self.float_dtype();
         let real = ids.clone().not_equal_elem(i64_dim(self.pad_id));
-        let real_f = real.clone().float().reshape([n, len, 1]);
-        let chunk_real = real.clone().any_dim(1).float();
+        let real_f = real.clone().cast(float_dtype).reshape([n, len, 1]);
+        let chunk_real = real.clone().any_dim(1).cast(float_dtype);
 
         // Burn's `Embedding` has no padding index; zeroing the pad positions is equivalent.
         let embedded = self.embedder.embed.forward(ids) * real_f.clone();
 
-        let (lex, pair_f, lex_tokens) = self.lexical_branch(&embedded, &real, &chunk_real);
+        let (lex, pair_f, lex_tokens) =
+            self.lexical_branch(&embedded, &real, &chunk_real, float_dtype);
 
-        let mut h = self
-            .gelu
-            .forward(self.in_norm.forward(self.in_proj.forward(embedded)))
-            * real_f.clone();
+        let mut h = fast_gelu(
+            &self.gelu,
+            self.in_norm.forward(self.in_proj.forward(embedded)),
+        ) * real_f.clone();
         for block in &self.blocks {
             h = block.forward(h, &real_f);
         }
-        let syn = self.chunk_pool.forward(h.clone(), &real, &chunk_real);
+        let syn = self
+            .chunk_pool
+            .forward(h.clone(), &real, &real_f, &chunk_real);
 
         let lex_tok = align_pairs_to_tokens(lex_tokens, pair_f, &real_f);
-        let features = Tensor::cat(
-            vec![
-                h.clone(),
-                masked_window_mean(h.clone(), &real_f, POOL_SHORT),
-                masked_window_mean(h, &real_f, POOL_LONG),
-                masked_window_mean(lex_tok.clone(), &real_f, POOL_SHORT),
-                masked_window_max(lex_tok, &real, &real_f, POOL_SHORT),
-            ],
-            2,
+        let features = build_pos_features(h, lex_tok, &real, &real_f);
+        let features = fast_gelu(
+            &self.gelu,
+            self.pos_fc.forward(self.pos_norm.forward(features)),
         );
-        let features = self
-            .gelu
-            .forward(self.pos_fc.forward(self.pos_norm.forward(features)));
         let pos = self.pos_head.forward(features) * real_f;
         ChunkEncoding {
             syn,
@@ -286,6 +282,7 @@ impl ConvLex {
         embedded: &Tensor<3>,
         real: &Tensor<2, Bool>,
         chunk_real: &Tensor<2>,
+        float_dtype: FloatDType,
     ) -> (Tensor<2>, Tensor<3>, Tensor<3>) {
         let [n, len] = real.dims();
         // A pair is real if either token is.
@@ -293,14 +290,32 @@ impl ConvLex {
             .clone()
             .slice([0..n, 0..len - 1])
             .bool_or(real.clone().slice([0..n, 1..len]));
-        let pair_f = pair_real.clone().float().reshape([n, len - 1, 1]);
+        let pair_f = pair_real.clone().cast(float_dtype).reshape([n, len - 1, 1]);
 
-        let pairs = self
+        let [n, len, embed] = embedded.dims();
+        let trunk = self.lex_conv.weight.dims()[0];
+        let pairs_in = Tensor::cat(
+            vec![
+                embedded.clone().slice([0..n, 0..len - 1, 0..embed]),
+                embedded.clone().slice([0..n, 1..len, 0..embed]),
+            ],
+            2,
+        );
+        // Valid kernel-2 Conv1d over overlapping token pairs as a single 2D GEMM, avoiding
+        // Burn's unvectorized direct_conv2d fallback on GPU (~8% of CUDA time) and transposes.
+        let w = self
             .lex_conv
-            .forward(embedded.clone().swap_dims(1, 2))
-            .swap_dims(1, 2);
-        let pairs = self.lex_norm1.forward(self.gelu.forward(pairs)) * pair_f.clone();
-        let pairs = self.gelu.forward(self.lex_fc.forward(pairs)) * pair_f.clone();
+            .weight
+            .val()
+            .permute([2, 1, 0])
+            .reshape([2 * embed, trunk]);
+        let mut pairs = pairs_in.reshape([n * (len - 1), 2 * embed]).matmul(w);
+        if let Some(bias) = &self.lex_conv.bias {
+            pairs = pairs + bias.val().reshape([1, trunk]);
+        }
+        let pairs = pairs.reshape([n, len - 1, trunk]);
+        let pairs = self.lex_norm1.forward(fast_gelu(&self.gelu, pairs)) * pair_f.clone();
+        let pairs = fast_gelu(&self.gelu, self.lex_fc.forward(pairs)) * pair_f.clone();
 
         let mean = masked_mean(pairs.clone(), pair_f.clone());
         // The first pair stays live so a fully padded chunk has something to take the max of.
@@ -309,6 +324,10 @@ impl ConvLex {
             .lex_chunk_norm
             .forward(Tensor::cat(vec![mean, max], 1) * chunk_real.clone());
         (chunk, pair_f, pairs)
+    }
+
+    fn float_dtype(&self) -> FloatDType {
+        self.embedder.embed.weight.dtype().into()
     }
 
     fn hidden(&self) -> usize {
@@ -325,8 +344,9 @@ impl ConvLex {
 fn align_pairs_to_tokens(pairs: Tensor<3>, pair_f: Tensor<3>, real_f: &Tensor<3>) -> Tensor<3> {
     let [n, _, c] = pairs.dims();
     let device = pairs.device();
-    let edge = Tensor::<3>::zeros([n, 1, c], &device);
-    let edge_f = Tensor::<3>::zeros([n, 1, 1], &device);
+    let dtype = pairs.dtype();
+    let edge = Tensor::<3>::zeros([n, 1, c], (&device, dtype));
+    let edge_f = Tensor::<3>::zeros([n, 1, 1], (&device, dtype));
 
     let left = Tensor::cat(vec![edge.clone(), pairs.clone()], 1);
     let right = Tensor::cat(vec![pairs, edge], 1);

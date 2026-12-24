@@ -5,7 +5,7 @@ use burn::{
         ApplyError, FloatCastAdapter, ModuleAdapter, ModuleSnapshot, PyTorchToBurnAdapter,
         SafetensorsStore,
     },
-    tensor::{DType, Device},
+    tensor::{DType, Device, FloatDType},
 };
 
 use super::{ConvLex, ConvLexConfig};
@@ -103,12 +103,29 @@ impl ConvLexConfig {
         safetensors: &[u8],
         device: &Device,
     ) -> Result<ConvLex, ConvLexLoadError> {
+        self.load_pytorch_with_dtype(safetensors, device, FloatDType::F32)
+    }
+
+    /// Like [`load_pytorch`](Self::load_pytorch), casting floating-point weights to `dtype`
+    /// (`F32`, `F16`, or `BF16`) so the network runs in that precision on `device`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConvLexLoadError`] if the bytes are not safetensors, a tensor's shape or type
+    /// differs from the network's, or the state dict and the network disagree on which parameters
+    /// exist.
+    pub fn load_pytorch_with_dtype(
+        &self,
+        safetensors: &[u8],
+        device: &Device,
+        dtype: FloatDType,
+    ) -> Result<ConvLex, ConvLexLoadError> {
         let mut model = self.init(device);
         // The store flattens its findings into one message unless told not to. Partial loading
         // and no validation hand back the structured result instead, and every entry of it is
         // rejected below as a typed error.
         let mut store = SafetensorsStore::from_bytes(Some(safetensors.to_vec()))
-            .with_from_adapter(PyTorchToBurnAdapter.chain(FloatCastAdapter::to(DType::F32)))
+            .with_from_adapter(PyTorchToBurnAdapter.chain(FloatCastAdapter::to(DType::from(dtype))))
             .allow_partial(true)
             .validate(false);
         let result = model
