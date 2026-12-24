@@ -651,7 +651,7 @@ mod tests {
         ] {
             assert_eq!(
                 Strategy::for_backend(backend),
-                Strategy::new(docs(8), Concurrency::Sequential),
+                Strategy::new(docs(32), Concurrency::Sequential),
                 "{backend} default strategy"
             );
         }

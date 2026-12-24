@@ -67,6 +67,13 @@ pub(crate) fn run_for(
 /// Compiles only the full-chunk (256-token) bucket so cold start does not pay multiple shape
 /// compiles; shorter single-chunk buckets (`32, 64, 128`) compile lazily on first use.
 #[cfg(accelerated)]
+#[cfg_attr(
+    not(any(feature = "cuda", feature = "rocm")),
+    expect(
+        unused_variables,
+        reason = "only CUDA/ROCm lock the graph device mutex during prewarm"
+    )
+)]
 pub(crate) fn prewarm(
     backend: Backend,
     device: &Device,
@@ -78,11 +85,10 @@ pub(crate) fn prewarm(
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     });
-    let batch = super::Strategy::for_backend(backend)
-        .docs_per_forward()
-        .get();
     let chunk = vec![0_u16; ENCODER.chunk_size()];
-    let docs: Vec<&[u16]> = std::iter::repeat_n(chunk.as_slice(), batch).collect();
+    // Warm with 8 chunks (2,048 tokens) to compile the full-chunk kernels with minimal startup
+    // work; larger default passes share the same compiled kernels.
+    let docs: Vec<&[u16]> = std::iter::repeat_n(chunk.as_slice(), 8).collect();
     run_eager(model, device, &docs).map(|_| ())
 }
 
@@ -294,7 +300,7 @@ struct CapturedGraph {
 /// Storing graphs thread-locally keeps `ids_buf` on the exact `burn-fusion` `StreamId` that
 /// captured it, so `Tensor::inplace(slice_assign)` writes the captured device buffer in place
 /// instead of triggering a cross-stream shared-view copy. Capturing on the second call for a shape
-/// keeps one-off calls free of warmup cost, and capping to launch-bound shapes (`<= 4096` tokens)
+/// keeps one-off calls free of warmup cost, and capping to launch-bound shapes (`<= 8192` tokens)
 /// keeps pinned pool memory small and avoids eviction thrashing on compute-bound batches.
 #[cfg(any(feature = "cuda", feature = "rocm"))]
 #[derive(Default)]
@@ -321,7 +327,7 @@ impl Drop for GraphCache {
 #[cfg(any(feature = "cuda", feature = "rocm"))]
 const MAX_CACHED_GRAPHS: usize = 16;
 #[cfg(any(feature = "cuda", feature = "rocm"))]
-const MAX_GRAPH_TOKENS: usize = 4_096;
+const MAX_GRAPH_TOKENS: usize = 8_192;
 
 /// Serializes CUDA/HIP forward passes across threads so `CU_STREAM_CAPTURE_MODE_GLOBAL` is never
 /// aborted by a concurrent allocation or sync from another thread.

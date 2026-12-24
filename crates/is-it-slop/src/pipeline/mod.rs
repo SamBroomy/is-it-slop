@@ -92,8 +92,13 @@ fn infer_on(
     strategy: Option<Strategy>,
     cpu_fallback: CpuFallback,
 ) -> Vec<Result<Scored, Error>> {
+    let max_positions = if strategy.is_some() {
+        schedule::MAX_TOKEN_POSITIONS_PER_PASS
+    } else {
+        schedule::DEFAULT_GPU_TOKEN_BUDGET
+    };
     let strategy = strategy.unwrap_or_else(|| Strategy::for_backend(resolved.backend));
-    schedule::run(texts, strategy, |docs| {
+    schedule::run(texts, strategy, max_positions, |docs| {
         forward::run_for(resolved.backend, &resolved.device, docs, cpu_fallback)
     })
 }

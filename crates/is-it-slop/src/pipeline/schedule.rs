@@ -12,13 +12,15 @@ use rayon::prelude::*;
 use super::{MAX_CHUNKS_PER_DOCUMENT, Scored};
 use crate::{Backend, Error, calibration::RawScores, model::ENCODER, resolved::Resolved};
 
-/// Token positions one forward pass may hold.
-///
-/// The widest activation is the per-token feature tensor: `[docs * chunks * 256, 5 * trunk]`,
-/// about 5.6 KiB per position at the shipped model. 262,144 positions is about 1.5 GiB, below
-/// wgpu's 2 GiB storage-buffer binding limit; a 16-document batch of 128-chunk documents
-/// (32,768 positions each) asked for 3 GiB and failed on wgpu.
-const MAX_TOKEN_POSITIONS_PER_PASS: usize = 262_144;
+/// Hard cap on token positions per forward pass (wgpu's 2 GiB storage-buffer limit: `[n, 5*trunk]`
+/// is ~5.6 KiB/position, so 262,144 positions is ~1.5 GiB). Used for explicit `with_strategy`
+/// overrides.
+pub(crate) const MAX_TOKEN_POSITIONS_PER_PASS: usize = 262_144;
+
+/// Default token budget per pass on accelerators (`48` chunks). Keeps short 1-chunk batches at the
+/// full 32 docs/pass while capping multi-chunk `mixed`/`long` passes around 8–16 docs so
+/// activations stay inside GPU L2 cache and peak VRAM stays modest.
+pub(crate) const DEFAULT_GPU_TOKEN_BUDGET: usize = 12_288;
 
 /// Input bytes read per document: 64 bytes for each token the chunk cap keeps (prose averages
 /// about 4). Encoding tracks every input byte, so without this a huge input costs memory in
@@ -88,7 +90,7 @@ impl Strategy {
         match backend {
             Backend::Flex => Self::new(docs(1), Concurrency::Concurrent),
             Backend::Metal | Backend::Cuda | Backend::Rocm | Backend::Wgpu | Backend::Vulkan => {
-                Self::new(docs(8), Concurrency::Sequential)
+                Self::new(docs(32), Concurrency::Sequential)
             }
             Backend::Auto => panic!("resolve the backend before selecting its strategy"),
         }
@@ -177,11 +179,12 @@ pub(crate) fn score_one(
     })
 }
 
-/// Score non-blank texts under `strategy`, one `forward` per group, results in input order. A
-/// group whose forward pass fails gives that error to each of its documents.
+/// Score non-blank texts under `strategy` and `max_positions`, one `forward` per group, results in
+/// input order. A group whose forward pass fails gives that error to each of its documents.
 pub(crate) fn run(
     texts: &[&str],
     strategy: Strategy,
+    max_positions: usize,
     forward: impl Fn(&[&[u16]]) -> Result<Vec<RawScores>, Error> + Sync,
 ) -> Vec<Result<Scored, Error>> {
     // For single-document passes (the CPU default), fuse clean -> tokenize -> chunk -> forward per
@@ -223,7 +226,7 @@ pub(crate) fn run(
         &order,
         &positions,
         strategy.docs_per_forward.get(),
-        MAX_TOKEN_POSITIONS_PER_PASS,
+        max_positions,
     )
     .into_iter()
     .map(|range| &order[range])
@@ -326,7 +329,12 @@ mod tests {
             Strategy::SEQUENTIAL,
             Strategy::new(docs(4), Concurrency::Sequential),
         ] {
-            let scored = run(&["short text", long.as_str()], strategy, zeros);
+            let scored = run(
+                &["short text", long.as_str()],
+                strategy,
+                MAX_TOKEN_POSITIONS_PER_PASS,
+                zeros,
+            );
             let (short, long) = (scored[0].as_ref().unwrap(), scored[1].as_ref().unwrap());
             assert!(!short.truncated);
             assert!(long.truncated, "{strategy:?}");
@@ -362,6 +370,7 @@ mod tests {
         let scored = run(
             &texts,
             Strategy::new(docs(16), Concurrency::Sequential),
+            MAX_TOKEN_POSITIONS_PER_PASS,
             budget_forward,
         );
         assert_eq!(scored.len(), 16);
@@ -389,7 +398,7 @@ mod tests {
             Strategy::SEQUENTIAL,
             Strategy::new(docs(2), Concurrency::Sequential),
         ] {
-            let scored = run(&texts, strategy, failing);
+            let scored = run(&texts, strategy, MAX_TOKEN_POSITIONS_PER_PASS, failing);
             let failed: Vec<bool> = scored.iter().map(Result::is_err).collect();
             assert_eq!(failed, [false, true, false, true], "{strategy:?}");
         }
@@ -399,7 +408,12 @@ mod tests {
     fn an_input_past_the_byte_cap_is_read_only_up_to_it() {
         // Whitespace collapses in cleaning, so this is far past the byte cap but few tokens.
         let text = format!("start {} end", " ".repeat(MAX_INPUT_BYTES));
-        let scored = run(&[text.as_str()], Strategy::SEQUENTIAL, zeros);
+        let scored = run(
+            &[text.as_str()],
+            Strategy::SEQUENTIAL,
+            MAX_TOKEN_POSITIONS_PER_PASS,
+            zeros,
+        );
         let scored = scored[0].as_ref().unwrap();
         assert!(scored.truncated);
         assert!(
