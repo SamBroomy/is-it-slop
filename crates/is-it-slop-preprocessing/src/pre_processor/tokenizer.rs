@@ -1,8 +1,8 @@
 //! Text tokenization with the embedded `joint-32k` byte-level BPE.
 //!
-//! The byte-pair automaton (32,768 tokens, rank = id) is built from `assets/joint-32k.tiktoken.gz`
-//! by `build.rs`, embedded, and deserialized once on first use. Text is split with the `o200k`
-//! pre-tokenization pattern, then each piece is encoded by the `bpe` crate; the pattern and ranks
+//! The byte-pair tables (32,768 tokens, rank = id) are derived from `assets/joint-32k.tiktoken.gz`
+//! by `build.rs` and read in place from the binary (see [`super::bpe`]). Text is split with the
+//! `o200k` pre-tokenization pattern, then each piece is byte-pair encoded; the pattern and ranks
 //! match the Hugging Face tokenizer the model trains on. Byte-level BPE has no out-of-vocabulary
 //! tokens.
 //!
@@ -13,15 +13,101 @@
 
 use std::sync::LazyLock;
 
-use bpe::byte_pair_encoding::BytePairEncoding;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use regex_automata::{Anchored, Input, meta::Regex};
 
-use super::{TokenId, VOCAB_SIZE};
+use super::{
+    TokenId, VOCAB_SIZE,
+    bpe::{Node, PAIR_SLOTS, Tables},
+};
 
-/// The serialized automaton `build.rs` writes.
-const AUTOMATON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/joint-32k.bpe"));
+macro_rules! table {
+    ($file:literal) => {
+        include_bytes!(concat!(env!("OUT_DIR"), "/", $file))
+    };
+}
+
+/// The tables `build.rs` writes: little-endian `u16`s and `u32`s, read in place.
+struct Embedded {
+    token_bytes: &'static [u8],
+    token_starts: &'static [[u8; 4]],
+    nodes: &'static [[u8; 8]],
+    labels: &'static [u8],
+    prefixes: &'static [[u8; 2]],
+    splits: &'static [[u8; 4]],
+    pairs: &'static [[u8; 2]],
+}
+
+/// `bytes` as whole `N`-byte words.
+const fn words<const N: usize>(bytes: &'static [u8]) -> &'static [[u8; N]] {
+    let (words, rest) = bytes.as_chunks();
+    assert!(rest.is_empty(), "a table is whole words");
+    words
+}
+
+static TABLES: Embedded = Embedded {
+    token_bytes: table!("token_bytes.bin"),
+    token_starts: words(table!("token_starts.bin")),
+    nodes: words(table!("trie_nodes.bin")),
+    labels: table!("trie_labels.bin"),
+    prefixes: words(table!("prefixes.bin")),
+    splits: words(table!("splits.bin")),
+    pairs: words(table!("pairs.bin")),
+};
+
+const _: () = {
+    assert!(
+        TABLES.token_starts.len() == VOCAB_SIZE + 1,
+        "one start per token, plus the end"
+    );
+    assert!(TABLES.prefixes.len() == VOCAB_SIZE, "one prefix per token");
+    assert!(TABLES.splits.len() == VOCAB_SIZE, "one split per token");
+    assert!(TABLES.pairs.len() == PAIR_SLOTS, "the whole pair table");
+    assert!(
+        TABLES.nodes.len() == TABLES.labels.len(),
+        "one label per trie node"
+    );
+};
+
+const fn u32_at(words: &[[u8; 4]], index: usize) -> usize {
+    u32::from_le_bytes(words[index]) as usize
+}
+
+impl Embedded {
+    fn token_bytes(&self, token: TokenId) -> &'static [u8] {
+        let token = usize::from(token);
+        &self.token_bytes[u32_at(self.token_starts, token)..u32_at(self.token_starts, token + 1)]
+    }
+}
+
+impl Tables for Embedded {
+    fn token_len(&self, token: u16) -> usize {
+        let token = usize::from(token);
+        u32_at(self.token_starts, token + 1) - u32_at(self.token_starts, token)
+    }
+
+    fn node(&self, index: usize) -> Node {
+        Node::from_le_bytes(self.nodes[index])
+    }
+
+    fn labels(&self) -> &[u8] {
+        self.labels
+    }
+
+    fn prefix_of(&self, token: u16) -> u16 {
+        u16::from_le_bytes(self.prefixes[usize::from(token)])
+    }
+
+    fn split(&self, token: u16) -> (u16, u16) {
+        let [l0, l1, r0, r1] = self.splits[usize::from(token)];
+        (u16::from_le_bytes([l0, l1]), u16::from_le_bytes([r0, r1]))
+    }
+
+    fn pair_at(&self, slot: usize) -> u16 {
+        u16::from_le_bytes(self.pairs[slot])
+    }
+}
 
 /// The `o200k` pre-tokenization pattern. The look-ahead `\s+(?!\S)` is rewritten as `\s+\s`
 /// (marked by [`LOOKAHEAD_PATTERN`], so [`Pieces`] drops its last character) plus `\s+$` for the
@@ -43,42 +129,23 @@ const SPLIT_PATTERNS: [&str; 3] = [
 const LOOKAHEAD_PATTERN: usize = 1;
 
 struct Tokenizer {
-    bpe: BytePairEncoding,
     split: Regex,
 }
 
-static TOKENIZER: LazyLock<Tokenizer> = LazyLock::new(Tokenizer::load);
+static TOKENIZER: LazyLock<Tokenizer> = LazyLock::new(|| Tokenizer {
+    split: Regex::new_many(&SPLIT_PATTERNS).expect("the split patterns are valid"),
+});
 
 impl Tokenizer {
-    fn load() -> Self {
-        let bpe: BytePairEncoding = rmp_serde::from_slice(AUTOMATON)
-            .expect("the embedded joint-32k automaton deserializes");
-        assert_eq!(
-            bpe.num_tokens(),
-            VOCAB_SIZE,
-            "joint-32k has {VOCAB_SIZE} tokens"
-        );
-        Self {
-            bpe,
-            split: Regex::new_many(&SPLIT_PATTERNS).expect("the split patterns are valid"),
-        }
-    }
-
     fn encode(&self, text: &str) -> Vec<TokenId> {
-        let mut tokens = Vec::new();
+        let mut ids = Vec::with_capacity(text.len() / 3);
+        let mut reached = Vec::new();
         for piece in self.pieces(text) {
-            // The `bpe` crate speaks `u32`; narrow once here. The dictionary has `VOCAB_SIZE`
-            // entries, so every id it returns is a token.
-            tokens.extend(
-                self.bpe
-                    .encode_via_backtracking(piece.as_bytes())
-                    .into_iter()
-                    .map(|id| {
-                        TokenId::try_from(id).expect("the dictionary only yields vocabulary ids")
-                    }),
-            );
+            TABLES.encode_into(piece.as_bytes(), &mut ids, &mut reached);
         }
-        tokens
+        ids.into_iter()
+            .map(|id| TokenId::new(id).expect("the tables only hold vocabulary ids"))
+            .collect()
     }
 
     const fn pieces<'a>(&'a self, text: &'a str) -> Pieces<'a> {
@@ -192,20 +259,23 @@ pub fn tokenize<T: AsRef<str>>(texts: &[T]) -> Vec<Vec<TokenId>> {
 /// byte length and prefix sums give token positions back in the text.
 #[must_use]
 pub fn token_len(token: TokenId) -> usize {
-    TOKENIZER.bpe.token_len(token.into())
+    TABLES.token_len(token.get())
 }
 
 /// The bytes of one token.
 #[must_use]
 pub fn token_bytes(token: TokenId) -> &'static [u8] {
-    TOKENIZER.bpe.token_bytes(token.into())
+    TABLES.token_bytes(token)
 }
 
 /// Decode token ids back to the bytes they encode.
 #[must_use]
 pub fn decode(tokens: &[TokenId]) -> Vec<u8> {
-    let raw: Vec<u32> = tokens.iter().map(|&token| token.into()).collect();
-    TOKENIZER.bpe.decode_tokens(&raw)
+    tokens
+        .iter()
+        .flat_map(|&token| TABLES.token_bytes(token))
+        .copied()
+        .collect()
 }
 
 #[cfg(feature = "parallel")]
@@ -225,6 +295,57 @@ fn tokenize_strs(texts: &[&str]) -> Vec<Vec<TokenId>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `bpe` crate's encoder over the same dictionary, the reference for [`TABLES`].
+    fn reference() -> bpe::byte_pair_encoding::BytePairEncoding {
+        use std::io::Read;
+        let gzipped = include_bytes!("../../assets/joint-32k.tiktoken.gz");
+        let mut dictionary = String::new();
+        flate2::read::GzDecoder::new(&gzipped[..])
+            .read_to_string(&mut dictionary)
+            .unwrap();
+        let tokens = bpe::byte_pair_encoding::read_tiktoken(&dictionary).unwrap();
+        bpe::byte_pair_encoding::BytePairEncoding::from_dictionary(
+            tokens,
+            Some(8_950_938_444_818_179_001),
+        )
+    }
+
+    #[test]
+    fn tables_encode_like_the_bpe_crate() {
+        let reference = reference();
+        let encode = |bytes: &[u8]| {
+            let mut ids = Vec::new();
+            TABLES.encode_into(bytes, &mut ids, &mut Vec::new());
+            ids.into_iter().map(u32::from).collect::<Vec<_>>()
+        };
+        // Runs of random tokens, so merges straddle token boundaries.
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut bytes = Vec::new();
+        for _ in 0..20_000 {
+            bytes.clear();
+            for _ in 0..=state % 12 {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let id = TokenId::new(u16::try_from(state % VOCAB_SIZE as u64).unwrap()).unwrap();
+                bytes.extend(token_bytes(id));
+            }
+            assert_eq!(
+                encode(&bytes),
+                reference.encode_via_backtracking(&bytes),
+                "{bytes:?}"
+            );
+        }
+        let text = "Byte-pair encoding: don't re-merge 1234567 tokens\u{2014}naïve café 🦀!\n\n  ";
+        for piece in TOKENIZER.pieces(text) {
+            assert_eq!(
+                encode(piece.as_bytes()),
+                reference.encode_via_backtracking(piece.as_bytes())
+            );
+        }
+    }
+
     #[test]
     fn test_tokenize_basic() {
         let texts = vec!["Hello world", "Test"];

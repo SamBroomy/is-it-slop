@@ -5,6 +5,7 @@
 //!
 //! Chunking lives in [`crate::encoder`]: documents become fixed-size token grids there, and the
 //! model's dynamic chunk axis takes arbitrarily many chunks per document.
+mod bpe;
 mod cleaner;
 mod rewrite;
 mod token_id;

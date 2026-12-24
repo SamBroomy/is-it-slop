@@ -29,20 +29,21 @@ parallel     = ["dep:rayon"]
 training     = []
 
 [dependencies]
-bpe            = { workspace = true }
 rayon          = { workspace = true, optional = true }
 regex          = { workspace = true }
 regex-automata = { workspace = true }
-rmp-serde      = { workspace = true }
 serde          = { workspace = true }
 serde_json     = { workspace = true }
 thiserror      = { workspace = true }
 
+[dev-dependencies]
+# The reference encoder the embedded tables are checked against.
+bpe    = { workspace = true, features = ["tiktoken"] }
+flate2 = { workspace = true }
+
 [build-dependencies]
-bpe       = { workspace = true, features = ["tiktoken"] }
-flate2    = { workspace = true }
-rmp-serde = { workspace = true }
-serde     = { workspace = true }
+bpe    = { workspace = true, features = ["tiktoken"] }
+flate2 = { workspace = true }
 
 [lints]
 workspace = true
