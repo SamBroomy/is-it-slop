@@ -19,7 +19,8 @@ lint:
     clang-format --dry-run --Werror include/*.h tests/*.c
     # Nix's mkShellNoCC omits macOS SDK headers unless SDKROOT points at the host SDK.
     if [ "$(uname -s)" = Darwin ] && [ -z "${SDKROOT:-}" ]; then
-        export SDKROOT="$(xcrun --show-sdk-path)"
+        sdk=$(xcrun --show-sdk-path)
+        export SDKROOT="$sdk"
     fi
     clang-tidy --quiet include/*.h tests/*.c
     cppcheck --error-exitcode=1 --std=c99 --enable=warning,style,performance,portability --suppress=missingIncludeSystem -I include tests/test_c_api.c
