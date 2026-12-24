@@ -1,7 +1,17 @@
 //! One forward pass over a group of encoded documents.
 
-use burn::tensor::{DataError, Device, Int, Tensor, TensorReadError};
-use is_it_slop_model::ConvLex;
+#[cfg(any(feature = "cuda", feature = "rocm"))]
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    rc::Rc,
+    sync::{Mutex, PoisonError},
+};
+
+use burn::tensor::{DataError, Device, Int, Tensor, TensorData, TensorReadError, Transaction};
+#[cfg(any(feature = "cuda", feature = "rocm"))]
+use burn::tensor::{Graph, capture};
+use is_it_slop_model::{ConvLex, ConvLexOutput};
 
 use crate::{
     CpuFallback, Error,
@@ -42,12 +52,12 @@ pub(crate) fn run_for(
             backend,
             fallback::state(backend),
             fallback::monotonic_now,
-            || run_with(model_for(backend), device, docs),
+            || run_for_model(backend, model_for(backend), device, docs),
             || run_group_on_cpu(docs),
         );
     }
 
-    run_with(model_for(backend), device, docs).map_err(|failure| failure.on(backend))
+    run_for_model(backend, model_for(backend), device, docs).map_err(|failure| failure.on(backend))
 }
 
 /// Load the model's kernels for the default pass shape on `backend` without reading any real input.
@@ -57,12 +67,18 @@ pub(crate) fn prewarm(
     device: &Device,
     model: &ConvLex,
 ) -> Result<(), ForwardError> {
+    #[cfg(any(feature = "cuda", feature = "rocm"))]
+    let _device_guard = matches!(backend, Backend::Cuda | Backend::Rocm).then(|| {
+        GRAPH_DEVICE_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    });
     let batch = super::Strategy::for_backend(backend)
         .docs_per_forward()
         .get();
     let chunk = vec![0_u16; ENCODER.chunk_size()];
     let docs: Vec<&[u16]> = std::iter::repeat_n(chunk.as_slice(), batch).collect();
-    run_with(model, device, &docs).map(|_| ())
+    run_eager(model, device, &docs).map(|_| ())
 }
 
 /// Fallback report for `backend`, or `None` when it is Flex or has never failed.
@@ -95,7 +111,7 @@ fn run_group_on_cpu(docs: &[&[u16]]) -> Result<Vec<RawScores>, Error> {
 
 #[cfg(accelerated)]
 fn run_on_cpu(docs: &[&[u16]]) -> Result<Vec<RawScores>, Error> {
-    run_with(flex_model(), &Device::flex(), docs).map_err(|failure| failure.on(Backend::Flex))
+    run_eager(flex_model(), &Device::flex(), docs).map_err(|failure| failure.on(Backend::Flex))
 }
 
 /// Errors returned while reading the model's output tensors back to the host.
@@ -109,7 +125,7 @@ pub(crate) enum ForwardError {
         #[source]
         source: Box<TensorReadError>,
     },
-    /// Converting the readback tensor to floats failed.
+    /// Converting a readback tensor to floats failed.
     #[error("decoding {what} {dims:?}: {source}")]
     Decode {
         what: &'static str,
@@ -129,17 +145,11 @@ impl ForwardError {
     }
 }
 
-/// Read a tensor back to the host, reporting a device failure instead of panicking.
-fn read<const D: usize>(tensor: Tensor<D>, what: &'static str) -> Result<Vec<f32>, ForwardError> {
-    let dims = tensor.dims().to_vec();
-    let data = tensor
-        .try_into_data_as::<f32>()
-        .map_err(|source| ForwardError::Read {
-            what,
-            dims: dims.clone(),
-            source: Box::new(source),
-        })?;
-    data.try_into_vec::<f32>()
+/// Convert one `TensorData` returned by a readback transaction to `Vec<f32>`.
+fn decode_f32(data: TensorData, what: &'static str) -> Result<Vec<f32>, ForwardError> {
+    let dims = data.shape().to_vec();
+    data.convert::<f32>()
+        .try_into_vec::<f32>()
         .map_err(|source| ForwardError::Decode {
             what,
             dims,
@@ -147,11 +157,37 @@ fn read<const D: usize>(tensor: Tensor<D>, what: &'static str) -> Result<Vec<f32
         })
 }
 
-fn run_with(
-    model: &ConvLex,
-    device: &Device,
+/// Effective token length per chunk for a pass.
+///
+/// When every document in the group fits in one chunk (`max_chunks == 1`), trailing padding past
+/// the longest document's last real token has no effect on any layer once one pad token is kept so
+/// the lexical branch's boundary pair `(real_len - 1, real_len)` matches the full chunk. On Flex,
+/// trim to the exact needed length; on accelerators, bucket to powers of two (`32, 64, 128, 256`)
+/// so kernels are compiled at most once per bucket instead of once per exact length.
+fn effective_chunk_len(
     docs: &[&[u16]],
-) -> Result<Vec<RawScores>, ForwardError> {
+    max_chunks: usize,
+    chunk_size: usize,
+    pad: u16,
+    device: &Device,
+) -> usize {
+    if max_chunks > 1 {
+        return chunk_size;
+    }
+    let max_real = docs
+        .iter()
+        .map(|doc| doc.iter().rposition(|&id| id != pad).map_or(0, |i| i + 1))
+        .max()
+        .unwrap_or(0);
+    let exact = (max_real + 1).clamp(2, chunk_size);
+    if *device == Device::flex() {
+        exact
+    } else {
+        exact.max(32).next_power_of_two().min(chunk_size)
+    }
+}
+
+fn pack_ids(docs: &[&[u16]], device: &Device) -> (Vec<i32>, usize, usize, usize, usize, u16) {
     let chunk_size = ENCODER.chunk_size();
     let pad = ENCODER.pad_id();
     let batch = docs.len();
@@ -160,35 +196,237 @@ fn run_with(
         .map(|doc| doc.len() / chunk_size)
         .max()
         .expect("a group has at least one document");
+    let eff_len = effective_chunk_len(docs, max_chunks, chunk_size, pad, device);
 
-    let mut ids = vec![i64::from(pad); batch * max_chunks * chunk_size];
+    let mut ids = vec![i32::from(pad); batch * max_chunks * eff_len];
     for (row, doc) in docs.iter().enumerate() {
         debug_assert_eq!(
             doc.len() % chunk_size,
             0,
             "a document's ids are whole chunks"
         );
-        let start = row * max_chunks * chunk_size;
-        for (slot, &id) in ids[start..start + doc.len()].iter_mut().zip(*doc) {
-            *slot = i64::from(id);
+        let start = row * max_chunks * eff_len;
+        let copy_len = doc.len().min(max_chunks * eff_len);
+        for (slot, &id) in ids[start..start + copy_len]
+            .iter_mut()
+            .zip(&doc[..copy_len])
+        {
+            *slot = i32::from(id);
         }
     }
-    let ids = Tensor::<1, Int>::from_ints(ids.as_slice(), device)
-        .reshape([batch, max_chunks, chunk_size]);
+    (ids, batch, max_chunks, eff_len, chunk_size, pad)
+}
 
+#[cfg(any(feature = "cuda", feature = "rocm"))]
+type GraphKey = (Backend, usize, usize, usize);
+
+#[cfg(any(feature = "cuda", feature = "rocm"))]
+type ForwardClosure = Box<dyn FnMut() -> ConvLexOutput>;
+
+#[cfg(any(feature = "cuda", feature = "rocm"))]
+struct CapturedGraph {
+    key: GraphKey,
+    ids_buf: Rc<RefCell<Tensor<3, Int>>>,
+    graph: Graph<ConvLexOutput, ForwardClosure>,
+}
+
+/// Per-thread cache of captured hardware graphs (CUDA/HIP) keyed by `(backend, batch, chunks,
+/// len)`.
+///
+/// Storing graphs thread-locally keeps `ids_buf` on the exact `burn-fusion` `StreamId` that
+/// captured it, so `Tensor::inplace(slice_assign)` writes the captured device buffer in place
+/// instead of triggering a cross-stream shared-view copy. Capturing on the second call for a shape
+/// keeps one-off calls free of warmup cost, and capping to launch-bound shapes (`<= 4096` tokens)
+/// keeps pinned pool memory small and avoids eviction thrashing on compute-bound batches.
+#[cfg(any(feature = "cuda", feature = "rocm"))]
+#[derive(Default)]
+struct GraphCache {
+    seen_once: HashSet<GraphKey>,
+    failed: HashSet<GraphKey>,
+    entries: Vec<CapturedGraph>,
+}
+
+#[cfg(any(feature = "cuda", feature = "rocm"))]
+const MAX_CACHED_GRAPHS: usize = 16;
+#[cfg(any(feature = "cuda", feature = "rocm"))]
+const MAX_GRAPH_TOKENS: usize = 4_096;
+
+/// Serializes CUDA/HIP forward passes across threads so `CU_STREAM_CAPTURE_MODE_GLOBAL` is never
+/// aborted by a concurrent allocation or sync from another thread.
+#[cfg(any(feature = "cuda", feature = "rocm"))]
+static GRAPH_DEVICE_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(any(feature = "cuda", feature = "rocm"))]
+thread_local! {
+    static GRAPH_CACHE: RefCell<GraphCache> = RefCell::new(GraphCache::default());
+}
+
+fn run_for_model(
+    backend: Backend,
+    model: &'static ConvLex,
+    device: &Device,
+    docs: &[&[u16]],
+) -> Result<Vec<RawScores>, ForwardError> {
+    #[cfg(any(feature = "cuda", feature = "rocm"))]
+    if matches!(backend, Backend::Cuda | Backend::Rocm) {
+        return run_with_graph(backend, model, device, docs);
+    }
+    let _ = backend;
+    run_eager(model, device, docs)
+}
+
+#[cfg(any(feature = "cuda", feature = "rocm"))]
+fn run_with_graph(
+    backend: Backend,
+    model: &'static ConvLex,
+    device: &Device,
+    docs: &[&[u16]],
+) -> Result<Vec<RawScores>, ForwardError> {
+    let (ids, batch, max_chunks, eff_len, chunk_size, pad) = pack_ids(docs, device);
+    let key = (backend, batch, max_chunks, eff_len);
+    let _device_guard = GRAPH_DEVICE_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+
+    GRAPH_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+
+        // Cache hit: refresh the captured input buffer in place, replay, and read outputs before
+        // releasing the device lock.
+        if let Some(pos) = cache.entries.iter().position(|entry| entry.key == key) {
+            let last = cache.entries.len() - 1;
+            if pos != last {
+                let entry = cache.entries.remove(pos);
+                cache.entries.push(entry);
+            }
+            let entry = cache.entries.last_mut().expect("non-empty cache");
+            let fresh = Tensor::<1, Int>::from_ints(ids.as_slice(), device)
+                .reshape([batch, max_chunks, eff_len]);
+            {
+                let mut buf = entry.ids_buf.borrow_mut();
+                debug_assert!(
+                    buf.can_mut(),
+                    "captured graph input buffer must be uniquely owned for in-place refresh"
+                );
+                buf.inplace(|t| t.slice_assign([0..batch, 0..max_chunks, 0..eff_len], fresh));
+            }
+            // SAFETY: `entry.ids_buf` and `entry.graph.output()` stay alive for the lifetime of
+            // `entry`, `model` is `'static`, `GRAPH_DEVICE_LOCK` serializes all device work, and
+            // `GRAPH_CACHE` is thread-local so refreshes and replays share the capture stream.
+            let output = unsafe { entry.graph.replay() };
+            return read_outputs(output, docs, batch, max_chunks, eff_len, chunk_size, pad);
+        }
+
+        // Compute-bound shape, previously failed capture, or first time seen: run eagerly.
+        if ids.len() > MAX_GRAPH_TOKENS
+            || cache.failed.contains(&key)
+            || cache.seen_once.insert(key)
+        {
+            let tensor = Tensor::<1, Int>::from_ints(ids.as_slice(), device)
+                .reshape([batch, max_chunks, eff_len]);
+            let output = model.forward(tensor);
+            return read_outputs(&output, docs, batch, max_chunks, eff_len, chunk_size, pad);
+        }
+
+        // Second time seeing this launch-bound shape: capture a hardware graph.
+        let ids_buf = Rc::new(RefCell::new(
+            Tensor::<1, Int>::from_ints(ids.as_slice(), device)
+                .reshape([batch, max_chunks, eff_len]),
+        ));
+        let ids_for_closure = Rc::clone(&ids_buf);
+        let closure: ForwardClosure = Box::new(move || {
+            let input = ids_for_closure.borrow().clone();
+            model.forward(input)
+        });
+        let mut graph = capture(device, closure);
+        if !graph.is_hardware() {
+            cache.failed.insert(key);
+            return read_outputs(
+                graph.output(),
+                docs,
+                batch,
+                max_chunks,
+                eff_len,
+                chunk_size,
+                pad,
+            );
+        }
+
+        // The capture run records without executing, so replay once to populate `graph.output()`.
+        // SAFETY: same invariants as above; `ids_buf` is still alive and holds `ids`.
+        let output = unsafe { graph.replay() };
+        let scores = read_outputs(output, docs, batch, max_chunks, eff_len, chunk_size, pad)?;
+        if cache.entries.len() >= MAX_CACHED_GRAPHS {
+            let evicted = cache.entries.remove(0);
+            cache.seen_once.remove(&evicted.key);
+        }
+        cache.entries.push(CapturedGraph {
+            key,
+            ids_buf,
+            graph,
+        });
+        Ok(scores)
+    })
+}
+
+fn run_eager(
+    model: &ConvLex,
+    device: &Device,
+    docs: &[&[u16]],
+) -> Result<Vec<RawScores>, ForwardError> {
+    let (ids, batch, max_chunks, eff_len, chunk_size, pad) = pack_ids(docs, device);
+    let ids =
+        Tensor::<1, Int>::from_ints(ids.as_slice(), device).reshape([batch, max_chunks, eff_len]);
     let output = model.forward(ids);
+    read_outputs(&output, docs, batch, max_chunks, eff_len, chunk_size, pad)
+}
 
-    let doc_logits = read(output.doc_logits, "document logits")?;
-    let syn_logits = read(output.syn_logits, "structure logits")?;
-    let lex_logits = read(output.lex_logits, "word-choice logits")?;
+fn read_outputs(
+    output: &ConvLexOutput,
+    docs: &[&[u16]],
+    batch: usize,
+    max_chunks: usize,
+    eff_len: usize,
+    chunk_size: usize,
+    pad: u16,
+) -> Result<Vec<RawScores>, ForwardError> {
     let [_, _, n_buckets] = output.chunk_bucket_logits.dims();
     debug_assert_eq!(
         n_buckets, BUCKETS,
         "ConvLexV2 emits 15 ordered AI-fraction buckets"
     );
-    let chunk_bucket_logits = read(output.chunk_bucket_logits, "chunk bucket logits")?;
-    let chunk_mixed_logits = read(output.chunk_mixed_logits, "chunk mixed logits")?;
-    let token_logits = read(output.pos_logits, "token logits")?;
+
+    // Read all output tensors in a single transaction so accelerators synchronize once per pass
+    // instead of six times.
+    let [
+        doc_data,
+        syn_data,
+        lex_data,
+        bucket_data,
+        mixed_data,
+        token_data,
+    ]: [TensorData; 6] = Transaction::default()
+        .register(output.doc_logits.clone())
+        .register(output.syn_logits.clone())
+        .register(output.lex_logits.clone())
+        .register(output.chunk_bucket_logits.clone())
+        .register(output.chunk_mixed_logits.clone())
+        .register(output.pos_logits.clone())
+        .try_execute()
+        .map_err(|source| ForwardError::Read {
+            what: "model outputs",
+            dims: vec![batch, max_chunks, eff_len],
+            source: Box::new(TensorReadError::Execution(source)),
+        })?
+        .try_into()
+        .expect("transaction returns one TensorData per registered tensor");
+
+    let doc_logits = decode_f32(doc_data, "document logits")?;
+    let syn_logits = decode_f32(syn_data, "structure logits")?;
+    let lex_logits = decode_f32(lex_data, "word-choice logits")?;
+    let chunk_bucket_logits = decode_f32(bucket_data, "chunk bucket logits")?;
+    let chunk_mixed_logits = decode_f32(mixed_data, "chunk mixed logits")?;
+    let token_logits = decode_f32(token_data, "token logits")?;
 
     // Each document's real chunks are a contiguous prefix of length `doc.len() / chunk_size`
     // (always at least 1 because empty-after-cleaning inputs get slot 0). Verify against the
@@ -197,6 +435,7 @@ fn run_with(
     {
         let chunk_mask: Vec<bool> = output
             .chunk_mask
+            .clone()
             .int()
             .try_into_data()
             .map_err(|source| ForwardError::Read {
@@ -234,7 +473,7 @@ fn run_with(
 
             // Padding only fills the end of the last chunk, so the real tokens are a prefix.
             let real_tokens = doc.iter().filter(|&&id| id != pad).count();
-            let first_token = row * max_chunks * chunk_size;
+            let first_token = row * max_chunks * eff_len;
             let tok_slice = &token_logits[first_token * 3..(first_token + real_tokens) * 3];
             let tokens: Vec<[f32; 3]> = tok_slice.as_chunks::<3>().0.to_vec();
 

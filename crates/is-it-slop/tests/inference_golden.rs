@@ -20,16 +20,23 @@ use std::path::PathBuf;
 use is_it_slop::{Analysis, Backend, Chunk, Detector, tuning::Strategy};
 use is_it_slop_preprocessing::pre_processor::tokenize;
 
-/// The goldens come from the CPU backend; GPU kernels sum in a different order and drift by
-/// around 1e-4.
-const TOLERANCE: f32 = if cfg!(accelerated) { 1e-3 } else { 1e-5 };
+/// The goldens come from the CPU backend (F32). F32 GPUs sum in a different order and drift by
+/// ~1e-4; F16 GPUs (WGPU/Vulkan/Metal) drift up to ~4e-3 on unsaturated chunks.
+fn tolerance_for(backend: Backend) -> f32 {
+    match backend {
+        Backend::Flex => 1e-5,
+        Backend::Wgpu | Backend::Vulkan | Backend::Metal => 5e-3,
+        Backend::Auto => unreachable!("golden test resolves a concrete backend"),
+        _ => 1e-3,
+    }
+}
 
 /// Chunk counts the corpus is sampled at; each is served by the nearest real document whose
 /// scores are least saturated.
 const TARGET_CHUNKS: [usize; 7] = [1, 2, 4, 7, 8, 9, 12];
 
-/// A probability this close to 0 or 1 cannot register a regression at [`TOLERANCE`]: a shift of
-/// several logits moves it by less than the tolerance, so such cases are avoided when selecting.
+/// A probability this close to 0 or 1 cannot register a regression at the CPU tolerance: a shift
+/// of several logits moves it by less than the tolerance, so such cases are avoided when selecting.
 const SATURATED: f32 = 1e-3;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -177,10 +184,10 @@ fn record(predictor: &Detector) -> Golden {
     Golden { cases }
 }
 
-fn assert_matches(case: &Case, got: &Analysis<'_>, how: &str) {
+fn assert_matches(case: &Case, got: &Analysis<'_>, how: &str, tolerance: f32) {
     let doc = got.ai_probability();
     assert!(
-        (doc - case.doc_ai_probability).abs() <= TOLERANCE,
+        (doc - case.doc_ai_probability).abs() <= tolerance,
         "{} via {how}: document {doc} vs golden {}",
         case.name,
         case.doc_ai_probability
@@ -194,7 +201,7 @@ fn assert_matches(case: &Case, got: &Analysis<'_>, how: &str) {
     );
     for (i, (got, want)) in chunks.iter().zip(&case.chunk_ai_probabilities).enumerate() {
         assert!(
-            (got - want).abs() <= TOLERANCE,
+            (got - want).abs() <= tolerance,
             "{} via {how}: chunk {i} {got} vs golden {want}",
             case.name
         );
@@ -215,7 +222,7 @@ fn assert_matches(case: &Case, got: &Analysis<'_>, how: &str) {
         ("human", shares.human(), case.human_share),
     ] {
         assert!(
-            (got - want).abs() <= 2.0 * step + TOLERANCE,
+            (got - want).abs() <= 2.0 * step + tolerance,
             "{} via {how}: {name} share {got} vs golden {want}",
             case.name
         );
@@ -261,21 +268,28 @@ fn shipped_model_reproduces_the_golden_outputs() {
     .expect("fixture parses");
     assert!(golden.cases.len() >= 10, "fixture looks truncated");
 
+    let tolerance = tolerance_for(backend);
+
     // One at a time.
     for case in &golden.cases {
         let got = predictor.analyze(&case.text).expect("analyze");
-        assert_matches(case, &got, "analyze");
+        assert_matches(case, &got, "analyze", tolerance);
     }
 
     // All together, both batch entry points, in input order.
     let texts: Vec<&str> = golden.cases.iter().map(|c| c.text.as_str()).collect();
     let batch = predictor.analyze_batch(&texts).expect("analyze_batch");
     for (case, got) in golden.cases.iter().zip(&batch) {
-        assert_matches(case, got, "analyze_batch");
+        assert_matches(case, got, "analyze_batch", tolerance);
     }
     let each = predictor.analyze_each(&texts);
     for (case, got) in golden.cases.iter().zip(&each) {
-        assert_matches(case, got.as_ref().expect("analyze_each"), "analyze_each");
+        assert_matches(
+            case,
+            got.as_ref().expect("analyze_each"),
+            "analyze_each",
+            tolerance,
+        );
     }
     // Explicitly select the primary backend's policy for the whole batch as well.
     let primary = predictor
@@ -287,6 +301,7 @@ fn shipped_model_reproduces_the_golden_outputs() {
             case,
             got.as_ref().expect("analyze_each with strategy"),
             "with_strategy(default)",
+            tolerance,
         );
     }
 }

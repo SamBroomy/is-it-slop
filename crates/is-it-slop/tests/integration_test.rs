@@ -204,13 +204,18 @@ fn test_batch_vs_single_consistency() {
         .map(|&text| predictor.analyze(text).unwrap())
         .collect();
 
-    // Results should match
+    // Results should match (GPU backends sum across a batch in a different order and F16 rounds
+    // more coarsely than F32).
+    let tol = match predictor.backend_info().backend {
+        is_it_slop::Backend::Flex => 1e-6,
+        _ => 1e-3,
+    };
     assert_eq!(batch_results.len(), single_results.len());
     for (batch, single) in batch_results.iter().zip(single_results.iter()) {
         let diff = (batch.ai_probability() - single.ai_probability()).abs();
         assert!(
-            diff < 1e-6,
-            "Batch and single predictions should match (diff = {diff:e})"
+            diff < tol,
+            "Batch and single predictions should match (diff = {diff:e}, tol = {tol:e})"
         );
         assert_eq!(
             batch.classification(),
@@ -523,16 +528,23 @@ fn a_large_automatic_call_matches_the_named_device() {
             .map(|result| result.expect("every document scores").ai_probability())
             .collect()
     };
+    let primary = is_it_slop::available_backends()[0];
+    let tol = match primary {
+        is_it_slop::Backend::Wgpu | is_it_slop::Backend::Vulkan | is_it_slop::Backend::Metal => {
+            5e-3
+        }
+        _ => 1e-3,
+    };
     let automatic = scores(&is_it_slop::Detector::new());
     let on_device = scores(
         &is_it_slop::Detector::new()
-            .with_backend(is_it_slop::available_backends()[0])
+            .with_backend(primary)
             .expect("the preferred backend"),
     );
     assert_eq!(automatic.len(), docs.len());
     for (i, (want, got)) in on_device.iter().zip(&automatic).enumerate() {
         assert!(
-            (want - got).abs() < 1e-3,
+            (want - got).abs() < tol,
             "document {i}: named device {want}, automatic {got}"
         );
     }

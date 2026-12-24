@@ -8,6 +8,8 @@ use std::sync::LazyLock;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use burn::tensor::Device;
+#[cfg(accelerated)]
+use burn::tensor::FloatDType;
 pub(crate) use is_it_slop_model::pretrained::{
     CRF_GAMMA, CRF_LAMBDA, CRF_MIN_RUN, CRF_UNARY_BIAS, CRF_UNARY_WEIGHT, DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD, SHORT_TEXT_WARNING_TOKENS, document_temperature,
@@ -106,8 +108,23 @@ impl ModelSlot {
         if let Some(model) = self.model.get() {
             return Ok(model);
         }
-        let loaded = pretrained::try_load(&device_for(backend))?;
+        let loaded = pretrained::try_load_with_dtype(&device_for(backend), compute_dtype(backend))?;
         Ok(self.model.get_or_init(|| loaded))
+    }
+}
+
+/// Compute precision for an accelerated backend.
+///
+/// `Wgpu`, `Vulkan` and `Metal` run in `F16` (+19–52% faster on Vulkan/wgpu, holdout AUC delta
+/// `-3e-6` across 23,869 documents). `Cuda` and `Rocm` stay in `F32` so `cubek-matmul` uses TF32
+/// Tensor Cores automatically; without per-process autotune its `F16`/`BF16` fallback is ~2x
+/// slower on Blackwell.
+#[cfg(accelerated)]
+fn compute_dtype(backend: Backend) -> FloatDType {
+    match backend {
+        Backend::Wgpu | Backend::Vulkan | Backend::Metal => FloatDType::F16,
+        Backend::Cuda | Backend::Rocm | Backend::Flex => FloatDType::F32,
+        Backend::Auto => unresolved_backend(),
     }
 }
 
