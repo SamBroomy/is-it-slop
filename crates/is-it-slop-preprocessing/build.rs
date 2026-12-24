@@ -204,6 +204,25 @@ fn le<T: Copy, const N: usize>(values: &[T], to_le: fn(T) -> [u8; N]) -> Vec<u8>
     values.iter().flat_map(|&value| to_le(value)).collect()
 }
 
+/// Token byte strings from a tiktoken file: one `<base64 token> <rank>` line per token, in rank
+/// order, so a token's id is its line number.
+fn read_tiktoken(dictionary: &str) -> Vec<Vec<u8>> {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    dictionary
+        .lines()
+        .enumerate()
+        .map(|(id, line)| {
+            let (token, rank) = line
+                .split_once(' ')
+                .unwrap_or_else(|| panic!("line {id} is `<token> <rank>`"));
+            assert_eq!(rank.parse(), Ok(id), "line {id} holds rank {rank}");
+            BASE64_STANDARD
+                .decode(token)
+                .unwrap_or_else(|error| panic!("line {id} is not base64: {error}"))
+        })
+        .collect()
+}
+
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=src/pre_processor/bpe.rs");
@@ -214,9 +233,7 @@ fn main() {
     flate2::read::GzDecoder::new(gzipped.as_slice())
         .read_to_string(&mut dictionary)
         .expect("the joint-32k dictionary decompresses");
-    let tokens = ::bpe::byte_pair_encoding::read_tiktoken(&dictionary)
-        .expect("the joint-32k dictionary is tiktoken");
-    let built = build(&tokens);
+    let built = build(&read_tiktoken(&dictionary));
 
     let out = env::var("OUT_DIR").expect("cargo sets OUT_DIR");
     let out = Path::new(&out);

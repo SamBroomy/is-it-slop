@@ -308,21 +308,35 @@ fn tokenize_strs(texts: &[&str]) -> Vec<Vec<TokenId>> {
 
 #[cfg(test)]
 mod tests {
+    use ::bpe::byte_pair_encoding::{BytePairEncoding as ReferenceBpe, read_tiktoken};
+
     use super::*;
 
-    /// The `bpe` crate's encoder over the same dictionary, the reference for [`TABLES`].
-    fn reference() -> bpe::byte_pair_encoding::BytePairEncoding {
+    /// The `bpe` crate's encoder over the same dictionary, the reference for [`TABLES`]. It also
+    /// parses the dictionary independently of `build.rs`.
+    fn reference() -> ReferenceBpe {
         use std::io::Read;
         let gzipped = include_bytes!("../../assets/joint-32k.tiktoken.gz");
         let mut dictionary = String::new();
         flate2::read::GzDecoder::new(&gzipped[..])
             .read_to_string(&mut dictionary)
             .unwrap();
-        let tokens = bpe::byte_pair_encoding::read_tiktoken(&dictionary).unwrap();
-        bpe::byte_pair_encoding::BytePairEncoding::from_dictionary(
-            tokens,
-            Some(8_950_938_444_818_179_001),
-        )
+        let tokens = read_tiktoken(&dictionary).unwrap();
+        ReferenceBpe::from_dictionary(tokens, Some(8_950_938_444_818_179_001))
+    }
+
+    #[test]
+    fn tables_hold_the_bpe_crate_vocabulary() {
+        let reference = reference();
+        assert_eq!(reference.num_tokens(), VOCAB_SIZE);
+        for id in 0..u16::try_from(VOCAB_SIZE).unwrap() {
+            let token = TokenId::new(id).unwrap();
+            assert_eq!(
+                token_bytes(token),
+                reference.token_bytes(u32::from(id)),
+                "token {id}"
+            );
+        }
     }
 
     #[test]

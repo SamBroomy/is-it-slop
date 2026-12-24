@@ -42,7 +42,7 @@ bpe    = { workspace = true, features = ["tiktoken"] }
 flate2 = { workspace = true }
 
 [build-dependencies]
-bpe    = { workspace = true, features = ["tiktoken"] }
+base64 = { workspace = true, features = ["std"] }
 flate2 = { workspace = true }
 
 [lints]
