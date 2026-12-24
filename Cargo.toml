@@ -53,7 +53,6 @@ regex              = { version = "1.12.2", default-features = false, features = 
     "std",
 ] }
 regex-automata     = "0.4"
-rmp-serde          = "1"
 safetensors        = "0.8"
 semver             = "1"
 serde              = { version = "1.0.228", features = ["derive"] }

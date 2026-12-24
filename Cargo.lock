@@ -4023,7 +4023,6 @@ dependencies = [
  "rayon",
  "regex",
  "regex-automata",
- "rmp-serde",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
