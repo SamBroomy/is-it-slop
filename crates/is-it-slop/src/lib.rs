@@ -707,14 +707,14 @@ mod tests {
     fn every_strategy_gives_the_single_document_answer() {
         use tuning::{Concurrency, Strategy};
 
-        // GPU kernels pick different reduction orders for different batch shapes, so their
-        // scores drift further between strategies than the CPU's.
-        const BATCHING_TOLERANCE: f32 = if cfg!(accelerated) { 1e-3 } else { 1e-5 };
+        let backend = available_backends()[0];
+        let detector = Detector::new().with_backend(backend).unwrap();
+        let tol = batch_tolerance(backend);
 
-        // Grouped passes pad documents to the longest in their group and may reorder them by
-        // length; the results must still be the single-document ones, in input order.
-        let long =
-            "Grouping puts this long document next to short ones in a padded pass. ".repeat(60);
+        // Grouped passes reorder documents by length and pack chunks tightly across a pass; the
+        // results must still match the single-document ones, in input order.
+        let long = "Grouping puts this long document next to short ones in a flat-packed pass. "
+            .repeat(60);
         let texts = [
             "Short one.",
             long.as_str(),
@@ -722,7 +722,7 @@ mod tests {
             "Another short document of a different length entirely.",
             "Mid-length text that spans a little more than the shortest ones do here.",
         ];
-        let alone: Vec<_> = texts.iter().map(|t| analyze(t).ok()).collect();
+        let alone: Vec<_> = texts.iter().map(|t| detector.analyze(t).ok()).collect();
         for strategy in [
             Strategy::SEQUENTIAL,
             Strategy::new(NonZeroUsize::new(1).unwrap(), Concurrency::Concurrent),
@@ -733,7 +733,10 @@ mod tests {
                 Concurrency::Sequential,
             ),
         ] {
-            let grouped = Detector::new().with_strategy(strategy).analyze_each(&texts);
+            let grouped = detector
+                .clone()
+                .with_strategy(strategy)
+                .analyze_each(&texts);
             for (i, (want, got)) in alone.iter().zip(&grouped).enumerate() {
                 match (want, got) {
                     (None, Err(Error::EmptyInput)) => {}
@@ -742,7 +745,7 @@ mod tests {
                             approx::abs_diff_eq!(
                                 want.ai_probability(),
                                 got.ai_probability(),
-                                epsilon = BATCHING_TOLERANCE
+                                epsilon = tol
                             ),
                             "{strategy:?} text {i}: {} vs {}",
                             want.ai_probability(),
@@ -758,7 +761,7 @@ mod tests {
                                 approx::abs_diff_eq!(
                                     w.ai_probability(),
                                     g.ai_probability(),
-                                    epsilon = BATCHING_TOLERANCE
+                                    epsilon = tol
                                 ),
                                 "{strategy:?} text {i} chunk {k}: {} vs {}",
                                 w.ai_probability(),

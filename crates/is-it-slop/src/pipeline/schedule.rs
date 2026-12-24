@@ -13,8 +13,8 @@ use super::{MAX_CHUNKS_PER_DOCUMENT, Scored};
 use crate::{Backend, Error, calibration::RawScores, model::ENCODER, resolved::Resolved};
 
 /// Hard cap on token positions per forward pass (wgpu's 2 GiB storage-buffer limit: `[n, 5*trunk]`
-/// is ~5.6 KiB/position, so 262,144 positions is ~1.5 GiB). Used for explicit `with_strategy`
-/// overrides.
+/// is ~5.6 KiB/position, so 262,144 positions is ~1.5 GiB). Used when a caller explicitly overrides
+/// `docs_per_forward` to a value other than the backend default.
 pub(crate) const MAX_TOKEN_POSITIONS_PER_PASS: usize = 262_144;
 
 /// Default token budget per pass on accelerators (`48` chunks). Keeps short 1-chunk batches at the
