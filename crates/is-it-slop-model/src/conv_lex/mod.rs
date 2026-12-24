@@ -160,8 +160,36 @@ pub struct ConvLexOutput {
     pub pos_logits: Tensor<4>,
 }
 
-/// One chunk's pooled vectors from each branch, plus its 3-class token-level logits.
-struct ChunkEncoding {
+/// Raw outputs for a flat-chunk (ragged) batch where documents have different chunk counts.
+///
+/// Per-chunk and per-token tensors contain only the real chunks (`total_chunks = sum(doc_chunks)`),
+/// eliminating padding waste in the chunk trunk and readbacks.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct FlatConvLexOutput {
+    /// Document logits, `[batch]`: the mean of the two branch logits.
+    pub doc_logits: Tensor<1>,
+    /// Syntactic-branch document logits, `[batch]`.
+    pub syn_logits: Tensor<1>,
+    /// Lexical-branch document logits, `[batch]`.
+    pub lex_logits: Tensor<1>,
+    /// Per-chunk ordered AI-fraction bucket logits, `[total_chunks, n_buckets]`.
+    pub chunk_bucket_logits: Tensor<2>,
+    /// Per-chunk mixed-authorship logits, `[total_chunks]`.
+    pub chunk_mixed_logits: Tensor<1>,
+    /// Which chunk slots are real (slot 0 always counts), `[batch, max_chunks]`.
+    pub chunk_mask: Tensor<2, Bool>,
+    /// 3-class per-token provenance logits `[total_chunks, len, 3]` (`human`, `ai-assisted`,
+    /// `ai-generated`), zero on padding.
+    pub pos_logits: Tensor<3>,
+}
+
+/// Pooled chunk vectors and per-token logits emitted by [`ConvLex::encode_chunks`].
+///
+/// Chunks are independent, so callers may split a flat chunk batch across threads and rejoin the
+/// pieces with [`Self::cat`] before passing the result to [`ConvLex::pool_flat`].
+#[derive(Debug)]
+pub struct ChunkEncoding {
     /// Syntactic chunk vectors, `[n, hidden]`.
     syn: Tensor<2>,
     /// Lexical chunk vectors, `[n, 2 * trunk_dim]`.
@@ -170,6 +198,40 @@ struct ChunkEncoding {
     chunk_real: Tensor<2>,
     /// 3-class per-token provenance logits, `[n, len, 3]`.
     pos: Tensor<3>,
+}
+
+impl ChunkEncoding {
+    /// Concatenate chunk encodings along the chunk axis.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `parts` is empty.
+    #[must_use]
+    pub fn cat(parts: Vec<Self>) -> Self {
+        assert!(
+            !parts.is_empty(),
+            "ChunkEncoding::cat needs at least one part"
+        );
+        if parts.len() == 1 {
+            return parts.into_iter().next().expect("checked non-empty");
+        }
+        let mut syn = Vec::with_capacity(parts.len());
+        let mut lex = Vec::with_capacity(parts.len());
+        let mut chunk_real = Vec::with_capacity(parts.len());
+        let mut pos = Vec::with_capacity(parts.len());
+        for part in parts {
+            syn.push(part.syn);
+            lex.push(part.lex);
+            chunk_real.push(part.chunk_real);
+            pos.push(part.pos);
+        }
+        Self {
+            syn: Tensor::cat(syn, 0),
+            lex: Tensor::cat(lex, 0),
+            chunk_real: Tensor::cat(chunk_real, 0),
+            pos: Tensor::cat(pos, 0),
+        }
+    }
 }
 
 impl ConvLex {
@@ -186,56 +248,45 @@ impl ConvLex {
         let [b, c, len] = ids.dims();
         assert!(len >= 2, "chunks need at least two tokens, got {len}");
         let encoded = self.encode_chunks(ids.reshape([b * c, len]));
-
-        // Slot 0 always counts as real: a document that tokenizes to nothing still needs one
-        // finite slot, or the document pools reduce over an empty set.
-        let float_dtype = self.float_dtype();
-        let chunk_mask = with_first_on(encoded.chunk_real.clone().equal_elem(1.0).reshape([b, c]));
-        let syn = encoded.syn.reshape([b, c, self.hidden()]);
-        let lex = encoded.lex.reshape([b, c, self.lex_width()]);
-        let keep_f = chunk_mask.clone().cast(float_dtype).reshape([b, c, 1]);
-
-        let chunk_bucket_logits = self.chunk_bucket_head.forward(syn.clone());
-        let chunk_mixed_logits = self.chunk_mixed_head.forward(syn.clone()).reshape([b, c]);
-
-        // Bounded soft attention (`2 * tanh(0.5 * x)`) + mean + std prevent one noisy chunk
-        // from hijacking the document logit.
-        let raw_w = (self.doc_attend.forward(syn.clone()).reshape([b, c]) * 0.5).tanh() * 2.0;
-        let weights = raw_w.mask_fill(chunk_mask.clone().bool_not(), MASK_FILL);
-        let weights = softmax(weights, 1).reshape([b, c, 1]);
-        let attended = (syn.clone() * weights)
-            .sum_dim(1)
-            .reshape([b, self.hidden()]);
-        let doc_mean = masked_mean(syn.clone(), keep_f.clone());
-        let doc_std = masked_std(syn, doc_mean.clone(), keep_f.clone());
-        let doc = Tensor::cat(vec![attended, doc_mean, doc_std], 1);
-        let syn_logit = self
-            .doc_head
-            .forward(self.doc_norm.forward(doc))
-            .reshape([b]);
-
-        let lex_mean = masked_mean(lex.clone(), keep_f.clone());
-        let lex_std = masked_std(lex, lex_mean.clone(), keep_f);
-        let lex_doc = Tensor::cat(vec![lex_mean, lex_std], 1);
-        let lex_logit = self
-            .lex_head
-            .forward(self.lex_doc_norm.forward(lex_doc))
-            .reshape([b]);
-
+        let doc_chunks = vec![c; b];
+        let flat = self.pool_flat(encoded, &doc_chunks);
+        let n_buckets = flat.chunk_bucket_logits.dims()[1];
         ConvLexOutput {
-            doc_logits: (syn_logit.clone() + lex_logit.clone()) * 0.5,
-            syn_logits: syn_logit,
-            lex_logits: lex_logit,
-            chunk_bucket_logits,
-            chunk_mixed_logits,
-            chunk_mask,
-            pos_logits: encoded.pos.reshape([b, c, len, 3]),
+            doc_logits: flat.doc_logits,
+            syn_logits: flat.syn_logits,
+            lex_logits: flat.lex_logits,
+            chunk_bucket_logits: flat.chunk_bucket_logits.reshape([b, c, n_buckets]),
+            chunk_mixed_logits: flat.chunk_mixed_logits.reshape([b, c]),
+            chunk_mask: flat.chunk_mask,
+            pos_logits: flat.pos_logits.reshape([b, c, len, 3]),
         }
     }
 
-    /// Both branches over flattened chunks `[n, len]`.
-    fn encode_chunks(&self, ids: Tensor<2, Int>) -> ChunkEncoding {
+    /// Run the network over tightly packed chunks `[total_chunks, len]` belonging to documents
+    /// whose chunk counts are `doc_chunks` (`sum(doc_chunks) == total_chunks`).
+    ///
+    /// Unlike [`Self::forward`], shorter documents are not padded to the longest document's chunk
+    /// count during the chunk trunk, avoiding wasted compute and readback on mixed-length batches.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `len < 2`, `doc_chunks` is empty, any document has 0 chunks, or `doc_chunks` does
+    /// not sum to `total_chunks`.
+    #[must_use]
+    pub fn forward_flat(&self, ids: Tensor<2, Int>, doc_chunks: &[usize]) -> FlatConvLexOutput {
+        let encoded = self.encode_chunks(ids);
+        self.pool_flat(encoded, doc_chunks)
+    }
+
+    /// Run both branches and the per-token head over independent chunks `[n, len]`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `len < 2`, since the lexical branch needs a pair of tokens.
+    #[must_use]
+    pub fn encode_chunks(&self, ids: Tensor<2, Int>) -> ChunkEncoding {
         let [n, len] = ids.dims();
+        assert!(len >= 2, "chunks need at least two tokens, got {len}");
         let float_dtype = self.float_dtype();
         let real = ids.clone().not_equal_elem(i64_dim(self.pad_id));
         let real_f = real.clone().cast(float_dtype).reshape([n, len, 1]);
@@ -258,8 +309,7 @@ impl ConvLex {
             .chunk_pool
             .forward(h.clone(), &real, &real_f, &chunk_real);
 
-        let lex_tok = align_pairs_to_tokens(lex_tokens, pair_f, &real_f);
-        let features = build_pos_features(h, lex_tok, &real, &real_f);
+        let features = build_pos_features(h, lex_tokens, pair_f, &real, &real_f);
         let features = fast_gelu(
             &self.gelu,
             self.pos_fc.forward(self.pos_norm.forward(features)),
@@ -270,6 +320,128 @@ impl ConvLex {
             lex,
             chunk_real,
             pos,
+        }
+    }
+
+    /// Pool flat [`ChunkEncoding`] vectors into per-document and per-chunk logits.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `doc_chunks` is empty, any count is 0, or the counts do not sum to the number of
+    /// encoded chunks.
+    #[must_use]
+    pub fn pool_flat(&self, encoded: ChunkEncoding, doc_chunks: &[usize]) -> FlatConvLexOutput {
+        let total_chunks = encoded.syn.dims()[0];
+        let b = doc_chunks.len();
+        assert!(b > 0, "pool_flat requires at least one document");
+        assert!(
+            doc_chunks.iter().all(|&c| c > 0),
+            "every document needs at least one chunk slot"
+        );
+        assert_eq!(
+            doc_chunks.iter().sum::<usize>(),
+            total_chunks,
+            "doc_chunks sum must match encoded chunk count"
+        );
+
+        let chunk_bucket_logits = self.chunk_bucket_head.forward(encoded.syn.clone());
+        let chunk_mixed_logits = self
+            .chunk_mixed_head
+            .forward(encoded.syn.clone())
+            .reshape([total_chunks]);
+
+        let max_chunks = doc_chunks.iter().copied().max().expect("checked non-empty");
+        let float_dtype = self.float_dtype();
+        let (syn, lex, chunk_mask) = if total_chunks == b * max_chunks {
+            // Uniform chunk count across the batch: reshape zero-copy with no gather.
+            let chunk_mask =
+                with_first_on(encoded.chunk_real.equal_elem(1.0).reshape([b, max_chunks]));
+            (
+                encoded.syn.reshape([b, max_chunks, self.hidden()]),
+                encoded.lex.reshape([b, max_chunks, self.lex_width()]),
+                chunk_mask,
+            )
+        } else {
+            // Ragged batch: gather only the compact chunk vectors (`[total_chunks, hidden]`) into
+            // `[b, max_chunks, hidden]` and mask out the padded chunk slots.
+            let device = encoded.syn.device();
+            let mut gather_idx = vec![0_i32; b * max_chunks];
+            let mut slot_valid = vec![0_i32; b * max_chunks];
+            let mut offset = 0_usize;
+            for (doc, &count) in doc_chunks.iter().enumerate() {
+                for k in 0..count {
+                    let dst = doc * max_chunks + k;
+                    gather_idx[dst] = i32::try_from(offset + k).expect("chunk index fits in i32");
+                    slot_valid[dst] = 1;
+                }
+                offset += count;
+            }
+            let idx = Tensor::<1, Int>::from_ints(gather_idx.as_slice(), &device);
+            let valid = Tensor::<1, Int>::from_ints(slot_valid.as_slice(), &device)
+                .equal_elem(1)
+                .reshape([b, max_chunks]);
+            let syn = encoded
+                .syn
+                .select(0, idx.clone())
+                .reshape([b, max_chunks, self.hidden()]);
+            let lex = encoded
+                .lex
+                .select(0, idx.clone())
+                .reshape([b, max_chunks, self.lex_width()]);
+            let chunk_real = encoded
+                .chunk_real
+                .reshape([total_chunks])
+                .select(0, idx)
+                .reshape([b, max_chunks])
+                .equal_elem(1.0)
+                .bool_and(valid);
+            let chunk_mask = with_first_on(chunk_real);
+            (syn, lex, chunk_mask)
+        };
+
+        let keep_f = chunk_mask
+            .clone()
+            .cast(float_dtype)
+            .reshape([b, max_chunks, 1]);
+
+        // Bounded soft attention (`2 * tanh(0.5 * x)`) + mean + std prevent one noisy chunk
+        // from hijacking the document logit.
+        let raw_w = (self
+            .doc_attend
+            .forward(syn.clone())
+            .reshape([b, max_chunks])
+            * 0.5)
+            .tanh()
+            * 2.0;
+        let weights = raw_w.mask_fill(chunk_mask.clone().bool_not(), MASK_FILL);
+        let weights = softmax(weights, 1).reshape([b, max_chunks, 1]);
+        let attended = (syn.clone() * weights)
+            .sum_dim(1)
+            .reshape([b, self.hidden()]);
+        let doc_mean = masked_mean(syn.clone(), keep_f.clone());
+        let doc_std = masked_std(syn, doc_mean.clone(), keep_f.clone());
+        let doc = Tensor::cat(vec![attended, doc_mean, doc_std], 1);
+        let syn_logit = self
+            .doc_head
+            .forward(self.doc_norm.forward(doc))
+            .reshape([b]);
+
+        let lex_mean = masked_mean(lex.clone(), keep_f.clone());
+        let lex_std = masked_std(lex, lex_mean.clone(), keep_f);
+        let lex_doc = Tensor::cat(vec![lex_mean, lex_std], 1);
+        let lex_logit = self
+            .lex_head
+            .forward(self.lex_doc_norm.forward(lex_doc))
+            .reshape([b]);
+
+        FlatConvLexOutput {
+            doc_logits: (syn_logit.clone() + lex_logit.clone()) * 0.5,
+            syn_logits: syn_logit,
+            lex_logits: lex_logit,
+            chunk_bucket_logits,
+            chunk_mixed_logits,
+            chunk_mask,
+            pos_logits: encoded.pos,
         }
     }
 
@@ -337,22 +509,6 @@ impl ConvLex {
     fn lex_width(&self) -> usize {
         self.lex_chunk_norm.gamma.dims()[0]
     }
-}
-
-/// Spread per-pair features `[n, len - 1, c]` onto tokens `[n, len, c]`: token `t` averages the
-/// real pairs `(t - 1, t)` and `(t, t + 1)`; padding is zero.
-fn align_pairs_to_tokens(pairs: Tensor<3>, pair_f: Tensor<3>, real_f: &Tensor<3>) -> Tensor<3> {
-    let [n, _, c] = pairs.dims();
-    let device = pairs.device();
-    let dtype = pairs.dtype();
-    let edge = Tensor::<3>::zeros([n, 1, c], (&device, dtype));
-    let edge_f = Tensor::<3>::zeros([n, 1, 1], (&device, dtype));
-
-    let left = Tensor::cat(vec![edge.clone(), pairs.clone()], 1);
-    let right = Tensor::cat(vec![pairs, edge], 1);
-    let left_f = Tensor::cat(vec![edge_f.clone(), pair_f.clone()], 1);
-    let right_f = Tensor::cat(vec![pair_f, edge_f], 1);
-    (left + right) / (left_f + right_f).clamp_min(1.0) * real_f.clone()
 }
 
 #[cfg(test)]
@@ -464,6 +620,103 @@ mod tests {
             let pos: Vec<f32> = out.pos_logits.into_data().try_to_vec().unwrap();
             for values in [&doc, &buckets, &mixed, &pos] {
                 assert!(values.iter().all(|v| v.is_finite()), "{what}: {values:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn forward_flat_and_chunk_cat_match_padded_forward() {
+        let cfg = small();
+        let model = cfg.init(&flex());
+        let pad = i32::try_from(cfg.pad_id()).unwrap();
+        let len = 8;
+        // Ragged batch: 2 chunks (12 tokens), 1 empty all-pad chunk (0 tokens), 3 chunks (21
+        // tokens), 1 partial chunk (5 tokens).
+        let doc_reals = [12_usize, 0, 21, 5];
+        let doc_chunks = [2_usize, 1, 3, 1];
+        let max_chunks = 3;
+
+        let padded_out = model.forward(ids(&cfg, &doc_reals, max_chunks, len));
+
+        let mut flat_ids = Vec::new();
+        for (doc, (&n_real, &chunks)) in doc_reals.iter().zip(&doc_chunks).enumerate() {
+            for t in 0..chunks * len {
+                if t < n_real {
+                    flat_ids.push(i32::try_from((t * 7 + doc) % cfg.pad_id()).unwrap());
+                } else {
+                    flat_ids.push(pad);
+                }
+            }
+        }
+        let total_chunks: usize = doc_chunks.iter().sum();
+        let flat_tensor =
+            Tensor::<1, Int>::from_ints(flat_ids.as_slice(), &flex()).reshape([total_chunks, len]);
+        let flat_out = model.forward_flat(flat_tensor, &doc_chunks);
+
+        // Also test split encode_chunks + ChunkEncoding::cat + pool_flat.
+        let parts: Vec<ChunkEncoding> = flat_ids
+            .chunks_exact(len)
+            .map(|chunk| {
+                model.encode_chunks(Tensor::<1, Int>::from_ints(chunk, &flex()).reshape([1, len]))
+            })
+            .collect();
+        let split_out = model.pool_flat(ChunkEncoding::cat(parts), &doc_chunks);
+
+        let want_doc: Vec<f32> = padded_out.doc_logits.into_data().try_to_vec().unwrap();
+        let want_syn: Vec<f32> = padded_out.syn_logits.into_data().try_to_vec().unwrap();
+        let want_lex: Vec<f32> = padded_out.lex_logits.into_data().try_to_vec().unwrap();
+        let want_buckets: Vec<f32> = padded_out
+            .chunk_bucket_logits
+            .into_data()
+            .try_to_vec()
+            .unwrap();
+        let want_mixed: Vec<f32> = padded_out
+            .chunk_mixed_logits
+            .into_data()
+            .try_to_vec()
+            .unwrap();
+        let want_pos: Vec<f32> = padded_out.pos_logits.into_data().try_to_vec().unwrap();
+        let want_mask: Vec<bool> = padded_out.chunk_mask.into_data().try_to_vec().unwrap();
+
+        for out in [flat_out, split_out] {
+            let got_doc: Vec<f32> = out.doc_logits.into_data().try_to_vec().unwrap();
+            let got_syn: Vec<f32> = out.syn_logits.into_data().try_to_vec().unwrap();
+            let got_lex: Vec<f32> = out.lex_logits.into_data().try_to_vec().unwrap();
+            let got_buckets: Vec<f32> = out.chunk_bucket_logits.into_data().try_to_vec().unwrap();
+            let got_mixed: Vec<f32> = out.chunk_mixed_logits.into_data().try_to_vec().unwrap();
+            let got_pos: Vec<f32> = out.pos_logits.into_data().try_to_vec().unwrap();
+            let got_mask: Vec<bool> = out.chunk_mask.into_data().try_to_vec().unwrap();
+
+            assert_eq!(got_mask, want_mask);
+            for (g, w) in got_doc
+                .iter()
+                .zip(&want_doc)
+                .chain(got_syn.iter().zip(&want_syn))
+                .chain(got_lex.iter().zip(&want_lex))
+            {
+                assert!((g - w).abs() < 1e-5, "{g} vs {w}");
+            }
+
+            let mut flat_c = 0;
+            for (doc, &chunks) in doc_chunks.iter().enumerate() {
+                for k in 0..chunks {
+                    let pad_c = doc * max_chunks + k;
+                    assert!(
+                        (got_mixed[flat_c] - want_mixed[pad_c]).abs() < 1e-5,
+                        "mixed doc {doc} chunk {k}"
+                    );
+                    for b in 0..cfg.n_buckets {
+                        let g = got_buckets[flat_c * cfg.n_buckets + b];
+                        let w = want_buckets[pad_c * cfg.n_buckets + b];
+                        assert!((g - w).abs() < 1e-5, "bucket doc {doc} chunk {k} b {b}");
+                    }
+                    for t in 0..len * 3 {
+                        let g = got_pos[flat_c * len * 3 + t];
+                        let w = want_pos[pad_c * len * 3 + t];
+                        assert!((g - w).abs() < 1e-5, "pos doc {doc} chunk {k} t {t}");
+                    }
+                    flat_c += 1;
+                }
             }
         }
     }

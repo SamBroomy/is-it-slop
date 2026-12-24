@@ -9,4 +9,6 @@
 mod conv_lex;
 pub mod pretrained;
 
-pub use conv_lex::{ConvLex, ConvLexConfig, ConvLexLoadError, ConvLexOutput};
+pub use conv_lex::{
+    ChunkEncoding, ConvLex, ConvLexConfig, ConvLexLoadError, ConvLexOutput, FlatConvLexOutput,
+};

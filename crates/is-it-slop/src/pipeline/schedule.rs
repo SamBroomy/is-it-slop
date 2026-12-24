@@ -135,7 +135,8 @@ fn encode(text: &str) -> (EncodedText, bool) {
     (encoded, cut_input || cut_chunks)
 }
 
-/// Split `order` into pass ranges, capped by `docs_per_forward` and by the padded token budget.
+/// Split `order` into pass ranges, capped by `docs_per_forward` and by the total real token
+/// positions (flat-chunk packing runs only real chunks through the trunk).
 fn group_ranges(
     order: &[usize],
     positions: &[usize],
@@ -146,14 +147,14 @@ fn group_ranges(
     let mut groups = Vec::new();
     let mut start = 0;
     while start < order.len() {
-        let mut widest = positions[order[start]];
+        let mut total = positions[order[start]];
         let mut end = start + 1;
         while end < order.len() && end - start < docs_per_forward {
-            let next_widest = widest.max(positions[order[end]]);
-            if (end - start + 1) * next_widest > max_positions {
+            let next_total = total + positions[order[end]];
+            if next_total > max_positions {
                 break;
             }
-            widest = next_widest;
+            total = next_total;
             end += 1;
         }
         groups.push(start..end);
@@ -200,9 +201,23 @@ pub(crate) fn run(
     #[cfg(not(feature = "parallel"))]
     let docs: Vec<(EncodedText, bool)> = texts.iter().map(|&text| encode(text)).collect();
 
-    // Neighbours in length share a pass, so each pass pads as little as possible.
+    // Neighbours in length share a pass: sorting by `(chunk_slots, real_tokens)` keeps multi-chunk
+    // docs together and also groups short single-chunk docs into the same length bucket (`32`,
+    // `64`, `128`, `256`).
+    let pad = ENCODER.pad_id();
+    let sort_keys: Vec<(usize, usize)> = docs
+        .iter()
+        .map(|(encoded, _)| {
+            let real_len = encoded
+                .ids
+                .iter()
+                .rposition(|&id| id != pad)
+                .map_or(0, |i| i + 1);
+            (encoded.ids.len(), real_len)
+        })
+        .collect();
     let mut order: Vec<usize> = (0..docs.len()).collect();
-    order.sort_by_key(|&i| docs[i].0.ids.len());
+    order.sort_by_key(|&i| sort_keys[i]);
     let positions: Vec<usize> = docs.iter().map(|(encoded, _)| encoded.ids.len()).collect();
     let groups: Vec<&[usize]> = group_ranges(
         &order,
@@ -279,8 +294,8 @@ mod tests {
         let positions = vec![100, 200, 400, 300, 500, 600];
         assert_eq!(
             group_ranges(&order, &positions, 10, 900),
-            vec![0..3, 3..4, 4..5, 5..6],
-            "the widest document sets the padded cost of its pass"
+            vec![0..3, 3..5, 5..6],
+            "flat-chunk packing budgets by the sum of real positions in the pass"
         );
     }
 
@@ -328,10 +343,10 @@ mod tests {
     #[expect(clippy::panic_in_result_fn, reason = "the assertion is the test")]
     fn budget_forward(docs: &[&[u16]]) -> Result<Vec<RawScores>, Error> {
         PASSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let widest = docs.iter().map(|doc| doc.len()).max().expect("a pass");
+        let total: usize = docs.iter().map(|doc| doc.len()).sum();
         assert!(
-            docs.len() * widest <= MAX_TOKEN_POSITIONS_PER_PASS,
-            "a pass of {} documents padded to {widest} tokens exceeds the budget",
+            total <= MAX_TOKEN_POSITIONS_PER_PASS,
+            "a pass of {} documents totalling {total} tokens exceeds the budget",
             docs.len()
         );
         zeros(docs)

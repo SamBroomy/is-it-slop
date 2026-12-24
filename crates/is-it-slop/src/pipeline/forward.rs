@@ -11,7 +11,9 @@ use std::{
 use burn::tensor::{DataError, Device, Int, Tensor, TensorData, TensorReadError, Transaction};
 #[cfg(any(feature = "cuda", feature = "rocm"))]
 use burn::tensor::{Graph, capture};
-use is_it_slop_model::{ConvLex, ConvLexOutput};
+#[cfg(feature = "parallel")]
+use is_it_slop_model::ChunkEncoding;
+use is_it_slop_model::{ConvLex, FlatConvLexOutput};
 
 use crate::{
     CpuFallback, Error,
@@ -194,27 +196,35 @@ fn effective_chunk_len(
     }
 }
 
-/// Dimensions of one forward pass (`[batch, chunks, len]`).
+/// Dimensions of one flat-chunk forward pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct PassShape {
     batch: usize,
-    chunks: usize,
+    total_chunks: usize,
+    max_chunks: usize,
     len: usize,
 }
 
 impl PassShape {
-    const fn dims(self) -> [usize; 3] {
-        [self.batch, self.chunks, self.len]
+    const fn flat_dims(self) -> [usize; 2] {
+        [self.total_chunks, self.len]
     }
 
     const fn tokens(self) -> usize {
-        self.batch * self.chunks * self.len
+        self.total_chunks * self.len
+    }
+
+    /// True when every document in the pass has the same chunk count (`max_chunks`).
+    #[cfg(any(feature = "cuda", feature = "rocm"))]
+    const fn is_uniform(self) -> bool {
+        self.total_chunks == self.batch * self.max_chunks
     }
 }
 
-/// Token IDs packed row-major for one forward pass.
+/// Real chunks packed flat row-major (`[total_chunks, len]`) with no padded chunk slots.
 struct PackedPass {
     ids: Vec<i32>,
+    doc_chunks: Vec<usize>,
     shape: PassShape,
 }
 
@@ -222,22 +232,34 @@ fn pack_ids(docs: &[&[u16]], device: &Device) -> PackedPass {
     let chunk_size = ENCODER.chunk_size();
     let pad = ENCODER.pad_id();
     let batch = docs.len();
-    let chunks = docs
-        .iter()
-        .map(|doc| doc.len() / chunk_size)
-        .max()
-        .expect("a group has at least one document");
-    let len = effective_chunk_len(docs, chunks, chunk_size, pad, device);
-    let shape = PassShape { batch, chunks, len };
+    assert!(batch > 0, "a group has at least one document");
 
-    let mut ids = vec![i32::from(pad); shape.tokens()];
-    for (row, doc) in docs.iter().enumerate() {
+    let mut doc_chunks = Vec::with_capacity(batch);
+    let mut total_chunks = 0_usize;
+    let mut max_chunks = 0_usize;
+    for doc in docs {
         debug_assert_eq!(
             doc.len() % chunk_size,
             0,
             "a document's ids are whole chunks"
         );
-        let start = row * chunks * len;
+        let chunks = (doc.len() / chunk_size).max(1);
+        doc_chunks.push(chunks);
+        total_chunks += chunks;
+        max_chunks = max_chunks.max(chunks);
+    }
+    let len = effective_chunk_len(docs, max_chunks, chunk_size, pad, device);
+    let shape = PassShape {
+        batch,
+        total_chunks,
+        max_chunks,
+        len,
+    };
+
+    let mut ids = vec![i32::from(pad); shape.tokens()];
+    let mut chunk_offset = 0_usize;
+    for (doc, &chunks) in docs.iter().zip(&doc_chunks) {
+        let start = chunk_offset * len;
         let copy_len = doc.len().min(chunks * len);
         for (slot, &id) in ids[start..start + copy_len]
             .iter_mut()
@@ -245,21 +267,26 @@ fn pack_ids(docs: &[&[u16]], device: &Device) -> PackedPass {
         {
             *slot = i32::from(id);
         }
+        chunk_offset += chunks;
     }
-    PackedPass { ids, shape }
+    PackedPass {
+        ids,
+        doc_chunks,
+        shape,
+    }
 }
 
 #[cfg(any(feature = "cuda", feature = "rocm"))]
 type GraphKey = (Backend, PassShape);
 
 #[cfg(any(feature = "cuda", feature = "rocm"))]
-type ForwardClosure = Box<dyn FnMut() -> ConvLexOutput>;
+type ForwardClosure = Box<dyn FnMut() -> FlatConvLexOutput>;
 
 #[cfg(any(feature = "cuda", feature = "rocm"))]
 struct CapturedGraph {
     key: GraphKey,
-    ids_buf: Rc<RefCell<Tensor<3, Int>>>,
-    graph: Graph<ConvLexOutput, ForwardClosure>,
+    ids_buf: Rc<RefCell<Tensor<2, Int>>>,
+    graph: Graph<FlatConvLexOutput, ForwardClosure>,
 }
 
 /// Per-thread cache of captured hardware graphs (CUDA/HIP) keyed by `(backend, shape)`.
@@ -319,9 +346,9 @@ thread_local! {
     reason = "burn 0.22's Graph::replay panics on device errors instead of returning Result"
 )]
 unsafe fn replay_graph(
-    graph: &mut Graph<ConvLexOutput, ForwardClosure>,
+    graph: &mut Graph<FlatConvLexOutput, ForwardClosure>,
     shape: PassShape,
-) -> Result<&ConvLexOutput, ForwardError> {
+) -> Result<&FlatConvLexOutput, ForwardError> {
     // SAFETY: forwarded verbatim from `replay_graph`'s safety contract; `AssertUnwindSafe` is safe
     // because any caught panic evicts this graph before the cache returns.
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
@@ -336,7 +363,7 @@ unsafe fn replay_graph(
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "hardware graph replay panicked".to_owned());
             Err(ForwardError::Replay {
-                dims: shape.dims().to_vec(),
+                dims: shape.flat_dims().to_vec(),
                 message,
             })
         }
@@ -374,10 +401,11 @@ fn run_with_graph(
     GRAPH_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
 
-        // Cache hit: verify the captured input buffer is still uniquely owned so `inplace` writes
-        // in place instead of copying to a new buffer, then replay and read outputs before
-        // releasing the device lock.
-        if let Some(pos) = cache.entries.iter().position(|entry| entry.key == key) {
+        // Only uniform-chunk-count, launch-bound shapes are cached as hardware graphs (ragged
+        // shapes pass dynamic `gather_idx` tables and are compute-bound).
+        if shape.is_uniform()
+            && let Some(pos) = cache.entries.iter().position(|entry| entry.key == key)
+        {
             let last = cache.entries.len() - 1;
             if pos != last {
                 let entry = cache.entries.remove(pos);
@@ -391,13 +419,14 @@ fn run_with_graph(
                 .borrow()
                 .can_mut();
             if can_refresh {
-                let fresh =
-                    Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device).reshape(shape.dims());
+                let fresh = Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device)
+                    .reshape(shape.flat_dims());
                 {
                     let entry = cache.entries.last_mut().expect("non-empty cache");
-                    entry.ids_buf.borrow_mut().inplace(|t| {
-                        t.slice_assign([0..shape.batch, 0..shape.chunks, 0..shape.len], fresh)
-                    });
+                    entry
+                        .ids_buf
+                        .borrow_mut()
+                        .inplace(|t| t.slice_assign([0..shape.total_chunks, 0..shape.len], fresh));
                 }
                 let entry = cache.entries.last_mut().expect("non-empty cache");
                 // SAFETY: `entry.ids_buf` and `entry.graph.output()` stay alive for the lifetime
@@ -406,7 +435,7 @@ fn run_with_graph(
                 // stream.
                 let replay_res = unsafe { replay_graph(&mut entry.graph, shape) };
                 match replay_res {
-                    Ok(output) => return read_outputs(output, docs, shape),
+                    Ok(output) => return read_outputs(output, docs, &pass),
                     Err(error) => {
                         cache.entries.pop();
                         cache.failed.insert(key);
@@ -420,25 +449,28 @@ fn run_with_graph(
             cache.failed.insert(key);
         }
 
-        // Compute-bound shape, previously failed capture, or first time seen: run eagerly.
-        if shape.tokens() > MAX_GRAPH_TOKENS
+        // Ragged shape, compute-bound shape, previously failed capture, or first time seen: run
+        // eagerly with zero chunk padding.
+        if !shape.is_uniform()
+            || shape.tokens() > MAX_GRAPH_TOKENS
             || cache.failed.contains(&key)
             || cache.seen_once.insert(key)
         {
             let tensor =
-                Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device).reshape(shape.dims());
-            let output = model.forward(tensor);
-            return read_outputs(&output, docs, shape);
+                Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device).reshape(shape.flat_dims());
+            let output = model.forward_flat(tensor, &pass.doc_chunks);
+            return read_outputs(&output, docs, &pass);
         }
 
-        // Second time seeing this launch-bound shape: capture a hardware graph.
+        // Second time seeing this uniform launch-bound shape: capture a hardware graph.
         let ids_buf = Rc::new(RefCell::new(
-            Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device).reshape(shape.dims()),
+            Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device).reshape(shape.flat_dims()),
         ));
         let ids_for_closure = Rc::clone(&ids_buf);
+        let doc_chunks_for_closure = pass.doc_chunks.clone();
         let closure: ForwardClosure = Box::new(move || {
             let input = ids_for_closure.borrow().clone();
-            model.forward(input)
+            model.forward_flat(input, &doc_chunks_for_closure)
         });
         let mut graph = capture(device, closure);
         if !graph.is_hardware() {
@@ -448,15 +480,15 @@ fn run_with_graph(
             drop(graph);
             cache.failed.insert(key);
             let tensor =
-                Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device).reshape(shape.dims());
-            let output = model.forward(tensor);
-            return read_outputs(&output, docs, shape);
+                Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device).reshape(shape.flat_dims());
+            let output = model.forward_flat(tensor, &pass.doc_chunks);
+            return read_outputs(&output, docs, &pass);
         }
 
         // The capture run records without executing, so replay once to populate `graph.output()`.
         // SAFETY: same invariants as above; `ids_buf` is still alive and holds `pass.ids`.
         let scores = match unsafe { replay_graph(&mut graph, shape) } {
-            Ok(output) => read_outputs(output, docs, shape)?,
+            Ok(output) => read_outputs(output, docs, &pass)?,
             Err(error) => {
                 cache.failed.insert(key);
                 return Err(error);
@@ -481,19 +513,39 @@ fn run_eager(
     docs: &[&[u16]],
 ) -> Result<Vec<RawScores>, ForwardError> {
     let pass = pack_ids(docs, device);
-    let ids = Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device).reshape(pass.shape.dims());
-    let output = model.forward(ids);
-    read_outputs(&output, docs, pass.shape)
+    #[cfg(feature = "parallel")]
+    if *device == Device::flex() && pass.shape.total_chunks > 1 && rayon::current_num_threads() > 1
+    {
+        // Split independent chunks across rayon's work-stealing pool on Flex. Single multi-chunk
+        // documents scale across cores instead of running on one thread, and tail stragglers in
+        // mixed batches let idle threads help finish them.
+        use rayon::prelude::*;
+        let len = pass.shape.len;
+        let parts: Vec<ChunkEncoding> = pass
+            .ids
+            .par_chunks_exact(len)
+            .map(|chunk| {
+                let tensor = Tensor::<1, Int>::from_ints(chunk, device).reshape([1, len]);
+                model.encode_chunks(tensor)
+            })
+            .collect();
+        let output = model.pool_flat(ChunkEncoding::cat(parts), &pass.doc_chunks);
+        return read_outputs(&output, docs, &pass);
+    }
+    let ids =
+        Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device).reshape(pass.shape.flat_dims());
+    let output = model.forward_flat(ids, &pass.doc_chunks);
+    read_outputs(&output, docs, &pass)
 }
 
 fn read_outputs(
-    output: &ConvLexOutput,
+    output: &FlatConvLexOutput,
     docs: &[&[u16]],
-    shape: PassShape,
+    pass: &PackedPass,
 ) -> Result<Vec<RawScores>, ForwardError> {
-    let chunk_size = ENCODER.chunk_size();
+    let shape = pass.shape;
     let pad = ENCODER.pad_id();
-    let [_, _, n_buckets] = output.chunk_bucket_logits.dims();
+    let [_, n_buckets] = output.chunk_bucket_logits.dims();
     debug_assert_eq!(
         n_buckets, BUCKETS,
         "ConvLexV2 emits 15 ordered AI-fraction buckets"
@@ -518,7 +570,7 @@ fn read_outputs(
         .try_execute()
         .map_err(|source| ForwardError::Read {
             what: "model outputs",
-            dims: shape.dims().to_vec(),
+            dims: shape.flat_dims().to_vec(),
             source: Box::new(TensorReadError::Execution(source)),
         })?
         .try_into()
@@ -531,9 +583,9 @@ fn read_outputs(
     let chunk_mixed_logits = decode_f32(mixed_data, "chunk mixed logits")?;
     let token_logits = decode_f32(token_data, "token logits")?;
 
-    // Each document's real chunks are a contiguous prefix of length `doc.len() / chunk_size`
-    // (always at least 1 because empty-after-cleaning inputs get slot 0). Verify against the
-    // model's mask in debug builds without paying for a bool->int readback in release.
+    // Each document's real chunks are a contiguous prefix of length `doc_chunks[row]` (always at
+    // least 1 because empty-after-cleaning inputs get slot 0). Verify against the model's mask in
+    // debug builds without paying for a bool->int readback in release.
     #[cfg(debug_assertions)]
     {
         let chunk_mask: Vec<bool> = output
@@ -543,15 +595,14 @@ fn read_outputs(
             .try_into_data()
             .map_err(|source| ForwardError::Read {
                 what: "chunk mask",
-                dims: vec![shape.batch, shape.chunks],
+                dims: vec![shape.batch, shape.max_chunks],
                 source: Box::new(TensorReadError::Execution(source)),
             })?
             .iter::<i64>()
             .map(|real| real != 0)
             .collect();
-        for (row, doc) in docs.iter().enumerate() {
-            let real_chunks = (doc.len() / chunk_size).max(1);
-            let slots = row * shape.chunks..(row + 1) * shape.chunks;
+        for (row, &real_chunks) in pass.doc_chunks.iter().enumerate() {
+            let slots = row * shape.max_chunks..(row + 1) * shape.max_chunks;
             for (k, &real) in chunk_mask[slots].iter().enumerate() {
                 debug_assert_eq!(
                     real,
@@ -562,32 +613,34 @@ fn read_outputs(
         }
     }
 
-    Ok(doc_logits
+    let mut chunk_offset = 0_usize;
+    let mut scores = Vec::with_capacity(docs.len());
+    for (row, ((&doc_logit, doc), &real_chunks)) in doc_logits
         .iter()
         .zip(docs)
+        .zip(&pass.doc_chunks)
         .enumerate()
-        .map(|(row, (&doc_logit, doc))| {
-            let real_chunks = (doc.len() / chunk_size).max(1);
-            let chunk_start = row * shape.chunks;
-            let bucket_slice =
-                &chunk_bucket_logits[chunk_start * BUCKETS..(chunk_start + real_chunks) * BUCKETS];
-            let buckets: Vec<[f32; BUCKETS]> = bucket_slice.as_chunks::<BUCKETS>().0.to_vec();
-            let mixed = chunk_mixed_logits[chunk_start..chunk_start + real_chunks].to_vec();
+    {
+        let bucket_slice =
+            &chunk_bucket_logits[chunk_offset * BUCKETS..(chunk_offset + real_chunks) * BUCKETS];
+        let buckets: Vec<[f32; BUCKETS]> = bucket_slice.as_chunks::<BUCKETS>().0.to_vec();
+        let mixed = chunk_mixed_logits[chunk_offset..chunk_offset + real_chunks].to_vec();
 
-            // Padding only fills the end of the last chunk, so the real tokens are a prefix.
-            let real_tokens = doc.iter().filter(|&&id| id != pad).count();
-            let first_token = row * shape.chunks * shape.len;
-            let tok_slice = &token_logits[first_token * 3..(first_token + real_tokens) * 3];
-            let tokens: Vec<[f32; 3]> = tok_slice.as_chunks::<3>().0.to_vec();
+        // Padding only fills the end of the last chunk, so the real tokens are a prefix.
+        let real_tokens = doc.iter().filter(|&&id| id != pad).count();
+        let first_token = chunk_offset * shape.len;
+        let tok_slice = &token_logits[first_token * 3..(first_token + real_tokens) * 3];
+        let tokens: Vec<[f32; 3]> = tok_slice.as_chunks::<3>().0.to_vec();
 
-            RawScores {
-                doc_logit,
-                syn_logit: syn_logits[row],
-                lex_logit: lex_logits[row],
-                chunk_bucket_logits: buckets,
-                chunk_mixed_logits: mixed,
-                token_logits: tokens,
-            }
-        })
-        .collect())
+        scores.push(RawScores {
+            doc_logit,
+            syn_logit: syn_logits[row],
+            lex_logit: lex_logits[row],
+            chunk_bucket_logits: buckets,
+            chunk_mixed_logits: mixed,
+            token_logits: tokens,
+        });
+        chunk_offset += real_chunks;
+    }
+    Ok(scores)
 }

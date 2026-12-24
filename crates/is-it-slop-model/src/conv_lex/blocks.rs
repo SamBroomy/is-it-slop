@@ -147,33 +147,53 @@ pub(super) const POOL_SHORT: usize = 31;
 pub(super) const POOL_LONG: usize = 63;
 
 /// Build the `[n, len, 5 * channels]` per-token feature tensor:
-/// `[h, mean_31(h), mean_63(h), mean_31(lex_tok), max_31(lex_tok)]`.
+/// `[h, mean_31(h), mean_63(h), mean_31(lex_tok), max_31(lex_tok)]`, where `lex_tok` spreads
+/// per-pair features `lex_pairs` `[n, len - 1, channels]` onto tokens.
 ///
-/// Both `h` and `lex_tok` must already be zeroed on padding (`* real_f`).
+/// `h` must already be zeroed on padding (`* real_f`) and `lex_pairs` zeroed on non-real pairs
+/// (`* pair_f`).
 ///
-/// On Flex (`f32`), computes all four pools and writes the concatenated `[n, len, 5 * channels]`
-/// output directly in one allocation, processing one chunk at a time so working buffers stay in
-/// L2 cache even at 24 rayon threads (prefix sums for the means, van Herk / Gil-Werman block
-/// prefix+suffix for the O(1) window-31 max). On accelerators, runs native `avg_pool1d` and
-/// `max_pool1d` via [`masked_window_pools`].
+/// On Flex (`f32`), fuses pair-to-token alignment and all four pools into a single allocation,
+/// processing one chunk at a time so working buffers stay in L2 cache even at 24 rayon threads
+/// (prefix sums for the means, van Herk / Gil-Werman block prefix+suffix for the O(1) window-31
+/// max). On accelerators, aligns pairs with `cat` and runs native `avg_pool1d` / `max_pool1d` via
+/// [`masked_window_pools`].
 pub(super) fn build_pos_features(
     h: Tensor<3>,
-    lex_tok: Tensor<3>,
+    lex_pairs: Tensor<3>,
+    pair_f: Tensor<3>,
     real: &Tensor<2, Bool>,
     real_f: &Tensor<3>,
 ) -> Tensor<3> {
     let device = h.device();
     if is_flex_device(&device) && h.dtype() == DType::F32 {
-        return build_pos_features_flex(h, lex_tok, real, &device);
+        return build_pos_features_flex(h, lex_pairs, real, &device);
     }
+    let lex_tok = align_pairs_to_tokens(lex_pairs, pair_f, real_f);
     let (w_h31, w_h63, w_l31, w_max) = masked_window_pools(&h, lex_tok, real, real_f);
     Tensor::cat(vec![h, w_h31, w_h63, w_l31, w_max], 2)
+}
+
+/// Spread per-pair features `[n, len - 1, c]` onto tokens `[n, len, c]`: token `t` averages the
+/// real pairs `(t - 1, t)` and `(t, t + 1)`; padding is zero.
+fn align_pairs_to_tokens(pairs: Tensor<3>, pair_f: Tensor<3>, real_f: &Tensor<3>) -> Tensor<3> {
+    let [n, _, c] = pairs.dims();
+    let device = pairs.device();
+    let dtype = pairs.dtype();
+    let edge = Tensor::<3>::zeros([n, 1, c], (&device, dtype));
+    let edge_f = Tensor::<3>::zeros([n, 1, 1], (&device, dtype));
+
+    let left = Tensor::cat(vec![edge.clone(), pairs.clone()], 1);
+    let right = Tensor::cat(vec![pairs, edge], 1);
+    let left_f = Tensor::cat(vec![edge_f.clone(), pair_f.clone()], 1);
+    let right_f = Tensor::cat(vec![pair_f, edge_f], 1);
+    (left + right) / (left_f + right_f).clamp_min(1.0) * real_f.clone()
 }
 
 /// Single-allocation, L2-resident Flex implementation of [`build_pos_features`].
 fn build_pos_features_flex(
     h: Tensor<3>,
-    lex_tok: Tensor<3>,
+    lex_pairs: Tensor<3>,
     real: &Tensor<2, Bool>,
     device: &Device,
 ) -> Tensor<3> {
@@ -188,19 +208,20 @@ fn build_pos_features_flex(
         );
     }
     let [n, len, channels] = h.dims();
+    let pair_len = len - 1;
     let r_short = POOL_SHORT / 2;
     let r_long = POOL_LONG / 2;
     let mask_fill = MASK_FILL;
 
     let h_data = h.into_data();
-    let lex_data = lex_tok.into_data();
+    let pairs_data = lex_pairs.into_data();
     let real_vec: Vec<bool> = real
         .clone()
         .into_data()
         .try_into_vec()
         .expect("real mask is bool");
     let h_slice = h_data.as_slice::<f32>().expect("h is f32");
-    let lex_slice = lex_data.as_slice::<f32>().expect("lex_tok is f32");
+    let pairs_slice = pairs_data.as_slice::<f32>().expect("lex_pairs is f32");
 
     let out_stride = 5 * channels;
     let mut out = vec![0.0_f32; n * len * out_stride];
@@ -210,6 +231,7 @@ fn build_pos_features_flex(
     let buf_rows = padded_len.max(len + 1);
     let mut buf_a = vec![0.0_f32; buf_rows * channels];
     let mut buf_b = vec![0.0_f32; padded_len * channels];
+    let mut lex_c = vec![0.0_f32; len * channels];
     let mut cnt_ps = vec![0_u32; len + 1];
     let mut inv_short = vec![0.0_f32; len];
     let mut inv_long = vec![0.0_f32; len];
@@ -217,7 +239,7 @@ fn build_pos_features_flex(
     for chunk in 0..n {
         let real_c = &real_vec[chunk * len..(chunk + 1) * len];
         let h_c = &h_slice[chunk * len * channels..(chunk + 1) * len * channels];
-        let lex_c = &lex_slice[chunk * len * channels..(chunk + 1) * len * channels];
+        let pairs_c = &pairs_slice[chunk * pair_len * channels..(chunk + 1) * pair_len * channels];
         let out_c = &mut out[chunk * len * out_stride..(chunk + 1) * len * out_stride];
 
         // Prefix sum of real-token counts.
@@ -227,6 +249,29 @@ fn build_pos_features_flex(
         }
         if cnt_ps[len] == 0 {
             continue;
+        }
+        // Align per-pair features onto tokens in L2 scratch: for any real token `t`, every
+        // adjacent pair touching `t` is real (`real[t] || real[neighbour] == true`), so edge
+        // tokens copy their one pair and interior tokens average their two pairs; padding is 0.
+        for t in 0..len {
+            let dst = &mut lex_c[t * channels..(t + 1) * channels];
+            if !real_c[t] {
+                dst.fill(0.0_f32);
+            } else if t == 0 {
+                dst.copy_from_slice(&pairs_c[..channels]);
+            } else if t == pair_len {
+                dst.copy_from_slice(&pairs_c[(pair_len - 1) * channels..pair_len * channels]);
+            } else {
+                let left = &pairs_c[(t - 1) * channels..t * channels];
+                let right = &pairs_c[t * channels..(t + 1) * channels];
+                #[expect(
+                    clippy::manual_midpoint,
+                    reason = "auto-vectorizes over finite activations without midpoint's overflow branch"
+                )]
+                for j in 0..channels {
+                    dst[j] = 0.5_f32 * (left[j] + right[j]);
+                }
+            }
         }
         for t in 0..len {
             if real_c[t] {
