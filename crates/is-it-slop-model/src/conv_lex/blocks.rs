@@ -3,6 +3,8 @@
 //! Field names match the `PyTorch` modules in the training code (`embedder.embed`, `blocks.0.dw`,
 //! `chunk_pool.proj`, ...) so a `PyTorch` state dict loads without renaming any key.
 
+use std::fmt::Write as _;
+
 use burn::{
     module::Module,
     nn::{
@@ -70,13 +72,45 @@ pub(super) fn masked_max(x: Tensor<3>, keep: Tensor<2, Bool>) -> Tensor<2> {
     .reshape([n, d])
 }
 
+/// Whether `device` is Burn's pure-Rust CPU `Flex` backend, checked without naming `Device::flex()`
+/// so `is-it-slop-model` compiles even when `burn/flex` is not enabled.
+fn is_flex_device(device: &Device) -> bool {
+    struct PrefixMatch {
+        matched: usize,
+        mismatch: bool,
+    }
+    impl std::fmt::Write for PrefixMatch {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            const PREFIX: &[u8] = b"Flex(";
+            for &b in s.as_bytes() {
+                if self.matched < PREFIX.len() {
+                    if b == PREFIX[self.matched] {
+                        self.matched += 1;
+                    } else {
+                        self.mismatch = true;
+                        return Err(std::fmt::Error);
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut matcher = PrefixMatch {
+        matched: 0,
+        mismatch: false,
+    };
+    let _ = write!(&mut matcher, "{:?}", device.as_dispatch());
+    !matcher.mismatch && matcher.matched == 5
+}
+
 /// Apply `GELU`, using a single-pass in-place rational `erf` on Flex (Abramowitz & Stegun 7.1.28,
 /// max error < 1e-6 over all finite `f32`). `burn-flex`'s built-in `gelu` calls scalar
 /// `libm::erff`, and expressing the polynomial as separate tensor ops allocates temporaries that
 /// thrash L3 cache on multi-chunk documents across many threads. Accelerators keep Burn's built-in
 /// `Gelu`, which fuses into a single GPU kernel.
 pub(super) fn fast_gelu<const D: usize>(gelu: &Gelu, x: Tensor<D>) -> Tensor<D> {
-    if x.device() == Device::flex() && x.dtype() == DType::F32 {
+    let device = x.device();
+    if is_flex_device(&device) && x.dtype() == DType::F32 {
         debug_assert!(!gelu.approximate, "fast_gelu implements exact GELU");
         let mut data = x.into_data();
         if let Ok(slice) = data.as_mut_slice::<f32>() {
@@ -101,9 +135,9 @@ pub(super) fn fast_gelu<const D: usize>(gelu: &Gelu, x: Tensor<D>) -> Tensor<D> 
                 let erf_abs = 1.0_f32 - 1.0_f32 / p16;
                 *value = (0.5_f32 * v) + (0.5_f32 * abs_v) * erf_abs;
             }
-            return Tensor::from_data(data, &Device::flex());
+            return Tensor::from_data(data, &device);
         }
-        return gelu.forward(Tensor::from_data(data, &Device::flex()));
+        return gelu.forward(Tensor::from_data(data, &device));
     }
     gelu.forward(x)
 }
@@ -128,15 +162,21 @@ pub(super) fn build_pos_features(
     real: &Tensor<2, Bool>,
     real_f: &Tensor<3>,
 ) -> Tensor<3> {
-    if h.device() == Device::flex() && h.dtype() == DType::F32 {
-        return build_pos_features_flex(h, lex_tok, real);
+    let device = h.device();
+    if is_flex_device(&device) && h.dtype() == DType::F32 {
+        return build_pos_features_flex(h, lex_tok, real, &device);
     }
     let (w_h31, w_h63, w_l31, w_max) = masked_window_pools(&h, lex_tok, real, real_f);
     Tensor::cat(vec![h, w_h31, w_h63, w_l31, w_max], 2)
 }
 
 /// Single-allocation, L2-resident Flex implementation of [`build_pos_features`].
-fn build_pos_features_flex(h: Tensor<3>, lex_tok: Tensor<3>, real: &Tensor<2, Bool>) -> Tensor<3> {
+fn build_pos_features_flex(
+    h: Tensor<3>,
+    lex_tok: Tensor<3>,
+    real: &Tensor<2, Bool>,
+    device: &Device,
+) -> Tensor<3> {
     const {
         assert!(
             POOL_SHORT > 0 && POOL_SHORT % 2 == 1,
@@ -326,7 +366,7 @@ fn build_pos_features_flex(h: Tensor<3>, lex_tok: Tensor<3>, real: &Tensor<2, Bo
         }
     }
 
-    Tensor::from_data(TensorData::new(out, [n, len, out_stride]), &Device::flex())
+    Tensor::from_data(TensorData::new(out, [n, len, out_stride]), device)
 }
 
 /// Accelerator path for the four local per-token window pools.
@@ -458,5 +498,15 @@ impl DistributionalChunkPool {
         let pooled = Tensor::cat(vec![attended, mean, max], 1) * chunk_real.clone();
         self.norm
             .forward(fast_gelu(&self.gelu, self.proj.forward(pooled)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flex_device_is_detected_without_flex_feature_on_lib() {
+        assert!(is_flex_device(&Device::flex()));
     }
 }

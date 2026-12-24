@@ -278,6 +278,20 @@ struct GraphCache {
 }
 
 #[cfg(any(feature = "cuda", feature = "rocm"))]
+impl Drop for GraphCache {
+    fn drop(&mut self) {
+        if !self.entries.is_empty() {
+            // Destroying a CUDA graph syncs the stream; hold the device lock so thread-exit TLS
+            // teardown cannot race an in-progress global capture on another thread.
+            let _device_guard = GRAPH_DEVICE_LOCK
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            self.entries.clear();
+        }
+    }
+}
+
+#[cfg(any(feature = "cuda", feature = "rocm"))]
 const MAX_CACHED_GRAPHS: usize = 16;
 #[cfg(any(feature = "cuda", feature = "rocm"))]
 const MAX_GRAPH_TOKENS: usize = 4_096;
@@ -428,8 +442,15 @@ fn run_with_graph(
         });
         let mut graph = capture(device, closure);
         if !graph.is_hardware() {
+            // If CUDA/HIP started recording and `stop_capture` then refused the graph, the
+            // recorded output buffers were never executed and carry the refusal error. Drop the
+            // failed graph and run a fresh eager pass instead of reading those buffers.
+            drop(graph);
             cache.failed.insert(key);
-            return read_outputs(graph.output(), docs, shape);
+            let tensor =
+                Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device).reshape(shape.dims());
+            let output = model.forward(tensor);
+            return read_outputs(&output, docs, shape);
         }
 
         // The capture run records without executing, so replay once to populate `graph.output()`.

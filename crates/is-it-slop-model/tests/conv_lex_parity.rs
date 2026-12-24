@@ -192,6 +192,45 @@ fn half_precision_weights_load_and_stay_close() {
 }
 
 #[test]
+fn f16_compute_stays_close_to_f32() {
+    let config = small_config();
+    let (full, parity) = load_small(&config, "conv_lex");
+    let weights = fs::read(fixtures().join("conv_lex.weights.safetensors")).unwrap();
+    let half = config
+        .load_pytorch(&weights, &Device::flex(), FloatDType::F16)
+        .unwrap();
+
+    let ids = {
+        let parity = SafeTensors::deserialize(&parity).unwrap();
+        let (shape, ids) = ints(&parity, "ids");
+        Tensor::<1, Int>::from_ints(ids.as_slice(), &Device::flex())
+            .reshape([shape[0], shape[1], shape[2]])
+    };
+    let want = full.forward(ids.clone());
+    let got = half.forward(ids);
+
+    let as_f32 = |t: Tensor<1>| t.into_data().convert::<f32>().try_to_vec::<f32>().unwrap();
+    let doc = max_abs_diff(&as_f32(got.doc_logits), &to_vec(want.doc_logits), "doc");
+    let buckets = max_abs_diff(
+        &as_f32(got.chunk_bucket_logits.flatten(0, 2)),
+        &to_vec(want.chunk_bucket_logits.flatten(0, 2)),
+        "buckets",
+    );
+    let mixed = max_abs_diff(
+        &as_f32(got.chunk_mixed_logits.flatten(0, 1)),
+        &to_vec(want.chunk_mixed_logits.flatten(0, 1)),
+        "mixed",
+    );
+    let pos = max_abs_diff(
+        &as_f32(got.pos_logits.flatten(0, 3)),
+        &to_vec(want.pos_logits.flatten(0, 3)),
+        "pos",
+    );
+    let worst = doc.max(buckets).max(mixed).max(pos);
+    assert!(worst < 0.05, "f16 compute drifted by {worst}");
+}
+
+#[test]
 fn weights_of_the_wrong_shape_are_refused() {
     let weights = fs::read(fixtures().join("conv_lex.weights.safetensors")).unwrap();
     let wider = small_config().with_hidden(64);

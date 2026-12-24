@@ -3,12 +3,13 @@
 //! 1. **Encoding**: clean (universal rules), tokenize with the embedded `joint-32k` BPE, and tile
 //!    into 256-token chunks, the exact encoding the model was trained with, reconstructed from the
 //!    shipped config. One pass also records the raw bytes behind every token and chunk.
-//! 2. **Forward pass**: Burn forwards over `[docs, chunks, 256]`, spread over passes and threads by
-//!    the selected backend's [`Strategy`] (one document per pass, concurrent, on Flex; many per
-//!    pass, sequential, on an accelerator). With [`Backend::Auto`](crate::Backend::Auto) on an
-//!    accelerated build, `crate::engine` decides per call whether documents run on the device or on
-//!    a Flex copy of the model. The network's document head aggregates the chunks (learned end to
-//!    end, nothing outside the model recombines chunk scores).
+//! 2. **Forward pass**: Burn forwards over `[docs, chunks, len]` (up to 256; single-chunk passes
+//!    trim trailing padding), spread over passes and threads by the selected backend's [`Strategy`]
+//!    (one document per pass, concurrent, on Flex; many per pass, sequential, on an accelerator).
+//!    With [`Backend::Auto`](crate::Backend::Auto) on an accelerated build, `crate::engine` decides
+//!    per call whether documents run on the device or on a Flex copy of the model. The network's
+//!    document head aggregates the chunks (learned end to end, nothing outside the model recombines
+//!    chunk scores).
 //!
 //! Long documents are not truncated at a training-sized window: the chunk axis is dynamic, so every
 //! chunk of the document goes through the same forward pass (up to [`MAX_CHUNKS_PER_DOCUMENT`]),

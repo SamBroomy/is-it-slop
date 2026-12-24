@@ -6,7 +6,11 @@
 //! `cargo bench -p is-it-slop --bench stages -- <corpus.jsonl> [docs]`; set `RAYON_NUM_THREADS`
 //! to bound Flex's own kernel threads.
 
-use std::{hint::black_box, time::Instant};
+use std::{
+    hint::black_box,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use burn::tensor::{Device, FloatDType, Int, Tensor};
 use is_it_slop::{Backend, Detector};
@@ -34,6 +38,16 @@ fn ms(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1e3
 }
 
+/// Resolve a relative path from the workspace root: `cargo bench` runs from the crate directory.
+fn resolve_path(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace = manifest.parent().and_then(Path::parent).unwrap_or(manifest);
+    workspace.join(path)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args()
         .filter(|arg| arg != "--bench")
@@ -46,8 +60,9 @@ fn main() {
     let count: usize = args
         .get(1)
         .map_or(64, |n| n.parse().expect("docs is a number"));
-    let docs: Vec<String> = std::fs::read_to_string(path)
-        .expect("corpus is readable")
+    let resolved = resolve_path(Path::new(path));
+    let docs: Vec<String> = std::fs::read_to_string(&resolved)
+        .unwrap_or_else(|err| panic!("reading corpus {}: {err}", resolved.display()))
         .lines()
         .filter(|line| !line.trim().is_empty())
         .take(count)
@@ -57,6 +72,11 @@ fn main() {
                 .text
         })
         .collect();
+    assert!(
+        !docs.is_empty(),
+        "corpus {} has no documents",
+        resolved.display()
+    );
 
     let encoder = DocumentEncoder::from_bundle(pretrained::ENCODER_CONFIG).expect("encoder");
     let cleaner = TextCleaner::inference();
