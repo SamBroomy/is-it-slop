@@ -34,7 +34,8 @@ is-it-slop-preprocessing = { path = "crates/is-it-slop-preprocessing", version =
 anyhow             = "1.0.100"
 approx             = "0.7"
 arrow-array        = "60"
-bpe                = "0.2.3"
+base64             = { version = "0.23", default-features = false }
+bpe                = "0.2.4"
 burn               = { version = "0.22", default-features = false }
 clap               = { version = "4.5.53", features = ["derive", "env"] }
 crossbeam-channel  = "0.5.17"
