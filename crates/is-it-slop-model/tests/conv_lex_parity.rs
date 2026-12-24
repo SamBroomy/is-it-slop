@@ -8,7 +8,7 @@
 
 use std::{fs, path::PathBuf};
 
-use burn::tensor::{Device, Int, Tensor};
+use burn::tensor::{Device, FloatDType, Int, Tensor};
 use half::f16;
 use is_it_slop_model::{ConvLex, ConvLexConfig, ConvLexLoadError, ConvLexOutput};
 use safetensors::{Dtype, SafeTensors, tensor::TensorView};
@@ -132,7 +132,9 @@ fn load_small(config: &ConvLexConfig, name: &str) -> (ConvLex, Vec<u8>) {
     let device = Device::flex();
     let weights = fs::read(fixtures().join(format!("{name}.weights.safetensors"))).unwrap();
     let parity = fs::read(fixtures().join(format!("{name}.parity.safetensors"))).unwrap();
-    let model = config.load_pytorch(&weights, &device).unwrap();
+    let model = config
+        .load_pytorch(&weights, &device, FloatDType::F32)
+        .unwrap();
     (model, parity)
 }
 
@@ -174,7 +176,7 @@ fn half_precision_weights_load_and_stay_close() {
     let (full, parity) = load_small(&config, "conv_lex");
     let weights = fs::read(fixtures().join("conv_lex.weights.safetensors")).unwrap();
     let half = config
-        .load_pytorch(&as_f16(&weights), &Device::flex())
+        .load_pytorch(&as_f16(&weights), &Device::flex(), FloatDType::F32)
         .unwrap();
 
     let ids = {
@@ -193,7 +195,9 @@ fn half_precision_weights_load_and_stay_close() {
 fn weights_of_the_wrong_shape_are_refused() {
     let weights = fs::read(fixtures().join("conv_lex.weights.safetensors")).unwrap();
     let wider = small_config().with_hidden(64);
-    let error = wider.load_pytorch(&weights, &Device::flex()).unwrap_err();
+    let error = wider
+        .load_pytorch(&weights, &Device::flex(), FloatDType::F32)
+        .unwrap_err();
     assert!(
         matches!(&error, ConvLexLoadError::ShapeMismatch { expected, found, .. } if expected != found),
         "{error}"
@@ -203,7 +207,7 @@ fn weights_of_the_wrong_shape_are_refused() {
 #[test]
 fn bytes_that_are_not_safetensors_keep_their_cause() {
     let error = small_config()
-        .load_pytorch(b"not safetensors", &Device::flex())
+        .load_pytorch(b"not safetensors", &Device::flex(), FloatDType::F32)
         .unwrap_err();
     assert!(matches!(error, ConvLexLoadError::Unreadable(_)), "{error}");
     assert!(
@@ -229,6 +233,8 @@ fn matches_pytorch_on_real_holdout_documents() {
     let config: ConvLexConfig =
         serde_json::from_str(&fs::read_to_string(dir.join("conv_lex_real.config.json")).unwrap())
             .unwrap();
-    let model = config.load_pytorch(&weights, &device).unwrap();
+    let model = config
+        .load_pytorch(&weights, &device, FloatDType::F32)
+        .unwrap();
     assert_matches_pytorch(&model, &parity, &device, "real holdout");
 }

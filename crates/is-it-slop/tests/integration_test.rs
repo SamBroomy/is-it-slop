@@ -204,11 +204,14 @@ fn test_batch_vs_single_consistency() {
         .map(|&text| predictor.analyze(text).unwrap())
         .collect();
 
-    // Results should match (GPU backends sum across a batch in a different order and F16 rounds
-    // more coarsely than F32).
+    // Results should match (F32 GPUs sum across a batch in a different order; F16 rounds more
+    // coarsely).
     let tol = match predictor.backend_info().backend {
         is_it_slop::Backend::Flex => 1e-6,
-        _ => 1e-3,
+        is_it_slop::Backend::Wgpu | is_it_slop::Backend::Vulkan | is_it_slop::Backend::Metal => {
+            1e-3
+        }
+        _ => 1e-5,
     };
     assert_eq!(batch_results.len(), single_results.len());
     for (batch, single) in batch_results.iter().zip(single_results.iter()) {

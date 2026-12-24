@@ -65,7 +65,7 @@ fn model_config() -> ConvLexConfig {
     serde_json::from_str(MODEL_CONFIG).expect("embedded model_config.json parses")
 }
 
-/// Load the trained network onto `device`.
+/// Load the trained network onto `device`, running floating-point ops in `dtype`.
 ///
 /// # Errors
 ///
@@ -76,35 +76,8 @@ fn model_config() -> ConvLexConfig {
 /// # Panics
 ///
 /// Panics if the embedded `model_config.json` fails to parse, which this crate's tests rule out.
-pub fn try_load(device: &Device) -> Result<ConvLex, crate::ConvLexLoadError> {
-    try_load_with_dtype(device, FloatDType::F32)
-}
-
-/// Load the trained network onto `device`, running floating-point ops in `dtype`.
-///
-/// # Errors
-///
-/// Returns [`ConvLexLoadError`](crate::ConvLexLoadError) if the embedded weights cannot be loaded
-/// onto `device` or are corrupt.
-///
-/// # Panics
-///
-/// Panics if the embedded `model_config.json` fails to parse, which this crate's tests rule out.
-pub fn try_load_with_dtype(
-    device: &Device,
-    dtype: FloatDType,
-) -> Result<ConvLex, crate::ConvLexLoadError> {
-    model_config().load_pytorch_with_dtype(WEIGHTS, device, dtype)
-}
-
-/// The trained network on `device`.
-///
-/// # Panics
-///
-/// Panics if the embedded files are corrupt, which the tests of this crate rule out.
-#[must_use]
-pub fn load(device: &Device) -> ConvLex {
-    try_load(device).expect("embedded weights load into the configured model")
+pub fn try_load(device: &Device, dtype: FloatDType) -> Result<ConvLex, crate::ConvLexLoadError> {
+    model_config().load_pytorch(WEIGHTS, device, dtype)
 }
 
 /// The trained network on `device` in `dtype`.
@@ -113,8 +86,8 @@ pub fn load(device: &Device) -> ConvLex {
 ///
 /// Panics if the embedded files are corrupt, which the tests of this crate rule out.
 #[must_use]
-pub fn load_with_dtype(device: &Device, dtype: FloatDType) -> ConvLex {
-    try_load_with_dtype(device, dtype).expect("embedded weights load into the configured model")
+pub fn load(device: &Device, dtype: FloatDType) -> ConvLex {
+    try_load(device, dtype).expect("embedded weights load into the configured model")
 }
 
 #[cfg(test)]
@@ -125,7 +98,7 @@ mod tests {
 
     #[test]
     fn embedded_model_loads_with_the_expected_size() {
-        let model = load(&Device::flex());
+        let model = load(&Device::flex(), FloatDType::F32);
         // ConvLexV2: trunk width 288, hidden 384, 4 dilated conv blocks, 15 chunk buckets, 3-class
         // pos head.
         assert_eq!(model.num_params(), 4_343_831);

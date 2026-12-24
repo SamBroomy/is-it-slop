@@ -22,7 +22,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use burn::tensor::{Device, FloatDType};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use is_it_slop_eval::{
     data::{SplitData, read_split},
     evaluation::{fit_temperature, roc_auc, score, threshold_at_best_f1},
@@ -50,6 +50,23 @@ enum Command {
     Evaluate(EvaluateArgs),
 }
 
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum ComputeDType {
+    F32,
+    F16,
+    Bf16,
+}
+
+impl From<ComputeDType> for FloatDType {
+    fn from(dtype: ComputeDType) -> Self {
+        match dtype {
+            ComputeDType::F32 => Self::F32,
+            ComputeDType::F16 => Self::F16,
+            ComputeDType::Bf16 => Self::BF16,
+        }
+    }
+}
+
 #[derive(clap::Args, Debug)]
 struct EvaluateArgs {
     /// Directory holding the split parquets.
@@ -67,9 +84,9 @@ struct EvaluateArgs {
     /// Also write `<split>.scores.txt`: one calibrated AI probability per row, in row order.
     #[arg(long)]
     scores_dir: Option<PathBuf>,
-    /// Floating-point precision to run the model in (`f32`, `f16`, or `bf16`).
-    #[arg(long, default_value = "f32")]
-    dtype: String,
+    /// Floating-point precision to run the model in.
+    #[arg(long, value_enum, default_value_t = ComputeDType::F32)]
+    dtype: ComputeDType,
     /// Run on CUDA device 0 instead of Flex (requires `--features cuda`).
     #[arg(long)]
     cuda: bool,
@@ -117,7 +134,7 @@ impl Bundle {
     /// The model embedded in `is-it-slop-model`.
     fn shipped(device: &Device, dtype: FloatDType) -> Result<Self> {
         Ok(Self {
-            model: pretrained::try_load_with_dtype(device, dtype)?,
+            model: pretrained::try_load(device, dtype)?,
             encoder: curated_encoder(pretrained::ENCODER_CONFIG)?,
             calibration: Calibration {
                 temperature: pretrained::LENGTH_TEMPERATURE,
@@ -146,7 +163,7 @@ impl Bundle {
         let calibration: Calibration =
             serde_json::from_str(&read("calibration.json")?).context("calibration.json")?;
         Ok(Self {
-            model: config.load_pytorch_with_dtype(&weights, device, dtype)?,
+            model: config.load_pytorch(&weights, device, dtype)?,
             encoder: curated_encoder(&read("encoder_config.json")?)?,
             calibration,
         })
@@ -245,12 +262,7 @@ fn calibrated(logits: &[f32], temperature: impl Fn(usize) -> f32) -> Vec<f32> {
 }
 
 fn evaluate(args: &EvaluateArgs) -> Result<()> {
-    let dtype = match args.dtype.as_str() {
-        "f32" => FloatDType::F32,
-        "f16" => FloatDType::F16,
-        "bf16" => FloatDType::BF16,
-        other => anyhow::bail!("unsupported --dtype {other:?} (expected f32, f16, or bf16)"),
-    };
+    let dtype = FloatDType::from(args.dtype);
     let device = if args.cuda {
         #[cfg(feature = "cuda")]
         {

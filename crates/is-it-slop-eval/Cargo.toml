@@ -23,6 +23,8 @@ burn                     = { workspace = true, features = ["flex", "std"] }
 clap                     = { workspace = true }
 is-it-slop-model         = { workspace = true }
 is-it-slop-preprocessing = { workspace = true, features = ["parallel"] }
+# Not used directly: pins cubecl-cuda's llvm-sys, whose 231.0.6 drops the target initialisers
+# pliron-llvm imports, so the cuda build fails to compile without `--locked`.
 llvm-sys                 = { version = "=231.0.4", optional = true }
 parquet                  = { workspace = true }
 serde                    = { workspace = true }

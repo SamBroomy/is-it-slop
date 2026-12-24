@@ -7,9 +7,7 @@ use std::sync::LazyLock;
 #[cfg(accelerated)]
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
-use burn::tensor::Device;
-#[cfg(accelerated)]
-use burn::tensor::FloatDType;
+use burn::tensor::{Device, FloatDType};
 pub(crate) use is_it_slop_model::pretrained::{
     CRF_GAMMA, CRF_LAMBDA, CRF_MIN_RUN, CRF_UNARY_BIAS, CRF_UNARY_WEIGHT, DOC_AI_THRESHOLD,
     DOC_HUMAN_THRESHOLD, SHORT_TEXT_WARNING_TOKENS, document_temperature,
@@ -58,7 +56,8 @@ pub(crate) fn try_model_for(backend: Backend) -> Result<&'static ConvLex, ConvLe
 
 /// The Flex network, also used for small calls and CPU fallback on an accelerated build.
 pub(crate) fn flex_model() -> &'static ConvLex {
-    static MODEL: LazyLock<ConvLex> = LazyLock::new(|| pretrained::load(&Device::flex()));
+    static MODEL: LazyLock<ConvLex> =
+        LazyLock::new(|| pretrained::load(&Device::flex(), FloatDType::F32));
     &MODEL
 }
 
@@ -108,17 +107,17 @@ impl ModelSlot {
         if let Some(model) = self.model.get() {
             return Ok(model);
         }
-        let loaded = pretrained::try_load_with_dtype(&device_for(backend), compute_dtype(backend))?;
+        let loaded = pretrained::try_load(&device_for(backend), compute_dtype(backend))?;
         Ok(self.model.get_or_init(|| loaded))
     }
 }
 
 /// Compute precision for an accelerated backend.
 ///
-/// `Wgpu`, `Vulkan` and `Metal` run in `F16` (+19–52% faster on Vulkan/wgpu, holdout AUC delta
-/// `-3e-6` across 23,869 documents). `Cuda` and `Rocm` stay in `F32` so `cubek-matmul` uses TF32
-/// Tensor Cores automatically; without per-process autotune its `F16`/`BF16` fallback is ~2x
-/// slower on Blackwell.
+/// `Wgpu`, `Vulkan` and `Metal` run in `F16` (+8–18% on Metal, +19–52% on WGPU, +85–104% on
+/// Vulkan; holdout AUC delta `-3e-6` across 23,869 documents). `Cuda` and `Rocm` stay in `F32` so
+/// `cubek-matmul` uses TF32 Tensor Cores automatically; without per-process autotune its
+/// `F16`/`BF16` fallback is ~2x slower on Blackwell.
 #[cfg(accelerated)]
 fn compute_dtype(backend: Backend) -> FloatDType {
     match backend {

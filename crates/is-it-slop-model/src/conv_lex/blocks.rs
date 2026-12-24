@@ -19,8 +19,7 @@ use burn::{
 
 /// What masked-out positions are filled with before a max or softmax: finite, as in the `PyTorch`
 /// reference, so a fully masked row stays finite.
-pub(super) const MASK_FILL: f64 = -1e4;
-const MASK_FILL_F32: f32 = -1e4;
+pub(super) const MASK_FILL: f32 = -1e4;
 
 /// Convolution width of the syntactic branch's depthwise convolutions.
 const KERNEL: usize = 5;
@@ -78,6 +77,7 @@ pub(super) fn masked_max(x: Tensor<3>, keep: Tensor<2, Bool>) -> Tensor<2> {
 /// `Gelu`, which fuses into a single GPU kernel.
 pub(super) fn fast_gelu<const D: usize>(gelu: &Gelu, x: Tensor<D>) -> Tensor<D> {
     if x.device() == Device::flex() && x.dtype() == DType::F32 {
+        debug_assert!(!gelu.approximate, "fast_gelu implements exact GELU");
         let mut data = x.into_data();
         if let Ok(slice) = data.as_mut_slice::<f32>() {
             for value in slice {
@@ -120,8 +120,8 @@ pub(super) const POOL_LONG: usize = 63;
 /// On Flex (`f32`), computes all four pools and writes the concatenated `[n, len, 5 * channels]`
 /// output directly in one allocation, processing one chunk at a time so working buffers stay in
 /// L2 cache even at 24 rayon threads (prefix sums for the means, van Herk / Gil-Werman block
-/// prefix+suffix for the O(1) window-31 max). On accelerators, runs `cumsum` (in `f32`) and
-/// 5-pass binary-lifting `max_pair` tensor ops.
+/// prefix+suffix for the O(1) window-31 max). On accelerators, runs native `avg_pool1d` and
+/// `max_pool1d` via [`masked_window_pools`].
 pub(super) fn build_pos_features(
     h: Tensor<3>,
     lex_tok: Tensor<3>,
@@ -138,7 +138,10 @@ pub(super) fn build_pos_features(
 /// Single-allocation, L2-resident Flex implementation of [`build_pos_features`].
 fn build_pos_features_flex(h: Tensor<3>, lex_tok: Tensor<3>, real: &Tensor<2, Bool>) -> Tensor<3> {
     const {
-        assert!(POOL_SHORT == 31, "van Herk max assumes POOL_SHORT == 31");
+        assert!(
+            POOL_SHORT > 0 && POOL_SHORT % 2 == 1,
+            "POOL_SHORT must be a positive odd window"
+        );
         assert!(
             POOL_LONG % 2 == 1 && POOL_LONG > POOL_SHORT,
             "POOL_LONG must be odd and wider than POOL_SHORT"
@@ -147,7 +150,7 @@ fn build_pos_features_flex(h: Tensor<3>, lex_tok: Tensor<3>, real: &Tensor<2, Bo
     let [n, len, channels] = h.dims();
     let r_short = POOL_SHORT / 2;
     let r_long = POOL_LONG / 2;
-    let mask_fill = MASK_FILL_F32;
+    let mask_fill = MASK_FILL;
 
     let h_data = h.into_data();
     let lex_data = lex_tok.into_data();

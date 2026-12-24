@@ -8,7 +8,7 @@
 
 use std::{hint::black_box, time::Instant};
 
-use burn::tensor::{Device, Int, Tensor};
+use burn::tensor::{Device, FloatDType, Int, Tensor};
 use is_it_slop::{Backend, Detector};
 use is_it_slop_model::pretrained;
 use is_it_slop_preprocessing::{
@@ -61,25 +61,42 @@ fn main() {
     let encoder = DocumentEncoder::from_bundle(pretrained::ENCODER_CONFIG).expect("encoder");
     let cleaner = TextCleaner::inference();
     let device = Device::flex();
-    let model = pretrained::load(&device);
+    let model = pretrained::load(&device, FloatDType::F32);
     let detector = Detector::new()
         .with_backend(Backend::Flex)
         .expect("Flex is always built");
     let chunk_size = encoder.chunk_size();
-    let pad = i64::from(encoder.pad_id());
+    let pad_u16 = encoder.pad_id();
+    let pad = i32::from(pad_u16);
 
     let cleaned: Vec<String> = docs
         .iter()
         .map(|text| cleaner.clean(text).into_owned())
         .collect();
-    let grids: Vec<Vec<i64>> = docs
+    // Match `pipeline::forward`'s single-chunk trailing-pad trim on Flex so `forward` measures the
+    // exact tensor shape `detector.analyze` executes.
+    let grids: Vec<(Vec<i32>, [usize; 3])> = docs
         .iter()
         .map(|text| {
             let ids = encoder.encode_text(text).ids;
             if ids.is_empty() {
-                vec![pad; chunk_size]
+                (vec![pad; 2], [1, 1, 2])
             } else {
-                ids.into_iter().map(i64::from).collect()
+                let chunks = ids.len() / chunk_size;
+                let len = if chunks == 1 {
+                    let real = ids
+                        .iter()
+                        .rposition(|&id| id != pad_u16)
+                        .map_or(0, |i| i + 1);
+                    (real + 1).clamp(2, chunk_size)
+                } else {
+                    chunk_size
+                };
+                let trimmed = ids[..chunks * len]
+                    .iter()
+                    .map(|&id| i32::from(id))
+                    .collect();
+                (trimmed, [1, chunks, len])
             }
         })
         .collect();
@@ -99,11 +116,12 @@ fn main() {
         let tokenize = stage(&mut |doc| drop(black_box(tokenize_one(&cleaned[doc]))));
         let encode = stage(&mut |doc| drop(black_box(encoder.encode_text(&docs[doc]))));
         let forward = stage(&mut |doc| {
-            let ids = &grids[doc];
-            let shape = [1, ids.len() / chunk_size, chunk_size];
+            let (ids, shape) = &grids[doc];
             let out =
-                model.forward(Tensor::<1, Int>::from_ints(ids.as_slice(), &device).reshape(shape));
+                model.forward(Tensor::<1, Int>::from_ints(ids.as_slice(), &device).reshape(*shape));
             black_box(out.doc_logits.into_data());
+            black_box(out.syn_logits.into_data());
+            black_box(out.lex_logits.into_data());
             black_box(out.pos_logits.into_data());
             black_box(out.chunk_bucket_logits.into_data());
             black_box(out.chunk_mixed_logits.into_data());

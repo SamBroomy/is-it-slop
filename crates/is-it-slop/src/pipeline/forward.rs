@@ -61,6 +61,9 @@ pub(crate) fn run_for(
 }
 
 /// Load the model's kernels for the default pass shape on `backend` without reading any real input.
+///
+/// Compiles only the full-chunk (256-token) bucket so cold start does not pay multiple shape
+/// compiles; shorter single-chunk buckets (`32, 64, 128`) compile lazily on first use.
 #[cfg(accelerated)]
 pub(crate) fn prewarm(
     backend: Backend,
@@ -133,6 +136,10 @@ pub(crate) enum ForwardError {
         #[source]
         source: Box<DataError>,
     },
+    /// Replaying a captured hardware graph failed.
+    #[cfg(any(feature = "cuda", feature = "rocm"))]
+    #[error("replaying hardware graph {dims:?}: {message}")]
+    Replay { dims: Vec<usize>, message: String },
 }
 
 impl ForwardError {
@@ -187,26 +194,51 @@ fn effective_chunk_len(
     }
 }
 
-fn pack_ids(docs: &[&[u16]], device: &Device) -> (Vec<i32>, usize, usize, usize, usize, u16) {
+/// Dimensions of one forward pass (`[batch, chunks, len]`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct PassShape {
+    batch: usize,
+    chunks: usize,
+    len: usize,
+}
+
+impl PassShape {
+    const fn dims(self) -> [usize; 3] {
+        [self.batch, self.chunks, self.len]
+    }
+
+    const fn tokens(self) -> usize {
+        self.batch * self.chunks * self.len
+    }
+}
+
+/// Token IDs packed row-major for one forward pass.
+struct PackedPass {
+    ids: Vec<i32>,
+    shape: PassShape,
+}
+
+fn pack_ids(docs: &[&[u16]], device: &Device) -> PackedPass {
     let chunk_size = ENCODER.chunk_size();
     let pad = ENCODER.pad_id();
     let batch = docs.len();
-    let max_chunks = docs
+    let chunks = docs
         .iter()
         .map(|doc| doc.len() / chunk_size)
         .max()
         .expect("a group has at least one document");
-    let eff_len = effective_chunk_len(docs, max_chunks, chunk_size, pad, device);
+    let len = effective_chunk_len(docs, chunks, chunk_size, pad, device);
+    let shape = PassShape { batch, chunks, len };
 
-    let mut ids = vec![i32::from(pad); batch * max_chunks * eff_len];
+    let mut ids = vec![i32::from(pad); shape.tokens()];
     for (row, doc) in docs.iter().enumerate() {
         debug_assert_eq!(
             doc.len() % chunk_size,
             0,
             "a document's ids are whole chunks"
         );
-        let start = row * max_chunks * eff_len;
-        let copy_len = doc.len().min(max_chunks * eff_len);
+        let start = row * chunks * len;
+        let copy_len = doc.len().min(chunks * len);
         for (slot, &id) in ids[start..start + copy_len]
             .iter_mut()
             .zip(&doc[..copy_len])
@@ -214,11 +246,11 @@ fn pack_ids(docs: &[&[u16]], device: &Device) -> (Vec<i32>, usize, usize, usize,
             *slot = i32::from(id);
         }
     }
-    (ids, batch, max_chunks, eff_len, chunk_size, pad)
+    PackedPass { ids, shape }
 }
 
 #[cfg(any(feature = "cuda", feature = "rocm"))]
-type GraphKey = (Backend, usize, usize, usize);
+type GraphKey = (Backend, PassShape);
 
 #[cfg(any(feature = "cuda", feature = "rocm"))]
 type ForwardClosure = Box<dyn FnMut() -> ConvLexOutput>;
@@ -230,8 +262,7 @@ struct CapturedGraph {
     graph: Graph<ConvLexOutput, ForwardClosure>,
 }
 
-/// Per-thread cache of captured hardware graphs (CUDA/HIP) keyed by `(backend, batch, chunks,
-/// len)`.
+/// Per-thread cache of captured hardware graphs (CUDA/HIP) keyed by `(backend, shape)`.
 ///
 /// Storing graphs thread-locally keeps `ids_buf` on the exact `burn-fusion` `StreamId` that
 /// captured it, so `Tensor::inplace(slice_assign)` writes the captured device buffer in place
@@ -261,6 +292,43 @@ thread_local! {
     static GRAPH_CACHE: RefCell<GraphCache> = RefCell::new(GraphCache::default());
 }
 
+/// Replay `graph` and convert any internal `burn::tensor::Graph::replay` panic into a
+/// [`ForwardError::Replay`] so callers can fall back to CPU cleanly.
+///
+/// # Safety
+///
+/// Same contract as [`Graph::replay`]: all buffers read or written by the captured closure must
+/// remain alive, unshared concurrently, and refreshed/read on the capture stream.
+#[cfg(any(feature = "cuda", feature = "rocm"))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "burn 0.22's Graph::replay panics on device errors instead of returning Result"
+)]
+unsafe fn replay_graph(
+    graph: &mut Graph<ConvLexOutput, ForwardClosure>,
+    shape: PassShape,
+) -> Result<&ConvLexOutput, ForwardError> {
+    // SAFETY: forwarded verbatim from `replay_graph`'s safety contract; `AssertUnwindSafe` is safe
+    // because any caught panic evicts this graph before the cache returns.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        let _ = graph.replay();
+    }));
+    match result {
+        Ok(()) => Ok(graph.output()),
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "hardware graph replay panicked".to_owned());
+            Err(ForwardError::Replay {
+                dims: shape.dims().to_vec(),
+                message,
+            })
+        }
+    }
+}
+
 fn run_for_model(
     backend: Backend,
     model: &'static ConvLex,
@@ -282,8 +350,9 @@ fn run_with_graph(
     device: &Device,
     docs: &[&[u16]],
 ) -> Result<Vec<RawScores>, ForwardError> {
-    let (ids, batch, max_chunks, eff_len, chunk_size, pad) = pack_ids(docs, device);
-    let key = (backend, batch, max_chunks, eff_len);
+    let pass = pack_ids(docs, device);
+    let shape = pass.shape;
+    let key = (backend, shape);
     let _device_guard = GRAPH_DEVICE_LOCK
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
@@ -291,7 +360,8 @@ fn run_with_graph(
     GRAPH_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
 
-        // Cache hit: refresh the captured input buffer in place, replay, and read outputs before
+        // Cache hit: verify the captured input buffer is still uniquely owned so `inplace` writes
+        // in place instead of copying to a new buffer, then replay and read outputs before
         // releasing the device lock.
         if let Some(pos) = cache.entries.iter().position(|entry| entry.key == key) {
             let last = cache.entries.len() - 1;
@@ -299,39 +369,57 @@ fn run_with_graph(
                 let entry = cache.entries.remove(pos);
                 cache.entries.push(entry);
             }
-            let entry = cache.entries.last_mut().expect("non-empty cache");
-            let fresh = Tensor::<1, Int>::from_ints(ids.as_slice(), device)
-                .reshape([batch, max_chunks, eff_len]);
-            {
-                let mut buf = entry.ids_buf.borrow_mut();
-                debug_assert!(
-                    buf.can_mut(),
-                    "captured graph input buffer must be uniquely owned for in-place refresh"
-                );
-                buf.inplace(|t| t.slice_assign([0..batch, 0..max_chunks, 0..eff_len], fresh));
+            let can_refresh = cache
+                .entries
+                .last()
+                .expect("non-empty cache")
+                .ids_buf
+                .borrow()
+                .can_mut();
+            if can_refresh {
+                let fresh =
+                    Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device).reshape(shape.dims());
+                {
+                    let entry = cache.entries.last_mut().expect("non-empty cache");
+                    entry.ids_buf.borrow_mut().inplace(|t| {
+                        t.slice_assign([0..shape.batch, 0..shape.chunks, 0..shape.len], fresh)
+                    });
+                }
+                let entry = cache.entries.last_mut().expect("non-empty cache");
+                // SAFETY: `entry.ids_buf` and `entry.graph.output()` stay alive for the lifetime
+                // of `entry`, `model` is `'static`, `GRAPH_DEVICE_LOCK` serializes all device work,
+                // and `GRAPH_CACHE` is thread-local so refreshes and replays share the capture
+                // stream.
+                let replay_res = unsafe { replay_graph(&mut entry.graph, shape) };
+                match replay_res {
+                    Ok(output) => return read_outputs(output, docs, shape),
+                    Err(error) => {
+                        cache.entries.pop();
+                        cache.failed.insert(key);
+                        return Err(error);
+                    }
+                }
             }
-            // SAFETY: `entry.ids_buf` and `entry.graph.output()` stay alive for the lifetime of
-            // `entry`, `model` is `'static`, `GRAPH_DEVICE_LOCK` serializes all device work, and
-            // `GRAPH_CACHE` is thread-local so refreshes and replays share the capture stream.
-            let output = unsafe { entry.graph.replay() };
-            return read_outputs(output, docs, batch, max_chunks, eff_len, chunk_size, pad);
+            // Buffer became shared unexpectedly; evict and fall back to eager execution rather
+            // than risking a stale replay.
+            cache.entries.pop();
+            cache.failed.insert(key);
         }
 
         // Compute-bound shape, previously failed capture, or first time seen: run eagerly.
-        if ids.len() > MAX_GRAPH_TOKENS
+        if shape.tokens() > MAX_GRAPH_TOKENS
             || cache.failed.contains(&key)
             || cache.seen_once.insert(key)
         {
-            let tensor = Tensor::<1, Int>::from_ints(ids.as_slice(), device)
-                .reshape([batch, max_chunks, eff_len]);
+            let tensor =
+                Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device).reshape(shape.dims());
             let output = model.forward(tensor);
-            return read_outputs(&output, docs, batch, max_chunks, eff_len, chunk_size, pad);
+            return read_outputs(&output, docs, shape);
         }
 
         // Second time seeing this launch-bound shape: capture a hardware graph.
         let ids_buf = Rc::new(RefCell::new(
-            Tensor::<1, Int>::from_ints(ids.as_slice(), device)
-                .reshape([batch, max_chunks, eff_len]),
+            Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device).reshape(shape.dims()),
         ));
         let ids_for_closure = Rc::clone(&ids_buf);
         let closure: ForwardClosure = Box::new(move || {
@@ -341,21 +429,18 @@ fn run_with_graph(
         let mut graph = capture(device, closure);
         if !graph.is_hardware() {
             cache.failed.insert(key);
-            return read_outputs(
-                graph.output(),
-                docs,
-                batch,
-                max_chunks,
-                eff_len,
-                chunk_size,
-                pad,
-            );
+            return read_outputs(graph.output(), docs, shape);
         }
 
         // The capture run records without executing, so replay once to populate `graph.output()`.
-        // SAFETY: same invariants as above; `ids_buf` is still alive and holds `ids`.
-        let output = unsafe { graph.replay() };
-        let scores = read_outputs(output, docs, batch, max_chunks, eff_len, chunk_size, pad)?;
+        // SAFETY: same invariants as above; `ids_buf` is still alive and holds `pass.ids`.
+        let scores = match unsafe { replay_graph(&mut graph, shape) } {
+            Ok(output) => read_outputs(output, docs, shape)?,
+            Err(error) => {
+                cache.failed.insert(key);
+                return Err(error);
+            }
+        };
         if cache.entries.len() >= MAX_CACHED_GRAPHS {
             let evicted = cache.entries.remove(0);
             cache.seen_once.remove(&evicted.key);
@@ -374,22 +459,19 @@ fn run_eager(
     device: &Device,
     docs: &[&[u16]],
 ) -> Result<Vec<RawScores>, ForwardError> {
-    let (ids, batch, max_chunks, eff_len, chunk_size, pad) = pack_ids(docs, device);
-    let ids =
-        Tensor::<1, Int>::from_ints(ids.as_slice(), device).reshape([batch, max_chunks, eff_len]);
+    let pass = pack_ids(docs, device);
+    let ids = Tensor::<1, Int>::from_ints(pass.ids.as_slice(), device).reshape(pass.shape.dims());
     let output = model.forward(ids);
-    read_outputs(&output, docs, batch, max_chunks, eff_len, chunk_size, pad)
+    read_outputs(&output, docs, pass.shape)
 }
 
 fn read_outputs(
     output: &ConvLexOutput,
     docs: &[&[u16]],
-    batch: usize,
-    max_chunks: usize,
-    eff_len: usize,
-    chunk_size: usize,
-    pad: u16,
+    shape: PassShape,
 ) -> Result<Vec<RawScores>, ForwardError> {
+    let chunk_size = ENCODER.chunk_size();
+    let pad = ENCODER.pad_id();
     let [_, _, n_buckets] = output.chunk_bucket_logits.dims();
     debug_assert_eq!(
         n_buckets, BUCKETS,
@@ -415,7 +497,7 @@ fn read_outputs(
         .try_execute()
         .map_err(|source| ForwardError::Read {
             what: "model outputs",
-            dims: vec![batch, max_chunks, eff_len],
+            dims: shape.dims().to_vec(),
             source: Box::new(TensorReadError::Execution(source)),
         })?
         .try_into()
@@ -440,7 +522,7 @@ fn read_outputs(
             .try_into_data()
             .map_err(|source| ForwardError::Read {
                 what: "chunk mask",
-                dims: vec![batch, max_chunks],
+                dims: vec![shape.batch, shape.chunks],
                 source: Box::new(TensorReadError::Execution(source)),
             })?
             .iter::<i64>()
@@ -448,7 +530,7 @@ fn read_outputs(
             .collect();
         for (row, doc) in docs.iter().enumerate() {
             let real_chunks = (doc.len() / chunk_size).max(1);
-            let slots = row * max_chunks..(row + 1) * max_chunks;
+            let slots = row * shape.chunks..(row + 1) * shape.chunks;
             for (k, &real) in chunk_mask[slots].iter().enumerate() {
                 debug_assert_eq!(
                     real,
@@ -465,7 +547,7 @@ fn read_outputs(
         .enumerate()
         .map(|(row, (&doc_logit, doc))| {
             let real_chunks = (doc.len() / chunk_size).max(1);
-            let chunk_start = row * max_chunks;
+            let chunk_start = row * shape.chunks;
             let bucket_slice =
                 &chunk_bucket_logits[chunk_start * BUCKETS..(chunk_start + real_chunks) * BUCKETS];
             let buckets: Vec<[f32; BUCKETS]> = bucket_slice.as_chunks::<BUCKETS>().0.to_vec();
@@ -473,7 +555,7 @@ fn read_outputs(
 
             // Padding only fills the end of the last chunk, so the real tokens are a prefix.
             let real_tokens = doc.iter().filter(|&&id| id != pad).count();
-            let first_token = row * max_chunks * eff_len;
+            let first_token = row * shape.chunks * shape.len;
             let tok_slice = &token_logits[first_token * 3..(first_token + real_tokens) * 3];
             let tokens: Vec<[f32; 3]> = tok_slice.as_chunks::<3>().0.to_vec();
 

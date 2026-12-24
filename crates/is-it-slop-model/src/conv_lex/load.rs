@@ -85,8 +85,9 @@ impl ConvLexLoadError {
 }
 
 impl ConvLexConfig {
-    /// Build the network and load `safetensors`, a `PyTorch` `state_dict` saved as safetensors.
-    /// Half-precision files are widened to f32 on load.
+    /// Build the network and load `safetensors`, a `PyTorch` `state_dict` saved as safetensors,
+    /// casting floating-point weights to `dtype` (`F32`, `F16`, or `BF16`) so the network runs in
+    /// that precision on `device`.
     ///
     /// Keys are the `PyTorch` module paths (`blocks.0.dw.weight`), which this network mirrors.
     /// Linear weights are transposed (`PyTorch` stores `[out, in]`) and layer norm
@@ -99,22 +100,6 @@ impl ConvLexConfig {
     /// differs from the network's, or the state dict and the network disagree on which parameters
     /// exist.
     pub fn load_pytorch(
-        &self,
-        safetensors: &[u8],
-        device: &Device,
-    ) -> Result<ConvLex, ConvLexLoadError> {
-        self.load_pytorch_with_dtype(safetensors, device, FloatDType::F32)
-    }
-
-    /// Like [`load_pytorch`](Self::load_pytorch), casting floating-point weights to `dtype`
-    /// (`F32`, `F16`, or `BF16`) so the network runs in that precision on `device`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ConvLexLoadError`] if the bytes are not safetensors, a tensor's shape or type
-    /// differs from the network's, or the state dict and the network disagree on which parameters
-    /// exist.
-    pub fn load_pytorch_with_dtype(
         &self,
         safetensors: &[u8],
         device: &Device,
