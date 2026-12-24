@@ -9,7 +9,7 @@
 use std::{hint::black_box, time::Instant};
 
 use burn::tensor::{Device, Int, Tensor};
-use is_it_slop::Detector;
+use is_it_slop::{Backend, Detector};
 use is_it_slop_model::pretrained;
 use is_it_slop_preprocessing::{
     encoder::DocumentEncoder,
@@ -62,7 +62,9 @@ fn main() {
     let cleaner = TextCleaner::inference();
     let device = Device::flex();
     let model = pretrained::load(&device);
-    let detector = Detector::new();
+    let detector = Detector::new()
+        .with_backend(Backend::Flex)
+        .expect("Flex is always built");
     let chunk_size = encoder.chunk_size();
     let pad = i64::from(encoder.pad_id());
 
